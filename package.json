@@ -1,0 +1,14 @@
+{
+  "name": "tablebound",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A self-hosted 2024 fifth-edition RPG table in a shared 3D world",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/server.mjs",
+    "test": "node --test"
+  }
+}

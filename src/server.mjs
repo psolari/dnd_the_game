@@ -1,0 +1,260 @@
+import { createServer } from 'node:http';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
+import { dirname, extname, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GameError, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
+import { catalog } from './rules.mjs';
+
+const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
+const saveFile = resolve(process.env.SAVE_FILE ?? fileURLToPath(new URL('../data/campaign.json', import.meta.url)));
+const host = process.env.HOST ?? '0.0.0.0';
+const port = Number(process.env.PORT ?? 3000);
+
+if (!Number.isInteger(port) || port < 0 || port > 65535) {
+  throw new Error('PORT must be a whole number from 0 to 65535.');
+}
+
+const dmCode = process.env.DM_CODE || randomBytes(12).toString('base64url');
+const playerCode = process.env.PLAYER_CODE || randomBytes(9).toString('base64url');
+if (dmCode === playerCode) throw new Error('DM_CODE and PLAYER_CODE must be different.');
+const codes = { dm: digest(dmCode), player: digest(playerCode) };
+
+function digest(value) {
+  return createHash('sha256').update(value).digest();
+}
+
+function load() {
+  if (!existsSync(saveFile)) return newCampaign();
+  const saved = JSON.parse(readFileSync(saveFile, 'utf8'));
+  if (saved.version !== 1 || !Array.isArray(saved.maps) || !Array.isArray(saved.actors) || !saved.sessions) {
+    throw new Error(`Unrecognized campaign save at ${saveFile}.`);
+  }
+  return saved;
+}
+
+function persist(next) {
+  mkdirSync(dirname(saveFile), { recursive: true, mode: 0o700 });
+  const temporary = `${saveFile}.next`;
+  writeFileSync(temporary, JSON.stringify(next), { mode: 0o600 });
+  renameSync(temporary, saveFile);
+}
+
+let campaign = load();
+const streams = new Set();
+const attempts = new Map();
+const commands = new Map();
+const catalogJson = JSON.stringify(catalog);
+
+function sendJson(response, status, body) {
+  const data = typeof body === 'string' ? body : JSON.stringify(body);
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(data),
+  });
+  response.end(data);
+}
+
+async function readJson(request) {
+  if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) {
+    throw new GameError('Send a JSON request.', 415);
+  }
+  const limit = 16 * 1024;
+  if (Number(request.headers['content-length']) > limit) throw new GameError('Request is too large.', 413);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > limit) throw new GameError('Request is too large.', 413);
+    chunks.push(chunk);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    throw new GameError('Request contains invalid JSON.');
+  }
+}
+
+function sessionFor(token, state = campaign) {
+  if (typeof token !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(token)) {
+    throw new GameError('Sign in to continue.', 401);
+  }
+  const session = state.sessions[tokenDigest(token)];
+  if (!session) throw new GameError('This browser session has expired. Sign in again.', 401);
+  return session;
+}
+
+function bearer(request) {
+  return request.headers.authorization?.match(/^Bearer ([a-zA-Z0-9_-]+)$/i)?.[1];
+}
+
+function rateLimit(bucket, key, limit, windowMs) {
+  const now = Date.now();
+  const entry = bucket.get(key);
+  if (!entry || entry.until <= now) {
+    bucket.set(key, { count: 1, until: now + windowMs });
+    return;
+  }
+  entry.count += 1;
+  if (entry.count > limit) throw new GameError('Too many requests. Try again in a few moments.', 429);
+}
+
+function sendView(stream) {
+  const session = campaign.sessions[stream.key];
+  if (!session || stream.response.writableLength > 1024 * 1024) {
+    stream.response.end();
+    return;
+  }
+  stream.response.write(`data: ${JSON.stringify(viewFor(campaign, session))}\n\n`);
+}
+
+function publish(next) {
+  next.revision += 1;
+  persist(next);
+  campaign = next;
+  for (const stream of streams) sendView(stream);
+}
+
+const fileTypes = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
+  '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
+};
+
+async function staticFile(pathname, request, response) {
+  const route = pathname === '/' ? '/index.html' : decodeURIComponent(pathname);
+  const file = resolve(publicDirectory, `.${route}`);
+  const type = fileTypes[extname(file)];
+  if (!file.startsWith(`${resolve(publicDirectory)}${sep}`) || !type) throw new GameError('Page not found.', 404);
+  const info = await stat(file).catch((error) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') throw new GameError('Page not found.', 404);
+    throw error;
+  });
+  if (!info.isFile()) throw new GameError('Page not found.', 404);
+  response.writeHead(200, {
+    'Content-Type': type, 'Content-Length': info.size, 'Cache-Control': 'no-cache',
+    'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
+  });
+  response.end(request.method === 'HEAD' ? undefined : await readFile(file));
+}
+
+const server = createServer(async (request, response) => {
+  response.setHeader('X-Content-Type-Options', 'nosniff');
+  response.setHeader('Referrer-Policy', 'no-referrer');
+  try {
+    const url = new URL(request.url, 'http://localhost');
+    const { pathname } = url;
+    if (request.method === 'GET' && pathname === '/health') {
+      sendJson(response, 200, { status: 'ok' });
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/catalog') {
+      sendJson(response, 200, catalogJson);
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/join') {
+      rateLimit(attempts, request.socket.remoteAddress, 30, 60_000);
+      const data = await readJson(request);
+      const key = Object.hasOwn(codes, data?.role) ? codes[data.role] : null;
+      if (!key || typeof data.code !== 'string' || !timingSafeEqual(digest(data.code), key)) {
+        throw new GameError('The access code does not match that seat.', 401);
+      }
+      const next = structuredClone(campaign);
+      const { token, session } = register(next, data.role, data.name);
+      publish(next);
+      sendJson(response, 200, { token, view: viewFor(campaign, session) });
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/events') {
+      const token = url.searchParams.get('token') ?? bearer(request);
+      sessionFor(token);
+      const key = tokenDigest(token);
+      if (streams.size >= 128 || [...streams].filter((stream) => stream.key === key).length >= 6) {
+        throw new GameError('Too many open game tabs.', 429);
+      }
+      response.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store, no-transform',
+        'X-Accel-Buffering': 'no',
+      });
+      response.flushHeaders();
+      const stream = { key, response };
+      streams.add(stream);
+      response.once('close', () => streams.delete(stream));
+      response.write('retry: 1000\n\n');
+      sendView(stream);
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/state') {
+      sendJson(response, 200, viewFor(campaign, sessionFor(bearer(request))));
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/action') {
+      const token = bearer(request);
+      const session = sessionFor(token);
+      rateLimit(commands, session.id, 180, 10_000);
+      const data = await readJson(request);
+      const next = structuredClone(campaign);
+      const nextSession = sessionFor(token, next);
+      try {
+        const changed = perform(next, nextSession, data);
+        if (changed !== false) publish(next);
+      } catch (error) {
+        if (error instanceof GameError || error instanceof TypeError || error instanceof RangeError) {
+          throw error instanceof GameError ? error : new GameError(error.message);
+        }
+        if (error instanceof Error && error.code === undefined) throw new GameError(error.message);
+        throw error;
+      }
+      sendJson(response, 200, viewFor(campaign, sessionFor(token)));
+      return;
+    }
+    if (pathname.startsWith('/api/')) throw new GameError('Endpoint not found.', 404);
+    if (request.method === 'GET' || request.method === 'HEAD') {
+      await staticFile(pathname, request, response);
+      return;
+    }
+    throw new GameError('Method not allowed.', 405);
+  } catch (error) {
+    if (response.headersSent || response.destroyed) {
+      response.end();
+      return;
+    }
+    if (error instanceof GameError || error instanceof URIError) {
+      sendJson(response, error.status ?? 400, { error: error.message });
+      return;
+    }
+    console.error(error);
+    sendJson(response, 500, { error: 'The server could not complete that request.' });
+  }
+});
+
+const heartbeat = setInterval(() => {
+  for (const stream of streams) stream.response.write(': heartbeat\n\n');
+  for (const bucket of [attempts, commands]) {
+    for (const [key, value] of bucket) {
+      if (value.until <= Date.now()) bucket.delete(key);
+    }
+  }
+}, 15_000);
+heartbeat.unref();
+
+server.listen(port, host, () => {
+  const address = server.address();
+  const printHost = host.includes(':') ? `[${host}]` : host;
+  console.log(`Tablebound listening at http://${printHost}:${address.port}`);
+  console.log(`Campaign save: ${saveFile}`);
+  if (!process.env.DM_CODE) console.log(`Dungeon Master access code: ${dmCode}`);
+  if (!process.env.PLAYER_CODE) console.log(`Player invite code: ${playerCode}`);
+});
+
+function stop() {
+  for (const stream of streams) stream.response.end();
+  server.close();
+}
+
+process.once('SIGINT', stop);
+process.once('SIGTERM', stop);

@@ -1,0 +1,109 @@
+# Tablebound
+
+Tablebound is a self-hosted tabletop RPG with a shared, playable 3D world. One Dungeon Master prepares encounters, runs the table, and plays its NPCs. The players create characters, explore in third person, and switch into initiative when the DM starts combat. It uses the 2024 version of fifth edition and the System Reference Document 5.2.1.
+
+## Quick start
+
+Install Node.js 24 LTS or use Node.js 22.9 or later. Players only need a current desktop browser. The server has no package dependencies, database, or account service. [Download Node.js](https://nodejs.org/en/download)
+
+```sh
+git clone https://github.com/psolari/dnd_the_game.git
+cd dnd_the_game
+npm start
+```
+
+Open <http://localhost:3000> on the host computer. At startup the terminal prints a **Dungeon Master access code** and a **Player invite code**. Give friends the player code and the address they can reach. Use the DM code yourself. The starter campaign is ready to play as soon as the server starts.
+
+For both roles on the same computer, use two browser profiles or a normal window and a private window. Join one as **Dungeon Master** and the other as **Player**. In the player window, create a character. A Fighter starts with a longsword, armor, and a healing potion. A Wizard starts with a spellbook and spells.
+
+The server only needs to run while the table is playing or the DM is preparing. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+
+## Hosting for friends
+
+### On the same network
+
+1. Start Tablebound on your computer. The default bind address, `0.0.0.0`, listens on your network interfaces.
+2. Find the host computer's LAN IP address. On Windows run `ipconfig` in PowerShell and look for the active adapter's IPv4 address. On Linux run `ip -4 addr`. On macOS open **System Settings → Network**, select your connection, and open **Details → TCP/IP**.
+3. Allow inbound TCP port `3000` for the private network in the host firewall if prompted. Give the players `http://HOST-LAN-IP:3000` with your actual address and the player invite code.
+
+### Over a private VPN
+
+1. Set up a mesh VPN such as Tailscale or ZeroTier and grant your players access to the host computer over that network.
+2. Start Tablebound, then give players `http://HOST-VPN-IP:3000` with the host computer's VPN address and the player invite code.
+3. If needed, limit the host firewall rule to the VPN interface. You can also set `HOST` to the host's VPN IP to listen only on that interface.
+
+### Over the internet with port forwarding
+
+Use a domain and an HTTPS reverse proxy on the same host, and set `HOST=127.0.0.1` in Tablebound's `.env`. Forward the router's TCP ports `80` and `443` to that host, point the domain at your public IP, and have the proxy forward to `127.0.0.1:3000`. A Caddy configuration for a domain you control can look like this.
+
+```caddy
+table.your-domain.example {
+  reverse_proxy 127.0.0.1:3000
+}
+```
+
+Replace the example hostname with your real domain. Players use the HTTPS URL. If you use a different proxy, configure it to stream `/api/events` without response buffering. A private VPN works when your ISP uses carrier-grade NAT or you cannot forward ports. The game itself uses plain HTTP locally, so put HTTPS or a private VPN in front of remote play.
+
+### Configure and back up the host
+
+Copy `.env.example` to `.env` and uncomment values as needed. On PowerShell use `Copy-Item .env.example .env`. On Linux or macOS use `cp .env.example .env`. Configuration is read when the server starts.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `HOST` | `0.0.0.0` | IP address the HTTP server listens on |
+| `PORT` | `3000` | HTTP port |
+| `DM_CODE` | Generated each launch | Code to enter the DM seat |
+| `PLAYER_CODE` | Generated each launch | Shared invitation code for new players |
+| `SAVE_FILE` | `data/campaign.json` | Path to the campaign file |
+
+Set distinct, hard-to-guess access codes to reuse the same invites after restarting. Run the following once per code if you need random values.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(18).toString('base64url'))"
+```
+
+Use one server process per save file. The server saves the campaign automatically when it changes. It keeps prepared maps, creature states, character sheets, combat, dice history, and existing browser seats. Keep a separate copy of the save file for backups. To restore one, stop the server, replace the configured save file with your backup, and start the server again. To run a second campaign, start a separate process with a different `PORT` and `SAVE_FILE`.
+
+A player's browser seat and character travel together. Return to the same server address and keep that browser's site data to resume automatically. To move to another profile or device, open the session menu and save the private seat recovery key, then choose **Recover seat** in the new browser. A recovery key grants access to that seat, so share only the player invite code with new players.
+
+## Running a session
+
+| DM workflow | What to do |
+| --- | --- |
+| Prepare a scene | Open the map tools, create a map, and paint terrain. Place the party spawn, NPCs, monsters, and their starting positions. You can edit a prepared map with a separate map active for players. |
+| Stage a surprise | Place a creature as hidden. It stays out of the player view until you reveal it. Add private encounter notes to the creature. |
+| Play an NPC | Select it, choose **Pilot**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Switch back to the director's view to inspect the map or relocate creatures. |
+| Move the party | Activate a prepared map. The party enters near that map's spawn. |
+| Run a fight | Reveal the participants and start combat to roll initiative. By default, visible players and enemies on the active map enter initiative. End the encounter to return everyone to free roam. |
+| Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, award XP, or grant a long rest. |
+
+**Try the starter adventure.** At Hollowwatch Crossing, Watchkeeper Iona wants help recovering a signal lantern from an old vault. Start with the visible Briar Scout and reveal the hidden hound or lookout as needed. Once the party is ready, activate **The Lantern Vault** and use its two hidden creatures and DM notes to run the next encounter.
+
+| Player workflow | What to do |
+| --- | --- |
+| Explore | Use **WASD**, the arrow keys, or click a walkable square. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
+| Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. The server rolls the attack and damage using your equipped weapon. Terrain and movement limits apply. |
+| Cast | Choose a known spell from the spell panel. Choose a slot where applicable, then click a creature for targeted spells. |
+| Check and roll | Use your sheet for ability checks, skill checks, saving throws, and dice. The shared log shows results. |
+| Manage gear | Open inventory to equip a weapon or armor or use a supported healing potion. |
+| Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
+
+## Rules coverage
+
+The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. Character sheets track ability scores, proficiencies, HP, AC, Speed, XP, levels 1–20, equipment, spells, and slots. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
+
+This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reactions, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
+
+## Verification
+
+```sh
+npm test
+```
+
+The tests exercise terrain, pathfinding, line of sight, multiplayer permissions, hidden creatures, live state updates, encounter flow, and resuming a saved campaign. For a manual smoke test, connect a DM and a player in separate browser profiles, create a character, and start an encounter beside the starter scout.
+
+## Attribution
+
+This work includes material taken from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC and available at [D&D Beyond's SRD page](https://www.dndbeyond.com/srd). The SRD 5.2.1 is licensed under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode). The game represents that material as data and software and adapts it for a shared 3D table.
+
+Some SRD data was derived from the 2024 dataset maintained by 5e Bits. [Pinned 5e Database source](https://github.com/5e-bits/5e-database/tree/a6212beb4b278917c2cff41c2b04c4ef4f3e0d6f/src/2024/en) · [Upstream MIT license](src/srd-database-license.txt). The starter adventure, maps, interface, and 3D art were created for Tablebound.

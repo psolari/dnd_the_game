@@ -1,0 +1,1022 @@
+const $ = (selector, root = document) => root.querySelector(selector);
+const detail = $('#detail-panel');
+const dialog = $('#session-dialog');
+const sessionStorageKey = 'tablebound.session';
+const catalog = {};
+const terrains = { grass: '#697b49', stone: '#8b8780', wood: '#93714b', wall: '#74736a', water: '#426d77', tree: '#3e5c3c', road: '#8f7655', sand: '#b39965' };
+const abilityNames = { str: 'Strength', dex: 'Dexterity', con: 'Constitution', int: 'Intelligence', wis: 'Wisdom', cha: 'Charisma' };
+const conditionIds = ['blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'invisible', 'paralyzed', 'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious'];
+const icons = {
+  die: '<path d="M12 1.5 22 7v10l-10 5.5L2 17V7zM12 1.5 5 16h14zM5 16l7 6.5 7-6.5M2 7l3 9m17-9-3 9M12 1.5v7"/>',
+  map: '<path d="m3 6 6-3 6 3 6-3v15l-6 3-6-3-6 3zM9 3v15m6-12v15"/>',
+  users: '<circle cx="9" cy="8" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 5a3 3 0 0 1 0 6m2 2a4 4 0 0 1 3 4v2"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="m16 8-2 6-6 2 2-6z"/>',
+  swords: '<path d="m3 3 6 2 9 11-2 2L5 9zm12 2 6-2-2 6-4.5 3.7M6 14l-2 2 4 4 2-2m4 0 4-4m-2 2 4 4m-14-2-3 3"/>',
+  'rotate-left': '<path d="M4 10a8 8 0 1 1 1 7m-1-7V4m0 6h6"/>',
+  'rotate-right': '<path d="M20 10a8 8 0 1 0-1 7m1-7V4m0 6h-6"/>',
+  eye: '<path d="M2 12s3-5 10-5 10 5 10 5-3 5-10 5-10-5-10-5z"/><circle cx="12" cy="12" r="2"/>',
+  book: '<path d="M12 20V6m-9-1c4-1 7 0 9 1 2-1 5-2 9-1v14c-4-1-7 0-9 1-2-1-5-2-9-1z"/>',
+  send: '<path d="m3 4 18 8-18 8 3-8zm3 8h15"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  arrow: '<path d="M3 12h17m-6-6 6 6-6 6"/>',
+  wand: '<path d="M4 20 15 9m-2 2 2 2m5-10v5m-2.5-2.5h5M6 4v5M3.5 6.5h5m10 6v4m-2-2h4"/>',
+  bag: '<path d="M7 8h10l3 4v7H4v-7zm3 0V5h4v3M4 14h16m-10 0v2h4v-2"/>',
+  shield: '<path d="m12 3 7 3v6c0 4-4 7-7 9-3-2-7-5-7-9V6z"/>',
+  pin: '<path d="M19 10c0 5-7 10-7 10S5 15 5 10a7 7 0 1 1 14 0z"/><circle cx="12" cy="10" r="2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
+  bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>',
+};
+
+let token = '';
+try { token = localStorage.getItem(sessionStorageKey) || ''; } catch {}
+let view = null;
+let stream = null;
+let world = null;
+let roleChoice = 'player';
+let panel = 'scene';
+let sheetTab = 'sheet';
+let selectedId = null;
+let pilotId = null;
+let playerCamera = 'follow';
+let tool = 'select';
+let tileType = 'grass';
+let preparedSpell = null;
+let activeMapId = null;
+let editorMapId = null;
+let detailSnapshot = '';
+let logSnapshot = '';
+let rosterSnapshot = '';
+let actionsSnapshot = '';
+let noticeTimer;
+let moving = false;
+let joining = false;
+let lastRevision = -1;
+let selectedSpellSlot = '';
+let spellQuery = '';
+
+const escape = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const safeColor = (value) => /^#[0-9a-f]{3,8}$/i.test(value || '') ? value : '#ba9a64';
+const icon = (name) => `<span data-icon="${name}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${icons[name] || ''}</svg></span>`;
+const isDM = () => view?.role === 'dm';
+const list = (key) => Array.isArray(catalog[key]) ? catalog[key] : [];
+const data = (key, id) => list(key).find((entry) => entry.id === id);
+const lookupName = (key, id) => data(key, id)?.name || id;
+const actorBy = (id) => view?.actors?.find((actor) => actor.id === id);
+const currentMap = () => view?.maps?.find((map) => map.id === view.mapId);
+const viewedMap = () => isDM() && view.maps.find((map) => map.id === editorMapId) || currentMap();
+const selectedActor = () => actorBy(selectedId);
+const currentActor = () => actorBy(isDM() ? pilotId : view?.characterId);
+const displayActor = () => isDM() ? selectedActor() || currentActor() : currentActor();
+const signed = (value) => value >= 0 ? `+${value}` : `${value}`;
+const mod = (score) => Math.floor((Number(score) - 10) / 2);
+const title = (value) => String(value || '').replaceAll('-', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+const nameInitials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join('');
+const action = (label, name, options = {}) => `<button type="button" class="button ${options.variant || 'ghost'} compact${options.active ? ' active' : ''}" data-action="${name}"${options.value !== undefined ? ` data-value="${escape(options.value)}"` : ''}${options.disabled ? ' disabled' : ''}>${options.icon ? icon(options.icon) : ''}${escape(label)}</button>`;
+const field = (label, input) => `<label class="field"><span>${escape(label)}</span>${input}</label>`;
+const feedback = () => '<p class="form-feedback" data-form-feedback role="status"></p>';
+const option = (value, label, chosen) => `<option value="${escape(value)}"${value === chosen ? ' selected' : ''}>${escape(label)}</option>`;
+const optionsFor = (key, chosen) => list(key).map((entry) => option(entry.id, entry.name, chosen)).join('');
+const panelHeader = (label, glyph) => `<div class="section-heading">${icon(glyph)}<h2>${escape(label)}</h2></div>`;
+const actorIcon = (actor, size = '') => `<span class="actor-icon ${size}" style="--actor-color: ${safeColor(actor?.color)}" aria-hidden="true">${escape(nameInitials(actor?.name))}</span>`;
+
+for (const placeholder of document.querySelectorAll('[data-icon]')) {
+  placeholder.innerHTML = `<svg viewBox="0 0 24 24" focusable="false">${icons[placeholder.dataset.icon] || ''}</svg>`;
+}
+
+function connection(label, status = '') {
+  $('#connection-label').textContent = label;
+  $('#connection-light').className = `connection-light ${status}`;
+}
+
+function notice(message, error = false) {
+  const node = $('#action-notice');
+  clearTimeout(noticeTimer);
+  node.textContent = message || '';
+  node.hidden = !message;
+  node.classList.toggle('error', error);
+  if (message) noticeTimer = setTimeout(() => notice(''), error ? 5700 : 3200);
+}
+
+async function request(path, init = {}) {
+  const response = await fetch(path, {
+    ...init,
+    headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
+  });
+  const content = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(content?.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    throw error;
+  }
+  return content;
+}
+
+function saveToken(nextToken) {
+  token = nextToken || '';
+  try {
+    if (token) localStorage.setItem(sessionStorageKey, token);
+    else localStorage.removeItem(sessionStorageKey);
+  } catch {}
+}
+
+function acceptView(next) {
+  if (!next || (next.revision !== undefined && next.revision < lastRevision)) return;
+  lastRevision = next.revision ?? lastRevision;
+  view = next;
+  if (activeMapId !== view.mapId) {
+    activeMapId = view.mapId;
+    if (actorBy(selectedId)?.mapId !== viewedMap()?.id) selectedId = null;
+    if (actorBy(pilotId)?.mapId !== activeMapId) pilotId = null;
+    preparedSpell = null;
+  }
+  if (pilotId && !actorBy(pilotId)) pilotId = null;
+  if (selectedId && !actorBy(selectedId)) selectedId = null;
+  render();
+}
+
+function connectEvents() {
+  stream?.close();
+  connection('Connecting', 'pending');
+  const source = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+  stream = source;
+  source.onopen = () => connection('Connected', 'live');
+  source.onmessage = (event) => {
+    if (stream !== source) return;
+    try { acceptView(JSON.parse(event.data)); } catch (error) { console.error(error); }
+  };
+  source.onerror = async () => {
+    if (stream !== source) return;
+    connection('Reconnecting', 'pending');
+    if (source.readyState === EventSource.CLOSED) {
+      try {
+        acceptView(await request('/api/state'));
+        if (stream === source) connectEvents();
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) leave();
+      }
+    }
+  };
+}
+
+async function run(type, payload = {}, form) {
+  if (!token) return false;
+  const feedbackNode = form && $('[data-form-feedback]', form);
+  if (feedbackNode) feedbackNode.textContent = '';
+  const submit = form && $('button[type="submit"]', form);
+  if (submit) submit.disabled = true;
+  const currentToken = token;
+  try {
+    const next = await request('/api/action', { method: 'POST', body: JSON.stringify({ type, ...payload }) });
+    if (token === currentToken) acceptView(next?.view || next);
+    return true;
+  } catch (error) {
+    if (feedbackNode?.isConnected) feedbackNode.textContent = error.message;
+    else notice(error.message, true);
+    return false;
+  } finally {
+    if (submit) submit.disabled = false;
+  }
+}
+
+function renderJoin() {
+  return `<div class="detail-content">
+    <div class="detail-hero"><h2>Join the table</h2><p>Choose a role and enter the code from your host.</p></div>
+    <div class="role-options" role="group" aria-label="Role">
+      <button type="button" data-action="join-role" data-value="player" class="${roleChoice === 'player' ? 'active' : ''}" aria-pressed="${roleChoice === 'player'}">Adventurer</button>
+      <button type="button" data-action="join-role" data-value="dm" class="${roleChoice === 'dm' ? 'active' : ''}" aria-pressed="${roleChoice === 'dm'}">Dungeon Master</button>
+    </div>
+    <form data-form="join" class="form-stack">
+      ${field('Display name', '<input name="name" required maxlength="32" autocomplete="nickname" placeholder="Your name">')}
+      <label class="field"><span data-join-code-label>${roleChoice === 'dm' ? 'DM code' : 'Player code'}</span><input name="code" type="password" maxlength="200" autocomplete="current-password" placeholder="Table code"></label>
+      <button type="submit" class="button">${icon('arrow')} Enter campaign</button>
+      ${feedback()}
+    </form>
+    <details><summary>Recover an existing seat</summary>
+      <form data-form="recover" class="form-stack">
+        ${field('Seat recovery key', '<input name="key" type="password" maxlength="200" required autocomplete="off" spellcheck="false">')}
+        <button type="submit" class="button ghost compact">Recover seat</button>
+        ${feedback()}
+      </form>
+    </details>
+  </div>`;
+}
+
+function abilityEntries() {
+  return list('abilities').length ? list('abilities') : Object.entries(abilityNames).map(([id, name]) => ({ id, name }));
+}
+
+function renderCharacterCreation() {
+  const standard = [15, 14, 13, 12, 10, 8];
+  return `<div class="detail-content">
+    <div class="detail-hero"><h2>Create your character</h2><p>Choose a class, species, and background before entering the map.</p></div>
+    <form data-form="character" class="form-stack">
+      ${field('Character name', '<input name="name" maxlength="32" required placeholder="Character name">')}
+      ${field('Class', `<select name="classId" required>${optionsFor('classes', 'fighter')}</select>`)}
+      ${field('Species', `<select name="ancestryId" required>${optionsFor('ancestries', 'human')}</select>`)}
+      ${field('Background', `<select name="backgroundId" required>${optionsFor('backgrounds', 'soldier')}</select>`)}
+      <details><summary>Ability scores (standard array)</summary>
+        <div class="form-stack">
+          <div class="form-grid">${abilityEntries().map((ability, index) => field(ability.name, `<select name="ability-${escape(ability.id)}">${standard.map((score) => option(score, score, standard[index])).join('')}</select>`)).join('')}</div>
+          <p class="empty">Use each of 15, 14, 13, 12, 10, and 8 once.</p>
+          <div class="form-stack background-bonuses"></div>
+        </div>
+      </details>
+      <button type="submit" class="button" ${!list('classes').length ? 'disabled' : ''}>${icon('plus')} Create character</button>
+      ${feedback()}
+    </form>
+  </div>`;
+}
+
+function partyCard(actor, member = false) {
+  const max = Number(actor.maxHp);
+  const ratio = max > 0 ? Math.max(0, Math.min(100, (Number(actor.hp) / max) * 100)) : null;
+  const current = actor.id === selectedId || member && actor.id === view?.characterId;
+  return `<button class="party-card${current ? ' selected' : ''}" type="button" data-action="select-actor" data-value="${escape(actor.id)}" aria-pressed="${current}">${actorIcon(actor)}
+    <span class="party-content"><span class="party-name">${escape(actor.name)}</span>
+    ${member && ratio !== null ? `<span class="party-health"><span class="health-track"><i style="width: ${ratio}%"></i></span><span>${isDM() || actor.id === view.characterId ? `${escape(actor.hp)}/${escape(actor.maxHp)} HP` : ['Down', 'Critical', 'Hurt', 'Wounded', 'Healthy'][Number(actor.hp)] || 'HP'}</span></span>` : `<span class="party-health">${actor.hidden ? 'Hidden · ' : ''}${escape(title(actor.kind))}${pilotId === actor.id ? ' · Piloting' : ''}</span>`}
+    </span></button>`;
+}
+
+function renderRoster() {
+  const party = view?.actors?.filter((actor) => actor.kind === 'player') || [];
+  const combat = view?.combat;
+  const initiativeActors = combat?.order.map((entry) => {
+    const actor = actorBy(entry.id);
+    return [entry.id, entry.initiative, actor?.name, actor?.color];
+  });
+  const snapshot = JSON.stringify([party.map(({ id, name, color, hp, maxHp }) => [id, name, color, hp, maxHp]), selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
+  if (snapshot === rosterSnapshot) return;
+  rosterSnapshot = snapshot;
+  $('#party-count').textContent = party.length ? String(party.length) : '';
+  $('#party-list').innerHTML = party.length ? party.map((actor) => partyCard(actor, true)).join('') : '<p class="empty">Adventurers will appear here when they join.</p>';
+  $('#round-label').textContent = combat ? `Round ${combat.round}` : '';
+  $('#initiative-list').innerHTML = combat ? `<ol class="turn-list">${combat.order.map((entry) => {
+    const actor = actorBy(entry.id);
+    if (!actor) return '';
+    return `<li class="turn-item${combat.activeId === entry.id ? ' current' : ''}"${combat.activeId === entry.id ? ' aria-current="true"' : ''}>${actorIcon(actor)} <strong>${escape(actor.name)}</strong><span class="turn-score">${escape(entry.initiative)}</span></li>`;
+  }).join('')}</ol>` : '<p class="empty">Turn order appears when the Dungeon Master starts an encounter.</p>';
+}
+
+function renderChronicle() {
+  const log = view?.log || [];
+  const snapshot = JSON.stringify(log);
+  if (snapshot === logSnapshot) return;
+  logSnapshot = snapshot;
+  const node = $('#log');
+  const atBottom = node.scrollTop + node.clientHeight + 20 >= node.scrollHeight;
+  node.innerHTML = log.length ? log.map((entry) => `<p class="log-entry ${escape(entry.kind)}">${escape(entry.text)}</p>`).join('') : '<p class="empty">Session actions and chat appear here.</p>';
+  if (atBottom) node.scrollTop = node.scrollHeight;
+}
+
+function tabBar(entries, value, command) {
+  return `<div class="panel-tabs" role="group" aria-label="Panel">${entries.map(([id, label]) => `<button type="button" data-action="${command}" data-value="${id}" class="${value === id ? 'active' : ''}" aria-pressed="${value === id}">${label}</button>`).join('')}</div>`;
+}
+
+function renderScene() {
+  const map = viewedMap();
+  const candidates = view.actors.filter((entry) => entry.mapId === view.mapId && entry.hp > 0);
+  const editTools = [['select', 'Select', 'target'], ['paint', 'Paint', 'map'], ['spawn', 'Set spawn', 'pin'], ['place', 'Place NPC', 'plus']];
+  if (selectedActor()) editTools.push(['relocate', 'Move selected', 'compass']);
+  return `<div class="detail-content">
+    ${panelHeader('Scene tools', 'map')}
+    <form data-form="activate-map" class="form-stack">
+      ${field('Map to edit', `<select name="mapId">${(view.maps || []).map((entry) => option(entry.id, entry.id === view.mapId ? `${entry.name} (active)` : entry.name, map?.id)).join('')}</select>`)}
+      <button class="button ghost compact" type="submit" ${map?.id === view.mapId ? 'disabled' : ''}>Bring party here</button>
+      ${feedback()}
+    </form>
+    <div class="pick-tools">${editTools.map(([id, label, glyph]) => action(label, 'map-tool', { value: id, active: tool === id, icon: glyph })).join('')}</div>
+    ${tool === 'paint' ? `<div class="terrain-picker" aria-label="Terrain">${Object.entries(terrains).map(([name, color]) => `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name}</button>`).join('')}</div>` : ''}
+    ${tool === 'place' ? `<form class="form-stack" id="npc-placement">
+      ${field('Template', `<select name="monsterId">${option('', 'Custom NPC')}${optionsFor('monsters')}</select>`)}
+      ${field('Name override', '<input name="name" maxlength="40" placeholder="Optional">')}
+      ${field('Type', '<select name="kind"><option value="npc">NPC</option><option value="enemy">Enemy</option></select>')}
+      <label class="field check-field"><input type="checkbox" name="hidden"> Hidden from players</label>
+      <p class="empty">Click an open tile to place the actor.</p>
+    </form>` : ''}
+    ${selectedActor() ? `<p class="empty">Selected <strong>${escape(selectedActor().name)}</strong></p>` : ''}
+    ${!view.combat && map?.id === view.mapId && candidates.length > 1 ? `<details><summary>Choose encounter participants</summary><form data-form="start-encounter" class="form-stack">
+      <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${entry.kind !== 'npc' && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
+      <button class="button ghost compact" type="submit">Start encounter</button>
+      ${feedback()}
+    </form></details>` : ''}
+    <details><summary>Create map</summary><form data-form="create-map" class="form-stack">
+      ${field('Map name', '<input name="name" maxlength="50" required>')}
+      <div class="form-grid">${field('Width (tiles)', '<input name="width" type="number" min="6" max="48" value="20" required>')}${field('Height (tiles)', '<input name="height" type="number" min="6" max="48" value="16" required>')}</div>
+      ${field('Ground', `<select name="theme">${['grass', 'stone', 'sand', 'wood'].map((ground) => option(ground, title(ground))).join('')}</select>`)}
+      <button class="button compact" type="submit">Create map</button>
+      ${feedback()}
+    </form></details>
+    ${map ? `<details><summary>Rename map</summary><form data-form="rename-map" class="form-stack">
+      ${field('Map name', `<input name="name" maxlength="50" value="${escape(map.name)}" required>`)}
+      <button class="button ghost compact" type="submit">Rename map</button>
+      ${feedback()}
+    </form></details>` : ''}
+    <details><summary>Campaign settings</summary><form data-form="campaign-name" class="form-stack">
+      ${field('Campaign name', `<input name="name" maxlength="50" value="${escape(view.campaignName)}" required>`)}
+      <button class="button ghost compact" type="submit">Rename campaign</button>
+      ${feedback()}
+    </form></details>
+  </div>`;
+}
+
+function renderActors() {
+  const map = viewedMap();
+  const actors = view.actors.filter((actor) => actor.mapId === map?.id);
+  const actor = selectedActor();
+  const selected = actor && actor.mapId === map?.id;
+  const fullItems = ['weapons', 'armor', 'items'].flatMap((key) => list(key));
+  const items = [...new Map(fullItems.map((entry) => [entry.id, entry])).values()].sort((a, b) => a.name.localeCompare(b.name));
+  return `<div class="detail-content">
+    ${panelHeader('Scene actors', 'users')}
+    <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">Place an actor using Scene tools.</p>'}</div>
+    ${selected ? `<form data-form="update-actor" class="form-stack">
+      ${field('Name', `<input name="name" maxlength="40" required value="${escape(actor.name)}">`)}
+      <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
+      ${field('Armor class', `<input name="ac" type="number" min="0" max="40" value="${escape(actor.ac)}">`)}</div>
+      ${actor.kind !== 'player' ? `<label class="field check-field"><input name="hidden" type="checkbox"${actor.hidden ? ' checked' : ''}> Hidden from players</label>` : ''}
+      <details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ` (${actor.conditions.length})` : ''}</summary>
+        <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
+      </details>
+      ${field('DM notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}
+      <div class="button-row">
+        <button class="button compact" type="submit">Save actor</button>
+        ${actor.kind !== 'player' && map?.id === view.mapId ? action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' }) : ''}
+      </div>
+      ${feedback()}
+    </form>
+    <div class="button-row">
+      ${action('Relocate', 'map-tool', { value: 'relocate', active: tool === 'relocate', icon: 'compass' })}
+      ${action('Long rest', 'rest', { value: actor.id, icon: 'shield' })}
+      ${actor.kind !== 'player' ? action('Remove', 'delete-actor', { value: actor.id, variant: 'danger' }) : ''}
+    </div>
+    ${actor.kind === 'player' ? `<form data-form="award-xp" class="form-stack">${field('Award XP', '<input name="amount" type="number" min="1" max="100000" required value="100">')}<button class="button ghost compact" type="submit">Award experience</button>${feedback()}</form>` : ''}
+    <form data-form="give-item" class="form-stack">${field('Give item', `<select name="itemId">${items.map((item) => option(item.id, item.name)).join('')}</select>`)}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
+  </div>`;
+}
+
+function renderChecks(actor) {
+  const scores = abilityEntries();
+  return `<section class="sheet-section">
+    <h3>Ability scores</h3>
+    <div class="ability-grid">${scores.map((ability) => {
+      const score = actor.abilities?.[ability.id] ?? 10;
+      return `<button type="button" class="ability-score" data-action="ability-roll" data-value="${escape(ability.id)}" aria-label="Roll ${escape(ability.name)} check"><span>${escape(ability.id)}</span><strong>${escape(score)}</strong><small>${signed(mod(score))}</small></button>`;
+    }).join('')}</div>
+  </section>
+  <form data-form="check" class="form-stack sheet-section">
+    ${field('Check or save', `<select name="check"><optgroup label="Ability checks">${scores.map((ability) => option(`ability:${ability.id}`, ability.name)).join('')}</optgroup><optgroup label="Skills">${optionsFor('skills')}</optgroup><optgroup label="Saving throws">${scores.map((ability) => option(`save:${ability.id}`, ability.name)).join('')}</optgroup></select>`)}
+    <div class="form-grid">
+      ${field('Roll type', '<select name="advantage"><option value="normal">Normal</option><option value="advantage">Advantage</option><option value="disadvantage">Disadvantage</option></select>')}
+      ${field('DC (optional)', '<input name="dc" type="number" min="1" max="40" placeholder="—">')}
+    </div>
+    <button type="submit" class="button ghost compact">${icon('die')} Roll check</button>
+    ${feedback()}
+  </form>`;
+}
+
+function renderInventory(actor) {
+  const inventory = Array.isArray(actor.inventory) ? actor.inventory : [];
+  const counts = new Map();
+  for (const item of inventory) counts.set(item, (counts.get(item) || 0) + 1);
+  const renderItem = ([id, count]) => {
+    const equipment = data('weapons', id) || data('armor', id);
+    const item = equipment || data('items', id);
+    const equipped = actor.weaponId === id || actor.armorId === id || actor.shieldId === id;
+    const usable = item?.effect || item?.heal || item?.consumable || id.includes('potion');
+    return `<div class="sheet-item">
+      <div><strong>${escape(item?.name || title(id))}${count > 1 ? ` ×${count}` : ''}</strong><small>${equipped ? 'Equipped' : equipment ? 'Equipment' : 'Item'}</small></div>
+      ${equipment && !equipped ? action('Equip', 'equip', { value: id }) : usable ? action('Use', 'use-item', { value: id }) : ''}
+    </div>`;
+  };
+  return `<section class="sheet-section"><h3>Inventory</h3>${counts.size ? [...counts].map(renderItem).join('') : '<p class="empty">Your inventory is empty.</p>'}</section>`;
+}
+
+function renderSpells(actor) {
+  const spellIds = actor.spellIds || [];
+  const slots = Object.entries(actor.maxSlots || {}).filter(([, value]) => value > 0);
+  const selectedSpell = preparedSpell && data('spells', preparedSpell);
+  return `<section class="sheet-section">
+    <h3>Spell slots</h3>
+    ${slots.length ? `<div class="slot-chips">${slots.map(([level, max]) => `<span>Level ${escape(level)} · ${escape(actor.slots?.[level] ?? 0)}/${escape(max)}</span>`).join('')}</div>` : '<p class="empty">No spell slots available.</p>'}
+  </section>
+  ${selectedSpell ? `<section class="sheet-section">
+    <h3>${escape(selectedSpell.name)}</h3>
+    <p class="empty">${escape([selectedSpell.castingTime, selectedSpell.rangeLabel, selectedSpell.concentration ? 'Concentration' : ''].filter(Boolean).join(' · '))}</p>
+    ${selectedSpell.type === 'manual' ? '<p class="empty">The Dungeon Master resolves this spell’s effects.</p>' : ''}
+    ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
+    ${selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
+    ${Number(selectedSpell.level) > 0 ? field('Spell slot level', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slots.filter(([level]) => Number(level) >= Number(selectedSpell.level)).map(([level, max]) => option(level, `Level ${level} (${actor.slots?.[level] ?? 0}/${max})`, selectedSpellSlot)).join('')}</select>`) : ''}
+    <div class="button-row">${selectedSpell.target !== 'enemy' ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}${action('Cancel', 'cancel-spell')}</div>
+  </section>` : ''}
+  <section class="sheet-section">
+    <h3>Available spells</h3>
+    ${spellIds.length ? `${field('Search spells', `<input type="search" id="spell-search" value="${escape(spellQuery)}" placeholder="Name, school, or level" autocomplete="off">`)}
+    <div class="spell-list">${spellIds.map((id) => {
+      const spell = data('spells', id);
+      const level = spell?.level ?? 0;
+      const label = spell?.name || title(id);
+      const rule = [level ? `Level ${level}` : 'Cantrip', spell?.school, spell?.type === 'manual' ? 'DM adjudicates' : spell?.rangeLabel].filter(Boolean);
+      const keywords = `${label} ${rule.join(' ')}`.toLowerCase();
+      return `<div class="sheet-item" data-spell-search="${escape(keywords)}"${keywords.includes(spellQuery.trim().toLowerCase()) ? '' : ' hidden'}><div><strong>${escape(label)}</strong><small>${escape(rule.join(' · '))}</small></div>${action(preparedSpell === id ? 'Selected' : 'Cast', 'prepare-spell', { value: id, icon: 'wand' })}</div>`;
+    }).join('')}</div>` : '<p class="empty">This character has no available spells.</p>'}
+  </section>`;
+}
+
+function renderSheet(actor) {
+  const klass = lookupName('classes', actor.classId);
+  const species = lookupName('ancestries', actor.ancestryId);
+  const background = lookupName('backgrounds', actor.backgroundId);
+  const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind)].filter(Boolean).join(' · ');
+  return `<div class="detail-content">
+    <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
+    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.speed)} ft</dd></div></dl>
+    ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
+    ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
+    ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}
+    ${sheetTab === 'sheet' ? `<div class="sheet-section">
+      ${actor.level ? `<p class="empty">${background ? `${escape(background)} · ` : ''}${escape(actor.xp ?? 0)} XP${actor.nextLevelXp ? ` / ${escape(actor.nextLevelXp)}` : ''} · Proficiency ${signed(Number(actor.proficiency) || 2)}</p>` : ''}
+      ${actor.weaponId ? `<p class="empty">Weapon · ${escape(lookupName('weapons', actor.weaponId))}</p>` : ''}
+      ${actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map((entry) => title(entry.name || entry.id || entry)).join(', '))}</p>` : ''}
+    </div>${renderChecks(actor)}
+    ${actor.featureNames?.length ? `<details><summary>Class features</summary><p class="empty">${escape(actor.featureNames.join(' · '))}</p></details>` : ''}
+    ${actor.specialActions?.length ? `<details><summary>Monster actions for the DM</summary><p class="empty">${escape(actor.specialActions.join(' · '))}</p></details>` : ''}` : sheetTab === 'inventory' ? renderInventory(actor) : renderSpells(actor)}
+  </div>`;
+}
+
+function renderDetail() {
+  const actor = displayActor();
+  const actorDetails = actor && { ...actor, x: undefined, y: undefined };
+  const mapList = (view?.maps || []).map(({ id, name }) => ({ id, name }));
+  const sceneActors = isDM() && panel !== 'sheet' ? view.actors.filter((entry) => entry.mapId === viewedMap()?.id).map(({ id, name, color, kind, hidden, hp }) => ({ id, name, color, kind, hidden, alive: hp > 0 })) : null;
+  const key = JSON.stringify([view?.role, view?.characterId, view?.mapId, Boolean(view?.combat), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, pilotId, tool, tileType, panel, sheetTab, preparedSpell, Object.keys(catalog)]);
+  if (detailSnapshot === key) return;
+  detailSnapshot = key;
+
+  // Preserve open drawers and drafts when the shared scene changes.
+  const prior = new Map();
+  const open = new Set();
+  if (detail.dataset.role === (view?.role || 'guest')) {
+    for (const form of detail.querySelectorAll('form')) {
+      const formKey = form.dataset.form || form.id;
+      if (!formKey) continue;
+      const entries = Array.from(form.elements)
+        .filter((entry) => entry.name && entry.dataset.dirty === 'true')
+        .map((entry) => ({ name: entry.name, value: entry.value, checked: entry.checked }));
+      if (entries.length && (formKey !== 'update-actor' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
+      if (form.closest('details')?.open) open.add(formKey);
+    }
+  }
+  const oldFocus = document.activeElement;
+  const conditionsOpen = $('.conditions-drawer', detail)?.open;
+  const oldSpellListScroll = $('.spell-list', detail)?.scrollTop;
+  const focusedForm = oldFocus?.form?.dataset.form || oldFocus?.form?.id;
+  const focusedName = oldFocus?.name;
+  const focusedSummary = oldFocus?.matches('summary') ? oldFocus.parentElement?.querySelector('form')?.dataset.form : undefined;
+  const focusSelection = oldFocus?.selectionStart;
+  detail.dataset.role = view?.role || 'guest';
+  detail.dataset.actor = selectedId || '';
+  if (!view) detail.innerHTML = renderJoin();
+  else if (isDM()) {
+    detail.innerHTML = `${tabBar([['scene', 'Scene'], ['actors', 'Actors'], ['sheet', 'Sheet']], panel, 'dm-tab')}
+      ${panel === 'scene' ? renderScene() : panel === 'actors' ? renderActors() : actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}` : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>'}`;
+  } else if (!actor) detail.innerHTML = renderCharacterCreation();
+  else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}`;
+  for (const form of detail.querySelectorAll('form')) {
+    const formKey = form.dataset.form || form.id;
+    if (open.has(formKey)) form.closest('details').open = true;
+    const entries = prior.get(formKey) || [];
+    if (formKey === 'character') {
+      const background = entries.find((entry) => entry.name === 'backgroundId');
+      if (background) form.elements.namedItem('backgroundId').value = background.value;
+      renderBackgroundBonuses(form);
+    }
+    for (const entry of entries) {
+      const input = [...form.elements].find((candidate) => candidate.name === entry.name && (candidate.type !== 'checkbox' || candidate.value === entry.value));
+      if (!input) continue;
+      input.value = entry.value;
+      if (input.type === 'checkbox') input.checked = entry.checked;
+      input.dataset.dirty = 'true';
+    }
+    const input = focusedName && [...form.elements].find((candidate) => candidate.name === focusedName && (candidate.type !== 'checkbox' || candidate.value === oldFocus.value));
+    if (focusedForm === formKey && input) {
+      input.focus({ preventScroll: true });
+      if (typeof focusSelection === 'number' && typeof input.setSelectionRange === 'function') input.setSelectionRange(focusSelection, focusSelection);
+    } else if (focusedSummary === formKey) form.closest('details')?.querySelector('summary')?.focus({ preventScroll: true });
+  }
+  const newConditions = $('.conditions-drawer', detail);
+  if (newConditions && conditionsOpen) newConditions.open = true;
+  const newSpellList = $('.spell-list', detail);
+  if (newSpellList && oldSpellListScroll) newSpellList.scrollTop = oldSpellListScroll;
+  if (oldFocus?.id === 'spell-search') {
+    const search = $('#spell-search');
+    search?.focus({ preventScroll: true });
+    search?.setSelectionRange(focusSelection, focusSelection);
+  }
+}
+
+function renderMapControls() {
+  const map = viewedMap();
+  const actor = currentActor();
+  const active = actorBy(view?.combat?.activeId);
+  const combat = view?.mapId === map?.id ? view?.combat : null;
+  const ownTurn = Boolean(actor && combat?.activeId === actor.id);
+  const help = $('#map-help');
+  if (!view) help.innerHTML = '';
+  else if (preparedSpell) help.textContent = data('spells', preparedSpell)?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
+  else if (isDM() && tool !== 'select') help.textContent = ({ paint: 'Click a tile to paint terrain.', spawn: 'Click a tile to set the party spawn.', place: 'Click a tile to place an actor.', relocate: 'Click a tile to move the selected actor.' })[tool];
+  else if (actor) help.innerHTML = playerCamera === 'follow' ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Drag to orbit' : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Right drag to pan';
+  else help.textContent = isDM() ? 'Select an actor or a scene tool · Right drag to pan' : 'Create a character to move through the map.';
+
+  const hud = $('#active-actor');
+  if (combat && ownTurn) hud.innerHTML = `${actorIcon(actor)}<span><strong>Your turn</strong> · ${escape(combat.movement ?? 0)} ft · ${combat.action ? 'Action ready' : combat.attacksRemaining > 0 ? `${combat.attacksRemaining} attacks left` : 'Action used'}</span>`;
+  else if (combat && active) hud.innerHTML = `${actorIcon(active)}<span><strong>${escape(active.name)}</strong> · Turn ${escape(combat.round === undefined ? 'in progress' : `in round ${combat.round}`)}</span>`;
+  else if (combat) hud.innerHTML = `${icon('swords')}<span><strong>Encounter</strong> · Waiting for your turn</span>`;
+  else if (actor) hud.innerHTML = `${actorIcon(actor)}<span><strong>${escape(actor.name)}</strong> · ${isDM() ? 'Piloting' : 'Free roam'}</span>`;
+  else hud.innerHTML = `${icon('compass')}<span>${isDM() ? 'Dungeon Master' : 'Campaign table'}</span>`;
+
+  const buttons = [];
+  if (ownTurn && actor.hp > 0) for (const combatAction of ['dash', 'disengage', 'dodge']) buttons.push(action(title(combatAction), 'combat-action', { value: combatAction, disabled: !combat.action }));
+  if (actor?.conditions?.includes('prone') && (!combat || ownTurn) && actor.hp > 0) buttons.push(action('Stand', 'stand'));
+  if (ownTurn && actor.hp === 0 && !actor.deathSaves?.dead && !actor.deathSaves?.stable) buttons.push(action('Death save', 'death-save', { icon: 'die' }));
+  if (isDM() && actor?.attacks?.length > 1) buttons.push(`<select id="attack-choice" aria-label="Attack">${actor.attacks.map((attack) => option(attack.id, attack.name, selectedAttack || actor.attacks[0].id)).join('')}</select>`);
+  if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
+  if (combat && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
+  if (isDM() && pilotId) buttons.push(action('Stop piloting', 'pilot-actor', { value: pilotId, icon: 'eye' }));
+  const markup = buttons.join('');
+  if (markup !== actionsSnapshot) {
+    actionsSnapshot = markup;
+    $('#action-buttons').innerHTML = markup;
+  }
+
+  world?.update({
+    map,
+    actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id),
+    controlledId: actor?.id,
+    selectedId,
+    mode: actor ? playerCamera : 'overhead',
+    combat,
+  });
+}
+
+function render() {
+  const combat = view?.combat;
+  const map = viewedMap();
+  const preparing = Boolean(isDM() && map?.id !== view.mapId);
+  const campaignName = view?.campaignName || 'TABLETOP ADVENTURE';
+  $('#campaign-name').textContent = campaignName;
+  $('#scene-title').textContent = map?.name || 'Campaign map';
+  $('#map-label').textContent = map?.name || 'CAMPAIGN MAP';
+  $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
+  $('#mode-tag').innerHTML = `${icon(preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preparing ? 'DM preparation' : combat ? 'Turn based' : 'Free roam'}</span>`;
+  $('#mode-switch').hidden = !isDM() || preparing;
+  $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
+  $('#session-label').textContent = view ? (isDM() ? 'Dungeon Master' : view.name || 'Adventurer') : 'Join table';
+  $('#chat-form').hidden = !view;
+  $('#dice-panel').hidden = !view;
+  $('#camera-tools').hidden = false;
+  $('#camera-switch').hidden = !currentActor();
+  renderRoster();
+  renderDetail();
+  renderChronicle();
+  renderMapControls();
+}
+
+function setDirty(event) {
+  if (event.target.form && event.target.name) event.target.dataset.dirty = 'true';
+}
+
+function setJoinRole(role) {
+  roleChoice = role;
+  for (const button of document.querySelectorAll('[data-action="join-role"]')) {
+    const chosen = button.dataset.value === role;
+    button.classList.toggle('active', chosen);
+    button.setAttribute('aria-pressed', String(chosen));
+  }
+  for (const label of document.querySelectorAll('[data-join-code-label]')) label.textContent = role === 'dm' ? 'DM code' : 'Player code';
+}
+
+function openSession() {
+  const body = $('#session-dialog-body');
+  body.innerHTML = view ? `<div class="session-detail">
+    <p>Connected as <strong>${escape(view.name)}</strong> · ${isDM() ? 'Dungeon Master' : 'Adventurer'}</p>
+    ${field('Campaign address', `<input id="invite-url" readonly value="${escape(location.origin + location.pathname)}">`)}
+    <div class="button-row">${action('Copy address', 'copy-invite')}${action('Leave table', 'leave', { variant: 'danger' })}</div>
+    <details><summary>Seat recovery key</summary><div class="form-stack">
+      <p>Save this private key to resume your seat from another browser or after leaving the table.</p>
+      ${field('Private key', `<input id="recovery-key" type="password" readonly value="${escape(token)}">`)}
+      ${action('Copy recovery key', 'copy-key')}
+    </div></details>
+    <p class="form-feedback" id="copy-feedback" role="status"></p>
+  </div>` : renderJoin();
+  if (!dialog.open) dialog.showModal();
+}
+
+function leave() {
+  stream?.close();
+  stream = null;
+  saveToken('');
+  view = null;
+  activeMapId = null;
+  editorMapId = null;
+  lastRevision = -1;
+  selectedId = null;
+  pilotId = null;
+  roleChoice = 'player';
+  panel = 'scene';
+  sheetTab = 'sheet';
+  tool = 'select';
+  playerCamera = 'follow';
+  preparedSpell = null;
+  spellQuery = '';
+  dialog.close();
+  connection('Ready to join');
+  render();
+}
+
+async function join(form, fields) {
+  if (joining) return;
+  joining = true;
+  const submit = $('button[type="submit"]', form);
+  const message = $('[data-form-feedback]', form);
+  submit.disabled = true;
+  message.textContent = '';
+  try {
+    const result = await request('/api/join', { method: 'POST', body: JSON.stringify({ role: roleChoice, name: fields.get('name'), code: fields.get('code') }) });
+    saveToken(result.token);
+    dialog.close();
+    lastRevision = -1;
+    acceptView(result.view);
+    connectEvents();
+  } catch (error) {
+    message.textContent = error.message;
+  } finally {
+    submit.disabled = false;
+    joining = false;
+  }
+}
+
+async function recover(form, fields) {
+  if (joining) return;
+  const key = String(fields.get('key') || '').trim();
+  const feedbackNode = $('[data-form-feedback]', form);
+  const submit = $('button[type="submit"]', form);
+  if (!/^[a-zA-Z0-9_-]{43}$/.test(key)) {
+    feedbackNode.textContent = 'Enter a valid seat recovery key.';
+    return;
+  }
+  joining = true;
+  submit.disabled = true;
+  feedbackNode.textContent = '';
+  try {
+    const result = await request('/api/state', { headers: { Authorization: `Bearer ${key}` } });
+    saveToken(key);
+    dialog.close();
+    lastRevision = -1;
+    acceptView(result);
+    connectEvents();
+  } catch (error) {
+    feedbackNode.textContent = error.message;
+  } finally {
+    joining = false;
+    submit.disabled = false;
+  }
+}
+
+function reviewMap(mapId) {
+  editorMapId = mapId === view.mapId ? null : mapId;
+  if (actorBy(selectedId)?.mapId !== mapId) selectedId = null;
+  if (actorBy(pilotId)?.mapId !== mapId) pilotId = null;
+  tool = 'select';
+  preparedSpell = null;
+  render();
+}
+
+function chooseActor(id) {
+  const actor = actorBy(id);
+  if (isDM() && actor && actor.mapId !== viewedMap()?.id) reviewMap(actor.mapId);
+  selectedId = id;
+  if (isDM()) panel = 'actors';
+  render();
+}
+
+async function castAt(targetId) {
+  if (!preparedSpell) return;
+  const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId };
+  if (selectedSpellSlot) payload.slotLevel = Number(selectedSpellSlot);
+  if (await run('cast', payload)) {
+    preparedSpell = null;
+    selectedSpellSlot = '';
+    render();
+  }
+}
+
+function setTool(next) {
+  if (next === 'relocate' && !selectedActor()) {
+    notice('Select an actor before relocating.', true);
+    return;
+  }
+  tool = tool === next && next !== 'select' ? 'select' : next;
+  if (tool !== 'select') playerCamera = 'overhead';
+  if (tool !== 'select') preparedSpell = null;
+  render();
+}
+
+async function clickTile(x, y) {
+  if (!view || joining || moving) return;
+  if (preparedSpell) {
+    notice('Click a creature to target this spell.');
+    return;
+  }
+  if (isDM() && tool !== 'select') {
+    const point = { mapId: viewedMap()?.id, x, y };
+    if (tool === 'paint') await run('setTile', { ...point, tile: tileType });
+    if (tool === 'spawn' && await run('setSpawn', point)) {
+      tool = 'select';
+      notice('Party spawn set.');
+      render();
+    }
+    if (tool === 'relocate' && selectedId && await run('updateActor', { ...point, actorId: selectedId })) {
+      tool = 'select';
+      render();
+    }
+    if (tool === 'place') {
+      const placement = $('#npc-placement');
+      const fields = placement && new FormData(placement);
+      if (fields) {
+        await run('spawnActor', { ...point, monsterId: fields.get('monsterId') || undefined, name: fields.get('name') || undefined, kind: fields.get('kind'), hidden: fields.has('hidden') });
+      }
+    }
+    return;
+  }
+  const actor = currentActor();
+  if (!actor) return;
+  moving = true;
+  try { await run('move', { actorId: actor.id, x, y }); }
+  finally { moving = false; }
+}
+
+function clickActor(id) {
+  if (!view) return;
+  const target = actorBy(id);
+  if (!target) return;
+  const actor = currentActor();
+  if (isDM() && tool !== 'select') {
+    clickTile(target.x, target.y);
+    return;
+  }
+  if (preparedSpell) {
+    castAt(id);
+    return;
+  }
+  if (actor && actor.id !== id && (target.kind === 'enemy' && !isDM() || isDM() && view.combat)) {
+    selectedId = id;
+    renderMapControls();
+    run('attack', { actorId: actor.id, targetId: id, attackId: selectedAttack || undefined });
+    return;
+  }
+  chooseActor(id);
+}
+
+async function step(dx, dy) {
+  const actor = currentActor();
+  if (!actor || moving || isDM() && tool !== 'select' || view.combat && view.combat.activeId !== actor.id) return;
+  moving = true;
+  try { await run('step', { actorId: actor.id, dx, dy }); }
+  finally { moving = false; }
+}
+
+$('#session-control').addEventListener('click', openSession);
+$('#close-session').addEventListener('click', () => dialog.close());
+$('#rotate-left').addEventListener('click', () => world?.rotate?.(-Math.PI / 4));
+$('#rotate-right').addEventListener('click', () => world?.rotate?.(Math.PI / 4));
+$('#camera-switch').addEventListener('click', () => {
+  playerCamera = playerCamera === 'follow' ? 'overhead' : 'follow';
+  renderMapControls();
+});
+$('#mode-switch').addEventListener('click', () => run(view?.combat ? 'endCombat' : 'startCombat'));
+$('#chat-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const input = $('#chat-message');
+  const message = input.value.trim();
+  if (message && await run('chat', { text: message, actorId: isDM() ? pilotId : undefined }) && input.value.trim() === message) input.value = '';
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && preparedSpell && !dialog.open) {
+    preparedSpell = null;
+    selectedSpellSlot = '';
+    render();
+  }
+});
+detail.addEventListener('input', (event) => {
+  setDirty(event);
+  if (event.target.id !== 'spell-search') return;
+  spellQuery = event.target.value;
+  for (const row of detail.querySelectorAll('[data-spell-search]')) row.hidden = !row.dataset.spellSearch.includes(spellQuery.trim().toLowerCase());
+});
+detail.addEventListener('change', (event) => {
+  setDirty(event);
+  if (event.target.id === 'spell-slot') selectedSpellSlot = event.target.value;
+  if (event.target.name === 'backgroundId') renderBackgroundBonuses(event.target.form);
+  if (event.target.name === 'mapId' && isDM()) reviewMap(event.target.value);
+});
+$('#action-bar').addEventListener('change', (event) => {
+  if (event.target.id === 'attack-choice') selectedAttack = event.target.value;
+});
+
+document.addEventListener('click', async (event) => {
+  const button = event.target.closest('button[data-action], button[data-roll]');
+  if (!button || button.disabled) return;
+  if (button.dataset.roll) {
+    run('roll', { notation: button.dataset.roll });
+    return;
+  }
+  const command = button.dataset.action;
+  const value = button.dataset.value;
+  if (command === 'join-role') setJoinRole(value);
+  if (command === 'leave') leave();
+  if (command === 'copy-invite' || command === 'copy-key') {
+    const copyingKey = command === 'copy-key';
+    const input = $(copyingKey ? '#recovery-key' : '#invite-url');
+    input.select();
+    try {
+      await navigator.clipboard.writeText(input.value);
+      $('#copy-feedback').textContent = copyingKey ? 'Recovery key copied.' : 'Campaign address copied.';
+    } catch {
+      input.type = 'text';
+      input.select();
+      $('#copy-feedback').textContent = copyingKey ? 'Copy the selected private key.' : 'Copy the selected campaign address.';
+    }
+  }
+  if (!view) return;
+  if (command === 'map-tool') setTool(value);
+  if (command === 'terrain') { tileType = value; renderDetail(); }
+  if (command === 'select-actor') {
+    if (preparedSpell) castAt(value);
+    else chooseActor(value);
+  }
+  if (command === 'dm-tab') { panel = value; renderDetail(); }
+  if (command === 'sheet-tab') { sheetTab = value; renderDetail(); }
+  if (command === 'pilot-actor') {
+    if (pilotId === value) {
+      pilotId = null;
+      playerCamera = 'overhead';
+    } else {
+      pilotId = value;
+      selectedId = value;
+      playerCamera = 'follow';
+    }
+    selectedAttack = '';
+    tool = 'select';
+    preparedSpell = null;
+    render();
+  }
+  if (command === 'delete-actor' && confirm(`Remove ${actorBy(value)?.name || 'this actor'} from the campaign?`)) run('deleteActor', { actorId: value });
+  if (command === 'rest') run('rest', { actorId: value });
+  if (command === 'end-turn') run('endTurn', { actorId: value });
+  if (command === 'stand') run('stand', { actorId: currentActor()?.id });
+  if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
+  if (command === 'combat-action') run('combatAction', { actorId: currentActor()?.id, action: value });
+  if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value });
+  if (command === 'equip') run('equip', { actorId: displayActor()?.id, itemId: value });
+  if (command === 'use-item') run('useItem', { actorId: displayActor()?.id, itemId: value });
+  if (command === 'open-spells') {
+    if (isDM()) {
+      panel = 'sheet';
+      selectedId = pilotId;
+    }
+    sheetTab = 'spells';
+    render();
+    if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  if (command === 'prepare-spell') {
+    if (isDM() && displayActor()?.id !== pilotId) {
+      notice('Pilot this actor before casting a spell.', true);
+      return;
+    }
+    const spell = data('spells', value);
+    preparedSpell = value;
+    selectedSpellSlot = '';
+    if (spell?.target === 'self' && !Number(spell.level)) castAt(currentActor()?.id);
+    else {
+      render();
+      notice(spell?.target === 'self' ? 'Choose a spell slot and cast on yourself.' : 'Choose a target for the spell.');
+    }
+  }
+  if (command === 'cast-self') castAt(currentActor()?.id);
+  if (command === 'cancel-spell') {
+    preparedSpell = null;
+    selectedSpellSlot = '';
+    render();
+  }
+});
+
+document.addEventListener('submit', async (event) => {
+  const form = event.target.closest('form[data-form]');
+  if (!form) return;
+  event.preventDefault();
+  const fields = new FormData(form);
+  const get = (name) => fields.get(name);
+  const number = (name) => get(name) !== null && get(name) !== '' ? Number(get(name)) : undefined;
+  const formName = form.dataset.form;
+  if (formName === 'join') return join(form, fields);
+  if (formName === 'recover') return recover(form, fields);
+  if (!view) return;
+  if (formName === 'character') {
+    const abilities = Object.fromEntries(abilityEntries().map(({ id }) => [id, number(`ability-${id}`)]));
+    const abilityBonuses = Object.fromEntries(abilityEntries().map(({ id }) => [id, number(`bonus-${id}`)]).filter(([, bonus]) => bonus));
+    const customScores = [...form.querySelectorAll('[name^="ability-"]')].some((entry) => entry.dataset.dirty === 'true');
+    if (customScores && new Set(Object.values(abilities)).size !== 6) {
+      $('[data-form-feedback]', form).textContent = 'Assign each standard array score once.';
+      return;
+    }
+    const bonusValues = Object.values(abilityBonuses);
+    if (bonusValues.length && bonusValues.reduce((total, value) => total + value, 0) !== 3) {
+      $('[data-form-feedback]', form).textContent = 'Assign +2 and +1 to two different abilities, or +1 to all three.';
+      return;
+    }
+    run('createCharacter', { name: get('name'), classId: get('classId'), ancestryId: get('ancestryId'), backgroundId: get('backgroundId'), abilities: customScores ? abilities : undefined, abilityBonuses: bonusValues.length ? abilityBonuses : undefined }, form);
+  }
+  if (formName === 'create-map') {
+    const existing = new Set(view.maps.map((map) => map.id));
+    if (await run('createMap', { name: get('name'), width: number('width'), height: number('height'), theme: get('theme') }, form)) {
+      const created = view.maps.findLast((map) => !existing.has(map.id) && map.name === get('name').trim());
+      if (created) {
+        clearDraft(formName);
+        reviewMap(created.id);
+      }
+    }
+  }
+  if (formName === 'activate-map' && await run('activateMap', { mapId: get('mapId') }, form)) reviewMap(get('mapId'));
+  if (formName === 'rename-map') run('renameMap', { mapId: viewedMap()?.id, name: get('name') }, form);
+  if (formName === 'campaign-name') run('setCampaignName', { name: get('name') }, form);
+  if (formName === 'start-encounter') {
+    const actorIds = fields.getAll('actorIds');
+    if (actorIds.length < 2) $('[data-form-feedback]', form).textContent = 'Select at least two participants.';
+    else run('startCombat', { actorIds }, form);
+  }
+  if (formName === 'update-actor') {
+    const conditions = fields.getAll('conditions');
+    const payload = { actorId: selectedId, name: get('name'), hp: number('hp'), maxHp: number('maxHp'), ac: number('ac'), notes: get('notes'), conditions };
+    if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
+    if (await run('updateActor', payload, form)) clearDraft(formName);
+  }
+  if (formName === 'award-xp') run('awardXp', { actorId: selectedId, amount: number('amount') }, form);
+  if (formName === 'give-item') run('giveItem', { actorId: selectedId, itemId: get('itemId') }, form);
+  if (formName === 'check') {
+    const choice = String(get('check'));
+    const [kind, ability] = choice.split(':');
+    run('check', {
+      actorId: displayActor()?.id,
+      ability,
+      skill: ability ? undefined : kind,
+      save: kind === 'save',
+      advantage: get('advantage'),
+      dc: number('dc'),
+    }, form);
+  }
+});
+
+let selectedAttack = '';
+
+function clearDraft(formName) {
+  for (const field of detail.querySelectorAll(`[data-form="${formName}"] [data-dirty]`)) field.removeAttribute('data-dirty');
+}
+
+function renderBackgroundBonuses(form) {
+  if (!form || form.dataset.form !== 'character') return;
+  const background = data('backgrounds', form.elements.namedItem('backgroundId')?.value);
+  const box = $('.background-bonuses', form);
+  if (!box) return;
+  const ids = background?.abilityOptions || [];
+  box.innerHTML = ids.length ? `<p class="empty">Background bonuses · +2 and +1, or +1 to each. Leave at 0 for defaults.</p><div class="form-grid">${ids.map((id) => field(abilityNames[id] || title(id), `<select name="bonus-${escape(id)}"><option value="0">0</option><option value="1">+1</option><option value="2">+2</option></select>`)).join('')}</div>` : '';
+}
+
+async function start() {
+  render();
+  const renderer = import('./world.mjs').then(({ createWorld }) => {
+    world = createWorld($('#world'), { onTile: clickTile, onActor: clickActor, onStep: step, onError: (message) => notice(message, true) });
+    renderMapControls();
+  }).catch((error) => notice(`The 3D map could not start. ${error.message}`, true));
+  const catalogRequest = request('/api/catalog').then((data) => {
+    Object.assign(catalog, data);
+    render();
+    if (!token) connection('Ready to join', 'live');
+  }).catch((error) => { if (!token) { connection('Server unavailable'); notice(error.message, true); } });
+  if (token) {
+    connection('Connecting', 'pending');
+    try {
+      acceptView(await request('/api/state'));
+      connectEvents();
+    } catch (error) {
+      if (error.status === 401 || error.status === 403) leave();
+      else {
+        connection('Server unavailable');
+        notice(error.message, true);
+      }
+    }
+  }
+  await Promise.allSettled([renderer, catalogRequest]);
+}
+
+start();

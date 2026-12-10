@@ -1,0 +1,574 @@
+import { randomInt } from 'node:crypto';
+import srd from './srd-data.json' with { type: 'json' };
+
+const standardArray = [15, 14, 13, 12, 10, 8];
+const experience = [
+  0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
+  85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000,
+];
+
+const kits = {
+  barbarian: { priority: 'str con dex wis cha int', weapon: 'greataxe', skills: 'athletics survival' },
+  bard: { priority: 'cha dex con wis int str', weapon: 'dagger', armor: 'leather-armor', skills: 'performance persuasion deception' },
+  cleric: { priority: 'wis con str dex cha int', weapon: 'mace', armor: 'scale-mail', shield: 'shield', skills: 'insight religion' },
+  druid: { priority: 'wis con dex int cha str', weapon: 'quarterstaff', armor: 'leather-armor', shield: 'shield', skills: 'nature perception' },
+  fighter: { priority: 'str con dex wis cha int', weapon: 'longsword', armor: 'chain-mail', shield: 'shield', skills: 'athletics perception' },
+  monk: { priority: 'dex wis con str int cha', weapon: 'quarterstaff', skills: 'acrobatics insight' },
+  paladin: { priority: 'str cha con wis dex int', weapon: 'longsword', armor: 'chain-mail', shield: 'shield', skills: 'athletics persuasion' },
+  ranger: { priority: 'dex wis con str int cha', weapon: 'longbow', armor: 'leather-armor', skills: 'perception stealth survival' },
+  rogue: { priority: 'dex con cha int wis str', weapon: 'rapier', armor: 'leather-armor', skills: 'acrobatics perception sleight-of-hand stealth' },
+  sorcerer: { priority: 'cha dex con wis int str', weapon: 'dagger', skills: 'arcana deception' },
+  warlock: { priority: 'cha dex con wis int str', weapon: 'light-crossbow', armor: 'leather-armor', skills: 'arcana deception' },
+  wizard: { priority: 'int dex con wis cha str', weapon: 'quarterstaff', skills: 'arcana investigation', gear: 'spellbook component-pouch' },
+};
+
+const backgrounds = srd.backgrounds;
+
+const unarmed = {
+  id: 'unarmed-strike', name: 'Unarmed Strike', category: 'weapon',
+  group: 'simple', mode: 'melee', range: 5, damage: '1', damageType: 'bludgeoning', properties: [],
+};
+const weaponAliases = {
+  'crossbow-light': 'light-crossbow',
+  'crossbow-hand': 'hand-crossbow',
+  'crossbow-heavy': 'heavy-crossbow',
+};
+const armorAliases = {
+  leather: 'leather-armor',
+  'studded-leather': 'studded-leather-armor',
+  chain: 'chain-mail',
+  scale: 'scale-mail',
+};
+const ancestryAliases = { 'high-elf': 'elf', 'hill-dwarf': 'dwarf', 'lightfoot-halfling': 'halfling' };
+const monsterAliases = { goblin: 'goblin-warrior' };
+const weapons = [unarmed, ...srd.weapons];
+const armor = [{ id: 'unarmored', name: 'Unarmored', baseAc: 10, usesDex: true, group: 'none' }, ...srd.armor];
+const healingPotions = {
+  'potion-of-healing': { name: 'Potion of Healing', rarity: 'Common', healing: '2d4 + 2' },
+  'potion-of-greater-healing': { name: 'Potion of Greater Healing', rarity: 'Uncommon', healing: '4d4 + 4' },
+  'potion-of-superior-healing': { name: 'Potion of Superior Healing', rarity: 'Rare', healing: '8d4 + 8' },
+  'potion-of-supreme-healing': { name: 'Potion of Supreme Healing', rarity: 'Very Rare', healing: '10d4 + 20' },
+};
+const items = [
+  ...srd.items.filter(item => !['potion-of-healing', 'potions-of-healing'].includes(item.id)),
+  ...weapons.filter(item => item !== unarmed),
+  ...srd.armor,
+  ...Object.entries(healingPotions).map(([id, potion]) => ({ id, category: 'potion', magic: true, ...potion })),
+];
+
+const specialSpellRules = {
+  'dimension-door': { type: 'manual', target: 'any', damage: undefined },
+  'chain-lightning': { type: 'manual', damage: undefined },
+  'fire-storm': { type: 'manual', damage: undefined },
+  'ice-knife': { type: 'manual', damage: undefined },
+  'lightning-bolt': { type: 'manual', damage: undefined },
+  'mind-blank': { target: 'ally' },
+  'befuddlement': { note: 'A failed save also applies this spell’s ongoing effect. The DM adjudicates its duration and restrictions.' },
+  'ray-of-sickness': { note: 'On a hit, the target is poisoned until the end of your next turn.' },
+  'fireball': { type: 'area-save', target: 'any', area: { type: 'sphere', size: 20 }, save: 'dex', damageDice: 8, die: 6 },
+  'shatter': { type: 'area-save', target: 'any', area: { type: 'sphere', size: 10 }, save: 'con', damageDice: 3, die: 8, damageType: 'thunder' },
+  'finger-of-death': { note: 'The DM resolves any creature raised by this spell.' },
+  'false-life': { type: 'temporary-hp', target: 'self' },
+  harm: { note: 'Reduce the target’s maximum hit points by the damage dealt. The DM tracks the reduction.' },
+  'hellish-rebuke': { note: 'Cast as a reaction after taking damage from the target.' },
+};
+
+export const catalog = {
+  abilities: srd.abilities,
+  skills: srd.skills,
+  classes: srd.classes,
+  ancestries: srd.ancestries,
+  backgrounds,
+  masteries: srd.masteries,
+  conditions: srd.conditions,
+  feats: srd.feats,
+  weapons,
+  armor,
+  items: items.sort((left, right) => left.name.localeCompare(right.name)),
+  monsters: srd.monsters,
+  spells: srd.spells.map(spell => ({ ...spell, ...specialSpellRules[spell.id] })),
+};
+
+const byId = Object.fromEntries(Object.entries(catalog).map(([key, entries]) => [
+  key, new Map(entries.map(entry => [entry.id, entry])),
+]));
+
+const sign = value => value < 0 ? `−${Math.abs(value)}` : `+${value}`;
+export const abilityModifier = score => Math.floor(((Number.isFinite(score) ? score : 10) - 10) / 2);
+const modifierFor = (actor, ability) => abilityModifier(actor?.abilities?.[ability]);
+
+export function rollDice(notation, { critical = false } = {}) {
+  if (typeof notation !== 'string' || notation.length > 100) throw new Error('Enter dice such as d20, 2d6 + 3, or 2d6 + 1d4.');
+  const expression = notation.toLowerCase().replaceAll(/\s/g, '');
+  if (!/^[+-]?(?:\d*d\d+|\d+)(?:[+-](?:\d*d\d+|\d+))*$/.test(expression)) {
+    throw new Error('Enter dice such as d20, 2d6 + 3, or 2d6 + 1d4.');
+  }
+
+  const rolls = [];
+  let modifier = 0;
+  for (const term of expression.match(/[+-]?[^+-]+/g)) {
+    const multiplier = term[0] === '-' ? -1 : 1;
+    const unsigned = term.replace(/^[+-]/, '');
+    if (!unsigned.includes('d')) {
+      modifier += multiplier * Number(unsigned);
+      if (!Number.isSafeInteger(modifier) || Math.abs(modifier) > 10000) {
+        throw new Error('Dice modifiers must stay between −10,000 and +10,000.');
+      }
+      continue;
+    }
+
+    const [quantity, die] = unsigned.split('d');
+    const count = (quantity === '' ? 1 : Number(quantity)) * (critical ? 2 : 1);
+    const sides = Number(die);
+    if (count < 1 || count + rolls.length > 100 || sides < 2 || sides > 1000) {
+      throw new Error('Roll up to 100 dice with 2 to 1,000 sides.');
+    }
+    for (let index = 0; index < count; index += 1) {
+      rolls.push(multiplier * randomInt(1, sides + 1));
+    }
+  }
+
+  return { total: rolls.reduce((total, roll) => total + roll, modifier), rolls, modifier };
+}
+
+function advantageValue(value) {
+  if (value === 1 || value === true || value === 'advantage') return 1;
+  if (value === -1 || value === 'disadvantage') return -1;
+  return 0;
+}
+
+function d20(modifier, advantage = 'normal', actor) {
+  const keeps = advantageValue(advantage);
+  const rolls = [randomInt(1, 21)];
+  if (keeps !== 0) rolls.push(randomInt(1, 21));
+  if (actor?.ancestryId === 'halfling') {
+    const unluckyDie = rolls.indexOf(1);
+    if (unluckyDie >= 0) rolls[unluckyDie] = randomInt(1, 21);
+  }
+  const natural = keeps < 0 ? Math.min(...rolls) : Math.max(...rolls);
+  return { total: natural + modifier, rolls, modifier, natural };
+}
+
+export function initiative(actor) {
+  const alert = actor.originFeatId === 'alert' ? actor.proficiency : 0;
+  return d20(modifierFor(actor, 'dex') + alert, 'normal', actor).total;
+}
+
+function ownsArmorProficiency(actor, equipped) {
+  const classData = byId.classes.get(actor.classId);
+  const proficiency = classData?.proficiencies ?? [];
+  if (!equipped || equipped.group === 'none' || !classData) return true;
+  if (equipped.group === 'shield') return proficiency.includes('shields');
+  return proficiency.includes('all-armor') || proficiency.includes(`${equipped.group}-armor`);
+}
+
+function impairedByArmor(actor) {
+  return [actor.armorId, actor.shieldId].some(id => !ownsArmorProficiency(actor, byId.armor.get(id)));
+}
+
+export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal' } = {}) {
+  const relevantSkill = byId.skills.get(skill);
+  const id = String(relevantSkill?.ability ?? ability ?? 'str').toLowerCase();
+  if ((skill && !relevantSkill) || !byId.abilities.has(id)) throw new Error('Choose a valid ability or skill.');
+
+  const explicit = save ? actor.saveBonuses?.[id] : actor.skillBonuses?.[skill];
+  const trained = save ? actor.saveIds?.includes(id) : actor.skillIds?.includes(skill);
+  const bonus = trained ? actor.proficiency : 0;
+  const impediment = (skill === 'stealth' && byId.armor.get(actor.armorId)?.stealthDisadvantage)
+    || (['str', 'dex'].includes(id) && impairedByArmor(actor));
+  const adjusted = impediment ? (advantageValue(advantage) > 0 ? 0 : -1) : advantage;
+  return d20(Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0), adjusted, actor);
+}
+
+function cleanName(name, fallback) {
+  return typeof name === 'string' && name.trim() ? name.trim().slice(0, 60) : fallback;
+}
+
+function lineageFor(id) {
+  return byId.ancestries.get(ancestryAliases[id] ?? id) ?? byId.ancestries.get('human');
+}
+
+function recalculateGear(actor) {
+  const worn = byId.armor.get(actor.armorId) ?? byId.armor.get('unarmored');
+  const shield = byId.armor.get(actor.shieldId);
+  const dex = modifierFor(actor, 'dex');
+  actor.ac = worn.baseAc + (worn.usesDex ? Math.min(dex, worn.maxDex ?? dex) : 0) + (shield?.baseAc ?? 0);
+  if (worn.group === 'none') {
+    if (actor.classId === 'barbarian') actor.ac += modifierFor(actor, 'con');
+    if (actor.classId === 'monk' && !shield) actor.ac += modifierFor(actor, 'wis');
+  }
+  const ancestry = lineageFor(actor.ancestryId);
+  const burden = worn.strength > actor.abilities.str ? 10 : 0;
+  const monkSpeeds = [[2, 10], [6, 15], [10, 20], [14, 25], [18, 30]];
+  const lightweight = actor.classId === 'monk' && worn.group === 'none' && !shield
+    ? monkSpeeds.findLast(([level]) => level <= actor.level)?.[1] ?? 0 : 0;
+  const fastMovement = actor.classId === 'barbarian' && actor.level >= 5 && worn.group !== 'heavy' ? 10 : 0;
+  actor.speed = Math.max(5, ancestry.speed + lightweight + fastMovement - burden);
+}
+
+function refreshProgression(actor) {
+  const progression = srd.progression[actor.classId]?.slice(0, actor.level) ?? [];
+  const levelData = progression.at(-1);
+  const previous = actor.maxSlots ?? {};
+  const current = actor.slots ?? {};
+  actor.proficiency = 2 + Math.floor((actor.level - 1) / 4);
+  const fighterExtra = actor.classId === 'fighter' && actor.level >= 11 ? (actor.level >= 20 ? 3 : 2) : 1;
+  const extraAttack = ['barbarian', 'fighter', 'monk', 'paladin', 'ranger'].includes(actor.classId) && actor.level >= 5;
+  actor.attacksPerAction = 1 + (levelData?.extraAttacks ?? (extraAttack ? fighterExtra : 0));
+  const masteryClasses = ['barbarian', 'fighter', 'paladin', 'ranger', 'rogue'];
+  const masteryLimit = levelData?.masteriesKnown ?? (masteryClasses.includes(actor.classId) ? 2 : 0);
+  const startingWeapon = kits[actor.classId]?.weapon;
+  const weaponPriorities = [startingWeapon, 'dagger', 'quarterstaff', 'longsword', 'shortbow', 'greataxe'];
+  actor.masteredWeaponIds = [...new Set(weaponPriorities)].filter(id => {
+    const weapon = byId.weapons.get(id);
+    return weapon && weaponProficiency(actor, weapon);
+  }).slice(0, masteryLimit);
+  actor.featureNames = [...new Set(progression.flatMap(level => level.features ?? []))];
+  actor.maxSlots = { ...(levelData?.slots ?? {}) };
+  actor.slots = Object.fromEntries(Object.entries(actor.maxSlots).map(([level, amount]) => {
+    const expended = Math.max(0, (previous[level] ?? 0) - (current[level] ?? 0));
+    return [level, Math.max(0, amount - expended)];
+  }));
+
+  const highestSlot = Math.max(0, ...Object.keys(actor.maxSlots).map(Number));
+  const caster = byId.classes.get(actor.classId)?.spellAbility;
+  actor.spellIds = caster && (highestSlot > 0 || ['bard', 'cleric', 'druid', 'sorcerer', 'warlock', 'wizard'].includes(actor.classId))
+    ? catalog.spells.filter(spell => spell.classes.includes(actor.classId) && spell.level <= highestSlot).map(spell => spell.id)
+    : [];
+  actor.spellAbility = caster ?? null;
+  actor.spellAttack = caster ? actor.proficiency + modifierFor(actor, caster) : null;
+  actor.spellSaveDc = caster ? 8 + actor.spellAttack : null;
+  actor.nextLevelXp = experience[actor.level] ?? null;
+  recalculateGear(actor);
+}
+
+function backgroundBonuses(input, options, rankedAbilities) {
+  if (input === undefined || input === null) {
+    const ranked = rankedAbilities.filter(id => options.includes(id));
+    return { [ranked[0]]: 2, [ranked[1]]: 1 };
+  }
+  if (typeof input !== 'object' || Array.isArray(input)) throw new Error('Choose three +1 bonuses or a +2 and a +1.');
+  const entries = Object.entries(input).filter(([, bonus]) => bonus !== 0);
+  const arrangement = entries.map(([, bonus]) => bonus).sort().join(',');
+  if (!['1,1,1', '1,2'].includes(arrangement) || entries.some(([id, bonus]) => !options.includes(id) || !Number.isInteger(bonus))) {
+    throw new Error('Apply +1 to all three background abilities, or +2 to one and +1 to another.');
+  }
+  return Object.fromEntries(entries);
+}
+
+export function makeCharacter(input = {}) {
+  const classData = byId.classes.get(input.classId) ?? byId.classes.get('fighter');
+  const ancestry = lineageFor(input.ancestryId);
+  const background = byId.backgrounds.get(input.backgroundId) ?? backgrounds[0];
+  const kit = kits[classData.id];
+  const rankedAbilities = kit.priority.split(' ');
+  const bonuses = backgroundBonuses(input.abilityBonuses, background.abilityOptions, rankedAbilities);
+  const scores = Object.fromEntries(rankedAbilities.map((id, index) => {
+    const score = input.abilities?.[id];
+    if (score !== undefined && (!Number.isInteger(score) || score < 3 || score > 18)) {
+      throw new Error('Starting ability scores must be whole numbers from 3 to 18.');
+    }
+    return [id, (score ?? standardArray[index]) + (bonuses[id] ?? 0)];
+  }));
+  const hp = Math.max(1, classData.hitDie + abilityModifier(scores.con)) + (ancestry.id === 'dwarf' ? 1 : 0);
+  const weapon = weaponAliases[kit.weapon] ?? kit.weapon;
+  const inventory = [
+    weapon, kit.armor, kit.shield, ...(kit.gear?.split(' ') ?? []), 'explorers-pack', 'potion-of-healing',
+  ].filter(Boolean);
+  const classSkills = kit.skills.split(' ');
+  const skills = [...new Set([...classSkills, ...background.skills])];
+  const skillCount = classSkills.length + background.skills.length + (ancestry.id === 'human' ? 1 : 0);
+  for (const skill of catalog.skills) {
+    if (skills.length >= skillCount) break;
+    if (!skills.includes(skill.id)) skills.push(skill.id);
+  }
+  const actor = {
+    name: cleanName(input.name, classData.name),
+    classId: classData.id, ancestryId: ancestry.id, backgroundId: background.id,
+    abilities: scores, abilityBonuses: bonuses, hp, maxHp: hp, hitDie: classData.hitDie,
+    originFeatId: background.featId, originFeatName: background.feat, heroicInspiration: ancestry.id === 'human',
+    resistances: ancestry.id === 'dwarf' ? ['poison'] : [],
+    ac: 10, speed: ancestry.speed, level: 1, xp: 0, proficiency: 2,
+    inventory, weaponId: weapon, armorId: kit.armor ?? 'unarmored', shieldId: kit.shield ?? null,
+    skillIds: skills, saveIds: classData.savingThrows.slice(),
+    spellIds: [], slots: {}, maxSlots: {}, conditions: [],
+  };
+  refreshProgression(actor);
+  return actor;
+}
+
+export function makeMonster(monsterId, name) {
+  const monster = byId.monsters.get(monsterAliases[monsterId] ?? monsterId);
+  if (!monster) throw new Error('Choose a creature from the bestiary.');
+  return {
+    name: cleanName(name, monster.name),
+    monsterId: monster.id, creatureType: monster.creatureType, challenge: monster.challenge,
+    abilities: { ...monster.abilities }, hp: monster.hp, maxHp: monster.hp, hitDice: monster.hitDice,
+    ac: monster.ac, speed: monster.speed, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
+    resistances: monster.resistances?.slice() ?? [], immunities: monster.immunities?.slice() ?? [],
+    vulnerabilities: monster.vulnerabilities?.slice() ?? [], conditionImmunities: monster.conditionImmunities?.slice() ?? [],
+    inventory: [], weaponId: unarmed.id, armorId: null, shieldId: null, spellIds: [], slots: {}, maxSlots: {},
+    level: 1, attacks: structuredClone(monster.attacks), attackId: monster.attacks[0]?.id ?? null,
+    skillBonuses: { ...monster.skillBonuses }, saveBonuses: { ...monster.saveBonuses },
+    featureNames: [...(monster.traits ?? []), ...(monster.specialActions ?? [])],
+    conditions: [], attacksPerAction: 1,
+  };
+}
+
+export function awardXp(actor, amount) {
+  if (!byId.classes.has(actor.classId)) throw new Error('Experience can only be awarded to a character.');
+  if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1000000000) throw new Error('Enter a nonnegative whole amount of experience.');
+  const fromLevel = actor.level;
+  actor.xp = Math.min(Number.MAX_SAFE_INTEGER, actor.xp + amount);
+  actor.level = experience.findLastIndex(threshold => actor.xp >= threshold) + 1;
+  if (actor.level > fromLevel) {
+    const hpPerLevel = Math.max(1, Math.floor(actor.hitDie / 2) + 1 + modifierFor(actor, 'con'))
+      + (actor.ancestryId === 'dwarf' ? 1 : 0);
+    const increase = (actor.level - fromLevel) * hpPerLevel;
+    actor.maxHp += increase;
+    if (actor.hp > 0) actor.hp += increase;
+    refreshProgression(actor);
+  }
+  return { fromLevel, level: actor.level, xp: actor.xp };
+}
+
+export function longRest(actor) {
+  actor.hp = actor.maxHp;
+  actor.slots = { ...actor.maxSlots };
+  if (actor.ancestryId === 'human') actor.heroicInspiration = true;
+  return actor;
+}
+
+export function equip(actor, itemId) {
+  const canonical = weaponAliases[itemId] ?? armorAliases[itemId] ?? itemId;
+  const item = byId.weapons.get(canonical) ?? byId.armor.get(canonical);
+  if (!item) throw new Error('Select a weapon, armor, or shield.');
+  if (canonical !== unarmed.id && canonical !== 'unarmored' && !actor.inventory.includes(canonical)) {
+    throw new Error(`${actor.name} does not carry ${item.name}.`);
+  }
+
+  if (item.category === 'weapon') {
+    actor.weaponId = canonical;
+    if (item.properties.includes('two-handed')) actor.shieldId = null;
+  } else if (item.group === 'shield') {
+    if (actor.shieldId === canonical) {
+      actor.shieldId = null;
+    } else {
+      const current = byId.weapons.get(actor.weaponId);
+      if (current?.properties.includes('two-handed')) throw new Error('Equip a one-handed weapon before raising a shield.');
+      actor.shieldId = canonical;
+    }
+  } else {
+    actor.armorId = canonical;
+  }
+  if (actor.classId) recalculateGear(actor);
+  return item;
+}
+
+export function useItem(actor, itemId, target = actor) {
+  const index = actor.inventory.indexOf(itemId);
+  if (index === -1) throw new Error('That item is not in your inventory.');
+  const healingDie = healingPotions[itemId]?.healing;
+  if (!healingDie) throw new Error('Ask the DM to adjudicate using this item.');
+  const healing = Math.min(Math.max(0, target.maxHp - target.hp), rollDice(healingDie).total);
+  actor.inventory.splice(index, 1);
+  target.hp += healing;
+  return { healing, text: `${actor.name} uses ${byId.items.get(itemId)?.name ?? itemId}. ${target.name} recovers ${healing} HP.` };
+}
+
+function weaponProficiency(actor, weapon) {
+  const proficiencies = byId.classes.get(actor.classId)?.proficiencies ?? [];
+  if (weapon.id === unarmed.id || proficiencies.includes(`${weapon.group}-weapons`)) return actor.proficiency ?? 2;
+  const known = {
+    'light-crossbow': 'light-crossbows', 'hand-crossbow': 'hand-crossbows',
+    'heavy-crossbow': 'heavy-crossbows', shortsword: 'shortswords', quarterstaff: 'quarterstaffs',
+  };
+  return proficiencies.includes(known[weapon.id] ?? `${weapon.id}s`) ? actor.proficiency ?? 2 : 0;
+}
+
+export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = false } = {}) {
+  const attacks = actor.attacks ?? [];
+  const monsterAttack = attacks.find(attack => attack.id === (attackId ?? actor.attackId)) ?? attacks[0];
+  if (monsterAttack && (actor.monsterId || attackId)) return monsterAttack;
+  const weapon = byId.weapons.get(weaponAliases[actor.weaponId] ?? actor.weaponId) ?? unarmed;
+  const dex = modifierFor(actor, 'dex');
+  const str = modifierFor(actor, 'str');
+  const thrownMelee = Boolean(thrown && weapon.throwRange);
+  const monkWeapon = actor.classId === 'monk' && !actor.shieldId
+    && (!actor.armorId || actor.armorId === 'unarmored')
+    && ((weapon.group === 'martial' && weapon.mode === 'melee' && weapon.properties.includes('light')) || weapon.id === unarmed.id
+      || (weapon.group === 'simple' && weapon.mode === 'melee' && !weapon.properties.some(property => ['heavy', 'two-handed'].includes(property))));
+  const ability = weapon.properties.includes('finesse') || monkWeapon ? Math.max(dex, str) : weapon.mode === 'ranged' ? dex : str;
+  let dice = twoHanded && !actor.shieldId ? weapon.twoHandedDamage ?? weapon.damage : weapon.damage;
+  if (monkWeapon) {
+    const martialDie = actor.level >= 17 ? 12 : actor.level >= 11 ? 10 : actor.level >= 5 ? 8 : 6;
+    if (dice === '1' || Number(dice.split('d')[1]) < martialDie) dice = `1d${martialDie}`;
+  }
+  if (weapon.id !== 'net') {
+    dice += ability < 0 ? `-${Math.abs(ability)}` : `+${ability}`;
+  }
+  const reach = weapon.mode === 'melee' && weapon.properties.includes('reach') ? weapon.range + 5 : weapon.range;
+  return {
+    id: weapon.id, name: weapon.name, bonus: ability + weaponProficiency(actor, weapon),
+    damage: [{ dice, type: weapon.damageType ?? 'untyped' }],
+    range: thrownMelee ? weapon.throwRange : reach, longRange: thrownMelee ? weapon.throwLongRange : weapon.longRange,
+    mode: thrownMelee ? 'ranged' : weapon.mode, reach,
+    mastery: actor.masteredWeaponIds?.includes(weapon.id) ? weapon.mastery : undefined,
+    ability, burdenedByHeavyWeapon: weapon.properties.includes('heavy') && (weapon.mode === 'ranged' ? dex : str) < 1,
+  };
+}
+
+function matchesDamage(entries, part, magical) {
+  return (entries ?? []).some(entry => entry === part
+    || (entry.includes('nonmagical') && !magical && entry.split(' from ')[0].includes(part)));
+}
+
+function applyDamageDefenses(target, part, raw, magical) {
+  if (matchesDamage(target.immunities, part, magical)) return 0;
+  let damage = Math.max(0, raw);
+  if (matchesDamage(target.resistances, part, magical)) damage = Math.floor(damage / 2);
+  if (matchesDamage(target.vulnerabilities, part, magical)) damage *= 2;
+  return damage;
+}
+
+function attackRoll(actor, target, profile, { advantage, context, distance } = {}) {
+  const favorable = context?.advantage || advantageValue(advantage) > 0;
+  const unfavorable = context?.disadvantage || advantageValue(advantage) < 0
+    || profile.burdenedByHeavyWeapon || impairedByArmor(actor)
+    || (profile.mode === 'ranged' && typeof distance === 'number' && distance <= 5)
+    || (profile.longRange && typeof distance === 'number' && distance > profile.range);
+  const adjusted = Number(Boolean(favorable)) - Number(Boolean(unfavorable));
+  const roll = d20(profile.bonus, adjusted, actor);
+  const critical = roll.natural === 20;
+  const hit = critical || (roll.natural !== 1 && roll.total >= target.ac);
+  return { ...roll, critical, hit };
+}
+
+export function resolveAttack(actor, target, options = {}) {
+  const profile = getAttackProfile(actor, options);
+  const roll = attackRoll(actor, target, profile, options);
+  const grazed = !roll.hit && profile.mastery === 'graze';
+  const damage = grazed
+    ? applyDamageDefenses(target, profile.damage[0]?.type, profile.ability, false)
+    : roll.hit ? profile.damage.reduce((total, part) => {
+    const rolled = rollDice(part.dice, roll).total;
+    return total + applyDamageDefenses(target, part.type, rolled, false);
+  }, 0) : 0;
+  const label = `${actor.name} uses ${profile.name} against ${target.name}`;
+  const check = `d20 [${roll.rolls.join(', ')}] ${sign(roll.modifier)} = ${roll.total} vs AC ${target.ac}`;
+  const result = roll.hit ? `${roll.critical ? 'critical hit' : 'hit'} for ${damage} damage`
+    : grazed ? `miss, Graze deals ${damage} damage` : 'miss';
+  const masteryNotes = {
+    cleave: 'Cleave can strike one more nearby creature this turn.',
+    nick: 'Nick can put a Light weapon’s extra attack inside the Attack action, once this turn.',
+    push: 'Push can move a Large or smaller target 10 feet directly away.',
+    sap: 'Sap imposes disadvantage on the target’s next attack before your next turn.',
+    slow: 'Slow reduces the target’s speed by 10 feet until your next turn.',
+    topple: 'Topple prompts a Constitution save to resist falling prone.',
+    vex: 'Vex grants advantage on your next attack against this target before the end of your next turn.',
+  };
+  const mastery = roll.hit ? masteryNotes[profile.mastery] : null;
+  return { hit: roll.hit, critical: roll.critical, damage, roll, text: `${label}. ${check}. ${result}.${mastery ? ` ${mastery}` : ''}` };
+}
+
+function valueAtOrBefore(table, level) {
+  if (!table) return undefined;
+  const threshold = Object.keys(table).map(Number).sort((a, b) => b - a).find(key => key <= level);
+  return table[threshold];
+}
+
+function spellDice(notation, castModifier) {
+  if (typeof notation !== 'string') return '0';
+  return notation.replace(/\s*([+-])\s*MOD/i, (_, operator) => {
+    const modifier = operator === '-' ? -castModifier : castModifier;
+    return modifier < 0 ? `-${Math.abs(modifier)}` : `+${modifier}`;
+  });
+}
+
+function chooseSlot(actor, spell, requested) {
+  if (spell.level === 0) return 0;
+  const available = Object.keys(actor.slots ?? {}).map(Number).sort((left, right) => left - right)
+    .find(level => level >= spell.level && actor.slots[level] > 0);
+  const slot = requested === undefined || requested === null || requested === 0 || requested === ''
+    ? available : Number(requested);
+  if (!Number.isInteger(slot) || slot < spell.level || slot > 9 || !(actor.slots?.[slot] > 0)) {
+    throw new Error(`${actor.name} has no valid spell slot for ${spell.name}.`);
+  }
+  return slot;
+}
+
+function spellDamage(actor, target, spell, slot, { critical = false, multiplier = 1 } = {}) {
+  return (spell.damage ?? []).reduce((total, part) => {
+    const content = valueAtOrBefore(part.byLevel, actor.level)
+      ?? valueAtOrBefore(part.bySlot, slot);
+    const raw = rollDice(spellDice(content, modifierFor(actor, actor.spellAbility)), { critical }).total;
+    return total + applyDamageDefenses(target, part.type, Math.floor(raw * multiplier), true);
+  }, 0);
+}
+
+export function resolveSpell(actor, target, spellId, options = {}) {
+  const spell = byId.spells.get(spellId);
+  if (!spell || !actor.spellIds.includes(spellId)) throw new Error('This spell is not available to this character.');
+  if (impairedByArmor(actor)) throw new Error('Remove any armor or shield you cannot use proficiently before casting.');
+  if (!target && spell.type !== 'manual' && spell.target !== 'self') throw new Error('Choose a creature to target.');
+  target ??= actor;
+
+  const slot = chooseSlot(actor, spell, options.slotLevel);
+  const heading = `${actor.name} casts ${spell.name}${slot ? ` (slot ${slot})` : ''}`;
+  const castModifier = modifierFor(actor, actor.spellAbility ?? byId.classes.get(actor.classId)?.spellAbility);
+  const attackBonus = actor.proficiency + castModifier;
+  let result;
+
+  if (spell.type === 'area-save') {
+    const dc = 8 + attackBonus;
+    const dice = `${spell.damageDice + slot - spell.level}d${spell.die}`;
+    const raw = rollDice(dice).total;
+    const damageType = spell.damageType ?? 'fire';
+    const creatures = options.targets ?? [target];
+    const targetResults = creatures.map(creature => {
+      const check = abilityCheck(creature, { ability: spell.save, save: true });
+      const damage = applyDamageDefenses(creature, damageType, check.total >= dc ? Math.floor(raw / 2) : raw, true);
+      return { targetId: creature.id, damage, save: check.total, dc };
+    });
+    const text = `${heading}. ${spell.area.size}-foot sphere, DC ${dc} ${spell.save.toUpperCase()} save. ${dice} = ${raw} ${damageType} damage before saves.`;
+    result = options.targets ? { targetResults, text } : { damage: targetResults[0]?.damage ?? 0, text };
+  } else if (spell.type === 'manual') {
+    result = { text: `${heading}. The DM resolves its effect.`, manual: true };
+  } else if (spell.type === 'heal') {
+    const dice = spellDice(valueAtOrBefore(spell.healBySlot, slot), castModifier);
+    const healing = Math.max(1, rollDice(dice).total);
+    result = { healing, text: `${heading}. ${target.name} recovers up to ${healing} HP.` };
+  } else if (spell.type === 'attack') {
+    const profile = { bonus: attackBonus, mode: spell.attackMode, range: spell.range };
+    const beamCount = spellId === 'eldritch-blast' ? (actor.level >= 17 ? 4 : actor.level >= 11 ? 3 : actor.level >= 5 ? 2 : 1) : 1;
+    let damage = 0;
+    let critical = false;
+    const checks = [];
+    for (let index = 0; index < beamCount; index += 1) {
+      const roll = attackRoll(actor, target, profile, options);
+      checks.push(`${roll.total} vs AC ${target.ac}${roll.critical ? ' (critical)' : ''}`);
+      if (!roll.hit) continue;
+      critical ||= roll.critical;
+      damage += spellId === 'eldritch-blast'
+        ? applyDamageDefenses(target, 'force', rollDice('1d10', roll).total, true)
+        : spellDamage(actor, target, spell, slot, roll);
+    }
+    result = { damage, critical, text: `${heading} at ${target.name}. ${checks.join(', ')}. ${damage} damage.` };
+  } else if (spell.type === 'save') {
+    const dc = 8 + attackBonus;
+    const roll = abilityCheck(target, { ability: spell.save, save: true, advantage: options.saveAdvantage });
+    const passed = roll.total >= dc;
+    const multiplier = passed ? (spell.saveSuccess === 'half' ? 0.5 : 0) : 1;
+    const damage = multiplier ? spellDamage(actor, target, spell, slot, { multiplier }) : 0;
+    result = { damage, text: `${heading}. ${target.name} rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}. ${damage} damage.` };
+  } else {
+    const damage = spellId === 'magic-missile'
+      ? applyDamageDefenses(target, 'force', rollDice('1d4 + 1').total * (slot + 2), true)
+      : spellDamage(actor, target, spell, slot);
+    result = { damage, text: `${heading} at ${target.name} for ${damage} damage.` };
+  }
+
+  if (slot > 0) actor.slots[slot] -= 1;
+  if (spell.note && (result.damage > 0 || result.healing > 0)) result.text += ` ${spell.note}`;
+  return result;
+}

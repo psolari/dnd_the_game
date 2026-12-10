@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1a1917">
+  <meta name="description" content="A self-hosted multiplayer fantasy tabletop campaign.">
+  <title>Tablebound</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%232a2821' stroke='%23c39f62' stroke-width='4' d='m32 3 28 16v26L32 61 4 45V19z'/%3E%3Cpath fill='none' stroke='%23e5c18b' stroke-width='3' d='m32 11 17 30H15zm0 0v42m0 0L15 41m17 12 17-12'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Tablebound home">
+      <span class="brand-mark" data-icon="die" aria-hidden="true"></span>
+      <span>TABLEBOUND<small>CAMPAIGN TABLE</small></span>
+    </a>
+    <div class="mast-context">
+      <span class="nav-current"><span data-icon="map" aria-hidden="true"></span> Campaign map</span>
+    </div>
+    <div class="mast-actions">
+      <span class="connection"><span id="connection-light" class="connection-light"></span><span id="connection-label">Offline</span></span>
+      <button type="button" id="session-control" class="button ghost compact"><span data-icon="users" aria-hidden="true"></span> <span id="session-label">Join table</span></button>
+    </div>
+  </header>
+  <main class="application" aria-label="Campaign table">
+    <section class="campaign-heading" aria-labelledby="scene-title">
+      <div>
+        <p id="campaign-name" class="eyebrow">TABLETOP ADVENTURE</p>
+        <h1 id="scene-title">Campaign map</h1>
+      </div>
+      <div class="scene-actions">
+        <span class="mode-tag" id="mode-tag"><span data-icon="compass" aria-hidden="true"></span><span>Free roam</span></span>
+        <button type="button" class="button compact" id="mode-switch" hidden><span data-icon="swords" aria-hidden="true"></span><span>Start encounter</span></button>
+      </div>
+    </section>
+    <div class="table-layout">
+      <aside class="rail roster" aria-label="Party and initiative">
+        <section class="panel-section">
+          <div class="section-heading"><span data-icon="users" aria-hidden="true"></span><h2>Party</h2><span id="party-count" class="section-count"></span></div>
+          <div id="party-list" class="party-list"><p class="empty">Adventurers will appear here when they join.</p></div>
+        </section>
+        <section class="panel-section initiative-section">
+          <div class="section-heading"><span data-icon="swords" aria-hidden="true"></span><h2>Initiative</h2><span id="round-label" class="section-count"></span></div>
+          <div id="initiative-list"><p class="empty">Turn order appears when the Dungeon Master starts an encounter.</p></div>
+        </section>
+        <section id="dice-panel" class="panel-section dice-section" hidden>
+          <div class="section-heading"><span data-icon="die" aria-hidden="true"></span><h2>Dice</h2></div>
+          <div class="dice-grid" aria-label="Roll a die">
+            <button class="die-button" type="button" data-roll="d4">d4</button><button class="die-button" type="button" data-roll="d6">d6</button><button class="die-button" type="button" data-roll="d8">d8</button><button class="die-button" type="button" data-roll="d10">d10</button><button class="die-button" type="button" data-roll="d12">d12</button><button class="die-button" type="button" data-roll="d20">d20</button>
+          </div>
+        </section>
+      </aside>
+      <section class="play-column" aria-label="Map and action bar">
+        <div class="viewport" id="viewport">
+          <div id="world" aria-label="Interactive 3D map"></div>
+          <div class="map-shade" aria-hidden="true"></div>
+          <div class="map-top">
+            <div class="map-label"><span data-icon="map" aria-hidden="true"></span><span id="map-label">CAMPAIGN MAP</span></div>
+            <div class="camera-tools" id="camera-tools" hidden>
+              <button class="icon-button" type="button" id="rotate-left" title="Rotate camera left" aria-label="Rotate camera left"><span data-icon="rotate-left" aria-hidden="true"></span></button>
+              <button class="icon-button" type="button" id="rotate-right" title="Rotate camera right" aria-label="Rotate camera right"><span data-icon="rotate-right" aria-hidden="true"></span></button>
+              <button class="icon-button" type="button" id="camera-switch" title="Switch camera" aria-label="Switch camera"><span data-icon="eye" aria-hidden="true"></span></button>
+            </div>
+          </div>
+          <div class="map-bottom">
+            <div id="map-help" class="map-help"></div>
+            <div id="action-notice" class="action-notice" aria-live="polite" hidden></div>
+          </div>
+        </div>
+        <div class="action-bar" id="action-bar">
+          <div id="active-actor" class="active-actor"><span data-icon="compass" aria-hidden="true"></span><span>Campaign table</span></div>
+          <div id="action-buttons" class="action-buttons"></div>
+        </div>
+        <section class="chronicle" aria-label="Session log and chat">
+          <div class="section-heading"><span data-icon="book" aria-hidden="true"></span><h2>Chronicle</h2><button id="clear-notice" hidden type="button" class="text-button">Clear notice</button></div>
+          <div id="log" class="log" role="log" aria-live="polite"><p class="empty">Session actions and chat appear here.</p></div>
+          <form id="chat-form" class="chat-form" hidden>
+            <input id="chat-message" name="text" maxlength="280" placeholder="Message the table…" aria-label="Message the table" autocomplete="off" required>
+            <button type="submit" class="button compact" aria-label="Send message"><span data-icon="send" aria-hidden="true"></span></button>
+          </form>
+        </section>
+      </section>
+      <aside class="rail detail-rail" aria-label="Table controls">
+        <div id="detail-panel"></div>
+      </aside>
+    </div>
+  </main>
+  <dialog id="session-dialog" class="dialog" aria-labelledby="dialog-title">
+    <div class="dialog-heading"><h2 id="dialog-title">Table session</h2><button type="button" id="close-session" class="icon-button" aria-label="Close session settings"><span data-icon="x" aria-hidden="true"></span></button></div>
+    <div id="session-dialog-body"></div>
+  </dialog>
+</body>
+</html>

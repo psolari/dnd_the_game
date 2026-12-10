@@ -1,0 +1,769 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import * as rules from './rules.mjs';
+import {
+  TILE_TYPES, createMap, createStarterCampaign, findPath, hasLineOfSight, isWalkable, movementCost,
+} from './maps.mjs';
+
+export class GameError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function requireGame(condition, message, status) {
+  if (!condition) throw new GameError(message, status);
+}
+
+function text(value, max, label) {
+  requireGame(typeof value === 'string' && value.trim().length > 0, `Enter ${label}.`);
+  return value.trim().slice(0, max);
+}
+
+function integer(value, minimum, maximum, label) {
+  requireGame(Number.isInteger(value) && value >= minimum && value <= maximum,
+    `${label} must be a whole number from ${minimum} to ${maximum}.`);
+  return value;
+}
+
+export function tokenDigest(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+function catalogEntry(collection, id) {
+  return rules.catalog[collection].find((entry) => entry.id === id);
+}
+
+function makePlacement(placement) {
+  const { monsterId, name } = placement;
+  const sheet = rules.makeMonster(monsterId, name);
+  return { ...sheet, ...placement, name: name ?? sheet.name, id: randomUUID() };
+}
+
+export function newCampaign() {
+  const starter = createStarterCampaign();
+  return {
+    version: 1,
+    revision: 0,
+    name: starter.name,
+    mapId: starter.mapId,
+    maps: starter.maps,
+    actors: starter.placements.map(makePlacement),
+    sessions: {},
+    combat: null,
+    log: [],
+  };
+}
+
+export function register(state, role, name) {
+  requireGame(role === 'dm' || role === 'player', 'Choose Dungeon Master or player.');
+  requireGame(Object.keys(state.sessions).length < 128,
+    'This campaign has reached its limit of saved browser seats.', 409);
+  const token = randomBytes(32).toString('base64url');
+  const session = { id: randomUUID(), role, name: text(name, 40, 'a display name'), characterId: null };
+  state.sessions[tokenDigest(token)] = session;
+  return { token, session };
+}
+
+function findActor(state, actorId) {
+  const actor = state.actors.find(({ id }) => id === actorId);
+  requireGame(actor, 'That creature is unavailable.', 404);
+  return actor;
+}
+
+function canSee(actor, session) {
+  return session.role === 'dm' || !actor.hidden || actor.id === session.characterId;
+}
+
+function visibleCombat(state, session, actors) {
+  const combat = state.combat;
+  if (!combat) return null;
+  const visibleIds = new Set(actors.map(({ id }) => id));
+  const order = combat.order.filter(({ id }) => visibleIds.has(id));
+  const activeId = visibleIds.has(combat.activeId) ? combat.activeId : null;
+  return {
+    round: combat.round, activeId, order, movement: activeId ? combat.movement : 0,
+    action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
+    attacksRemaining: activeId ? combat.attacksRemaining : 0,
+  };
+}
+
+export function viewFor(state, session) {
+  const maps = session.role === 'dm' ? state.maps : state.maps.filter(({ id }) => id === state.mapId);
+  const actors = state.actors.filter((actor) => (
+    canSee(actor, session) && (session.role === 'dm' || actor.mapId === state.mapId)
+  ));
+  const log = state.log.filter((entry) => (
+    session.role === 'dm' || !entry.privateTo || entry.privateTo === session.id
+  )).map(({ id, text, kind }) => ({ id, text, kind }));
+  return {
+    revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
+    campaignName: state.name, mode: state.combat ? 'combat' : 'free', maps, mapId: state.mapId,
+    actors: actors.map((actor) => {
+      if (session.role === 'dm' || actor.id === session.characterId) return actor;
+      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level } = actor;
+      return {
+        id, name, mapId, x, y, kind, color, conditions, level,
+        hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
+      };
+    }),
+    combat: visibleCombat(state, session, actors), log,
+  };
+}
+
+function tell(state, message, kind = 'system', privateTo = null) {
+  state.log.push({ id: randomUUID(), text: message, kind, privateTo });
+  if (state.log.length > 150) state.log.splice(0, state.log.length - 150);
+}
+
+function findMap(state, mapId) {
+  const map = state.maps.find(({ id }) => id === (mapId ?? state.mapId));
+  requireGame(map, 'Map not found.', 404);
+  return map;
+}
+
+function occupied(state, mapId, x, y, except) {
+  return state.actors.some((actor) => (
+    actor.mapId === mapId && actor.id !== except && actor.x === x && actor.y === y && actor.hp > 0
+  ));
+}
+
+function openSquare(state, map, origin = map.spawn, except) {
+  const candidates = [];
+  for (let y = 0; y < map.height; y += 1) {
+    for (let x = 0; x < map.width; x += 1) {
+      if (isWalkable(map, x, y) && !occupied(state, map.id, x, y, except)) {
+        candidates.push({ x, y, distance: Math.max(Math.abs(x - origin.x), Math.abs(y - origin.y)) });
+      }
+    }
+  }
+  candidates.sort((left, right) => left.distance - right.distance);
+  requireGame(candidates.length, 'This map has no open space for that creature.', 409);
+  return { x: candidates[0].x, y: candidates[0].y };
+}
+
+function controlled(state, session, actorId) {
+  if (session.role === 'player') {
+    requireGame(session.characterId, 'Create your character first.', 409);
+    requireGame(!actorId || actorId === session.characterId, 'You can only control your own character.', 403);
+    return findActor(state, session.characterId);
+  }
+  requireGame(actorId, 'Select a creature to control.');
+  return findActor(state, actorId);
+}
+
+function targetFor(state, session, actor, id) {
+  const target = findActor(state, id);
+  requireGame(canSee(target, session) && target.mapId === actor.mapId, 'That creature is unavailable.', 404);
+  return target;
+}
+
+function liveActor(actor) {
+  requireGame(actor.hp > 0, `${actor.name} is at 0 HP.`, 409);
+  requireGame(!actor.conditions?.some((condition) => (
+    ['incapacitated', 'paralyzed', 'petrified', 'stunned', 'unconscious'].includes(condition)
+  )), `${actor.name} is incapacitated.`, 409);
+}
+
+const combatResources = {
+  action: 'Your action has already been used.',
+  bonus: 'Your bonus action has already been used.',
+};
+
+function turnFor(state, actor, resource) {
+  const combat = actor.mapId === state.mapId ? state.combat : null;
+  if (!combat) return null;
+  requireGame(combat.activeId === actor.id, 'Wait for your turn.', 409);
+  if (resource) requireGame(combat[resource], combatResources[resource], 409);
+  return combat;
+}
+
+function spend(combat, resource) {
+  if (combat) {
+    combat[resource] = false;
+    if (resource === 'action') combat.attacksRemaining = 0;
+  }
+}
+
+function distance(actor, target) {
+  return Math.max(Math.abs(actor.x - target.x), Math.abs(actor.y - target.y)) * 5;
+}
+
+function checkRange(state, actor, target, range) {
+  requireGame(distance(actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
+  requireGame(hasLineOfSight(findMap(state, actor.mapId), actor, target), 'Terrain blocks line of sight.', 409);
+}
+
+function advantageValue(value) {
+  if (value === 1 || value === 'advantage') return 1;
+  if (value === -1 || value === 'disadvantage') return -1;
+  return 0;
+}
+
+function attackAdvantage(state, actor, target, requested, melee, effects = {}) {
+  const conditions = target.conditions ?? [];
+  const attackerConditions = actor.conditions ?? [];
+  const close = distance(actor, target) <= 5;
+  const threatened = !melee && state.actors.some((other) => (
+    !other.hidden && other.hp > 0 && other.id !== actor.id && other.mapId === actor.mapId
+      && isAlly(actor, other) === false && distance(actor, other) <= 5
+  ));
+  const positive = advantageValue(requested) === 1 || effects.advantage
+    || conditions.some((condition) => ['blinded', 'restrained', 'paralyzed', 'stunned', 'unconscious'].includes(condition))
+    || (conditions.includes('prone') && close) || attackerConditions.includes('invisible');
+  const negative = advantageValue(requested) === -1 || threatened || effects.disadvantage
+    || (conditions.includes('prone') && !close) || Boolean(target.dodging) || conditions.includes('invisible')
+    || attackerConditions.some((condition) => ['blinded', 'frightened', 'poisoned', 'prone', 'restrained'].includes(condition));
+  return { advantage: Boolean(positive), disadvantage: Boolean(negative) };
+}
+
+function isAlly(actor, target) {
+  return (actor.kind === 'enemy') === (target.kind === 'enemy');
+}
+
+function updateHp(state, actor, value) {
+  const previous = actor.hp;
+  actor.hp = Math.max(0, Math.min(actor.maxHp, value));
+  if (actor.kind !== 'player') return;
+  if (previous > 0 && actor.hp === 0) {
+    actor.deathSaves = { successes: 0, failures: 0, stable: false, dead: false };
+    tell(state, `${actor.name} falls unconscious.`, 'combat');
+  }
+  if (actor.hp > 0) delete actor.deathSaves;
+}
+
+function hurt(state, target, amount, critical = false) {
+  if (!amount) return;
+  const absorbed = Math.min(target.temporaryHp ?? 0, amount);
+  if (absorbed) target.temporaryHp -= absorbed;
+  const net = amount - absorbed;
+  if (!net) return;
+  const previous = target.hp;
+  updateHp(state, target, previous - net);
+  const saves = target.deathSaves;
+  if (saves && previous === 0 && !saves.dead) {
+    saves.stable = false;
+    saves.failures += critical ? 2 : 1;
+  }
+  if (saves && !saves.dead && (saves.failures >= 3 || net - previous >= target.maxHp)) {
+    saves.dead = true;
+    tell(state, `${target.name} dies.`, 'combat');
+  }
+  if (target.concentration) {
+    const dc = Math.max(10, Math.floor(net / 2));
+    const check = rules.abilityCheck(target, { ability: 'con', save: true });
+    if (target.hp === 0 || check.total < dc) {
+      tell(state, `${target.name} loses concentration on ${target.concentration}.`, 'magic');
+      delete target.concentration;
+    } else {
+      tell(state, `${target.name} maintains concentration (${check.total} vs DC ${dc}).`, 'magic');
+    }
+  }
+}
+
+function heal(state, target, amount) {
+  requireGame(!target.deathSaves?.dead, 'That creature has died. Ask the Dungeon Master to resolve resurrection.', 409);
+  updateHp(state, target, target.hp + amount);
+}
+
+function currentSpeed(actor, combat) {
+  const slowed = combat?.mastery?.slow.some(({ target }) => target === actor.id);
+  if (actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))) return 0;
+  return Math.max(0, actor.speed - (slowed ? 10 : 0));
+}
+
+function masteryEffects(combat) {
+  if (!combat) return null;
+  combat.mastery ??= { sap: [], slow: [], vex: [] };
+  return combat.mastery;
+}
+
+function applyMastery(state, combat, profile, actor, target, result, privateTo) {
+  if (!result.hit || target.hp <= 0 || !profile.mastery) return;
+  const effects = masteryEffects(combat);
+  const mark = { source: actor.id, target: target.id };
+  let message;
+  if (effects && profile.mastery === 'sap') {
+    effects.sap.push(mark);
+    message = `${target.name} has disadvantage on their next attack before ${actor.name}'s next turn.`;
+  }
+  if (effects && profile.mastery === 'slow' && result.damage > 0) {
+    if (!effects.slow.some(({ source, target }) => source === mark.source && target === mark.target)) effects.slow.push(mark);
+    message = `${target.name}'s Speed is reduced by 10 feet until ${actor.name}'s next turn.`;
+  }
+  if (effects && profile.mastery === 'vex' && result.damage > 0) {
+    effects.vex = effects.vex.filter(({ source, target }) => source !== mark.source || target !== mark.target);
+    effects.vex.push({ ...mark, futureTurn: true });
+    message = `${actor.name} gains advantage on their next attack against ${target.name} before the end of their next turn.`;
+  }
+  if (profile.mastery === 'topple' && !target.conditionImmunities?.includes('prone')) {
+    const dc = 8 + actor.proficiency + profile.ability;
+    const save = rules.abilityCheck(target, { ability: 'con', save: true });
+    if (save.total < dc) target.conditions = [...new Set([...(target.conditions ?? []), 'prone'])];
+    message = `Topple · ${target.name} rolls ${save.total} against DC ${dc}${save.total < dc ? ' and falls prone' : ''}.`;
+  }
+  if (message) tell(state, message, 'combat', privateTo);
+}
+
+function startTurn(state, index, round) {
+  const combat = state.combat;
+  const actor = findActor(state, combat.order[index].id);
+  delete actor.dodging;
+  delete actor.disengaging;
+  const effects = masteryEffects(combat);
+  effects.sap = effects.sap.filter(({ source }) => source !== actor.id);
+  effects.slow = effects.slow.filter(({ source }) => source !== actor.id);
+  effects.vex = effects.vex.filter(({ source, futureTurn }) => source !== actor.id || futureTurn)
+    .map((effect) => effect.source === actor.id ? { ...effect, futureTurn: false } : effect);
+  combat.index = index;
+  combat.activeId = actor.id;
+  combat.round = round;
+  combat.movement = actor.hp > 0 ? currentSpeed(actor, combat) : 0;
+  combat.action = actor.hp > 0;
+  combat.bonus = actor.hp > 0;
+  combat.attacksRemaining = 0;
+  combat.spellSlotSpent = false;
+  combat.deathSaveRolled = false;
+  combat.weaponEquipped = false;
+  if (!actor.hidden) tell(state, `Round ${round} · ${actor.name}'s turn.`, 'combat');
+}
+
+function endCombat(state) {
+  state.combat = null;
+  for (const actor of state.actors) {
+    delete actor.dodging;
+    delete actor.disengaging;
+  }
+  tell(state, 'The encounter ends. Free roam resumes.', 'combat');
+}
+
+function advanceTurn(state) {
+  const combat = state.combat;
+  let index = combat.index;
+  let round = combat.round;
+  for (let checked = 0; checked < combat.order.length; checked += 1) {
+    index = (index + 1) % combat.order.length;
+    if (index === 0) round += 1;
+    const actor = findActor(state, combat.order[index].id);
+    if (actor.hp > 0 || (actor.kind === 'player' && !actor.deathSaves?.dead && !actor.deathSaves?.stable)) {
+      startTurn(state, index, round);
+      return;
+    }
+  }
+  endCombat(state);
+}
+
+function coordinates(map, x, y) {
+  integer(x, 0, map.width - 1, 'X');
+  integer(y, 0, map.height - 1, 'Y');
+  return { x, y };
+}
+
+const PLAYER_COLORS = ['#c9a35c', '#729ccc', '#9bb675', '#c587a3', '#75b7b3', '#b39ce0'];
+const CONDITIONS = new Set([
+  'blinded', 'charmed', 'deafened', 'frightened', 'grappled', 'incapacitated', 'invisible',
+  'paralyzed', 'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious',
+]);
+
+const sharedActions = {
+  createCharacter(state, session, data) {
+    requireGame(session.role === 'player', 'Join as a player to create a character.', 403);
+    requireGame(!session.characterId, 'You already have a character in this campaign.', 409);
+    const map = findMap(state);
+    const spot = openSquare(state, map);
+    const sheet = rules.makeCharacter({ ...data, name: text(data.name, 40, 'a character name') });
+    const color = PLAYER_COLORS[state.actors.filter(({ kind }) => kind === 'player').length % PLAYER_COLORS.length];
+    const actor = { ...sheet, ...spot, id: randomUUID(), kind: 'player', mapId: map.id, color, hidden: false };
+    state.actors.push(actor);
+    session.characterId = actor.id;
+    tell(state, `${actor.name} joins the party.`);
+  },
+
+  move(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const destination = coordinates(map, data.x, data.y);
+    if (actor.x === destination.x && actor.y === destination.y) return false;
+    requireGame(!actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition)),
+      `${actor.name} cannot move under their current conditions.`, 409);
+    const combat = turnFor(state, actor);
+    const path = findPath(map, actor, destination, (x, y) => occupied(state, map.id, x, y, actor.id));
+    requireGame(path.length, 'There is no open path to that square.', 409);
+    const prone = actor.conditions?.includes('prone');
+    const cost = path.reduce((sum, { x, y }) => sum + movementCost(map, x, y) + (prone ? 5 : 0), 0);
+    requireGame(!combat || cost <= combat.movement,
+      `That path uses ${cost} ft, and ${combat?.movement ?? 0} ft remains this turn.`, 409);
+    Object.assign(actor, destination);
+    if (combat) combat.movement -= cost;
+  },
+
+  step(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    const dx = integer(data.dx, -1, 1, 'Horizontal step');
+    const dy = integer(data.dy, -1, 1, 'Vertical step');
+    const map = findMap(state, actor.mapId);
+    if (!isWalkable(map, actor.x + dx, actor.y + dy)) return false;
+    if (dx && dy && (!isWalkable(map, actor.x + dx, actor.y) || !isWalkable(map, actor.x, actor.y + dy))) return;
+    if (occupied(state, map.id, actor.x + dx, actor.y + dy, actor.id)) return false;
+    return sharedActions.move(state, session, { actorId: actor.id, x: actor.x + dx, y: actor.y + dy });
+  },
+
+  attack(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const target = targetFor(state, session, actor, data.targetId);
+    requireGame(target.id !== actor.id && (!target.deathSaves?.dead && (target.hp > 0 || target.kind === 'player')),
+      'Choose a creature that can be attacked.', 409);
+    const combat = turnFor(state, actor);
+    requireGame(!combat || combat.action || combat.attacksRemaining > 0, combatResources.action, 409);
+    const profile = rules.getAttackProfile(actor, { attackId: data.attackId });
+    const range = profile.longRange ?? profile.range ?? 5;
+    checkRange(state, actor, target, range);
+    const effects = masteryEffects(combat);
+    const mastery = {
+      advantage: effects?.vex.some(({ source, target: marked }) => source === actor.id && marked === target.id),
+      disadvantage: effects?.sap.some(({ target }) => target === actor.id),
+    };
+    const result = rules.resolveAttack(actor, target, {
+      attackId: data.attackId, distance: distance(actor, target),
+      context: attackAdvantage(state, actor, target, data.advantage, profile.mode !== 'ranged', mastery),
+    });
+    if (effects) {
+      effects.vex = effects.vex.filter(({ source, target: marked }) => source !== actor.id || marked !== target.id);
+      effects.sap = effects.sap.filter(({ target }) => target !== actor.id);
+    }
+    if (combat) {
+      if (combat.action) combat.attacksRemaining = actor.attacksPerAction ?? 1;
+      combat.action = false;
+      combat.attacksRemaining -= 1;
+    }
+    const privateTo = actor.hidden || target.hidden ? session.id : null;
+    tell(state, result.text, 'combat', privateTo);
+    hurt(state, target, result.damage, result.critical);
+    applyMastery(state, combat, profile, actor, target, result, privateTo);
+  },
+
+  cast(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const spell = catalogEntry('spells', data.spellId);
+    requireGame(spell, 'Choose a spell from the catalog.', 404);
+    const target = spell.target === 'self' || !data.targetId
+      ? actor : targetFor(state, session, actor, data.targetId);
+    requireGame(spell.target !== 'enemy' || (actor.id !== target.id && !isAlly(actor, target)), 'Choose a hostile target.');
+    requireGame(spell.target !== 'ally' || isAlly(actor, target), 'Choose yourself or an ally.');
+    if (target.id !== actor.id) checkRange(state, actor, target, spell.range ?? 5);
+    const resource = (spell.castingTime ?? '').toLowerCase().includes('bonus action') ? 'bonus' : 'action';
+    const combat = turnFor(state, actor, resource);
+    requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
+    if (spell.type === 'heal' || spell.type === 'healing') requireGame(!target.deathSaves?.dead, 'That creature has died.', 409);
+    const map = findMap(state, actor.mapId);
+    const targets = spell.type === 'area-save' ? state.actors.filter((other) => (
+      other.mapId === target.mapId && other.hp > 0 && canSee(other, session)
+        && Math.hypot(other.x - target.x, other.y - target.y) * 5 <= spell.area.size
+        && hasLineOfSight(map, target, other)
+    )) : undefined;
+    const result = rules.resolveSpell(actor, target, spell.id, {
+      slotLevel: data.slotLevel, targets, distance: distance(actor, target),
+      context: attackAdvantage(state, actor, target, data.advantage, spell.attackMode !== 'ranged'),
+    });
+    spend(combat, resource);
+    if (combat && spell.level > 0) combat.spellSlotSpent = true;
+    tell(state, result.text, 'magic', actor.hidden || target.hidden || targets?.some((other) => other.hidden) ? session.id : null);
+    if (result.targetResults) {
+      for (const outcome of result.targetResults) hurt(state, findActor(state, outcome.targetId), outcome.damage);
+    } else {
+      hurt(state, target, result.damage, result.critical);
+    }
+    if (result.healing) heal(state, target, result.healing);
+    if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
+    if (spell.concentration) actor.concentration = spell.name;
+  },
+
+  endTurn(state, session, data) {
+    requireGame(state.combat, 'There is no encounter in progress.', 409);
+    const id = data.actorId ?? (session.role === 'dm' ? state.combat.activeId : session.characterId);
+    const actor = controlled(state, session, id);
+    turnFor(state, actor);
+    requireGame(state.combat.activeId === actor.id, 'Only the active creature can end its turn.', 409);
+    advanceTurn(state);
+  },
+
+  combatAction(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const combat = turnFor(state, actor, 'action');
+    requireGame(combat, 'This action is only used during an encounter.', 409);
+    requireGame(['dash', 'disengage', 'dodge'].includes(data.action), 'Choose Dash, Disengage, or Dodge.');
+    if (data.action === 'dash' && !actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))) {
+      combat.movement += currentSpeed(actor, combat);
+    }
+    if (data.action === 'dodge') actor.dodging = true;
+    if (data.action === 'disengage') actor.disengaging = true;
+    spend(combat, 'action');
+    tell(state, `${actor.name} takes the ${data.action} action.`, 'combat', actor.hidden ? session.id : null);
+  },
+
+  stand(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(actor.conditions?.includes('prone'), 'That creature is already standing.', 409);
+    requireGame(!actor.conditions.some((condition) => ['grappled', 'restrained'].includes(condition)),
+      'You cannot stand while your Speed is 0.', 409);
+    const combat = turnFor(state, actor);
+    const cost = Math.floor(currentSpeed(actor, combat) / 2);
+    requireGame(!combat || combat.movement >= cost, 'You do not have enough movement to stand.', 409);
+    if (combat) combat.movement -= cost;
+    actor.conditions = actor.conditions.filter((condition) => condition !== 'prone');
+    tell(state, `${actor.name} stands up.`, 'combat', actor.hidden ? session.id : null);
+  },
+
+  deathSave(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    const combat = turnFor(state, actor);
+    const saves = actor.deathSaves;
+    requireGame(combat && actor.hp === 0 && saves && !saves.stable && !saves.dead,
+      'Death saves are rolled on your turn while dying.', 409);
+    requireGame(!combat.deathSaveRolled, 'You already rolled a death save this turn.', 409);
+    combat.deathSaveRolled = true;
+    const { total } = rules.rollDice('1d20');
+    if (total === 20) {
+      heal(state, actor, 1);
+      tell(state, `${actor.name} rolls a natural 20 and regains 1 HP.`, 'dice');
+      combat.action = true;
+      combat.bonus = true;
+      combat.movement = currentSpeed(actor, combat);
+      return;
+    }
+    if (total >= 10) saves.successes += 1;
+    else saves.failures += total === 1 ? 2 : 1;
+    saves.stable = saves.successes >= 3;
+    saves.dead = saves.failures >= 3;
+    const status = saves.dead ? ' · dies' : saves.stable ? ' · stabilizes' : '';
+    tell(state, `${actor.name} rolls ${total} on a death save (${saves.successes} successes, ${saves.failures} failures)${status}.`, 'dice');
+  },
+
+  roll(state, session, data) {
+    const notation = text(data.notation, 32, 'a dice expression');
+    const result = rules.rollDice(notation);
+    const label = data.label ? ` · ${text(data.label, 60, 'a roll label')}` : '';
+    tell(state, `${session.name} rolls ${notation}${label}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
+      session.role === 'dm' && data.secret ? session.id : null);
+  },
+
+  check(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    const dc = data.dc == null ? null : integer(data.dc, 1, 40, 'Difficulty Class');
+    const result = rules.abilityCheck(actor, data);
+    const name = data.skill ? catalogEntry('skills', data.skill)?.name : catalogEntry('abilities', data.ability)?.name;
+    const label = `${name ?? 'Ability'} ${data.save ? 'save' : 'check'}`;
+    const outcome = dc == null ? '' : ` vs DC ${dc} · ${result.total >= dc ? 'success' : 'failure'}`;
+    tell(state, `${actor.name} rolls a ${label}: ${result.total}${outcome} [${result.rolls.join(', ')}]`, 'dice',
+      actor.hidden || (session.role === 'dm' && data.secret) ? session.id : null);
+  },
+
+  chat(state, session, data) {
+    const actor = data.actorId ? controlled(state, session, data.actorId)
+      : session.characterId && findActor(state, session.characterId);
+    const speaker = actor ? actor.name : session.role === 'dm' ? `DM ${session.name}` : session.name;
+    tell(state, `${speaker}: ${text(data.text, 500, 'a message')}`, 'chat',
+      actor?.hidden ? session.id : null);
+  },
+
+  equip(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const item = catalogEntry('items', data.itemId);
+    const armor = catalogEntry('armor', data.itemId);
+    const combat = turnFor(state, actor);
+    requireGame(!combat || !armor, 'Change armor outside combat.', 409);
+    requireGame(!combat || !combat.weaponEquipped, 'You already changed weapons this turn.', 409);
+    rules.equip(actor, data.itemId);
+    if (combat) combat.weaponEquipped = true;
+    tell(state, `${actor.name} equips ${item?.name ?? data.itemId}.`, 'system', actor.hidden ? session.id : null);
+  },
+
+  useItem(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const item = catalogEntry('items', data.itemId);
+    const index = actor.inventory?.indexOf(data.itemId) ?? -1;
+    requireGame(item && index >= 0, 'That item is not in your inventory.', 409);
+    const healingPotions = {
+      'potion-of-healing': '2d4+2', 'potion-of-greater-healing': '4d4+4',
+      'potion-of-superior-healing': '8d4+8', 'potion-of-supreme-healing': '10d4+20',
+      'potion-of-healing-greater': '4d4+4', 'potion-of-healing-superior': '8d4+8',
+      'potion-of-healing-supreme': '10d4+20',
+    };
+    const expression = item.healing ?? healingPotions[item.id];
+    requireGame(typeof expression === 'string', 'Ask your Dungeon Master to adjudicate this item.', 409);
+    const target = data.targetId ? targetFor(state, session, actor, data.targetId) : actor;
+    checkRange(state, actor, target, 5);
+    const combat = turnFor(state, actor, 'bonus');
+    const amount = rules.rollDice(expression).total;
+    heal(state, target, amount);
+    actor.inventory.splice(index, 1);
+    spend(combat, 'bonus');
+    tell(state, `${actor.name} uses ${item.name}. ${target.name} receives ${amount} HP of healing.`, 'magic');
+  },
+};
+
+const dmActions = {
+  setCampaignName(state, _session, data) {
+    state.name = text(data.name, 64, 'a campaign name');
+  },
+
+  createMap(state, _session, data) {
+    requireGame(state.maps.length < 24, 'This campaign already has 24 maps.', 409);
+    const width = integer(data.width, 6, 48, 'Width');
+    const height = integer(data.height, 6, 48, 'Height');
+    const name = text(data.name, 64, 'a map name');
+    state.maps.push(createMap({ id: randomUUID(), name, width, height, theme: data.theme }));
+  },
+
+  renameMap(state, _session, data) {
+    findMap(state, data.mapId).name = text(data.name, 64, 'a map name');
+  },
+
+  activateMap(state, _session, data) {
+    requireGame(!state.combat, 'End the encounter before switching maps.', 409);
+    const map = findMap(state, data.mapId);
+    if (state.mapId === map.id) return;
+    state.mapId = map.id;
+    for (const actor of state.actors.filter(({ kind }) => kind === 'player')) {
+      if (actor.mapId === map.id) continue;
+      Object.assign(actor, openSquare(state, map), { mapId: map.id });
+    }
+    tell(state, `The party arrives at ${map.name}.`);
+  },
+
+  setTile(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const { x, y } = coordinates(map, data.x, data.y);
+    requireGame(TILE_TYPES.includes(data.tile), 'Unknown terrain type.');
+    const previous = map.tiles[y][x];
+    map.tiles[y][x] = data.tile;
+    if (!isWalkable(map, x, y) && (occupied(state, map.id, x, y) || (map.spawn.x === x && map.spawn.y === y))) {
+      map.tiles[y][x] = previous;
+      throw new GameError('Move the creature or party spawn before blocking this square.', 409);
+    }
+  },
+
+  setSpawn(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const spot = coordinates(map, data.x, data.y);
+    requireGame(isWalkable(map, spot.x, spot.y), 'Choose a walkable party spawn.');
+    map.spawn = spot;
+  },
+
+  spawnActor(state, _session, data) {
+    requireGame(state.actors.length < 240, 'This campaign already has 240 creatures.', 409);
+    const map = findMap(state, data.mapId);
+    const { x, y } = coordinates(map, data.x, data.y);
+    requireGame(isWalkable(map, x, y) && !occupied(state, map.id, x, y), 'Choose an open square.', 409);
+    requireGame(data.kind === 'npc' || data.kind === 'enemy', 'Choose NPC or enemy.');
+    const monsterId = data.monsterId ?? (data.kind === 'enemy' ? 'wolf' : 'commoner');
+    const name = data.name?.trim() ? text(data.name, 48, 'a creature name') : undefined;
+    const color = /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : data.kind === 'enemy' ? '#ae6659' : '#84a779';
+    state.actors.push(makePlacement({ mapId: map.id, x, y, monsterId, name, kind: data.kind, hidden: Boolean(data.hidden), color }));
+  },
+
+  updateActor(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    const next = { ...actor };
+    if (data.name !== undefined) next.name = text(data.name, 48, 'a creature name');
+    if (data.notes !== undefined) {
+      requireGame(typeof data.notes === 'string', 'Enter notes as text.');
+      next.notes = data.notes.trim().slice(0, 1500);
+    }
+    if (data.hidden !== undefined && actor.kind !== 'player') next.hidden = Boolean(data.hidden);
+    if (data.maxHp !== undefined) next.maxHp = integer(data.maxHp, 1, 2000, 'Maximum HP');
+    if (data.ac !== undefined) next.ac = integer(data.ac, 0, 40, 'Armor Class');
+    if (data.conditions !== undefined) {
+      requireGame(Array.isArray(data.conditions) && data.conditions.every((condition) => CONDITIONS.has(condition)), 'Choose known conditions.');
+      next.conditions = [...new Set(data.conditions)];
+    }
+    if (data.x !== undefined || data.y !== undefined || data.mapId !== undefined) {
+      const map = findMap(state, data.mapId ?? actor.mapId);
+      requireGame(actor.kind !== 'player' || map.id === state.mapId, 'Player characters must stay on the active map.', 409);
+      requireGame(!state.combat?.order.some(({ id }) => id === actor.id) || map.id === state.mapId,
+        'End combat before moving a participant to another map.', 409);
+      const { x, y } = coordinates(map, data.x ?? actor.x, data.y ?? actor.y);
+      requireGame(isWalkable(map, x, y) && !occupied(state, map.id, x, y, actor.id), 'Choose an open square.', 409);
+      Object.assign(next, { x, y, mapId: map.id });
+    }
+    const hp = data.hp === undefined ? Math.min(next.hp, next.maxHp) : integer(data.hp, 0, next.maxHp, 'Current HP');
+    Object.assign(actor, next);
+    updateHp(state, actor, hp);
+  },
+
+  deleteActor(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(actor.kind !== 'player', 'Player characters cannot be removed through the map editor.');
+    requireGame(!state.combat?.order.some(({ id }) => id === actor.id), 'Remove encounter participants after combat.', 409);
+    state.actors = state.actors.filter(({ id }) => id !== actor.id);
+  },
+
+  startCombat(state, _session, data) {
+    requireGame(!state.combat, 'An encounter is already in progress.', 409);
+    if (data.actorIds !== undefined) requireGame(Array.isArray(data.actorIds), 'Select encounter participants.');
+    const participants = state.actors.filter((actor) => {
+      if (actor.mapId !== state.mapId || actor.hp <= 0) return false;
+      return data.actorIds ? data.actorIds.includes(actor.id) : !actor.hidden && actor.kind !== 'npc';
+    });
+    requireGame(participants.length >= 2, 'Place or reveal at least two participants on the active map.', 409);
+    const order = participants.map((actor) => ({
+      id: actor.id, initiative: rules.initiative(actor), dexterity: actor.abilities?.dex ?? 10,
+    })).sort((a, b) => b.initiative - a.initiative || b.dexterity - a.dexterity);
+    state.combat = { order, index: 0 };
+    tell(state, 'Initiative is rolled. Turn-based play begins.', 'combat');
+    startTurn(state, 0, 1);
+  },
+
+  endCombat(state) {
+    requireGame(state.combat, 'There is no encounter in progress.', 409);
+    endCombat(state);
+  },
+
+  awardXp(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(actor.kind === 'player', 'Award experience to a player character.');
+    const amount = integer(data.amount, 1, 355000, 'Experience');
+    const previous = actor.level;
+    rules.awardXp(actor, amount);
+    const extra = actor.level > previous ? ` and reaches level ${actor.level}` : '';
+    tell(state, `${actor.name} earns ${amount} XP${extra}.`);
+  },
+
+  rest(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(!state.combat, 'End combat before taking a long rest.', 409);
+    requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
+    rules.longRest(actor);
+    delete actor.temporaryHp;
+    delete actor.concentration;
+    delete actor.deathSaves;
+    tell(state, `${actor.name} completes a long rest.`);
+  },
+
+  giveItem(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    const item = catalogEntry('items', data.itemId);
+    requireGame(item, 'Choose an item from the catalog.');
+    requireGame((actor.inventory?.length ?? 0) < 100, 'That inventory is full.', 409);
+    actor.inventory ??= [];
+    actor.inventory.push(item.id);
+    if (!actor.hidden) tell(state, `${actor.name} receives ${item.name}.`);
+  },
+};
+
+export function perform(state, session, data) {
+  requireGame(data && typeof data === 'object' && typeof data.type === 'string', 'Choose an action.');
+  if (Object.hasOwn(dmActions, data.type)) {
+    requireGame(session.role === 'dm', 'Only the Dungeon Master can do that.', 403);
+    return dmActions[data.type](state, session, data);
+  }
+  requireGame(Object.hasOwn(sharedActions, data.type), 'Unknown action.', 404);
+  return sharedActions[data.type](state, session, data);
+}
