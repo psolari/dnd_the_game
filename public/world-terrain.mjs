@@ -209,9 +209,9 @@ export function gridMesh(map) {
   return mesh;
 }
 
-export function actorMesh(mesh, actor, state, flags, now) {
-  const { x, z, yaw, moving } = state;
-  const alive = actor.hp === undefined || actor.hp > 0;
+export function actorMesh(mesh, actor, state, flags) {
+  const { x, z, yaw, moving, phase, gait } = state;
+  const alive = actor.hp === undefined || actor.hp > 0 || moving;
   const hit = flags.selected || flags.hovering;
   const amber = [0.93, 0.73, 0.40];
   const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
@@ -231,7 +231,9 @@ export function actorMesh(mesh, actor, state, flags, now) {
   const sine = Math.sin(yaw);
   const enemy = actor.kind === 'enemy';
   const monster = String(actor.templateId ?? actor.monsterId ?? actor.name).toLowerCase();
-  const bob = moving ? Math.abs(Math.sin(now / 70)) * 0.032 : Math.sin(now / 480) * 0.009;
+  const stride = Math.sin(phase) * gait;
+  const lift = Math.cos(phase) * gait;
+  const bob = flags.reducedMotion ? 0 : (1 - Math.cos(phase * 2)) * gait * 0.022;
   const point = (px, y, pz) => [x + cosine * px - sine * pz, y + bob, z + sine * px + cosine * pz];
   const pillar = (px, y, pz, start, end, height, tint, sides = 6, ratio = 1) => {
     const [a, b, c] = point(px, y, pz);
@@ -253,8 +255,9 @@ export function actorMesh(mesh, actor, state, flags, now) {
       pillar(side * 0.075, 0.62, -0.31, 0.055, 0, 0.16, shade(fur, 0.82), 4);
       box(side * 0.101, 0.53, -0.42, 0.016, 0.028, 0.036, [0.98, 0.69, 0.25]);
       for (const front of [-1, 1]) {
-        const stride = moving ? Math.sin(now / 70) * side * front * 0.11 : 0;
-        limb([side * 0.12, 0.32, front * 0.21], [side * 0.16, 0.07, front * 0.25 + stride], 0.063, shade(fur, 0.80));
+        const swing = stride * side * front * 0.13;
+        const pawLift = Math.max(0, lift * side * front) * 0.076;
+        limb([side * 0.12, 0.32, front * 0.21], [side * 0.16, 0.07 + pawLift - bob, front * 0.25 + swing], 0.063, shade(fur, 0.80));
       }
     }
     limb([0, 0.43, 0.31], [0.07, 0.56, 0.62], 0.047, fur);
@@ -270,10 +273,13 @@ export function actorMesh(mesh, actor, state, flags, now) {
   const player = actor.kind === 'player';
   const scale = enemy && /goblin|kobold/.test(monster) ? 0.84 : 1;
   for (const side of [-1, 1]) {
-    const stride = moving ? Math.sin(now / 67) * side * 0.14 : 0;
-    box(side * 0.127, 0.067, stride - 0.019, 0.134, 0.131, 0.22, leather);
-    limb([side * 0.124, 0.16, stride], [side * 0.115, 0.54 * scale, 0], 0.080, shade(armor, 0.68));
-    box(side * 0.124, 0.21, stride * 0.72 - 0.037, 0.106, 0.114, 0.097, shade(steel, 0.70));
+    const footZ = stride * side * 0.221;
+    const footY = Math.max(0, lift * side) * 0.080 - bob;
+    const knee = [side * 0.124, 0.32 * scale + footY * 0.27, footZ * 0.57 - 0.042];
+    box(side * 0.127, 0.049 + footY, footZ - 0.032, 0.134, 0.121, 0.236, leather);
+    limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, shade(armor, 0.68));
+    limb(knee, [side * 0.127, 0.14 + footY, footZ], 0.069, shade(armor, 0.78));
+    box(knee[0], knee[1] - 0.097, knee[2] - 0.044, 0.113, 0.099, 0.093, shade(steel, 0.70));
   }
   pillar(0, 0.46 * scale, 0, 0.21, 0.23, 0.13, shade(armor, 0.75), 6, 0.69);
   pillar(0, 0.58 * scale, 0, 0.20, 0.27, 0.37 * scale, armor, 6, 0.74);
@@ -281,16 +287,16 @@ export function actorMesh(mesh, actor, state, flags, now) {
   box(0, 0.605 * scale, -0.155, 0.070, 0.051, 0.025, brass);
   if (player) {
     const cape = shade(accent, 0.64);
-    const foot = Math.sin(now / 135) * (moving ? 0.09 : 0.013);
+    const foot = Math.sin(phase - 0.7) * gait * 0.077;
     mesh.quad(point(-0.19, 0.93, 0.116), point(0.19, 0.93, 0.116), point(0.235, 0.27, 0.226 + foot), point(-0.235, 0.27, 0.226 + foot), cape);
     mesh.quad(point(0.19, 0.93, 0.122), point(-0.19, 0.93, 0.122), point(-0.235, 0.27, 0.229 + foot), point(0.235, 0.27, 0.229 + foot), shade(cape, 0.90));
     limb([-0.13, 0.83, 0.158], [0.13, 0.52, 0.205 + foot / 2], 0.023, brass);
   }
   for (const side of [-1, 1]) {
-    const swing = moving ? Math.sin(now / 67) * side * 0.10 : 0;
-    pillar(side * 0.255, 0.80 * scale, 0, 0.102, 0.127, 0.13, shoulders, 5, 0.93);
-    limb([side * 0.27, 0.86 * scale, 0], [side * 0.34, 0.66 * scale, swing], 0.069, shade(armor, 0.74));
-    limb([side * 0.34, 0.66 * scale, swing], [side * 0.36, 0.55 * scale, swing - 0.06], 0.050, skin);
+    const swing = -stride * side * 0.154;
+    pillar(side * 0.255, 0.80 * scale, swing * 0.24, 0.102, 0.127, 0.13, shoulders, 5, 0.93);
+    limb([side * 0.27, 0.86 * scale, swing * 0.24], [side * 0.34, 0.66 * scale, swing * 0.72], 0.069, shade(armor, 0.74));
+    limb([side * 0.34, 0.66 * scale, swing * 0.72], [side * 0.36, 0.55 * scale, swing - 0.06], 0.050, skin);
   }
   pillar(0, 0.91 * scale, -0.018, 0.101, 0.142, 0.115, skin, 6, 0.90);
   pillar(0, 1.02 * scale, -0.014, 0.151, 0.134, 0.15, steel, 7, 0.93);
@@ -299,20 +305,24 @@ export function actorMesh(mesh, actor, state, flags, now) {
   box(0, 1.005 * scale, -0.143, 0.060, 0.112, 0.028, brass);
 
   const weapon = String(actor.weapon?.name ?? actor.weaponId ?? actor.equipped ?? '').toLowerCase();
+  const weaponSwing = -stride * 0.154;
+  const held = (first, second, width, tint) => {
+    limb([first[0], first[1], first[2] + weaponSwing], [second[0], second[1], second[2] + weaponSwing], width, tint);
+  };
   if (/staff|bow/.test(weapon)) {
     const curve = /bow/.test(weapon) ? 0.135 : 0;
-    limb([0.36, 0.16, -0.05], [0.36 + curve, 0.56, -0.063], 0.026, brass);
-    limb([0.36 + curve, 0.56, -0.063], [0.36, 1.17, -0.084], 0.026, brass);
-    if (curve) limb([0.36, 0.16, -0.05], [0.36, 1.17, -0.084], 0.009, skin);
+    held([0.36, 0.16, -0.05], [0.36 + curve, 0.56, -0.063], 0.026, brass);
+    held([0.36 + curve, 0.56, -0.063], [0.36, 1.17, -0.084], 0.026, brass);
+    if (curve) held([0.36, 0.16, -0.05], [0.36, 1.17, -0.084], 0.009, skin);
   } else {
-    limb([0.36, 0.55 * scale, -0.06], [0.43, 0.45 * scale, -0.11], 0.032, leather);
-    limb([0.34, 0.47 * scale, -0.117], [0.47, 0.51 * scale, -0.067], 0.024, brass);
-    limb([0.42, 0.46 * scale, -0.11], [0.66, 0.20 * scale, -0.29], 0.042, shade(steel, 1.27));
-    limb([0.64, 0.23 * scale, -0.271], [0.70, 0.16 * scale, -0.326], 0.021, shade(steel, 1.32));
+    held([0.36, 0.55 * scale, -0.06], [0.43, 0.45 * scale, -0.11], 0.032, leather);
+    held([0.34, 0.47 * scale, -0.117], [0.47, 0.51 * scale, -0.067], 0.024, brass);
+    held([0.42, 0.46 * scale, -0.11], [0.66, 0.20 * scale, -0.29], 0.042, shade(steel, 1.27));
+    held([0.64, 0.23 * scale, -0.271], [0.70, 0.16 * scale, -0.326], 0.021, shade(steel, 1.32));
   }
   if (enemy) {
     limb([-0.105, 1.12 * scale, -0.01], [-0.19, 1.26 * scale, -0.04], 0.033, brass);
     limb([0.105, 1.12 * scale, -0.01], [0.19, 1.26 * scale, -0.04], 0.033, brass);
   }
-  return 1.23 * scale + 0.08;
+  return 1.23 * scale + 0.08 + bob;
 }

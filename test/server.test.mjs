@@ -112,6 +112,13 @@ async function openEvents(base, token) {
 const actorIn = (view, id) => view.actors.find(actor => actor.id === id);
 const mapIn = (view, id) => view.maps.find(map => map.id === id);
 
+function assertFaces(group, sides, count = group?.faces?.length) {
+  assert.equal(group?.sides, sides);
+  assert.ok(group.faces.length > 0);
+  assert.equal(group.faces.length, count);
+  assert.ok(group.faces.every(face => Number.isInteger(face) && face >= 1 && face <= sides));
+}
+
 test('players and the DM can prepare, explore, fight and resume a shared campaign', { timeout: 20000 }, async t => {
   const temp = await mkdtemp(join(tmpdir(), 'tablebound-'));
   const saveFile = join(temp, 'campaign.json');
@@ -152,11 +159,13 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
     await dm.action('setTile', { mapId, x, y: 2, tile: 'grass' });
   }
   await dm.action('setTile', { mapId, x: 1, y: 1, tile: 'wall' });
+  await dm.action('setTile', { mapId, x: 1, y: 3, tile: 'wall' });
   await dm.action('setSpawn', { mapId, x: 1, y: 2 });
   await dm.action('spawnActor', { mapId, x: 7, y: 2, name: 'Hidden lookout', kind: 'enemy', monsterId: goblinId, hidden: true });
   view = await dm.action('spawnActor', { mapId, x: 3, y: 2, name: 'Practice guard', kind: 'enemy', monsterId: goblinId });
   const enemyId = view.actors.find(actor => actor.name === 'Practice guard').id;
-  assert.ok(view.actors.some(actor => actor.name === 'Hidden lookout' && actor.hidden));
+  const hidden = view.actors.find(actor => actor.name === 'Hidden lookout');
+  assert.ok(hidden.hidden);
   await dm.action('updateActor', { actorId: enemyId, hp: 100, maxHp: 100, notes: 'A private encounter note' });
   await dm.action('activateMap', { mapId });
 
@@ -170,10 +179,29 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   assert.equal(mapIn(view, mapId).tiles[1][1], 'wall');
   assert.ok(!view.actors.some(actor => actor.name === 'Hidden lookout'));
   assert.equal(actorIn(view, enemyId).notes, undefined);
+
+  view = await player.action('move', { x: 1, y: 4 });
+  const detour = actorIn(view, playerId).lastMove;
+  assert.ok(detour?.id);
+  assert.deepEqual(detour.from, { x: 1, y: 2 });
+  assert.deepEqual(detour.path.at(-1), { x: 1, y: 4 });
+  assert.ok(detour.path.length > 2, 'The wall forces a detour instead of a straight animation');
+  let previous = detour.from;
+  for (const point of detour.path) {
+    assert.equal(Math.max(Math.abs(point.x - previous.x), Math.abs(point.y - previous.y)), 1);
+    assert.equal(mapIn(view, mapId).tiles[point.y][point.x], 'grass');
+    previous = point;
+  }
+
   view = await player.action('move', { x: 2, y: 2 });
   assert.equal(actorIn(view, playerId).x, 2);
+  assert.notEqual(actorIn(view, playerId).lastMove.id, detour.id);
+  assert.deepEqual(actorIn(view, playerId).lastMove.from, { x: 1, y: 4 });
   view = await player.action('move', { x: 1, y: 2 });
   assert.equal(actorIn(view, playerId).x, 1);
+  const returnTrail = actorIn(view, playerId).lastMove;
+  assert.deepEqual(returnTrail.from, { x: 2, y: 2 });
+  assert.deepEqual(returnTrail.path, [{ x: 1, y: 2 }]);
   if (!hero.inventory.includes('longsword')) {
     await dm.action('giveItem', { actorId: playerId, itemId: 'longsword' });
   }
@@ -187,6 +215,7 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   await player.action('step', { actorId: guestId, dx: -1, dy: 0 }, [403]);
   view = await player.action('step', { dx: 0, dy: -1 });
   assert.equal(actorIn(view, playerId).y, 2, 'A movement key cannot carry a player through a wall');
+  assert.deepEqual(actorIn(view, playerId).lastMove, returnTrail);
   await player.action('move', { x: 1, y: 1 }, [409]);
 
   events = await openEvents(server.base, playerSession.token);
@@ -197,13 +226,64 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   const live = await events.next();
   assert.equal(live.revision, chat.revision);
   assert.ok(live.log.some(event => event.text.includes('Ready at the lantern yard')));
+
+  const guestMove = await guest.action('step', { dx: 0, dy: 1 });
+  const guestTrail = actorIn(guestMove, guestId).lastMove;
+  assert.deepEqual(guestTrail.from, { x: 8, y: 2 });
+  assert.deepEqual(guestTrail.path, [{ x: 8, y: 3 }]);
+  const moved = await events.next();
+  assert.equal(moved.revision, guestMove.revision);
+  assert.deepEqual(actorIn(moved, guestId).lastMove, guestTrail);
+  const relocated = await dm.action('updateActor', { actorId: guestId, x: 8, y: 2 });
+  assert.equal(actorIn(relocated, guestId).lastMove, undefined);
+  assert.equal(actorIn(await events.next(), guestId).lastMove, undefined);
+
+  const rolled = await player.action('roll', { notation: '2d6+3', label: 'Travel tally' });
+  const publicRoll = rolled.log.at(-1);
+  assert.match(publicRoll.text, /Travel tally/);
+  assert.match(publicRoll.dice.label, /Travel tally/);
+  assert.equal(publicRoll.dice.groups.length, 1);
+  const [travelDice] = publicRoll.dice.groups;
+  assertFaces(travelDice, 6, 2);
+  assert.equal(travelDice.modifier, 3);
+  assert.equal(publicRoll.dice.total, travelDice.faces[0] + travelDice.faces[1] + 3);
+  assert.deepEqual((await events.next()).log.at(-1), publicRoll);
+
+  const checked = await player.action('check', { ability: 'str', advantage: 'advantage', dc: 10 });
+  const checkRoll = checked.log.at(-1).dice;
+  const [checkDie] = checkRoll.groups;
+  assertFaces(checkDie, 20, 2);
+  assert.equal(checkDie.faces[checkDie.kept], Math.max(...checkDie.faces));
+  assert.equal(checkRoll.total, checkDie.faces[checkDie.kept] + (checkDie.modifier ?? 0));
+  assert.equal((await events.next()).revision, checked.revision);
+
+  const secret = await dm.action('roll', { notation: 'd20', label: 'Private sentry roll', secret: true });
+  const secretRoll = secret.log.at(-1);
+  assert.match(secretRoll.text, /Private sentry roll/);
+  assertFaces(secretRoll.dice.groups[0], 20, 1);
+  const afterSecret = await events.next();
+  assert.equal(afterSecret.revision, secret.revision);
+  assert.ok(!afterSecret.log.some(entry => entry.id === secretRoll.id));
   await events.close();
   events = undefined;
+
+  view = await dm.action('startCombat', { actorIds: [playerId, enemyId, hidden.id] });
+  const hiddenRoll = view.log.findLast(entry => entry.dice?.groups.some(group => group.label === hidden.name));
+  assert.ok(hiddenRoll);
+  assertFaces(hiddenRoll.dice.groups[0], 20, 1);
+  const publicEncounter = await player.state();
+  assert.ok(!publicEncounter.combat.order.some(turn => turn.id === hidden.id));
+  assert.ok(!publicEncounter.log.some(entry => entry.id === hiddenRoll.id
+    || entry.dice?.groups.some(group => group.label === hidden.name)));
+  await dm.action('endCombat');
 
   view = await dm.action('startCombat', { actorIds: [playerId, enemyId] });
   assert.equal(view.mode, 'combat');
   assert.equal(view.combat.round, 1);
   assert.deepEqual(new Set(view.combat.order.map(turn => turn.id)), new Set([playerId, enemyId]));
+  const initiativeRoll = view.log.findLast(entry => /initiative/i.test(entry.text) && entry.dice);
+  assert.equal(initiativeRoll?.dice.groups.length, 2);
+  for (const group of initiativeRoll.dice.groups) assertFaces(group, 20, 1);
   if (view.combat.activeId === enemyId) {
     await player.action('step', { dx: 1, dy: 0 }, [400, 403, 409, 422]);
     view = await dm.action('endTurn', { actorId: enemyId });
@@ -214,11 +294,13 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   view = await player.action('step', { dx: 1, dy: 0 });
   assert.equal(actorIn(view, playerId).x, 2);
   assert.equal(view.combat.movement, hero.speed - 5);
+  assert.deepEqual(actorIn(view, playerId).lastMove.path, [{ x: 2, y: 2 }]);
   const previousAction = view.combat.action;
   const previousLog = new Set(view.log.map(event => event.id));
   view = await player.action('attack', { targetId: enemyId });
   assert.notEqual(view.combat.action, previousAction);
-  assert.ok(view.log.some(event => !previousLog.has(event.id)), 'The attack should add a shared log entry');
+  const attackRoll = view.log.find(entry => !previousLog.has(entry.id) && entry.dice);
+  assertFaces(attackRoll?.dice.groups[0], 20, 1);
   await player.action('attack', { targetId: enemyId }, [400, 403, 409, 422]);
   view = await player.action('endTurn');
   assert.equal(view.combat.activeId, enemyId);
@@ -235,8 +317,10 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   const enemyHp = actorIn(view, enemyId).hp;
   view = await guest.action('cast', { targetId: enemyId, spellId: 'magic-missile', slotLevel: 1 });
   assert.equal(actorIn(view, guestId).slots[1], slots - 1);
-  assert.ok(view.log.some(event => /magic missile/i.test(event.text)));
-  assert.ok(actorIn(await dm.state(), enemyId).hp < enemyHp);
+  const spellRoll = view.log.findLast(entry => /magic missile/i.test(entry.text)).dice;
+  assert.ok(spellRoll.groups.length > 0);
+  for (const group of spellRoll.groups) assertFaces(group, 4);
+  assert.equal(enemyHp - actorIn(await dm.state(), enemyId).hp, spellRoll.total);
   await dm.action('endCombat');
 
   view = await dm.action('startCombat', { actorIds: [playerId, guestId, enemyId] });
@@ -248,8 +332,8 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
     const seat = playerSeats.get(view.combat.activeId);
     const lastLog = new Set(view.log.map(event => event.id));
     view = await seat.action('deathSave');
-    assert.ok(view.log.some(event => !lastLog.has(event.id) && event.kind === 'dice'),
-      'A dying character can roll a death save on a new turn');
+    const deathRoll = view.log.find(event => !lastLog.has(event.id) && event.kind === 'dice');
+    assertFaces(deathRoll?.dice?.groups[0], 20, 1);
     await seat.action('deathSave', undefined, [409]);
     view = await seat.action('endTurn');
   }
@@ -275,4 +359,10 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   assert.equal(actorIn(resumedPlayer, playerId).weaponId, 'longsword');
   assert.equal(actorIn(resumedDm, enemyId).notes, 'A private encounter note');
   assert.ok(!resumedPlayer.actors.some(actor => actor.name === 'Hidden lookout'));
+  assert.deepEqual(resumedPlayer.log.find(entry => entry.id === publicRoll.id), publicRoll);
+  assert.deepEqual(resumedDm.log.find(entry => entry.id === secretRoll.id), secretRoll);
+  assert.ok(!resumedPlayer.log.some(entry => entry.id === secretRoll.id));
+
+  const changedScene = await api(server.base, dmSession.token).action('activateMap', { mapId: dmSession.view.mapId });
+  assert.equal(actorIn(changedScene, playerId).lastMove, undefined);
 });

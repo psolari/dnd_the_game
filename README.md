@@ -81,10 +81,10 @@ A player's browser seat and character travel together. Return to the same server
 
 | Player workflow | What to do |
 | --- | --- |
-| Explore | Use **WASD**, the arrow keys, or click a walkable square. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
+| Explore | Use **WASD**, the arrow keys, or click a walkable square to watch your character walk there along a valid route. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
 | Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. The server rolls the attack and damage using your equipped weapon. Terrain and movement limits apply. |
 | Cast | Choose a known spell from the spell panel. Choose a slot where applicable, then click a creature for targeted spells. |
-| Check and roll | Use your sheet for ability checks, skill checks, saving throws, and dice. The shared log shows results. |
+| Check and roll | Use your sheet for ability checks, skill checks, and saving throws, or use the dice panel for an independent roll. Dice appear on screen with their results, which are also saved in the Chronicle. |
 | Manage gear | Open inventory to equip a weapon or armor or use a supported healing potion. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 

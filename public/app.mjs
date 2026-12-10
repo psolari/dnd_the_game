@@ -1,6 +1,9 @@
+import { createDiceTray } from './dice.mjs';
+
 const $ = (selector, root = document) => root.querySelector(selector);
 const detail = $('#detail-panel');
 const dialog = $('#session-dialog');
+const diceTray = createDiceTray($('#dice-tray'));
 const sessionStorageKey = 'tablebound.session';
 const catalog = {};
 const terrains = { grass: '#697b49', stone: '#8b8780', wood: '#93714b', wall: '#74736a', water: '#426d77', tree: '#3e5c3c', road: '#8f7655', sand: '#b39965' };
@@ -260,6 +263,7 @@ function renderRoster() {
 
 function renderChronicle() {
   const log = view?.log || [];
+  if (view) diceTray.observe(log);
   const snapshot = JSON.stringify(log);
   if (snapshot === logSnapshot) return;
   logSnapshot = snapshot;
@@ -615,6 +619,7 @@ function openSession() {
 function leave() {
   stream?.close();
   stream = null;
+  diceTray.reset();
   saveToken('');
   view = null;
   activeMapId = null;

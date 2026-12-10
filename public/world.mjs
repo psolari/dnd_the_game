@@ -1,4 +1,5 @@
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
+import { advancePose, createPose, updatePose } from './world-motion.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType } from './world-terrain.mjs';
 
 const PREVIEW = {
@@ -255,6 +256,7 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
   const actorLabels = new Map();
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
   function schedule() {
     if (!frame && !disposed) frame = requestAnimationFrame(paint);
@@ -280,8 +282,8 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
       hover = undefined;
       keyState.clear();
     }
-    if (mapChanged) pose.clear();
-    if (mapChanged || state.controlledId !== controlledId || mode !== nextMode) {
+    if (mapChanged || state.resetMotion) pose.clear();
+    if (mapChanged || state.resetMotion || state.controlledId !== controlledId || mode !== nextMode) {
       followX = undefined;
       followZ = undefined;
     }
@@ -296,7 +298,19 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
       if (!liveIds.has(id)) {
         label.wrapper.remove();
         actorLabels.delete(id);
-        pose.delete(id);
+      }
+    }
+    for (const id of pose.keys()) {
+      if (!liveIds.has(id)) pose.delete(id);
+    }
+    const now = performance.now();
+    for (const actor of actors) {
+      const visual = pose.get(actor.id);
+      if (!visual) {
+        pose.set(actor.id, createPose(actor, -yaw));
+      } else if (updatePose(visual, actor, now) && actor.id === controlledId) {
+        followX = undefined;
+        followZ = undefined;
       }
     }
     updateTerrain();
@@ -321,8 +335,9 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
     const aspect = width / height;
     const follow = pose.get(controlledId);
     if (mode === 'follow' && follow && graphics) {
-      followX = mix(followX ?? follow.x, follow.x, 0.26);
-      followZ = mix(followZ ?? follow.z, follow.z, 0.26);
+      const tracking = reducedMotion.matches ? 1 : 0.26;
+      followX = mix(followX ?? follow.x, follow.x, tracking);
+      followZ = mix(followZ ?? follow.z, follow.z, tracking);
       if (Math.hypot(followX - follow.x, followZ - follow.z) > 0.009) animations.active = true;
       const distance = 5.7 * zoom;
       const axisX = Math.sin(yaw);
@@ -382,28 +397,8 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
   function paint(now) {
     frame = undefined;
     const animations = { active: false };
-    for (const actor of actors) {
-      const x = actor.x + 0.5;
-      const z = actor.y + 0.5;
-      let visual = pose.get(actor.id);
-      if (!visual) {
-        visual = { x, z, targetX: x, targetZ: z, yaw: -yaw };
-        pose.set(actor.id, visual);
-      }
-      if (visual.targetX !== x || visual.targetZ !== z) {
-        visual.yaw = Math.atan2(x - visual.x, -(z - visual.z));
-        visual.targetX = x;
-        visual.targetZ = z;
-      }
-      visual.moving = Math.hypot(visual.x - x, visual.z - z) > 0.022;
-      if (visual.moving) {
-        visual.x = mix(visual.x, x, 0.25);
-        visual.z = mix(visual.z, z, 0.25);
-        animations.active = true;
-      } else {
-        visual.x = x;
-        visual.z = z;
-      }
+    for (const visual of pose.values()) {
+      if (advancePose(visual, now)) animations.active = true;
     }
 
     camera = cameraForFrame(animations);
@@ -424,7 +419,8 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
       const modelHeight = graphics ? actorMesh(mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-      }, now) : 1.1;
+        reducedMotion: reducedMotion.matches,
+      }) : 1.1;
       const feet = project(camera, [visual.x, 0.10, visual.z], width, height);
       const modelTop = project(camera, [visual.x, modelHeight, visual.z], width, height);
       const edge = project(camera, [
@@ -589,6 +585,7 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
   }, options);
   window.addEventListener('keyup', event => keyState.delete(event.key.toLowerCase()), options);
   window.addEventListener('blur', () => { keyState.clear(); }, options);
+  reducedMotion.addEventListener('change', schedule, options);
 
   const observer = new ResizeObserver(resize);
   observer.observe(element);

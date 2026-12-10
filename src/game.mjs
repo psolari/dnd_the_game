@@ -95,15 +95,15 @@ export function viewFor(state, session) {
   ));
   const log = state.log.filter((entry) => (
     session.role === 'dm' || !entry.privateTo || entry.privateTo === session.id
-  )).map(({ id, text, kind }) => ({ id, text, kind }));
+  )).map(({ id, text, kind, dice }) => ({ id, text, kind, dice }));
   return {
     revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
     campaignName: state.name, mode: state.combat ? 'combat' : 'free', maps, mapId: state.mapId,
     actors: actors.map((actor) => {
       if (session.role === 'dm' || actor.id === session.characterId) return actor;
-      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level } = actor;
+      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove } = actor;
       return {
-        id, name, mapId, x, y, kind, color, conditions, level,
+        id, name, mapId, x, y, kind, color, conditions, level, lastMove,
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
     }),
@@ -111,9 +111,14 @@ export function viewFor(state, session) {
   };
 }
 
-function tell(state, message, kind = 'system', privateTo = null) {
-  state.log.push({ id: randomUUID(), text: message, kind, privateTo });
+function tell(state, message, kind = 'system', privateTo = null, dice) {
+  state.log.push({ id: randomUUID(), text: message, kind, privateTo, dice });
   if (state.log.length > 150) state.log.splice(0, state.log.length - 150);
+}
+
+function diceEvent(label, roll, { total = roll.total, summary } = {}) {
+  if (!roll.diceGroups?.length) return undefined;
+  return { label, groups: roll.diceGroups, total, summary };
 }
 
 function findMap(state, mapId) {
@@ -232,7 +237,7 @@ function updateHp(state, actor, value) {
   if (actor.hp > 0) delete actor.deathSaves;
 }
 
-function hurt(state, target, amount, critical = false) {
+function hurt(state, target, amount, critical = false, privateTo = null) {
   if (!amount) return;
   const absorbed = Math.min(target.temporaryHp ?? 0, amount);
   if (absorbed) target.temporaryHp -= absorbed;
@@ -251,12 +256,16 @@ function hurt(state, target, amount, critical = false) {
   }
   if (target.concentration) {
     const dc = Math.max(10, Math.floor(net / 2));
-    const check = rules.abilityCheck(target, { ability: 'con', save: true });
-    if (target.hp === 0 || check.total < dc) {
-      tell(state, `${target.name} loses concentration on ${target.concentration}.`, 'magic');
-      delete target.concentration;
+    const check = target.hp > 0 ? rules.abilityCheck(target, { ability: 'con', save: true }) : null;
+    const passed = check && check.total >= dc;
+    const dice = check && diceEvent(`${target.name} · Concentration`, check, {
+      summary: `DC ${dc} · ${passed ? 'Maintained' : 'Lost'}`,
+    });
+    if (passed) {
+      tell(state, `${target.name} maintains concentration (${check.total} vs DC ${dc}).`, 'magic', privateTo, dice);
     } else {
-      tell(state, `${target.name} maintains concentration (${check.total} vs DC ${dc}).`, 'magic');
+      tell(state, `${target.name} loses concentration on ${target.concentration}.`, 'magic', privateTo, dice ?? undefined);
+      delete target.concentration;
     }
   }
 }
@@ -283,6 +292,7 @@ function applyMastery(state, combat, profile, actor, target, result, privateTo) 
   const effects = masteryEffects(combat);
   const mark = { source: actor.id, target: target.id };
   let message;
+  let dice;
   if (effects && profile.mastery === 'sap') {
     effects.sap.push(mark);
     message = `${target.name} has disadvantage on their next attack before ${actor.name}'s next turn.`;
@@ -300,9 +310,11 @@ function applyMastery(state, combat, profile, actor, target, result, privateTo) 
     const dc = 8 + actor.proficiency + profile.ability;
     const save = rules.abilityCheck(target, { ability: 'con', save: true });
     if (save.total < dc) target.conditions = [...new Set([...(target.conditions ?? []), 'prone'])];
-    message = `Topple · ${target.name} rolls ${save.total} against DC ${dc}${save.total < dc ? ' and falls prone' : ''}.`;
+    const fell = save.total < dc;
+    message = `Topple · ${target.name} rolls ${save.total} against DC ${dc}${fell ? ' and falls prone' : ''}.`;
+    dice = diceEvent(`${target.name} · Topple save`, save, { summary: `DC ${dc} · ${fell ? 'Prone' : 'Resisted'}` });
   }
-  if (message) tell(state, message, 'combat', privateTo);
+  if (message) tell(state, message, 'combat', privateTo, dice);
 }
 
 function startTurn(state, index, round) {
@@ -394,6 +406,7 @@ const sharedActions = {
     const cost = path.reduce((sum, { x, y }) => sum + movementCost(map, x, y) + (prone ? 5 : 0), 0);
     requireGame(!combat || cost <= combat.movement,
       `That path uses ${cost} ft, and ${combat?.movement ?? 0} ft remains this turn.`, 409);
+    actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path };
     Object.assign(actor, destination);
     if (combat) combat.movement -= cost;
   },
@@ -404,7 +417,7 @@ const sharedActions = {
     const dy = integer(data.dy, -1, 1, 'Vertical step');
     const map = findMap(state, actor.mapId);
     if (!isWalkable(map, actor.x + dx, actor.y + dy)) return false;
-    if (dx && dy && (!isWalkable(map, actor.x + dx, actor.y) || !isWalkable(map, actor.x, actor.y + dy))) return;
+    if (dx && dy && (!isWalkable(map, actor.x + dx, actor.y) || !isWalkable(map, actor.x, actor.y + dy))) return false;
     if (occupied(state, map.id, actor.x + dx, actor.y + dy, actor.id)) return false;
     return sharedActions.move(state, session, { actorId: actor.id, x: actor.x + dx, y: actor.y + dy });
   },
@@ -439,8 +452,12 @@ const sharedActions = {
       combat.attacksRemaining -= 1;
     }
     const privateTo = actor.hidden || target.hidden ? session.id : null;
-    tell(state, result.text, 'combat', privateTo);
-    hurt(state, target, result.damage, result.critical);
+    const outcome = result.critical ? 'Critical hit' : result.hit ? 'Hit' : result.damage > 0 ? 'Graze' : 'Miss';
+    const damage = result.hit || result.damage > 0 ? ` · ${result.damage} damage` : '';
+    tell(state, result.text, 'combat', privateTo, diceEvent(`${actor.name} · ${profile.name}`, result, {
+      total: result.roll.total, summary: `${outcome} vs ${target.name}${damage}`,
+    }));
+    hurt(state, target, result.damage, result.critical, privateTo);
     applyMastery(state, combat, profile, actor, target, result, privateTo);
   },
 
@@ -470,11 +487,26 @@ const sharedActions = {
     });
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
-    tell(state, result.text, 'magic', actor.hidden || target.hidden || targets?.some((other) => other.hidden) ? session.id : null);
+    const privateTo = actor.hidden || target.hidden || targets?.some((other) => other.hidden) ? session.id : null;
+    const total = result.damage ?? result.healing ?? result.temporaryHp;
+    let summary;
     if (result.targetResults) {
-      for (const outcome of result.targetResults) hurt(state, findActor(state, outcome.targetId), outcome.damage);
+      const count = result.targetResults.length;
+      summary = `${count} saving throw${count === 1 ? '' : 's'}`;
+    } else if (result.temporaryHp != null) {
+      summary = 'Temporary HP';
+    } else if (result.healing != null) {
+      summary = `Healing for ${target.name}`;
+    } else if (result.damage != null) {
+      summary = `Damage to ${target.name}`;
+    }
+    tell(state, result.text, 'magic', privateTo, diceEvent(`${actor.name} · ${spell.name}`, result, { total, summary }));
+    if (result.targetResults) {
+      for (const outcome of result.targetResults) {
+        hurt(state, findActor(state, outcome.targetId), outcome.damage, false, privateTo);
+      }
     } else {
-      hurt(state, target, result.damage, result.critical);
+      hurt(state, target, result.damage, result.critical, privateTo);
     }
     if (result.healing) heal(state, target, result.healing);
     if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
@@ -527,10 +559,13 @@ const sharedActions = {
       'Death saves are rolled on your turn while dying.', 409);
     requireGame(!combat.deathSaveRolled, 'You already rolled a death save this turn.', 409);
     combat.deathSaveRolled = true;
-    const { total } = rules.rollDice('1d20');
+    const roll = rules.rollDice('1d20');
+    const { total } = roll;
+    const label = `${actor.name} · Death save`;
     if (total === 20) {
       heal(state, actor, 1);
-      tell(state, `${actor.name} rolls a natural 20 and regains 1 HP.`, 'dice');
+      tell(state, `${actor.name} rolls a natural 20 and regains 1 HP.`, 'dice', null,
+        diceEvent(label, roll, { summary: 'Regains 1 HP' }));
       combat.action = true;
       combat.bonus = true;
       combat.movement = currentSpeed(actor, combat);
@@ -541,15 +576,17 @@ const sharedActions = {
     saves.stable = saves.successes >= 3;
     saves.dead = saves.failures >= 3;
     const status = saves.dead ? ' · dies' : saves.stable ? ' · stabilizes' : '';
-    tell(state, `${actor.name} rolls ${total} on a death save (${saves.successes} successes, ${saves.failures} failures)${status}.`, 'dice');
+    tell(state, `${actor.name} rolls ${total} on a death save (${saves.successes} successes, ${saves.failures} failures)${status}.`, 'dice', null,
+      diceEvent(label, roll, { summary: saves.dead ? 'Dies' : saves.stable ? 'Stabilizes' : total >= 10 ? 'Success' : 'Failure' }));
   },
 
   roll(state, session, data) {
     const notation = text(data.notation, 32, 'a dice expression');
     const result = rules.rollDice(notation);
-    const label = data.label ? ` · ${text(data.label, 60, 'a roll label')}` : '';
-    tell(state, `${session.name} rolls ${notation}${label}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
-      session.role === 'dm' && data.secret ? session.id : null);
+    const label = data.label ? text(data.label, 60, 'a roll label') : null;
+    tell(state, `${session.name} rolls ${notation}${label ? ` · ${label}` : ''}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
+      session.role === 'dm' && data.secret ? session.id : null,
+      diceEvent(`${session.name} · ${label ?? notation}`, result, { summary: label ? notation : undefined }));
   },
 
   check(state, session, data) {
@@ -558,9 +595,12 @@ const sharedActions = {
     const result = rules.abilityCheck(actor, data);
     const name = data.skill ? catalogEntry('skills', data.skill)?.name : catalogEntry('abilities', data.ability)?.name;
     const label = `${name ?? 'Ability'} ${data.save ? 'save' : 'check'}`;
-    const outcome = dc == null ? '' : ` vs DC ${dc} · ${result.total >= dc ? 'success' : 'failure'}`;
+    const passed = result.total >= dc;
+    const outcome = dc == null ? '' : ` vs DC ${dc} · ${passed ? 'success' : 'failure'}`;
+    const summary = dc == null ? undefined : `DC ${dc} · ${passed ? 'Success' : 'Failure'}`;
     tell(state, `${actor.name} rolls a ${label}: ${result.total}${outcome} [${result.rolls.join(', ')}]`, 'dice',
-      actor.hidden || (session.role === 'dm' && data.secret) ? session.id : null);
+      actor.hidden || (session.role === 'dm' && data.secret) ? session.id : null,
+      diceEvent(`${actor.name} · ${label}`, result, { summary }));
   },
 
   chat(state, session, data) {
@@ -601,11 +641,14 @@ const sharedActions = {
     const target = data.targetId ? targetFor(state, session, actor, data.targetId) : actor;
     checkRange(state, actor, target, 5);
     const combat = turnFor(state, actor, 'bonus');
-    const amount = rules.rollDice(expression).total;
+    const roll = rules.rollDice(expression);
+    const amount = roll.total;
     heal(state, target, amount);
     actor.inventory.splice(index, 1);
     spend(combat, 'bonus');
-    tell(state, `${actor.name} uses ${item.name}. ${target.name} receives ${amount} HP of healing.`, 'magic');
+    tell(state, `${actor.name} uses ${item.name}. ${target.name} receives ${amount} HP of healing.`, 'magic',
+      actor.hidden || target.hidden ? session.id : null,
+      diceEvent(`${actor.name} · ${item.name}`, roll, { summary: `Healing for ${target.name}` }));
   },
 };
 
@@ -634,6 +677,7 @@ const dmActions = {
     for (const actor of state.actors.filter(({ kind }) => kind === 'player')) {
       if (actor.mapId === map.id) continue;
       Object.assign(actor, openSquare(state, map), { mapId: map.id });
+      delete actor.lastMove;
     }
     tell(state, `The party arrives at ${map.name}.`);
   },
@@ -693,8 +737,10 @@ const dmActions = {
       requireGame(isWalkable(map, x, y) && !occupied(state, map.id, x, y, actor.id), 'Choose an open square.', 409);
       Object.assign(next, { x, y, mapId: map.id });
     }
+    const relocated = next.x !== actor.x || next.y !== actor.y || next.mapId !== actor.mapId;
     const hp = data.hp === undefined ? Math.min(next.hp, next.maxHp) : integer(data.hp, 0, next.maxHp, 'Current HP');
     Object.assign(actor, next);
+    if (relocated) delete actor.lastMove;
     updateHp(state, actor, hp);
   },
 
@@ -705,7 +751,7 @@ const dmActions = {
     state.actors = state.actors.filter(({ id }) => id !== actor.id);
   },
 
-  startCombat(state, _session, data) {
+  startCombat(state, session, data) {
     requireGame(!state.combat, 'An encounter is already in progress.', 409);
     if (data.actorIds !== undefined) requireGame(Array.isArray(data.actorIds), 'Select encounter participants.');
     const participants = state.actors.filter((actor) => {
@@ -713,11 +759,20 @@ const dmActions = {
       return data.actorIds ? data.actorIds.includes(actor.id) : !actor.hidden && actor.kind !== 'npc';
     });
     requireGame(participants.length >= 2, 'Place or reveal at least two participants on the active map.', 409);
-    const order = participants.map((actor) => ({
-      id: actor.id, initiative: rules.initiative(actor), dexterity: actor.abilities?.dex ?? 10,
+    const rolls = participants.map((actor) => ({ actor, roll: rules.initiativeRoll(actor) }));
+    const order = rolls.map(({ actor, roll }) => ({
+      id: actor.id, initiative: roll.total, dexterity: actor.abilities?.dex ?? 10,
     })).sort((a, b) => b.initiative - a.initiative || b.dexterity - a.dexterity);
     state.combat = { order, index: 0 };
-    tell(state, 'Initiative is rolled. Turn-based play begins.', 'combat');
+    const publicRolls = rolls.filter(({ actor }) => !actor.hidden);
+    const hiddenRolls = rolls.filter(({ actor }) => actor.hidden);
+    const makeDice = (label, entries) => diceEvent(label, {
+      diceGroups: entries.flatMap(({ actor, roll }) => roll.diceGroups.map((group) => ({ ...group, label: actor.name }))),
+    });
+    tell(state, 'Initiative is rolled. Turn-based play begins.', 'combat', null, makeDice('Initiative', publicRolls));
+    if (hiddenRolls.length) {
+      tell(state, 'Initiative is rolled for hidden creatures.', 'combat', session.id, makeDice('Hidden initiative', hiddenRolls));
+    }
     startTurn(state, 0, 1);
   },
 
