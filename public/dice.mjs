@@ -272,13 +272,13 @@ function rollForEntry(entry) {
   return checkStage;
 }
 
-export function createDiceTray(element, { onAttackReveal } = {}) {
+export function createDiceTray(element, { readout, onAttackReveal } = {}) {
   const canvas = element.querySelector('canvas');
   const context = canvas.getContext('2d');
-  const label = element.querySelector('[data-dice-label]');
-  const total = element.querySelector('[data-dice-total]');
+  const label = readout.querySelector('[data-dice-label]');
+  const total = readout.querySelector('[data-dice-total]');
   const results = element.querySelector('[data-dice-faces]');
-  const summary = element.querySelector('[data-dice-summary]');
+  const summary = readout.querySelector('[data-dice-summary]');
   const narration = element.querySelector('[data-dice-narration]');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const seen = new Set();
@@ -302,10 +302,10 @@ export function createDiceTray(element, { onAttackReveal } = {}) {
     }
     context.setTransform(density, 0, 0, density, 0, 0);
     context.clearRect(0, 0, bounds.width, bounds.height);
-    const row = Math.min(420, bounds.width - 14);
+    const row = bounds.width - 12;
     if (!active.dice.length) return;
     const step = row / active.dice.length;
-    const size = Math.min(bounds.height * .39, step * .40, active.dice.length === 1 ? 45 : 38);
+    const size = Math.min(bounds.height * .36, step * .38, active.dice.length === 1 ? 34 : 29);
     active.dice.forEach((die, index) => drawDie(context, die, (bounds.width - row) / 2 + step * (index + .5), bounds.height * .53, size, progress, index, motion.matches));
   }
 
@@ -353,11 +353,13 @@ export function createDiceTray(element, { onAttackReveal } = {}) {
     active = roll;
     if (!active) {
       element.hidden = true;
+      readout.hidden = true;
       element.dataset.state = 'idle';
       delete element.dataset.stage;
       return;
     }
     element.hidden = false;
+    readout.hidden = false;
     element.dataset.state = 'rolling';
     element.dataset.stage = active.stage ?? 'roll';
     label.textContent = active.label;
@@ -389,7 +391,7 @@ export function createDiceTray(element, { onAttackReveal } = {}) {
     show(queue.shift() || null);
   }
 
-  element.querySelector('[data-dice-dismiss]').addEventListener('click', () => {
+  readout.querySelector('[data-dice-dismiss]').addEventListener('click', () => {
     const dismissed = [active, ...queue];
     queue.length = 0;
     next();

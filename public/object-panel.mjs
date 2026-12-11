@@ -115,9 +115,9 @@ export function renderPropEditor(object, map, maps, items, ui) {
   </div>`;
 }
 
-export function renderNearbyObjects(map, actor, selected, ui) {
+export function renderNearbyObjects(objects, actor, selected, ui) {
   const { action, escape, panelHeader } = ui;
-  const around = (map?.objects ?? []).filter(object => propType(object.type)?.interaction && !object.hidden && propDistance(actor, object) <= 20)
+  const around = (objects ?? []).filter(object => propType(object.type)?.interaction && !object.hidden && propDistance(actor, object) <= 20)
     .sort((a, b) => propDistance(actor, a) - propDistance(actor, b)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}

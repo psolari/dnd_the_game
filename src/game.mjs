@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
 import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import {
@@ -107,7 +108,7 @@ export function viewFor(state, session) {
   ));
   const log = state.log.filter((entry) => (
     session.role === 'dm' || !entry.privateTo || entry.privateTo === session.id
-  )).map(({ id, text, kind, dice, animation }) => ({ id, text, kind, dice, animation }));
+  )).map(({ id, text, kind, dice, animation, reading, readerId }) => ({ id, text, kind, dice, animation, reading: readerId === session.id ? reading : undefined }));
   return {
     revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
     campaignName: state.name, mode: state.combat ? 'combat' : 'free', maps, mapId: state.mapId,
@@ -124,8 +125,10 @@ export function viewFor(state, session) {
 }
 
 function tell(state, message, kind = 'system', privateTo = null, dice, animation) {
-  state.log.push({ id: randomUUID(), text: message, kind, privateTo, dice, animation });
+  const entry = { id: randomUUID(), text: message, kind, privateTo, dice, animation };
+  state.log.push(entry);
   if (state.log.length > 150) state.log.splice(0, state.log.length - 150);
+  return entry;
 }
 
 function diceEvent(label, roll, { total = roll.total, summary } = {}) {
@@ -531,12 +534,21 @@ const sharedActions = {
     requireGame(!session.characterId, 'You already have a character in this campaign.', 409);
     const map = findMap(state);
     const spot = openSquare(state, map);
-    const sheet = rules.makeCharacter({ ...data, name: text(data.name, 40, 'a character name') });
-    const color = PLAYER_COLORS[state.actors.filter(({ kind }) => kind === 'player').length % PLAYER_COLORS.length];
+    const definition = { ...data, name: text(data.name, 60, 'a character name') };
+    const sheet = data.buildSheet ? createBuiltCharacter(definition) : rules.makeCharacter(definition);
+    const color = sheet.color ?? PLAYER_COLORS[state.actors.filter(({ kind }) => kind === 'player').length % PLAYER_COLORS.length];
     const actor = { ...sheet, ...spot, id: randomUUID(), kind: 'player', mapId: map.id, color, hidden: false };
     state.actors.push(actor);
     session.characterId = actor.id;
     tell(state, `${actor.name} joins the party.`);
+  },
+
+  editCharacter(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(actor.kind === 'player', 'Only a player character has a character sheet.', 409);
+    const { hp, deathSaves } = applyCharacterSheet(actor, data.sheet);
+    updateHp(state, actor, hp);
+    if (deathSaves) actor.deathSaves = deathSaves;
   },
 
   move(state, session, data) {
@@ -748,10 +760,10 @@ const sharedActions = {
       'Death saves are rolled on your turn while dying.', 409);
     requireGame(!combat.deathSaveRolled, 'You already rolled a death save this turn.', 409);
     combat.deathSaveRolled = true;
-    const roll = rules.rollDice('1d20');
-    const { total } = roll;
+    const roll = rules.deathSaveRoll(actor);
+    const { natural, total } = roll;
     const label = `${actor.name} · Death save`;
-    if (total === 20) {
+    if (natural === 20) {
       heal(state, actor, 1);
       tell(state, `${actor.name} rolls a natural 20 and regains 1 HP.`, 'dice', null,
         diceEvent(label, roll, { summary: 'Regains 1 HP' }));
@@ -761,7 +773,7 @@ const sharedActions = {
       return;
     }
     if (total >= 10) saves.successes += 1;
-    else saves.failures += total === 1 ? 2 : 1;
+    else saves.failures += natural === 1 ? 2 : 1;
     saves.stable = saves.successes >= 3;
     saves.dead = saves.failures >= 3;
     const status = saves.dead ? ' · dies' : saves.stable ? ' · stabilizes' : '';
@@ -849,7 +861,10 @@ const sharedActions = {
     const privateTo = object.hidden || actor.hidden ? session.id : null;
 
     if (type === 'read' && action === 'use') {
-      tell(state, object.text ? `${actor.name} reads ${object.name}: ${object.text}` : `${actor.name} examines ${object.name}.`, 'system', privateTo);
+      if (!privateTo) tell(state, `${actor.name} inspects ${object.name}.`);
+      const entry = tell(state, object.text ? `${actor.name} reads ${object.name}: ${object.text}` : `${actor.name} examines ${object.name}.`, 'system', session.id);
+      entry.readerId = session.id;
+      entry.reading = { title: object.name, body: object.text || 'There is no writing on this object.' };
       return;
     }
     useObjectAction(state, actor);
@@ -1039,6 +1054,35 @@ const dmActions = {
     return paintTerrain(state, findMap(state, data.mapId), data, [data], true);
   },
 
+  setSceneLighting(state, _session, data) {
+    requireGame(['day', 'dusk', 'night'].includes(data.lighting), 'Choose daylight, dusk, or night.');
+    const map = findMap(state, data.mapId);
+    if ((map.lighting ?? 'day') === data.lighting) return false;
+    map.lighting = data.lighting;
+  },
+
+  paintRoof(state, _session, data) {
+    requireGame(['cover', 'open', 'auto'].includes(data.roof), 'Choose a roof brush.');
+    requireGame(Array.isArray(data.tiles) && data.tiles.length > 0 && data.tiles.length <= 600, 'Paint up to 600 tiles at a time.');
+    const map = findMap(state, data.mapId);
+    const overrides = map.roofOverrides ??= {};
+    let changed = false;
+    for (const point of data.tiles) {
+      const { x, y } = coordinates(map, point?.x, point?.y);
+      const key = `${x},${y}`;
+      if (data.roof === 'auto') {
+        if (Object.hasOwn(overrides, key)) {
+          delete overrides[key];
+          changed = true;
+        }
+      } else if (overrides[key] !== data.roof) {
+        overrides[key] = data.roof;
+        changed = true;
+      }
+    }
+    return changed;
+  },
+
   paintTiles(state, _session, data) {
     requireGame(Array.isArray(data.tiles) && data.tiles.length > 0 && data.tiles.length <= 600, 'Paint up to 600 tiles at a time.');
     return paintTerrain(state, findMap(state, data.mapId), data, data.tiles, false);
@@ -1136,14 +1180,17 @@ const dmActions = {
   updateActor(state, _session, data) {
     const actor = findActor(state, data.actorId);
     const next = { ...actor };
-    if (data.name !== undefined) next.name = text(data.name, 48, 'a creature name');
+    if (data.name !== undefined) next.name = text(data.name, actor.kind === 'player' ? 60 : 48, 'a creature name');
     if (data.notes !== undefined) {
       requireGame(typeof data.notes === 'string', 'Enter notes as text.');
       next.notes = data.notes.trim().slice(0, 1500);
     }
     if (data.hidden !== undefined && actor.kind !== 'player') next.hidden = Boolean(data.hidden);
     if (data.maxHp !== undefined) next.maxHp = integer(data.maxHp, 1, 2000, 'Maximum HP');
-    if (data.ac !== undefined) next.ac = integer(data.ac, 0, 40, 'Armor Class');
+    if (data.ac !== undefined) {
+      next.ac = integer(data.ac, 0, actor.kind === 'player' ? 60 : 40, 'Armor Class');
+      if (actor.kind === 'player' && next.ac !== actor.ac) next.sheetOverrides = { ...actor.sheetOverrides, ac: next.ac };
+    }
     if (data.conditions !== undefined) {
       requireGame(Array.isArray(data.conditions) && data.conditions.every((condition) => CONDITIONS.has(condition)), 'Choose known conditions.');
       next.conditions = [...new Set(data.conditions)];

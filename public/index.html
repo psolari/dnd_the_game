@@ -47,7 +47,8 @@
         </section>
         <section id="dice-panel" class="panel-section dice-section" hidden>
           <div class="section-heading"><span data-icon="die" aria-hidden="true"></span><h2>Dice</h2></div>
-          <div class="dice-grid" aria-label="Roll a die">
+          <label class="dice-quantity"><span>Quantity</span><input id="dice-quantity" type="number" min="1" max="100" value="1" inputmode="numeric"></label>
+          <div class="dice-grid" aria-label="Roll dice">
             <button class="die-button" type="button" data-roll="d4">d4</button><button class="die-button" type="button" data-roll="d6">d6</button><button class="die-button" type="button" data-roll="d8">d8</button><button class="die-button" type="button" data-roll="d10">d10</button><button class="die-button" type="button" data-roll="d12">d12</button><button class="die-button" type="button" data-roll="d20">d20</button>
           </div>
         </section>
@@ -61,20 +62,14 @@
             <div class="camera-tools" id="camera-tools" hidden>
               <button class="icon-button" type="button" id="rotate-left" title="Rotate camera left" aria-label="Rotate camera left"><span data-icon="rotate-left" aria-hidden="true"></span></button>
               <button class="icon-button" type="button" id="rotate-right" title="Rotate camera right" aria-label="Rotate camera right"><span data-icon="rotate-right" aria-hidden="true"></span></button>
+              <button class="icon-button" type="button" id="roof-switch" title="Show roofs" aria-label="Show roofs" aria-pressed="false" hidden><span data-icon="roof" aria-hidden="true"></span></button>
               <button class="icon-button" type="button" id="camera-switch" title="Switch camera" aria-label="Switch camera"><span data-icon="eye" aria-hidden="true"></span></button>
             </div>
           </div>
           <section id="object-focus" class="object-focus" aria-label="Object interaction" hidden></section>
           <section id="dice-tray" class="dice-tray" aria-label="Dice result" data-state="idle" hidden>
-            <header class="dice-tray-header">
-              <span data-icon="die" aria-hidden="true"></span>
-              <strong data-dice-label>Dice roll</strong>
-              <span class="dice-total" data-dice-total></span>
-              <button type="button" class="icon-button" data-dice-dismiss aria-label="Dismiss dice result"><span data-icon="x" aria-hidden="true"></span></button>
-            </header>
             <canvas aria-hidden="true"></canvas>
-            <div class="dice-face-captions" data-dice-faces aria-hidden="true"></div>
-            <p class="dice-summary" data-dice-summary aria-hidden="true"></p>
+            <div class="visually-hidden" data-dice-faces aria-hidden="true"></div>
             <p class="visually-hidden" data-dice-narration role="status" aria-live="polite" aria-atomic="true"></p>
           </section>
           <div class="map-bottom">
@@ -86,20 +81,51 @@
           <div id="active-actor" class="active-actor"><span data-icon="compass" aria-hidden="true"></span><span>Campaign table</span></div>
           <div id="action-buttons" class="action-buttons"></div>
         </div>
-        <section class="chronicle" aria-label="Session log and chat">
-          <div class="section-heading"><span data-icon="book" aria-hidden="true"></span><h2>Chronicle</h2><button id="clear-notice" hidden type="button" class="text-button">Clear notice</button></div>
-          <div id="log" class="log" role="log" aria-live="polite"><p class="empty">Session actions and chat appear here.</p></div>
-          <form id="chat-form" class="chat-form" hidden>
-            <input id="chat-message" name="text" maxlength="280" placeholder="Message the table…" aria-label="Message the table" autocomplete="off" required>
-            <button type="submit" class="button compact" aria-label="Send message"><span data-icon="send" aria-hidden="true"></span></button>
-          </form>
-        </section>
+        <div class="play-footer">
+          <details id="chronicle" class="chronicle">
+            <summary><span data-icon="book" aria-hidden="true"></span> Chronicle <span id="chat-unread" class="chat-unread" hidden></span></summary>
+            <div id="log" class="log" role="log" aria-live="polite"><p class="empty">Session actions and chat appear here.</p></div>
+            <form id="chat-form" class="chat-form" hidden>
+              <input id="chat-message" name="text" maxlength="280" placeholder="Message the table…" aria-label="Message the table" autocomplete="off" required>
+              <button type="submit" class="button compact" aria-label="Send message"><span data-icon="send" aria-hidden="true"></span></button>
+            </form>
+          </details>
+          <div id="dice-readout" class="dice-readout" hidden>
+            <span data-icon="die" aria-hidden="true"></span>
+            <span><strong data-dice-label></strong><small data-dice-summary></small></span>
+            <b data-dice-total></b>
+            <button type="button" class="icon-button" data-dice-dismiss aria-label="Dismiss dice result"><span data-icon="x" aria-hidden="true"></span></button>
+          </div>
+        </div>
       </section>
       <aside class="rail detail-rail" aria-label="Table controls">
         <div id="detail-panel"></div>
       </aside>
     </div>
   </main>
+  <dialog id="reading-dialog" class="reading-dialog" aria-labelledby="reading-title">
+    <header><span data-icon="book" aria-hidden="true"></span><h2 id="reading-title"></h2><button type="button" id="close-reading" class="icon-button" aria-label="Close reading"><span data-icon="x" aria-hidden="true"></span></button></header>
+    <p id="reading-body"></p>
+  </dialog>
+  <dialog id="character-workbench" class="workbench-dialog" aria-labelledby="workbench-title">
+    <form class="workbench-form" novalidate>
+      <header class="wb-header">
+        <span class="wb-mark" data-icon="book" aria-hidden="true"></span>
+        <h2 id="workbench-title">Character sheet</h2>
+        <button type="button" class="icon-button" data-wb="close" aria-label="Close character sheet"><span data-icon="x" aria-hidden="true"></span></button>
+      </header>
+      <nav id="workbench-steps" aria-label="Character sheet sections"></nav>
+      <div id="workbench-content" tabindex="-1"></div>
+      <footer class="wb-footer">
+        <p class="form-feedback" data-form-feedback role="status"></p>
+        <div>
+          <button type="button" class="button ghost" data-wb="previous">Back</button>
+          <button type="button" class="button ghost" data-wb="next">Next</button>
+          <button type="submit" class="button">Save character sheet</button>
+        </div>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="session-dialog" class="dialog" aria-labelledby="dialog-title">
     <div class="dialog-heading"><h2 id="dialog-title">Table session</h2><button type="button" id="close-session" class="icon-button" aria-label="Close session settings"><span data-icon="x" aria-hidden="true"></span></button></div>
     <div id="session-dialog-body"></div>

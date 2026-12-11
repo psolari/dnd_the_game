@@ -1,0 +1,768 @@
+const abilityKeys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
+const standard = [15, 14, 13, 12, 10, 8];
+const pointCosts = [0, 1, 2, 3, 4, 5, 7, 9];
+const recommendedBuy = [15, 15, 13, 12, 8, 8];
+const stages = [
+  ['origins', 'Origins'], ['abilities', 'Abilities'], ['training', 'Training'],
+  ['equipment', 'Equipment'], ['magic', 'Magic'], ['record', 'Journal'], ['review', 'Review'],
+];
+const backgroundsText = {
+  acolyte: 'Study and service in a temple or other place of learning.',
+  criminal: 'Survived by taking risks and moving unnoticed.',
+  sage: 'Dedicated to discovering and preserving knowledge.',
+  soldier: 'Trained in drills, discipline, and battlefield survival.',
+  custom: 'Choose background bonuses in Abilities and set the origin feat and training for your table.',
+};
+const languages = ['Common', 'Common Sign Language', 'Draconic', 'Dwarvish', 'Elvish', 'Giant', 'Gnomish', 'Goblin', 'Halfling', 'Orc', 'Abyssal', 'Celestial', 'Deep Speech', 'Druidic', 'Infernal', 'Primordial', 'Sylvan', 'Thieves’ Cant', 'Undercommon'];
+const damages = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+const armorTraining = ['light-armor', 'medium-armor', 'heavy-armor', 'all-armor', 'shields'];
+const lineageDamageTypes = {
+  black: 'acid', blue: 'lightning', brass: 'fire', bronze: 'lightning', copper: 'acid', gold: 'fire',
+  green: 'poison', red: 'fire', silver: 'cold', white: 'cold', abyssal: 'poison', chthonic: 'necrotic', infernal: 'fire',
+};
+const toolCategories = new Set(['artisans-tools', 'musical-instruments', 'gaming-sets', 'other-tools']);
+const alignments = ['Lawful Good', 'Neutral Good', 'Chaotic Good', 'Lawful Neutral', 'Neutral', 'Chaotic Neutral', 'Lawful Evil', 'Neutral Evil', 'Chaotic Evil', 'Unaligned'];
+const recommendedSpells = {
+  bard: ['vicious-mockery', 'minor-illusion', 'healing-word', 'heroism', 'charm-person', 'dissonant-whispers'],
+  cleric: ['sacred-flame', 'guidance', 'thaumaturgy', 'bless', 'cure-wounds', 'healing-word', 'guiding-bolt'],
+  druid: ['produce-flame', 'druidcraft', 'entangle', 'cure-wounds', 'goodberry', 'thunderwave'],
+  paladin: ['bless', 'cure-wounds'],
+  ranger: ['hunters-mark', 'cure-wounds'],
+  sorcerer: ['fire-bolt', 'ray-of-frost', 'mage-hand', 'minor-illusion', 'magic-missile', 'shield'],
+  warlock: ['eldritch-blast', 'minor-illusion', 'hex', 'detect-magic'],
+  wizard: ['fire-bolt', 'mage-hand', 'ray-of-frost', 'magic-missile', 'mage-armor', 'shield', 'burning-hands', 'detect-magic', 'sleep'],
+};
+const sheetFields = [
+  'name', 'pronouns', 'ancestryId', 'lineageId', 'backgroundId', 'alignment', 'age', 'color', 'size',
+  'classLevels', 'xp', 'speciesName', 'backgroundName', 'className', 'abilityMethod', 'abilities', 'abilityBonuses',
+  'hp', 'maxHp', 'temporaryHp', 'hitDiceUsed', 'exhaustion', 'heroicInspiration', 'deathSaves', 'overrides',
+  'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
+  'skillBonuses', 'saveIds', 'saveBonuses', 'trainingIds', 'masteredWeaponIds', 'toolProficiencies',
+  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems',
+  'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells',
+  'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
+  'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'concentration', 'resources',
+];
+const mergeFields = new Set(['abilities', 'overrides', 'currencies', 'slots']);
+const trainingLabel = id => id.replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase());
+const escape = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+const signed = value => value >= 0 ? `+${value}` : String(value).replace('-', '−');
+const modifier = score => Math.floor((Number(score) - 10) / 2);
+const copy = value => structuredClone(value);
+const lines = value => String(value ?? '').split('\n').map(entry => entry.trim()).filter(Boolean);
+const select = (choices, current, blank) => (blank === undefined ? '' : row('', blank, current || ''))
+  + choices.map(({ id, name }) => row(id, name, current)).join('');
+const row = (value, label, current) => `<option value="${escape(value)}"${String(current) === String(value) ? ' selected' : ''}>${escape(label)}</option>`;
+const field = (label, html, hint = '') => `<label class="wb-field"><span>${escape(label)}</span>${html}${hint ? `<small>${escape(hint)}</small>` : ''}</label>`;
+const text = (key, value, max = 100, id = '', placeholder = '') => `<input data-bind="${key}" ${id ? `id="${id}" name="name"` : ''} value="${escape(value)}" maxlength="${max}" placeholder="${escape(placeholder)}">`;
+const number = (key, value, minimum, maximum, placeholder = '') => `<input type="number" data-bind="${key}" value="${escape(value)}" min="${minimum}" max="${maximum}" placeholder="${escape(placeholder)}" inputmode="numeric">`;
+const area = (key, value, max = 4000, placeholder = '') => `<textarea data-bind="${key}" maxlength="${max}" placeholder="${escape(placeholder)}">${escape(value)}</textarea>`;
+const choice = (key, data, value, blank) => `<select data-bind="${key}">${select(data, value, blank)}</select>`;
+const button = (label, command, value = '', extra = '') => `<button type="button" class="button ghost compact ${extra}" data-wb="${command}" data-id="${escape(value)}">${escape(label)}</button>`;
+const toggle = (key, value, label) => `<label class="wb-toggle"><input type="checkbox" data-bind="${key}" ${value ? 'checked' : ''}><span>${escape(label)}</span></label>`;
+const pill = (key, id, label, values) => `<label class="wb-pill"><input type="checkbox" data-list="${key}" value="${escape(id)}"${values?.includes(id) ? ' checked' : ''}><span>${escape(label)}</span></label>`;
+const group = (heading, contents, description = '') => `<section class="wb-group"><h3>${escape(heading)}</h3>${description ? `<p>${escape(description)}</p>` : ''}${contents}</section>`;
+const grid = html => `<div class="wb-grid">${html}</div>`;
+
+export function characterWorkbench(dialog, { catalog, onSave }) {
+  const content = dialog.querySelector('#workbench-content');
+  const steps = dialog.querySelector('#workbench-steps');
+  const warning = dialog.querySelector('[data-form-feedback]');
+  const form = dialog.querySelector('form');
+  let original;
+  let initial;
+  let draft;
+  let step;
+  let itemQuery = '';
+  let spellQuery = '';
+  let spellGroup = 'class';
+  let spellLevel = '';
+  let busy = false;
+
+  const deck = key => catalog[key] ?? [];
+  const entry = (key, id) => deck(key).find(item => item.id === id);
+  const mainClass = () => entry('classes', draft.classLevels[0].classId);
+  const species = () => entry('ancestries', draft.ancestryId);
+  const background = () => entry('backgrounds', draft.backgroundId);
+  const level = () => draft.classLevels.reduce((sum, category) => sum + (Number(category.level) || 0), 0);
+  const optionAt = category => entry('classes', category.classId)?.levels?.[(Number(category.level) || 1) - 1];
+  const nameOf = (key, id) => entry(key, id)?.name ?? trainingLabel(id || '');
+  const isEdit = () => Boolean(original);
+  const toolChoices = () => deck('items').filter(entry => toolCategories.has(entry.category)).map(item => item.name);
+  const classTraining = entry => (entry?.proficiencies ?? []).map(id => deck('weapons').find(item => `${item.id}s` === id)?.id ?? id)
+    .filter(id => armorTraining.includes(id) || ['simple-weapons', 'martial-weapons'].includes(id) || entry?.proficiencies.includes(`${id}s`) || Boolean(deck('weapons').find(item => item.id === id)));
+  const classTools = entry => (entry?.proficiencies ?? []).filter(id => id === 'herbalism-kit' || id.startsWith('tool-')).map(id => nameOf('items', id.replace(/^tool-/, '')));
+  const featureList = () => [...new Set(draft.classLevels.flatMap(category =>
+    entry('classes', category.classId)?.levels?.slice(0, category.level).flatMap(data => data.features ?? []) ?? []))];
+
+  function buildSpecs(actor) {
+    const empty = {
+      name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
+      color: '#c9a35c', abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
+      expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
+      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], customSpells: [], customFeats: [],
+      customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
+      inventory: [], knownSpellIds: [], spellIds: [], maxSlots: {}, slots: {}, autoSlots: true,
+      currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
+      vulnerabilities: [], conditionImmunities: [], heroicInspiration: true, exhaustion: 0, hitDiceUsed: 0,
+      xp: 0, temporaryHp: 0, hp: null, maxHp: null, deathSaves: { successes: 0, failures: 0, stable: false, dead: false },
+      customPact: false, resources: [],
+    };
+    if (!actor) return empty;
+    return {
+      ...empty, ...copy(actor), abilityMethod: 'manual', abilityBonuses: {},
+      classLevels: copy(actor.classLevels ?? [{ classId: actor.classId, level: actor.level, subclassName: actor.subclassName ?? '' }]),
+      knownSpellIds: [...(actor.knownSpellIds ?? actor.spellIds ?? [])], spellIds: [...(actor.spellIds ?? [])],
+      overrides: copy(actor.sheetOverrides ?? {}), autoSlots: !actor.slotMaximums,
+      trainingIds: [...(actor.trainingIds ?? classTraining(entry('classes', actor.classId)))],
+      toolProficiencies: [...(actor.toolProficiencies ?? [...new Set([...(entry('backgrounds', actor.backgroundId)?.tools ?? []).map(id => nameOf('items', id)), ...classTools(entry('classes', actor.classId))])])],
+      currencies: { ...empty.currencies, ...actor.currencies, gp: actor.gold ?? 0 },
+      overrideFeatures: Boolean(actor.featureOverrides), featureOverrides: [...(actor.featureOverrides ?? actor.featureNames ?? [])],
+      customPact: Boolean(actor.pactOverride),
+    };
+  }
+
+  function starterSpells() {
+    const known = new Set();
+    const prepared = new Set();
+    for (const category of draft.classLevels) {
+      const options = optionAt(category);
+      const max = Math.max(0, ...Object.keys(options?.slots ?? {}).map(Number));
+      const classOptions = deck('spells').filter(spell => spell.classes.includes(category.classId) && spell.level <= max);
+      const order = recommendedSpells[category.classId] ?? [];
+      const priority = [...classOptions].sort((a, b) => (order.includes(a.id) ? order.indexOf(a.id) : 1000) - (order.includes(b.id) ? order.indexOf(b.id) : 1000)
+        || a.level - b.level || a.name.localeCompare(b.name));
+      const cantrips = priority.filter(spell => !spell.level).slice(0, options?.cantripsKnown ?? 0);
+      const spells = priority.filter(spell => spell.level > 0);
+      const prepareCount = options?.preparedSpells ?? 0;
+      const book = category.classId === 'wizard' ? 6 + Math.max(0, category.level - 1) * 2 : prepareCount;
+      for (const spell of [...cantrips, ...spells.slice(0, Math.max(book, prepareCount))]) known.add(spell.id);
+      for (const spell of [...cantrips, ...spells.slice(0, prepareCount)]) prepared.add(spell.id);
+    }
+    draft.knownSpellIds = [...known];
+    draft.spellIds = [...prepared];
+  }
+
+  function assignClassScores(scores = standard) {
+    draft.abilities = Object.fromEntries((mainClass()?.recommended?.abilities ?? abilityKeys).map((id, index) => [id, scores[index]]));
+  }
+
+  function assignBackgroundBonuses() {
+    const options = background()?.abilityOptions ?? [];
+    const picked = (mainClass()?.recommended?.abilities ?? abilityKeys).filter(id => options.includes(id));
+    draft.abilityBonuses = picked.length ? { [picked[0]]: 2, [picked[1]]: 1 } : {};
+  }
+
+  function applyTraining() {
+    const klass = mainClass();
+    const recommended = klass?.recommended;
+    const origin = background();
+    draft.saveIds = [...(klass?.savingThrows ?? [])];
+    draft.trainingIds = classTraining(klass);
+    draft.toolProficiencies = [...new Set([...(origin?.tools ?? []).map(id => nameOf('items', id)), ...classTools(klass)])];
+    const trained = new Set(origin?.skills ?? []);
+    const classSkills = [...new Set([...(recommended?.skills ?? []), ...(klass?.skillOptions ?? [])])];
+    for (const id of classSkills.filter(id => !trained.has(id)).slice(0, recommended?.skills?.length ?? 0)) trained.add(id);
+    const speciesSkills = draft.ancestryId === 'human' ? deck('skills').map(skill => skill.id)
+      : draft.ancestryId === 'elf' ? ['perception', 'insight', 'survival'] : [];
+    const extra = speciesSkills.find(id => !trained.has(id));
+    if (extra) trained.add(extra);
+    draft.skillIds = [...trained];
+    draft.expertiseIds = klass?.id === 'rogue' ? draft.skillIds.slice(0, 2) : [];
+    const qualified = deck('weapons').filter(item => item.mastery &&
+      (draft.trainingIds.includes(`${item.group}-weapons`) || draft.trainingIds.includes(item.id)));
+    const ordered = [...new Set([recommended?.weaponId, 'dagger', 'quarterstaff', 'shortbow', ...qualified.map(item => item.id)])];
+    draft.masteredWeaponIds = ordered.filter(id => qualified.some(item => item.id === id)).slice(0, optionAt(draft.classLevels[0])?.masteriesKnown ?? 0);
+    draft.originFeatId = origin?.featId ?? '';
+  }
+
+  function applyKit() {
+    const kit = mainClass()?.recommended ?? {};
+    draft.inventory = [...(kit.inventory ?? [])];
+    draft.weaponId = kit.weaponId ?? 'unarmed-strike';
+    draft.armorId = kit.armorId ?? 'unarmored';
+    draft.shieldId = kit.shieldId ?? null;
+  }
+
+  function loadDefaults() {
+    assignClassScores();
+    assignBackgroundBonuses();
+    applyTraining();
+    applyKit();
+    starterSpells();
+  }
+
+  function show(actor, section = 'origins') {
+    if (!deck('classes').length) return;
+    original = actor ?? null;
+    draft = buildSpecs(original);
+    if (!actor) loadDefaults();
+    initial = original ? payload() : null;
+    step = section;
+    itemQuery = '';
+    spellQuery = '';
+    spellGroup = actor ? 'known' : 'class';
+    spellLevel = '';
+    busy = false;
+    render();
+    if (!dialog.open) dialog.showModal();
+    (section === 'abilities' ? dialog.querySelector('[data-bind="hp"]') : dialog.querySelector('#wb-name'))?.focus();
+  }
+
+  function origins() {
+    const lineages = species()?.subspecies ?? [];
+    const classes = draft.classLevels.map((category, index) => {
+      const definition = entry('classes', category.classId);
+      const disabled = draft.classLevels.filter((_, row) => index !== row).map(item => item.classId);
+      const candidates = deck('classes').filter(item => !disabled.includes(item.id));
+      return `<div class="wb-class-row">
+        ${field(index ? 'Additional class' : 'Class', choice(`classLevels.${index}.classId`, candidates, category.classId))}
+        ${field('Level', number(`classLevels.${index}.level`, category.level, 1, 20))}
+        ${field('Subclass', `<input data-bind="classLevels.${index}.subclassName" list="wb-subclass-${index}" maxlength="100" value="${escape(category.subclassName)}" placeholder="Choose or enter a subclass"><datalist id="wb-subclass-${index}">${(definition?.subclasses ?? []).map(name => row(name, name)).join('')}</datalist>`)}
+        ${index ? button('Remove', 'remove-class', index) : '<span></span>'}
+      </div>`;
+    }).join('');
+    return [
+      group('Identity', grid([
+        field('Character name', text('name', draft.name, 60, 'wb-name', 'Enter a name')),
+        field('Pronouns', text('pronouns', draft.pronouns, 40)),
+        field('Species', choice('ancestryId', deck('ancestries'), draft.ancestryId)),
+        lineages.length ? field('Lineage or ancestry', choice('lineageId', lineages, draft.lineageId, 'Choose a lineage')) : '',
+        field('Background', choice('backgroundId', deck('backgrounds'), draft.backgroundId)),
+        field('Alignment', choice('alignment', alignments.map(id => ({ id, name: id })), draft.alignment, 'Unspecified')),
+        field('Age', text('age', draft.age, 60)),
+        field('Miniature color', `<input type="color" data-bind="color" value="${escape(draft.color)}">`),
+        field('Size', text('size', draft.size, 30, '', species()?.size ?? 'Medium')),
+      ].join('')) + `<p class="wb-note">${escape(backgroundsText[draft.backgroundId] || '')} ${escape(species()?.traits?.join(' · ') ?? '')}</p>`),
+      group('Class and progression', `${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
+        'Class features and spell slots follow your level choices. Choose a subclass or enter a custom one.'),
+      group('Custom names', grid(
+        field('Species name on sheet', text('speciesName', draft.speciesName, 60)) +
+        field('Background name on sheet', text('backgroundName', draft.backgroundName, 60)) +
+        field('Class name on sheet', text('className', draft.className, 60)))),
+    ].join('');
+  }
+
+  function scores() {
+    const focus = isEdit() ? '' : `<div class="wb-tools">
+      ${field('Score method', choice('abilityMethod', [['standard', 'Standard array'], ['point-buy', '27-point buy'], ['rolled', 'Rolled'], ['manual', 'Manual']].map(([id, name]) => ({ id, name })), draft.abilityMethod))}
+      ${button(draft.abilityMethod === 'rolled' ? 'Roll 4d6, keep three' : draft.abilityMethod === 'point-buy' ? 'Recommended 27 points' : 'Recommended array', 'ability-default')}
+      <span id="wb-budget" class="wb-note"></span></div>`;
+    const range = draft.abilityMethod === 'point-buy' && !isEdit() ? [8, 15] : isEdit() ? [1, 30] : [3, 18];
+    const abilities = deck('abilities').map(({ id, name }) => `<div class="wb-ability">
+      ${field(name, number(`abilities.${id}`, draft.abilities[id], ...range))}
+      <small data-wb-ability="${id}"></small>
+    </div>`).join('');
+    const bonuses = !isEdit() ? group('Background ability bonuses', grid((background()?.abilityOptions ?? []).map(id =>
+      field(nameOf('abilities', id), choice(`abilityBonuses.${id}`, [0, 1, 2].map(value => ({ id: value, name: signed(value) })), draft.abilityBonuses[id] ?? 0))).join('')),
+    'Assign +2 and +1 to two scores or +1 to three scores.') : '';
+
+    return group('Ability scores', focus + `<div class="wb-ability-grid">${abilities}</div>`) + bonuses
+      + group('Health and resources', grid(
+        field('Current HP', number('hp', draft.hp, 0, 2000, isEdit() ? '' : 'Full')) +
+        field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000, isEdit() ? '' : 'Class average')) +
+        field('Temporary HP', number('temporaryHp', draft.temporaryHp, 0, 1000)) +
+        field('Hit dice spent', number('hitDiceUsed', draft.hitDiceUsed, 0, 20)) +
+        field('Exhaustion', number('exhaustion', draft.exhaustion, 0, 6)) +
+        toggle('heroicInspiration', draft.heroicInspiration, 'Heroic inspiration')) +
+        grid(field('Death save successes', number('deathSaves.successes', draft.deathSaves.successes, 0, 3)) +
+          field('Death save failures', number('deathSaves.failures', draft.deathSaves.failures, 0, 3)) +
+          toggle('deathSaves.stable', draft.deathSaves.stable, 'Stable at 0 HP') +
+          toggle('deathSaves.dead', draft.deathSaves.dead, 'Dead')))
+      + group('Combat overrides', grid([
+        ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
+        ['initiative', 'Initiative modifier', -40, 60], ['attacksPerAction', 'Attacks per action', 1, 12],
+      ].map(([id, name, min, max]) => field(name, number(`overrides.${id}`, draft.overrides[id], min, max, 'Automatic'))).join('')),
+      'Leave a field blank to use the value from your class, abilities, and equipment.')
+      + group('Conditions and damage defenses', `<div class="wb-pills">${deck('conditions').filter(item => item.id !== 'exhaustion').map(item => pill('conditions', item.id, item.name, draft.conditions)).join('')}</div>`
+        + [['resistances', 'Damage resistances'], ['immunities', 'Damage immunities'], ['vulnerabilities', 'Damage vulnerabilities']].map(([id, label]) =>
+          `<details class="wb-drawer"><summary>${label}</summary><div class="wb-pills">${damages.map(type => pill(id, type, trainingLabel(type), draft[id])).join('')}</div></details>`).join('')
+        + `<details class="wb-drawer"><summary>Condition immunities</summary><div class="wb-pills">${deck('conditions').map(item => pill('conditionImmunities', item.id, item.name, draft.conditionImmunities)).join('')}</div></details>`);
+  }
+
+  function training() {
+    const klass = mainClass();
+    const suggestion = !isEdit() && klass?.skillOptions ? `${klass.name} chooses ${klass.recommended.skills.length} from ${klass.skillOptions.length === deck('skills').length
+      ? 'any skills' : klass.skillOptions.map(id => nameOf('skills', id)).join(', ')}. Background and species training are selected alongside class skills.` : '';
+    const skillRows = deck('skills').map(skill => `<div class="wb-training-row">
+      <span>${escape(skill.name)} <small>${skill.ability.toUpperCase()}</small></span>
+      ${pill('skillIds', skill.id, 'Trained', draft.skillIds)}
+      ${pill('expertiseIds', skill.id, 'Expertise', draft.expertiseIds)}
+      ${field(`${skill.name} override`, number(`skillBonuses.${skill.id}`, draft.skillBonuses[skill.id], -30, 60, 'Auto'))}
+    </div>`).join('');
+    return group('Skills', `<div class="wb-training-table">${skillRows}</div>`, suggestion)
+      + group('Saving throws', grid(deck('abilities').map(ability =>
+        `<div class="wb-save-row">${pill('saveIds', ability.id, ability.name, draft.saveIds)}${field('Modifier override', number(`saveBonuses.${ability.id}`, draft.saveBonuses[ability.id], -30, 60, 'Auto'))}</div>`).join('')))
+      + group('Armor and weapon training', `<div class="wb-pills">${[...armorTraining, 'simple-weapons', 'martial-weapons'].map(id =>
+        pill('trainingIds', id, trainingLabel(id), draft.trainingIds)).join('')}</div>
+        <details class="wb-drawer"><summary>Individual weapons</summary><div class="wb-pills">${deck('weapons').filter(weapon => weapon.id !== 'unarmed-strike').map(item => pill('trainingIds', item.id, item.name, draft.trainingIds)).join('')}</div></details>
+        <details class="wb-drawer"><summary>Weapon masteries</summary><div class="wb-pills">${deck('weapons').filter(item => item.mastery).map(item =>
+          pill('masteredWeaponIds', item.id, `${item.name} · ${nameOf('masteries', item.mastery)}`, draft.masteredWeaponIds)).join('')}</div></details>`)
+      + group('Tools and languages', `<details class="wb-drawer"><summary>Tool proficiencies</summary><div class="wb-pills">${toolChoices().map(name => pill('toolProficiencies', name, name, draft.toolProficiencies)).join('')}</div></details>`
+        + grid(field('Custom tools', area('customTools', draft.toolProficiencies.filter(name => !toolChoices().includes(name)).join('\n'), 2500, 'One per line'))
+          + field('Other proficiencies', area('otherProficiencies', draft.otherProficiencies.join('\n'), 2500, 'One per line')))
+        + `<div class="wb-pills">${languages.map(id => pill('languages', id, id, draft.languages)).join('')}</div>`
+        + field('Additional languages', area('extraLanguages', draft.languages.filter(id => !languages.includes(id)).join('\n'), 1500, 'One per line')))
+      + group('Feats', field('Origin feat', choice('originFeatId', deck('feats').filter(feat => feat.type === 'origin'), draft.originFeatId, 'None'))
+        + `<div class="wb-pills">${deck('feats').map(item => pill('featIds', item.id, item.name, draft.featIds)).join('')}</div>`
+        + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')));
+  }
+
+  function equippedOptions(key, choices, fallback) {
+    const carried = new Set(draft.inventory);
+    return field({ weaponId: 'Equipped weapon', armorId: 'Worn armor', shieldId: 'Shield' }[key],
+      choice(key, choices.filter(item => carried.has(item.id)), draft[key], fallback));
+  }
+
+  function inventoryRows() {
+    const counts = new Map();
+    for (const id of draft.inventory) counts.set(id, (counts.get(id) ?? 0) + 1);
+    return [...counts.entries()].map(([id, count]) =>
+      `<div class="wb-item"><span>${escape(nameOf('items', id))}</span><small>×${count}</small>
+      ${button('Add one', 'item-add', id)}${button('Remove one', 'item-remove', id)}</div>`).join('')
+      || '<p class="wb-note">No equipment yet.</p>';
+  }
+
+  function itemChoices() {
+    if (!itemQuery.trim()) return '';
+    const s = itemQuery.toLowerCase().trim();
+    const items = deck('items').filter(item => `${item.name} ${item.category}`.toLowerCase().includes(s)).slice(0, 30);
+    return items.map(item => {
+      const cost = item.cost ? `${item.cost.quantity} ${item.cost.unit}` : '';
+      return `<div class="wb-item"><span>${escape(item.name)}</span><small>${escape(cost)}</small>${button('Add', 'item-add', item.id)}</div>`;
+    }).join('') || '<p class="wb-note">No items match.</p>';
+  }
+
+  function equipment() {
+    return group('Equipment and inventory',
+      `<div class="wb-tools">${button('Load class kit', 'kit')}${button('Clear inventory', 'kit-clear')}</div>`
+      + `<div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
+      + field('Find equipment', `<input id="wb-item-query" type="search" value="${escape(itemQuery)}" placeholder="Weapon, pack, potion…">`)
+      + `<div id="wb-item-results" class="wb-list wb-search">${itemChoices()}</div>`
+      + field('Custom items and quantities', area('customItems', draft.customItems.join('\n'), 4000, 'One entry per line')))
+      + group('Equipped items', `<div id="wb-equipped" class="wb-grid">${equipmentFields()}</div>
+        <details class="wb-drawer"><summary>Attunement</summary><div id="wb-attunements" class="wb-pills">${attunementFields()}</div></details>`)
+      + group('Coin purse', grid(['cp', 'sp', 'ep', 'gp', 'pp'].map(id => field(id.toUpperCase(), number(`currencies.${id}`, draft.currencies[id], 0, 100000000))).join('')));
+  }
+
+  function equipmentFields() {
+    return equippedOptions('weaponId', deck('weapons').filter(item => item.id !== 'unarmed-strike'), 'Unarmed')
+      + equippedOptions('armorId', deck('armor').filter(item => item.group !== 'shield' && item.id !== 'unarmored'), 'Unarmored')
+      + equippedOptions('shieldId', deck('armor').filter(item => item.group === 'shield'), 'No shield');
+  }
+
+  function attunementFields() {
+    return [...new Set(draft.inventory)].map(id => pill('attunements', id, nameOf('items', id), draft.attunements)).join('');
+  }
+
+  function allowedSpell(spell) {
+    return draft.classLevels.some(category => {
+      const cap = Math.max(0, ...Object.keys(optionAt(category)?.slots ?? {}).map(Number));
+      return spell.classes.includes(category.classId) && spell.level <= cap;
+    });
+  }
+
+  function spellOptions() {
+    const query = spellQuery.toLowerCase().trim();
+    return deck('spells').filter(spell => {
+      if (spellLevel !== '' && spell.level !== Number(spellLevel)) return false;
+      if (spellGroup === 'known' && !draft.knownSpellIds.includes(spell.id)) return false;
+      if (spellGroup === 'class' && !allowedSpell(spell)) return false;
+      return !query || `${spell.name} ${spell.school}`.toLowerCase().includes(query);
+    }).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
+      .map(spell => `<div class="wb-spell"><span>${escape(spell.name)}<small>${spell.level ? `Level ${spell.level}` : 'Cantrip'} · ${escape(trainingLabel(spell.school))}</small></span>
+      ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>`).join('')
+      || '<p class="wb-note">No spells in this view. You can change the class or level filter.</p>';
+  }
+
+  function autoMaximums() {
+    const ordinary = draft.classLevels.filter(category => category.classId !== 'warlock' && entry('classes', category.classId)?.spellAbility);
+    if (ordinary.length === 1) return optionAt(ordinary[0])?.slots ?? {};
+    const combined = ordinary.reduce((sum, category) => sum + (['paladin', 'ranger'].includes(category.classId) ? Math.ceil(category.level / 2) : category.level), 0);
+    return entry('classes', 'wizard')?.levels?.[combined - 1]?.slots ?? {};
+  }
+
+  function autoPact() {
+    const warlock = draft.classLevels.find(entry => entry.classId === 'warlock');
+    const [level, max] = Object.entries(warlock ? optionAt(warlock)?.slots ?? {} : {})[0] ?? [1, 0];
+    return max ? { level: Number(level), max, current: max } : null;
+  }
+
+  function magic() {
+    const counters = draft.classLevels.map(category => {
+      const options = optionAt(category);
+      return options?.preparedSpells ? `${nameOf('classes', category.classId)} level ${category.level} · ${options.cantripsKnown ?? 0} cantrips · ${options.preparedSpells} prepared` : '';
+    }).filter(Boolean);
+    const slots = draft.autoSlots ? autoMaximums() : draft.maxSlots;
+    const automaticPact = autoPact();
+    const pact = draft.customPact ? draft.pactMagic : automaticPact && { ...automaticPact, current: draft.pactMagic?.current ?? automaticPact.current };
+    return group('Spellbook and preparation', `<div class="wb-tools">${button('Suggested spells', 'spell-default')}<span id="wb-magic-count" class="wb-note"></span></div>
+      ${counters.length ? `<p class="wb-note">${escape(counters.join(' · '))}</p>` : ''}
+      ${grid(field('List', `<select id="wb-spell-filter">${select([{ id: 'class', name: 'Class and level' }, { id: 'known', name: 'Known' }, { id: 'all', name: 'All spells' }], spellGroup)}</select>`)
+      + field('Spell level', `<select id="wb-level-filter">${select(Array.from({ length: 10 }, (_, index) => ({ id: index, name: index ? `Level ${index}` : 'Cantrip' })), spellLevel, 'All levels')}</select>`))}
+      ${field('Find a spell', `<input id="wb-spell-query" type="search" value="${escape(spellQuery)}" placeholder="Healing Word, Fire Bolt…">`)}
+      <div id="wb-spell-results" class="wb-list wb-search">${spellOptions()}</div>
+      ${field('Custom spells and rituals', area('customSpells', draft.customSpells.join('\n'), 3000, 'One entry per line'))}`)
+      + group('Spellcasting overrides', grid(
+        field('Casting ability', choice('overrides.spellAbility', deck('abilities'), draft.overrides.spellAbility, 'Automatic')) +
+        field('Spell attack', number('overrides.spellAttack', draft.overrides.spellAttack, -30, 60, 'Automatic')) +
+        field('Spell save DC', number('overrides.spellSaveDc', draft.overrides.spellSaveDc, 0, 60, 'Automatic')) +
+        field('Concentrating on', text('concentration', draft.concentration, 100))))
+      + group('Spell slots', `${toggle('autoSlots', draft.autoSlots, 'Calculate slot maximums from classes')}
+        <div class="wb-slot-grid">${Array.from({ length: 9 }, (_, index) => index + 1).map(slot =>
+          `<div><strong>Level ${slot}</strong>
+          ${field('Remaining', number(`slots.${slot}`, draft.slots[slot] ?? slots[slot] ?? 0, 0, 30))}
+          ${draft.autoSlots ? `<small>Maximum ${slots[slot] ?? 0}</small>` : field('Maximum', number(`maxSlots.${slot}`, slots[slot] ?? 0, 0, 30))}</div>`).join('')}</div>
+        ${toggle('customPact', draft.customPact, 'Override Pact Magic slots')}
+        ${pact && (draft.customPact || pact.max) ? grid(
+          field('Pact slot level', draft.customPact ? number('pactMagic.level', pact.level, 1, 9) : `<output>${pact.level}</output>`) +
+          field('Pact slots maximum', draft.customPact ? number('pactMagic.max', pact.max, 0, 30) : `<output>${pact.max}</output>`) +
+          field('Pact slots remaining', number('pactMagic.current', pact.current, 0, 30))) : ''}`);
+  }
+
+  function record() {
+    const resources = draft.resources.map((resource, index) => `<div class="wb-class-row">
+      ${field('Resource', text(`resources.${index}.name`, resource.name, 80, '', 'Rage, Focus Points, charges…'))}
+      ${field('Remaining', number(`resources.${index}.current`, resource.current, 0, 1000))}
+      ${field('Maximum', number(`resources.${index}.max`, resource.max, 0, 1000))}
+      ${button('Remove', 'remove-resource', index)}
+    </div>`).join('');
+    return group('Biography', grid(
+      field('Personality', area('personality', draft.personality, 1200)) +
+      field('Ideals', area('ideals', draft.ideals, 1200)) +
+      field('Bonds', area('bonds', draft.bonds, 1200)) +
+      field('Flaws', area('flaws', draft.flaws, 1200)) +
+      field('Appearance', area('appearance', draft.appearance, 1500))) +
+      field('Backstory', area('backstory', draft.backstory, 6000)))
+      + group('Traits and features', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
+        ${toggle('overrideFeatures', draft.overrideFeatures, 'Edit the class feature list')}
+        ${draft.overrideFeatures ? field('Class features', area('featureOverrides', draft.featureOverrides.join('\n'), 4000, 'One feature per line')) : ''}
+        ${field('Additional features', area('customFeatures', draft.customFeatures.join('\n'), 4000, 'One feature or house rule per line'))}
+        ${grid(field('Senses', text('senses', draft.senses, 250)) + field('Other movement speeds', text('movement', draft.movement, 250)))}`)
+      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign.')
+      + group('Notes', field('Character notes', area('characterNotes', draft.characterNotes, 5000)));
+  }
+
+  function review() {
+    const origin = [draft.speciesName || species()?.name, draft.backgroundName || background()?.name].filter(Boolean).join(' · ');
+    const classSummary = draft.classLevels.map(category =>
+      `${nameOf('classes', category.classId)} ${category.level}${category.subclassName ? ` (${category.subclassName})` : ''}`).join(' / ');
+    return group(draft.name || 'Unnamed character', `<div class="wb-review">
+      <div><span>Classes</span><strong>${escape(classSummary)}</strong></div>
+      <div><span>Origin</span><strong>${escape(origin)}</strong></div>
+      <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
+      <div><span>Training</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
+      <div><span>Equipment</span><strong>${draft.inventory.length} ${draft.inventory.length === 1 ? 'item' : 'items'} · ${draft.currencies.gp || 0} gp</strong></div>
+      <div><span>Magic</span><strong>${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared</strong></div>
+    </div>`);
+  }
+
+  function render(restoreFocus = false) {
+    const index = stages.findIndex(([id]) => id === step);
+    const current = document.activeElement?.dataset.bind;
+    dialog.querySelector('#workbench-title').textContent = isEdit() ? draft.name || 'Character sheet' : 'Create character';
+    dialog.dataset.stage = step;
+    steps.innerHTML = stages.map(([id, label], i) =>
+      `<button type="button" data-wb="step" data-id="${id}" ${i === index ? 'aria-current="step"' : ''}>${label}</button>`).join('');
+    const panels = { origins, abilities: scores, training, equipment, magic, record, review };
+    content.innerHTML = panels[step]();
+    if (!restoreFocus) content.scrollTop = 0;
+    const back = dialog.querySelector('[data-wb="previous"]');
+    const next = dialog.querySelector('[data-wb="next"]');
+    back.disabled = index === 0;
+    next.hidden = index === stages.length - 1;
+    const save = dialog.querySelector('[type="submit"]');
+    save.hidden = !isEdit() && step !== 'review';
+    save.textContent = isEdit() ? 'Save character sheet' : 'Create character';
+    save.disabled = busy;
+    warning.textContent = '';
+    if (restoreFocus && current) [...content.querySelectorAll('[data-bind]')].find(input => input.dataset.bind === current)?.focus({ preventScroll: true });
+    guidance();
+  }
+
+  function finalScore(id) {
+    return (Number(draft.abilities[id]) || 0) + (isEdit() ? 0 : Number(draft.abilityBonuses[id] ?? 0));
+  }
+
+  function guidance() {
+    for (const element of content.querySelectorAll('[data-wb-ability]')) {
+      const score = finalScore(element.dataset.wbAbility);
+      element.textContent = `${score} final · ${signed(modifier(score))}`;
+    }
+    const budget = content.querySelector('#wb-budget');
+    if (budget && draft.abilityMethod === 'point-buy') {
+      const spent = abilityKeys.reduce((sum, key) => sum + (pointCosts[Number(draft.abilities[key]) - 8] ?? 0), 0);
+      budget.textContent = `${spent} / 27 points`;
+      budget.classList.toggle('error', spent > 27);
+    }
+    const count = content.querySelector('#wb-magic-count');
+    if (count) count.textContent = `${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared`;
+  }
+
+  function inventoryChanged() {
+    const statuses = new Set(draft.inventory);
+    for (const key of ['weaponId', 'armorId', 'shieldId']) {
+      if (draft[key] && !statuses.has(draft[key])) draft[key] = '';
+    }
+    draft.attunements = draft.attunements.filter(id => statuses.has(id));
+    content.querySelector('#wb-inventory').innerHTML = inventoryRows();
+    content.querySelector('#wb-equipped').innerHTML = equipmentFields();
+    content.querySelector('#wb-attunements').innerHTML = attunementFields();
+  }
+
+  function setBinding(key, value) {
+    const listFields = ['customItems', 'customSpells', 'customFeatures', 'customFeats', 'otherProficiencies', 'toolProficiencies', 'featureOverrides'];
+    if (listFields.includes(key)) draft[key] = lines(value);
+    else if (key === 'customTools') draft.toolProficiencies = [...draft.toolProficiencies.filter(name => toolChoices().includes(name)), ...lines(value)];
+    else if (key === 'extraLanguages') draft.languages = [...draft.languages.filter(id => languages.includes(id)), ...lines(value)];
+    else {
+      if (key === 'pactMagic.current' && !draft.pactMagic) draft.pactMagic = autoPact();
+      const parts = key.split('.');
+      const name = parts.pop();
+      let container = draft;
+      for (const part of parts) container = container[part] ??= {};
+      container[name] = value;
+    }
+  }
+
+  form.addEventListener('input', event => {
+    if (!draft) return;
+    const control = event.target;
+    const key = control.dataset.bind;
+    if (!key) {
+      if (control.id === 'wb-item-query') {
+        itemQuery = control.value;
+        content.querySelector('#wb-item-results').innerHTML = itemChoices();
+      }
+      if (control.id === 'wb-spell-query') {
+        spellQuery = control.value;
+        content.querySelector('#wb-spell-results').innerHTML = spellOptions();
+      }
+      return;
+    }
+    if (control.matches('select,[type="checkbox"]')) return;
+    setBinding(key, control.type === 'number' ? control.value === '' ? null : Number(control.value) : control.value);
+    guidance();
+  });
+
+  form.addEventListener('change', event => {
+    if (!draft) return;
+    const control = event.target;
+    const key = control.dataset.bind;
+    if (control.dataset.list) {
+      const id = control.dataset.list;
+      const update = (key, include) => {
+        draft[key] = include ? [...new Set([...draft[key], control.value])] : draft[key].filter(value => value !== control.value);
+        for (const checkbox of content.querySelectorAll(`[data-list="${key}"]`)) {
+          if (checkbox.value === control.value) checkbox.checked = include;
+        }
+      };
+      update(id, control.checked);
+      if (id === 'skillIds' && !control.checked) update('expertiseIds', false);
+      if (id === 'expertiseIds' && control.checked) update('skillIds', true);
+      if (id === 'knownSpellIds' && !control.checked) update('spellIds', false);
+      if (id === 'spellIds' && control.checked) update('knownSpellIds', true);
+      guidance();
+      return;
+    }
+    if (control.id === 'wb-spell-filter' || control.id === 'wb-level-filter') {
+      if (control.id === 'wb-spell-filter') spellGroup = control.value;
+      else spellLevel = control.value;
+      content.querySelector('#wb-spell-results').innerHTML = spellOptions();
+      return;
+    }
+    if (!key) return;
+    if (key === 'autoSlots') {
+      if (!control.checked) draft.maxSlots = { ...autoMaximums() };
+      setBinding(key, control.checked);
+      render(true);
+      return;
+    }
+    if (key === 'customPact' && control.checked) draft.pactMagic ??= autoPact() ?? { level: 1, max: 1, current: 1 };
+    const numeric = ['number'].includes(control.type) || key.startsWith('abilityBonuses.');
+    setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (key.startsWith('classLevels.') && key.endsWith('.classId')) {
+      draft.classLevels[Number(key.split('.')[1])].subclassName = '';
+      if (!isEdit()) {
+        if (key === 'classLevels.0.classId') loadDefaults();
+        else starterSpells();
+      }
+      render(true);
+    } else if (key === 'backgroundId') {
+      if (!isEdit()) {
+        assignBackgroundBonuses();
+        applyTraining();
+      }
+      render(true);
+    } else if (key === 'ancestryId') {
+      draft.lineageId = '';
+      if (!isEdit()) {
+        draft.heroicInspiration = draft.ancestryId === 'human';
+        draft.resistances = draft.ancestryId === 'dwarf' ? ['poison'] : [];
+        applyTraining();
+      }
+      render(true);
+    } else if (key === 'lineageId' && !isEdit()) {
+      const resistance = lineageDamageTypes[draft.lineageId.split('-').at(-1)];
+      draft.resistances = resistance ? [resistance] : [];
+    } else if (key.startsWith('classLevels.') && key.endsWith('.level')) {
+      const output = content.querySelector('output');
+      if (output) output.textContent = String(level());
+      if (!isEdit()) starterSpells();
+    } else if (key === 'abilityMethod') {
+      if (control.value === 'standard') assignClassScores();
+      if (control.value === 'point-buy') draft.abilities = Object.fromEntries(abilityKeys.map(key => [key, 8]));
+      render(true);
+    } else if (['overrideFeatures', 'customPact'].includes(key)) {
+      if (key === 'overrideFeatures' && control.checked && !draft.featureOverrides.length) draft.featureOverrides = featureList();
+      render(true);
+    }
+  });
+
+  function navigate(destination) {
+    step = destination;
+    render();
+    content.focus({ preventScroll: true });
+  }
+
+  dialog.addEventListener('click', event => {
+    const target = event.target.closest('[data-wb]');
+    if (!target || !draft) return;
+    const { wb, id } = target.dataset;
+    const index = stages.findIndex(([id]) => id === step);
+    if (wb === 'close') dialog.close();
+    if (wb === 'step') navigate(id);
+    if (wb === 'next' && index < stages.length - 1) navigate(stages[index + 1][0]);
+    if (wb === 'previous' && index > 0) navigate(stages[index - 1][0]);
+    if (wb === 'ability-default') {
+      if (draft.abilityMethod === 'rolled') {
+        draft.abilities = Object.fromEntries(abilityKeys.map(key => {
+          const results = [...crypto.getRandomValues(new Uint32Array(4))].map(value => value % 6 + 1).sort((a, b) => b - a);
+          return [key, results[0] + results[1] + results[2]];
+        }));
+      } else assignClassScores(draft.abilityMethod === 'point-buy' ? recommendedBuy : standard);
+      render();
+    }
+    if (wb === 'spell-default') {
+      starterSpells();
+      if (!isEdit()) spellGroup = 'class';
+      content.querySelector('#wb-spell-results').innerHTML = spellOptions();
+      guidance();
+    }
+    if (wb === 'kit') { applyKit(); inventoryChanged(); }
+    if (wb === 'kit-clear') { draft.inventory = []; inventoryChanged(); }
+    if (wb === 'item-add' && draft.inventory.length < 100) { draft.inventory.push(id); inventoryChanged(); }
+    if (wb === 'item-remove') {
+      const position = draft.inventory.indexOf(id);
+      if (position !== -1) draft.inventory.splice(position, 1);
+      inventoryChanged();
+    }
+    if (wb === 'add-class') {
+      const unused = deck('classes').find(item => !draft.classLevels.some(category => category.classId === item.id));
+      if (unused && level() < 20) {
+        draft.classLevels.push({ classId: unused.id, level: 1, subclassName: '' });
+        if (!isEdit()) starterSpells();
+        render();
+      } else warning.textContent = 'Total character level cannot exceed 20.';
+    }
+    if (wb === 'remove-class') {
+      draft.classLevels.splice(Number(id), 1);
+      if (!isEdit()) starterSpells();
+      render();
+    }
+    if (wb === 'add-resource' && draft.resources.length < 20) {
+      const index = draft.resources.push({ name: '', max: 1, current: 1 }) - 1;
+      render(true);
+      content.querySelector(`[data-bind="resources.${index}.name"]`)?.focus();
+    }
+    if (wb === 'remove-resource') {
+      draft.resources.splice(Number(id), 1);
+      render(true);
+    }
+  });
+
+  function payload() {
+    const output = copy(Object.fromEntries(sheetFields.filter(key => draft[key] !== undefined).map(key => [key, draft[key]])));
+    for (const key of ['hp', 'maxHp']) if (output[key] === null) delete output[key];
+    for (const key of ['spellAbility', 'ac', 'speed', 'initiative', 'proficiency', 'attacksPerAction', 'spellAttack', 'spellSaveDc']) {
+      if (output.overrides[key] === '') output.overrides[key] = null;
+    }
+    output.pactMagic = draft.customPact ? draft.pactMagic : null;
+    if (!draft.customPact && autoPact() && draft.pactMagic?.current != null) {
+      output.pactCurrent = draft.pactMagic.current;
+    }
+    output.shieldId ||= null;
+    output.weaponId ||= 'unarmed-strike';
+    output.armorId ||= 'unarmored';
+    if (!draft.overrideFeatures) output.featureOverrides = null;
+    for (const key of ['slots', 'maxSlots', 'currencies']) {
+      for (const [unit, amount] of Object.entries(output[key])) if (amount === null) output[key][unit] = 0;
+    }
+    if (isEdit()) {
+      delete output.abilityBonuses;
+      delete output.abilityMethod;
+    } else if (Object.keys(draft.slots).length) {
+      output.slots = { ...(draft.autoSlots ? autoMaximums() : output.maxSlots), ...output.slots };
+    } else delete output.slots;
+    if (output.autoSlots) delete output.maxSlots;
+    return output;
+  }
+
+  function changes() {
+    const output = payload();
+    if (!initial) return output;
+    const differs = (old, value) => JSON.stringify(old) !== JSON.stringify(value);
+    return Object.fromEntries(Object.entries(output).filter(([key, value]) => differs(initial[key], value)).map(([key, value]) => {
+      if (!mergeFields.has(key)) return [key, value];
+      return [key, Object.fromEntries(Object.entries(value).filter(([field, next]) => differs(initial[key]?.[field], next)))];
+    }));
+  }
+
+  function validate() {
+    if (!draft.name.trim()) return ['origins', 'Enter your character’s name.'];
+    if (!draft.classLevels.every(entry => Number.isInteger(entry.level) && entry.level >= 1) || level() > 20) {
+      return ['origins', 'Choose class levels totaling 1 to 20.'];
+    }
+    const range = isEdit() ? [1, 30] : [3, 18];
+    if (abilityKeys.some(id => !Number.isInteger(draft.abilities[id]) || draft.abilities[id] < range[0] || draft.abilities[id] > range[1])) {
+      return ['abilities', `Enter six whole-number ability scores from ${range[0]} to ${range[1]}.`];
+    }
+    if (!isEdit()) {
+      const used = abilityKeys.map(id => draft.abilities[id]);
+      if (draft.abilityMethod === 'standard' && (!used.every(value => standard.includes(value)) || new Set(used).size !== 6)) {
+        return ['abilities', 'Use each standard array score once, or choose a different score method.'];
+      }
+      if (draft.abilityMethod === 'point-buy' && (used.some(value => value < 8 || value > 15) || used.reduce((sum, value) => sum + pointCosts[value - 8], 0) > 27)) {
+        return ['abilities', 'Point buy uses at most 27 points and base scores from 8 to 15.'];
+      }
+      const bonuses = Object.values(draft.abilityBonuses).filter(Boolean).sort().join(',');
+      if (bonuses !== '1,2' && bonuses !== '1,1,1') return ['abilities', 'Choose +2 and +1, or three +1 bonuses.'];
+    }
+    if (draft.hp !== null && draft.maxHp !== null && draft.hp > draft.maxHp && (!initial || initial.hp !== draft.hp)) {
+      return ['abilities', 'Current hit points exceed maximum hit points.'];
+    }
+    if (draft.resources.some(resource => !resource.name.trim() || !Number.isInteger(resource.current) || !Number.isInteger(resource.max)
+      || resource.current < 0 || resource.max > 1000 || resource.current > resource.max)) {
+      return ['record', 'Give each resource a name and enter remaining uses from zero to its maximum.'];
+    }
+    return null;
+  }
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!draft || busy) return;
+    if (!isEdit() && step !== 'review') return;
+    const error = validate();
+    if (error) {
+      navigate(error[0]);
+      warning.textContent = error[1];
+      return;
+    }
+    busy = true;
+    try {
+      const sheet = changes();
+      if (original && !Object.keys(sheet).length || await onSave(original, sheet, form)) dialog.close();
+    } finally { busy = false; }
+  });
+  return { show };
+}

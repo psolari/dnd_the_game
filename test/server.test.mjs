@@ -425,6 +425,8 @@ test('map objects support editing, discovery, looting, seats, doors, traps and l
   const playerSeat = await unauthenticated.join('player', 'Player', playerCode);
   const dm = api(server.base, dmSeat.token);
   const player = api(server.base, playerSeat.token);
+  const guestSeat = await unauthenticated.join('player', 'Guest', playerCode);
+  const guest = api(server.base, guestSeat.token);
   let view = await dm.action('createMap', { name: 'Object workshop', width: 14, height: 12 });
   const mapId = view.maps.find(map => map.name === 'Object workshop').id;
   view = await dm.action('createMap', { name: 'Furnished inn', width: 14, height: 12, theme: 'tavern' });
@@ -478,6 +480,9 @@ test('map objects support editing, discovery, looting, seats, doors, traps and l
   assert.ok(findProp(view, hidden.id), 'an easy concealed object nearby is discoverable');
   view = await use(sign, 'use');
   assert.match(view.log.at(-1).text, /The lamp points east/);
+  assert.deepEqual(view.log.at(-1).reading, { title: sign.name, body: 'The lamp points east.' });
+  assert.equal((await dm.state()).log.at(-1).reading, undefined);
+  assert.ok(!(await guest.state()).log.some(entry => entry.reading || entry.text.includes('The lamp points east.')));
   view = await player.action('approachObject', { objectId: chest.id });
   const position = actorIn(view, id);
   assert.ok(Math.max(Math.abs(position.x - chest.x), Math.abs(position.y - chest.y)) <= 1);
@@ -513,4 +518,100 @@ test('map objects support editing, discovery, looting, seats, doors, traps and l
   assert.equal(view.mapId, inn.id);
   assert.equal(actorIn(view, id).mapId, inn.id);
   assert.equal(actorIn(view, id).gold, 17);
+});
+
+test('editable sheets and map lighting survive a restart and respect seat permissions', { timeout: 15000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'tablebound-sheets-'));
+  const save = join(temp, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(temp, { recursive: true, force: true });
+  });
+  const anon = api(server.base);
+  const dmSeat = await anon.join('dm', 'Director', dmCode);
+  const playerSeat = await anon.join('player', 'Player', playerCode);
+  const guestSeat = await anon.join('player', 'Guest', playerCode);
+  const dm = api(server.base, dmSeat.token);
+  const player = api(server.base, playerSeat.token);
+  const guest = api(server.base, guestSeat.token);
+  const mapId = (await dm.state()).mapId;
+  const square = { x: 3, y: 4 };
+  await player.action('setSceneLighting', { mapId, lighting: 'night' }, [403]);
+  await player.action('paintRoof', { mapId, tiles: [square], roof: 'cover' }, [403]);
+  await dm.action('setSceneLighting', { mapId, lighting: 'dusk' });
+  await dm.action('paintRoof', { mapId, tiles: [square], roof: 'cover' });
+  const openSquare = { x: 3, y: 5 };
+  await dm.action('paintRoof', { mapId, tiles: [openSquare], roof: 'open' });
+  let view = await dm.action('paintRoof', { mapId, tiles: [openSquare], roof: 'auto' });
+  assert.deepEqual(mapIn(view, mapId).roofOverrides, { '3,4': 'cover' });
+
+  const sheet = {
+    name: 'Nyra', buildSheet: true, ancestryId: 'elf', lineageId: 'elven-lineage-wood-elf', backgroundId: 'custom',
+    classLevels: [{ classId: 'wizard', level: 3, subclassName: 'Evoker' }, { classId: 'warlock', level: 2 }],
+    abilityMethod: 'standard', abilities: { str: 8, dex: 14, con: 13, int: 15, wis: 12, cha: 10 },
+    abilityBonuses: { int: 2, cha: 1 }, skillIds: ['arcana'], expertiseIds: ['arcana'], saveIds: ['int', 'wis'],
+    languages: ['Common', 'Draconic'], toolProficiencies: ['Alchemist’s Supplies'], trainingIds: ['simple-weapons'],
+    knownSpellIds: ['detect-magic', 'fire-bolt', 'mage-hand'], spellIds: ['detect-magic', 'fire-bolt'],
+    inventory: ['quarterstaff', 'spellbook', 'rope', 'rope'], weaponId: 'quarterstaff',
+    currencies: { gp: 16, sp: 4 }, hp: 9, maxHp: 20,
+    customItems: ['A copper astrolabe'], customSpells: ['Thread the Mist'],
+    characterNotes: 'A private note.', resources: [{ name: 'Wand charges', current: 2, max: 3 }],
+  };
+  await player.action('createCharacter', { ...sheet, abilityMethod: 'point-buy', abilities: { ...sheet.abilities, str: 15 } }, [400]);
+  view = await player.action('createCharacter', sheet);
+  const id = view.characterId;
+  const getPlayer = async () => actorIn(await player.state(), id);
+  let nyra = actorIn(view, id);
+  assert.equal(nyra.level, 5);
+  assert.equal(nyra.speed, 35);
+  assert.equal(nyra.abilities.int, 17);
+  assert.equal(nyra.gold, 16);
+  assert.deepEqual(nyra.pactMagic, { level: 1, max: 2, current: 2 });
+  assert.deepEqual(nyra.maxSlots, { 1: 4, 2: 2 });
+  assert.deepEqual(nyra.spellIds, ['detect-magic', 'fire-bolt']);
+  assert.ok(nyra.knownSpellIds.includes('mage-hand'));
+  assert.equal(nyra.inventory.filter(item => item === 'rope').length, 2);
+
+  const visitorView = await guest.action('createCharacter', { name: 'Visitor', classId: 'warlock' });
+  const visitorId = visitorView.characterId;
+  assert.deepEqual(actorIn(visitorView, visitorId).maxSlots, {});
+  assert.deepEqual(actorIn(visitorView, visitorId).pactMagic, { level: 1, max: 1, current: 1 });
+  const visitorCast = await guest.action('cast', { spellId: 'detect-magic', slotLevel: 1 });
+  assert.equal(actorIn(visitorCast, visitorId).pactMagic.current, 0);
+  await guest.action('editCharacter', { actorId: id, sheet: { hp: 20 } }, [403]);
+  assert.equal(actorIn(await guest.state(), id).characterNotes, undefined);
+  await player.action('editCharacter', { sheet: { hp: 5, inventory: ['fake-item'] } }, [400]);
+  assert.equal((await getPlayer()).hp, 9, 'a rejected edit leaves the character untouched');
+  await dm.action('updateActor', { actorId: id, hp: 6 });
+  view = await player.action('editCharacter', { sheet: {
+    maxHp: 26, temporaryHp: 4, overrides: { ac: 18 }, exhaustion: 1,
+    currencies: { gp: 22 }, slots: { 1: 1 }, pactCurrent: 1, featureOverrides: ['A custom feat'],
+  } });
+  nyra = actorIn(view, id);
+  assert.equal(nyra.hp, 6, 'saving other fields preserves the latest hit points');
+  assert.equal(nyra.maxHp, 26);
+  assert.equal(nyra.ac, 18);
+  assert.equal(nyra.speed, 30);
+  assert.equal(nyra.currencies.sp, 4);
+  assert.equal(nyra.gold, 22);
+  assert.deepEqual(nyra.slots, { 1: 1, 2: 2 });
+  assert.equal(nyra.pactMagic.current, 1);
+  view = await player.action('check', { skill: 'arcana' });
+  assert.equal(view.log.at(-1).dice.groups[0].modifier, 7, 'Expertise and exhaustion affect automated checks');
+  await player.action('editCharacter', { sheet: { hp: 0, deathSaves: { successes: 2, failures: 1 }, featureOverrides: null } });
+  nyra = await getPlayer();
+  assert.equal(nyra.deathSaves.successes, 2);
+  assert.equal(nyra.featureOverrides, undefined);
+  await player.action('editCharacter', { sheet: { hp: 11 } });
+  await server.stop();
+  server = await startServer(save);
+  const saved = await api(server.base, playerSeat.token).state();
+  nyra = actorIn(saved, id);
+  assert.equal(nyra.hp, 11);
+  assert.equal(nyra.deathSaves, undefined);
+  assert.equal(nyra.characterNotes, 'A private note.');
+  assert.deepEqual(nyra.resources, sheet.resources);
+  assert.equal(mapIn(saved, mapId).lighting, 'dusk');
+  assert.deepEqual(mapIn(saved, mapId).roofOverrides, { '3,4': 'cover' });
 });

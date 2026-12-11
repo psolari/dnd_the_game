@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bakeLighting, describeRooms, makeRoofs } from '../public/world-lighting.mjs';
 import {
   createMap, createStarterCampaign, findPath, hasLineOfSight, isWalkable, movementCost, TILE_TYPES,
 } from '../src/maps.mjs';
@@ -7,6 +8,40 @@ import {
 function openMap(width = 5, height = 3) {
   return createMap({ id: 'test-map', name: 'Test Map', width, height });
 }
+
+test('a furnished room covers its interior and leaves its approach outside', () => {
+  const map = createMap({ id: 'inn', name: 'The Inn', width: 14, height: 12, theme: 'tavern' });
+  const rooms = describeRooms(map);
+  const { x, y } = map.spawn;
+  assert.equal(rooms.rooms.length, 1);
+  assert.equal(rooms.roomAt(x, y), 0);
+  assert.equal(rooms.roomAt(x, y - 1), 0, 'the doorway is a threshold');
+  const inside = rooms.roomAt(x, y - 2);
+  assert.ok(inside > 0);
+  assert.ok(makeRoofs(map, rooms, 0).mesh.values.length > 0);
+  assert.equal(makeRoofs(map, rooms, inside).mesh.values.length, 0);
+
+  map.roofOverrides = { [`${x},${y - 2}`]: 'open', '0,0': 'cover' };
+  const revised = describeRooms(map);
+  assert.equal(revised.roomAt(x, y - 2), 0);
+  assert.ok(revised.roomAt(0, 0) > 0);
+  assert.equal(revised.rooms.length, 2);
+});
+
+test('local lights warm adjoining tiles and terrain blocks light across walls', () => {
+  const map = openMap(8, 7);
+  map.lighting = 'night';
+  for (const row of map.tiles) row[4] = 'wall';
+  const lantern = { id: 'lamp', type: 'lantern', x: 3, y: 3, lit: true };
+  const layout = describeRooms(map);
+  const lit = bakeLighting(map, layout, [lantern]);
+  const unlit = bakeLighting(map, layout, [{ ...lantern, lit: false }]);
+  assert.ok(lit.at(2, 3)[0] > unlit.at(2, 3)[0] + .25);
+  assert.ok(lit.at(2, 3)[0] > lit.at(2, 3)[2]);
+  assert.deepEqual(lit.at(5, 3), unlit.at(5, 3));
+  assert.ok(unlit.at(3, 3)[0] < unlit.at(1, 3)[0]);
+  assert.ok(bakeLighting({ ...map, lighting: 'day' }, layout).at(1, 3)[0] > unlit.at(1, 3)[0]);
+});
 
 test('starter maps use valid tiles and each prepared actor is reachable', () => {
   const { maps, mapId, placements } = createStarterCampaign();

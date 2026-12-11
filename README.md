@@ -14,9 +14,11 @@ npm start
 
 Open <http://localhost:3000> on the host computer. At startup the terminal prints a **Dungeon Master access code** and a **Player invite code**. Give friends the player code and the address they can reach. Use the DM code yourself. The starter campaign is ready to play as soon as the server starts.
 
-For both roles on the same computer, use two browser profiles or a normal window and a private window. Join one as **Dungeon Master** and the other as **Player**. In the player window, create a character. A Fighter starts with a longsword, armor, and a healing potion. A Wizard starts with a spellbook and spells.
+For both roles on the same computer, use two browser profiles or a normal window and a private window. Join one as **Dungeon Master** and the other as **Adventurer**. In the player window, choose **Create character**. The builder suggests a class kit and spell list that you can customize before joining the map.
 
 The server only needs to run while the table is playing or the DM is preparing. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+
+To update an existing checkout, stop the server, run `git pull` from the game folder, and start it again with `npm start`. Use the same `SAVE_FILE` to resume the campaign.
 
 ## Hosting for friends
 
@@ -83,11 +85,23 @@ A player's browser seat and character travel together. Return to the same server
 | --- | --- |
 | Explore | Use **WASD**, the arrow keys, or click a walkable square to watch your character walk there along a valid route. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
 | Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. Your weapon winds up while a single d20 tumbles. The hit result comes first, then any damage dice. Advantage and disadvantage still use both server rolls and show the comparison when the check settles. |
-| Cast | Choose a known spell from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
-| Check and roll | Use your sheet for ability checks, skill checks, and saving throws, or use the dice panel for an independent roll. Dice appear on screen with their results, which are also saved in the Chronicle. |
+| Cast | Choose a prepared spell or cantrip from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
+| Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. Only the dice appear over the board. The result appears below it. |
+| Read and chat | Use a sign, noticeboard, book, or other readable object to open its text in a reading window. Press **Esc** to close it. Open the compact **Chronicle** to see rolls, actions, and table messages, or press **T** to start typing a message. |
 | Manage gear | Open inventory to equip a weapon or armor or use a supported healing potion. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
+
+### Create and edit a character
+
+1. Open **Create character** and choose a name, species, lineage, background, and class. Set levels, add another class if you are multiclassing, and pick a subclass or enter one used at your table. A custom background lets you choose which abilities receive the background bonuses.
+2. In **Abilities**, choose standard array, 27-point buy, rolled, or manual scores. Assign the background bonuses and set any campaign-specific starting HP, defenses, and combat values.
+3. In **Training**, select skills, Expertise, saving throws, armor and weapon training, masteries, tools, languages, and feats. The suggestions depend on your origin and class. The sheet lists your selections and uses them for supported rolls.
+4. In **Equipment**, load the suggested kit or start with an empty inventory. Search for items, set quantities, choose equipment to wear or wield, and edit coins or attunement. Enter campaign-specific items in the custom list.
+5. In **Magic**, choose known and prepared spells and cantrips. Review your class slot limits and change remaining uses or maximums as needed. You can also record custom spells and rituals for the table to resolve.
+6. In **Journal**, record character details, custom features, and named resource counters for things such as class features and item charges. Click **Review**, then **Create character** to enter the map.
+
+Open **Edit sheet** at any time to update these choices, including XP, level, abilities, gear, spells, and conditions. **Adjust HP** opens the current, maximum, and temporary HP fields directly. Blank combat overrides use the calculated values. The Dungeon Master can also open a player’s sheet and make adjustments.
 
 ### Build an interactive map
 
@@ -96,12 +110,14 @@ A player's browser seat and character travel together. Return to the same server
 3. In **Objects**, browse the library or search for a prop. Click its thumbnail, press **R** or **Rotate** to turn it, then click an open tile to place it. Floors, built objects, and small details have separate layers. For example, put a rug below a table and a candle on top. Props with a large footprint show which tiles they occupy before placement.
 4. Use **Select** or the **On this map** list to inspect a placed object. You can move, rotate, copy, rename, hide, or remove it. The settings depend on the object. Add SRD equipment and gold to a chest, write a readable clue on a noticeboard, link a lever to a door, light, or trap, or link stairs and portals to another scene.
 5. Set a door or chest to **Locked** and choose its check DC. For a concealed object, enable both **Hidden from players** and **Can be found by searching**. Players can search from **Nearby**. An armed trap can trigger when someone crosses its square. A closed door and substantial scenery affect pathfinding and may block line of sight.
+6. In **Terrain**, set **Scene light** to daylight, dusk, or night. Lit campfires, lanterns, candles, torches, and braziers illuminate the area around them. Walls and large props cast shadows. Players can toggle interactive light sources where the scene permits.
+7. Enclosed rooms get roofs automatically. Each player sees a room's interior as their character walks in. In **Terrain → Roof**, paint **Cover** or **Open** for unusual layouts and courtyards, and use **Auto** to restore detection. The roof button in the DM's camera controls previews the covered map.
 
 A creature uses its first simple object interaction for free on its turn. Additional interactions use its action. Gold and taken items go into that character’s saved inventory. Object positions, door and container states, and remaining loot are saved with the campaign.
 
 ## Rules coverage
 
-The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. Character sheets track ability scores, proficiencies, HP, AC, Speed, XP, levels 1–20, equipment, spells, and slots. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
+The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
 
 This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reactions, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
 
@@ -111,7 +127,7 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 npm test
 ```
 
-The tests exercise terrain, pathfinding, line of sight, multiplayer permissions, hidden creatures, live state updates, combat events, object interactions, and resuming a saved campaign. For a manual smoke test, connect a DM and a player in separate browser profiles, create a character, and start an encounter beside the starter scout.
+The tests exercise terrain, pathfinding, line of sight, room and light calculation, multiplayer permissions, live combat events, object interactions, editable sheets, and campaign persistence. For a manual smoke test, connect a DM and a player in separate browser profiles. Build a furnished tavern, set it to night, and walk inside. Roll 2d4 and edit your character's HP before starting an encounter.
 
 ## Attribution
 

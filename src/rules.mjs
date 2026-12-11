@@ -1,8 +1,8 @@
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 
-const standardArray = [15, 14, 13, 12, 10, 8];
-const experience = [
+export const standardArray = [15, 14, 13, 12, 10, 8];
+export const experience = [
   0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000,
   85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000,
 ];
@@ -22,7 +22,24 @@ const kits = {
   wizard: { priority: 'int dex con wis cha str', weapon: 'quarterstaff', skills: 'arcana investigation', gear: 'spellbook component-pouch' },
 };
 
-const backgrounds = srd.backgrounds;
+const backgrounds = [...srd.backgrounds, {
+  id: 'custom', name: 'Custom background', abilityOptions: srd.abilities.map(ability => ability.id),
+  skills: [], tools: [], feat: '', featId: '',
+}];
+
+const classSkillOptions = {
+  barbarian: 'animal-handling athletics intimidation nature perception survival',
+  cleric: 'history insight medicine persuasion religion',
+  druid: 'arcana animal-handling insight medicine nature perception religion survival',
+  fighter: 'acrobatics animal-handling athletics history insight intimidation perception persuasion survival',
+  monk: 'acrobatics athletics history insight religion stealth',
+  paladin: 'athletics insight intimidation medicine persuasion religion',
+  ranger: 'animal-handling athletics insight investigation nature perception stealth survival',
+  rogue: 'acrobatics athletics deception insight intimidation investigation perception persuasion sleight-of-hand stealth',
+  sorcerer: 'arcana deception insight intimidation persuasion religion',
+  warlock: 'arcana deception history intimidation investigation nature religion',
+  wizard: 'arcana history insight investigation medicine nature religion',
+};
 
 const unarmed = {
   id: 'unarmed-strike', name: 'Unarmed Strike', category: 'weapon',
@@ -76,7 +93,20 @@ const specialSpellRules = {
 export const catalog = {
   abilities: srd.abilities,
   skills: srd.skills,
-  classes: srd.classes,
+  classes: srd.classes.map(entry => {
+    const kit = kits[entry.id];
+    const weapon = weaponAliases[kit.weapon] ?? kit.weapon;
+    return {
+      ...entry,
+      levels: srd.progression[entry.id],
+      skillOptions: classSkillOptions[entry.id]?.split(' ') ?? srd.skills.map(skill => skill.id),
+      recommended: {
+        abilities: kit.priority.split(' '), skills: kit.skills.split(' '),
+        inventory: [weapon, kit.armor, kit.shield, ...(kit.gear?.split(' ') ?? []), 'explorers-pack', 'potion-of-healing'].filter(Boolean),
+        weaponId: weapon, armorId: kit.armor ?? 'unarmored', shieldId: kit.shield ?? null,
+      },
+    };
+  }),
   ancestries: srd.ancestries,
   backgrounds,
   masteries: srd.masteries,
@@ -143,6 +173,7 @@ function advantageValue(value) {
 }
 
 function d20(modifier, advantage = 'normal', actor, label) {
+  modifier -= 2 * (actor?.exhaustion ?? 0);
   const keeps = advantageValue(advantage);
   const rolls = [randomInt(1, 21)];
   if (keeps !== 0) rolls.push(randomInt(1, 21));
@@ -161,16 +192,21 @@ function d20(modifier, advantage = 'normal', actor, label) {
 
 export function initiativeRoll(actor) {
   const alert = actor.originFeatId === 'alert' ? actor.proficiency : 0;
-  return d20(modifierFor(actor, 'dex') + alert, 'normal', actor, 'Initiative');
+  const modifier = actor.sheetOverrides?.initiative ?? modifierFor(actor, 'dex') + alert;
+  return d20(modifier, 'normal', actor, 'Initiative');
 }
 
 export function initiative(actor) {
   return initiativeRoll(actor).total;
 }
 
+export function deathSaveRoll(actor) {
+  return d20(0, 'normal', actor, 'Death save');
+}
+
 function ownsArmorProficiency(actor, equipped) {
   const classData = byId.classes.get(actor.classId);
-  const proficiency = classData?.proficiencies ?? [];
+  const proficiency = actor.trainingIds ?? classData?.proficiencies ?? [];
   if (!equipped || equipped.group === 'none' || !classData) return true;
   if (equipped.group === 'shield') return proficiency.includes('shields');
   return proficiency.includes('all-armor') || proficiency.includes(`${equipped.group}-armor`);
@@ -187,7 +223,8 @@ export function abilityCheck(actor, { ability, skill, save = false, advantage = 
 
   const explicit = save ? actor.saveBonuses?.[id] : actor.skillBonuses?.[skill];
   const trained = save ? actor.saveIds?.includes(id) : actor.skillIds?.includes(skill);
-  const bonus = trained ? actor.proficiency : 0;
+  const expert = !save && actor.expertiseIds?.includes(skill);
+  const bonus = expert ? actor.proficiency * 2 : trained ? actor.proficiency : 0;
   const impediment = (skill === 'stealth' && byId.armor.get(actor.armorId)?.stealthDisadvantage)
     || (['str', 'dex'].includes(id) && impairedByArmor(actor));
   const adjusted = impediment ? (advantageValue(advantage) > 0 ? 0 : -1) : advantage;
@@ -215,44 +252,91 @@ function recalculateGear(actor) {
   const ancestry = lineageFor(actor.ancestryId);
   const burden = worn.strength > actor.abilities.str ? 10 : 0;
   const monkSpeeds = [[2, 10], [6, 15], [10, 20], [14, 25], [18, 30]];
-  const lightweight = actor.classId === 'monk' && worn.group === 'none' && !shield
-    ? monkSpeeds.findLast(([level]) => level <= actor.level)?.[1] ?? 0 : 0;
-  const fastMovement = actor.classId === 'barbarian' && actor.level >= 5 && worn.group !== 'heavy' ? 10 : 0;
-  actor.speed = Math.max(5, ancestry.speed + lightweight + fastMovement - burden);
+  const classLevel = id => actor.classLevels?.find(entry => entry.classId === id)?.level ?? (actor.classId === id ? actor.level : 0);
+  const lightweight = worn.group === 'none' && !shield ? monkSpeeds.findLast(([level]) => level <= classLevel('monk'))?.[1] ?? 0 : 0;
+  const fastMovement = classLevel('barbarian') >= 5 && worn.group !== 'heavy' ? 10 : 0;
+  const woodElfSpeed = actor.lineageId === 'elven-lineage-wood-elf' ? 5 : 0;
+  if (worn.group !== 'none' && actor.featIds?.includes('defense')) actor.ac += 1;
+  actor.ac = actor.sheetOverrides?.ac ?? actor.ac;
+  const speed = actor.sheetOverrides?.speed ?? Math.max(5, ancestry.speed + woodElfSpeed + lightweight + fastMovement - burden);
+  actor.speed = Math.max(0, speed - 5 * (actor.exhaustion ?? 0));
 }
 
-function refreshProgression(actor) {
-  const progression = srd.progression[actor.classId]?.slice(0, actor.level) ?? [];
+const fullCasters = new Set(['bard', 'cleric', 'druid', 'sorcerer', 'wizard']);
+const halfCasters = new Set(['paladin', 'ranger']);
+
+export function migratePactMagic(actor) {
+  if (actor.classId !== 'warlock' || actor.classLevels || actor.pactMagic || actor.slotMaximums) return;
+  const [level, max] = Object.entries(actor.maxSlots ?? {})[0] ?? [];
+  if (!max) return;
+  actor.pactMagic = { level: Number(level), max, current: actor.slots?.[level] ?? 0 };
+  actor.maxSlots = {};
+  actor.slots = {};
+}
+
+export function refreshProgression(actor) {
+  const classes = actor.classLevels?.length ? actor.classLevels : [{ classId: actor.classId, level: actor.level }];
+  const primary = classes[0];
+  const progression = srd.progression[actor.classId]?.slice(0, primary.level) ?? [];
   const levelData = progression.at(-1);
   const previous = actor.maxSlots ?? {};
   const current = actor.slots ?? {};
-  actor.proficiency = 2 + Math.floor((actor.level - 1) / 4);
-  const fighterExtra = actor.classId === 'fighter' && actor.level >= 11 ? (actor.level >= 20 ? 3 : 2) : 1;
-  const extraAttack = ['barbarian', 'fighter', 'monk', 'paladin', 'ranger'].includes(actor.classId) && actor.level >= 5;
-  actor.attacksPerAction = 1 + (levelData?.extraAttacks ?? (extraAttack ? fighterExtra : 0));
+  const overrides = actor.sheetOverrides ?? {};
+  actor.proficiency = overrides.proficiency ?? 2 + Math.floor((actor.level - 1) / 4);
+  const extraAttacks = classes.map(({ classId, level }) => {
+    const extra = srd.progression[classId]?.[level - 1]?.extraAttacks;
+    if (Number.isInteger(extra)) return extra;
+    if (classId === 'fighter' && level >= 11) return level >= 20 ? 3 : 2;
+    return Number(['barbarian', 'fighter', 'monk', 'paladin', 'ranger'].includes(classId) && level >= 5);
+  });
+  actor.attacksPerAction = overrides.attacksPerAction ?? 1 + Math.max(0, ...extraAttacks);
   const masteryClasses = ['barbarian', 'fighter', 'paladin', 'ranger', 'rogue'];
   const masteryLimit = levelData?.masteriesKnown ?? (masteryClasses.includes(actor.classId) ? 2 : 0);
   const startingWeapon = kits[actor.classId]?.weapon;
   const weaponPriorities = [startingWeapon, 'dagger', 'quarterstaff', 'longsword', 'shortbow', 'greataxe'];
-  actor.masteredWeaponIds = [...new Set(weaponPriorities)].filter(id => {
-    const weapon = byId.weapons.get(id);
-    return weapon && weaponProficiency(actor, weapon);
-  }).slice(0, masteryLimit);
-  actor.featureNames = [...new Set(progression.flatMap(level => level.features ?? []))];
-  actor.maxSlots = { ...(levelData?.slots ?? {}) };
+  if (!actor.manualMasteries) {
+    actor.masteredWeaponIds = [...new Set(weaponPriorities)].filter(id => {
+      const weapon = byId.weapons.get(id);
+      return weapon && weaponProficiency(actor, weapon);
+    }).slice(0, masteryLimit);
+  }
+  actor.featureNames = [...new Set(classes.flatMap(({ classId, level }) =>
+    srd.progression[classId]?.slice(0, level).flatMap(entry => entry.features ?? []) ?? []))];
+
+  const ordinary = classes.filter(entry => entry.classId !== 'warlock' && byId.classes.get(entry.classId)?.spellAbility);
+  const spellLevel = ordinary.reduce((sum, entry) =>
+    sum + (fullCasters.has(entry.classId) ? entry.level : halfCasters.has(entry.classId) ? Math.ceil(entry.level / 2) : 0), 0);
+  const warlock = classes.find(entry => entry.classId === 'warlock');
+  const pact = warlock ? srd.progression.warlock?.[warlock.level - 1]?.slots ?? {} : {};
+  let slotMax = actor.classId === 'warlock' ? {} : levelData?.slots ?? {};
+  if (classes.length > 1) {
+    slotMax = ordinary.length > 1 ? srd.progression.wizard?.[spellLevel - 1]?.slots ?? {}
+      : ordinary.length === 1 ? srd.progression[ordinary[0].classId]?.[ordinary[0].level - 1]?.slots ?? {} : {};
+  }
+  const [pactLevel, pactMax] = Object.entries(pact)[0] ?? [];
+  const pactLimits = actor.pactOverride ?? (pactMax ? { level: Number(pactLevel), max: pactMax } : null);
+  if (pactLimits) {
+    const spent = Math.max(0, (actor.pactMagic?.max ?? 0) - (actor.pactMagic?.current ?? 0));
+    actor.pactMagic = { ...pactLimits, current: Math.max(0, pactLimits.max - spent) };
+  } else delete actor.pactMagic;
+  actor.maxSlots = { ...(actor.slotMaximums ?? slotMax) };
   actor.slots = Object.fromEntries(Object.entries(actor.maxSlots).map(([level, amount]) => {
     const expended = Math.max(0, (previous[level] ?? 0) - (current[level] ?? 0));
     return [level, Math.max(0, amount - expended)];
   }));
 
-  const highestSlot = Math.max(0, ...Object.keys(actor.maxSlots).map(Number));
-  const caster = byId.classes.get(actor.classId)?.spellAbility;
-  actor.spellIds = caster && (highestSlot > 0 || ['bard', 'cleric', 'druid', 'sorcerer', 'warlock', 'wizard'].includes(actor.classId))
-    ? catalog.spells.filter(spell => spell.classes.includes(actor.classId) && spell.level <= highestSlot).map(spell => spell.id)
-    : [];
+  const casterClass = classes.find(entry => byId.classes.get(entry.classId)?.spellAbility);
+  const caster = overrides.spellAbility ?? byId.classes.get(casterClass?.classId)?.spellAbility;
+  if (!actor.manualSpells) {
+    actor.spellIds = catalog.spells.filter(spell => classes.some(({ classId, level }) => {
+      const cap = Math.max(0, ...Object.keys(srd.progression[classId]?.[level - 1]?.slots ?? {}).map(Number));
+      return byId.classes.get(classId)?.spellAbility && spell.classes.includes(classId) && spell.level <= cap;
+    })).map(spell => spell.id);
+  }
   actor.spellAbility = caster ?? null;
-  actor.spellAttack = caster ? actor.proficiency + modifierFor(actor, caster) : null;
-  actor.spellSaveDc = caster ? 8 + actor.spellAttack : null;
+  actor.spellAttack = overrides.spellAttack ?? (caster ? actor.proficiency + modifierFor(actor, caster) : null);
+  actor.spellSaveDc = overrides.spellSaveDc ?? (caster ? 8 + actor.spellAttack : null);
+
   actor.nextLevelXp = experience[actor.level] ?? null;
   recalculateGear(actor);
 }
@@ -335,13 +419,15 @@ export function awardXp(actor, amount) {
   if (!Number.isSafeInteger(amount) || amount < 0 || amount > 1000000000) throw new Error('Enter a nonnegative whole amount of experience.');
   const fromLevel = actor.level;
   actor.xp = Math.min(Number.MAX_SAFE_INTEGER, actor.xp + amount);
-  actor.level = experience.findLastIndex(threshold => actor.xp >= threshold) + 1;
+  actor.level = Math.max(fromLevel, experience.findLastIndex(threshold => actor.xp >= threshold) + 1);
+  if (actor.classLevels?.length && actor.level > fromLevel) actor.classLevels[0].level += actor.level - fromLevel;
   if (actor.level > fromLevel) {
     const hpPerLevel = Math.max(1, Math.floor(actor.hitDie / 2) + 1 + modifierFor(actor, 'con'))
       + (actor.ancestryId === 'dwarf' ? 1 : 0);
     const increase = (actor.level - fromLevel) * hpPerLevel;
     actor.maxHp += increase;
     if (actor.hp > 0) actor.hp += increase;
+    if (actor.hitDiceUsed !== undefined) actor.hitDiceUsed = Math.min(actor.hitDiceUsed, actor.level);
     refreshProgression(actor);
   }
   return { fromLevel, level: actor.level, xp: actor.xp };
@@ -350,6 +436,12 @@ export function awardXp(actor, amount) {
 export function longRest(actor) {
   actor.hp = actor.maxHp;
   actor.slots = { ...actor.maxSlots };
+  if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
+  actor.hitDiceUsed = 0;
+  if (actor.exhaustion > 0) {
+    actor.exhaustion -= 1;
+    if (byId.classes.has(actor.classId)) recalculateGear(actor);
+  }
   if (actor.ancestryId === 'human') actor.heroicInspiration = true;
   return actor;
 }
@@ -393,8 +485,8 @@ export function useItem(actor, itemId, target = actor) {
 }
 
 function weaponProficiency(actor, weapon) {
-  const proficiencies = byId.classes.get(actor.classId)?.proficiencies ?? [];
-  if (weapon.id === unarmed.id || proficiencies.includes(`${weapon.group}-weapons`)) return actor.proficiency ?? 2;
+  const proficiencies = actor.trainingIds ?? byId.classes.get(actor.classId)?.proficiencies ?? [];
+  if (weapon.id === unarmed.id || proficiencies.includes(weapon.id) || proficiencies.includes(`${weapon.group}-weapons`)) return actor.proficiency ?? 2;
   const known = {
     'light-crossbow': 'light-crossbows', 'hand-crossbow': 'hand-crossbows',
     'heavy-crossbow': 'heavy-crossbows', shortsword: 'shortswords', quarterstaff: 'quarterstaffs',
@@ -424,8 +516,9 @@ export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = 
     dice += ability < 0 ? `-${Math.abs(ability)}` : `+${ability}`;
   }
   const reach = weapon.mode === 'melee' && weapon.properties.includes('reach') ? weapon.range + 5 : weapon.range;
+  const styleBonus = weapon.mode === 'ranged' && actor.featIds?.includes('archery') ? 2 : 0;
   return {
-    id: weapon.id, name: weapon.name, bonus: ability + weaponProficiency(actor, weapon),
+    id: weapon.id, name: weapon.name, bonus: ability + weaponProficiency(actor, weapon) + styleBonus,
     damage: [{ dice, type: weapon.damageType ?? 'untyped' }],
     range: thrownMelee ? weapon.throwRange : reach, longRange: thrownMelee ? weapon.throwLongRange : weapon.longRange,
     mode: thrownMelee ? 'ranged' : weapon.mode, reach,
@@ -510,22 +603,28 @@ function spellDice(notation, castModifier) {
 }
 
 function chooseSlot(actor, spell, requested) {
-  if (spell.level === 0) return 0;
+  if (spell.level === 0) return { slot: 0, pact: false };
+  const automatic = requested === undefined || requested === null || requested === 0 || requested === '';
   const available = Object.keys(actor.slots ?? {}).map(Number).sort((left, right) => left - right)
     .find(level => level >= spell.level && actor.slots[level] > 0);
-  const slot = requested === undefined || requested === null || requested === 0 || requested === ''
-    ? available : Number(requested);
+  const pact = actor.pactMagic;
+  const matchingPactLevel = !automatic && Number(requested) === pact?.level && !actor.maxSlots?.[pact.level];
+  if (requested === 'pact' || matchingPactLevel || (automatic && available === undefined && pact?.current > 0)) {
+    if (pact?.current > 0 && pact.level >= spell.level) return { slot: pact.level, pact: true };
+    throw new Error(`${actor.name} has no suitable Pact Magic slot for ${spell.name}.`);
+  }
+  const slot = automatic ? available : Number(requested);
   if (!Number.isInteger(slot) || slot < spell.level || slot > 9 || !(actor.slots?.[slot] > 0)) {
     throw new Error(`${actor.name} has no valid spell slot for ${spell.name}.`);
   }
-  return slot;
+  return { slot, pact: false };
 }
 
-function spellDamage(actor, target, spell, slot, { critical = false, multiplier = 1 } = {}) {
+function spellDamage(actor, target, spell, slot, { critical = false, multiplier = 1, castModifier = modifierFor(actor, actor.spellAbility) } = {}) {
   const parts = (spell.damage ?? []).map(part => {
     const content = valueAtOrBefore(part.byLevel, actor.level)
       ?? valueAtOrBefore(part.bySlot, slot);
-    return { type: part.type, dice: spellDice(content, modifierFor(actor, actor.spellAbility)) };
+    return { type: part.type, dice: spellDice(content, castModifier) };
   });
   return rollDamage(parts, target, { critical, multiplier, magical: true });
 }
@@ -537,15 +636,19 @@ export function resolveSpell(actor, target, spellId, options = {}) {
   if (!target && spell.type !== 'manual' && spell.target !== 'self') throw new Error('Choose a creature to target.');
   target ??= actor;
 
-  const slot = chooseSlot(actor, spell, options.slotLevel);
-  const heading = `${actor.name} casts ${spell.name}${slot ? ` (slot ${slot})` : ''}`;
-  const castModifier = modifierFor(actor, actor.spellAbility ?? byId.classes.get(actor.classId)?.spellAbility);
-  const attackBonus = actor.proficiency + castModifier;
+  const { slot, pact } = chooseSlot(actor, spell, options.slotLevel);
+  const heading = `${actor.name} casts ${spell.name}${slot ? ` (${pact ? 'pact ' : ''}slot ${slot})` : ''}`;
+  const additionalClass = actor.classLevels?.find(entry => spell.classes.includes(entry.classId) && byId.classes.get(entry.classId)?.spellAbility);
+  const ability = actor.sheetOverrides?.spellAbility ?? byId.classes.get(additionalClass?.classId)?.spellAbility
+    ?? actor.spellAbility ?? byId.classes.get(actor.classId)?.spellAbility;
+  const castModifier = modifierFor(actor, ability);
+  const attackBonus = actor.sheetOverrides?.spellAttack ?? actor.proficiency + castModifier;
+  const saveDc = actor.sheetOverrides?.spellSaveDc ?? 8 + attackBonus;
   const diceGroups = [];
   let result;
 
   if (spell.type === 'area-save') {
-    const dc = 8 + attackBonus;
+    const dc = saveDc;
     const dice = `${spell.damageDice + slot - spell.level}d${spell.die}`;
     const damageType = spell.damageType ?? 'fire';
     const damageRoll = rollDice(dice, { label: `Damage · ${damageType}` });
@@ -591,19 +694,19 @@ export function resolveSpell(actor, target, spellId, options = {}) {
       critical ||= roll.critical;
       const rolled = eldritchBlast
         ? rollDamage([{ type: 'force', dice: '1d10' }], target, { critical: roll.critical, magical: true })
-        : spellDamage(actor, target, spell, slot, roll);
+        : spellDamage(actor, target, spell, slot, { ...roll, castModifier });
       damage += rolled.damage;
       diceGroups.push(...rolled.diceGroups);
     }
     result = { hit: strikes.some(Boolean), damage, critical, text: `${heading} at ${target.name}. ${checks.join(', ')}. ${damage} damage.` };
     if (eldritchBlast) Object.assign(result, { projectiles: beamCount, strikes });
   } else if (spell.type === 'save') {
-    const dc = 8 + attackBonus;
+    const dc = saveDc;
     const roll = abilityCheck(target, { ability: spell.save, save: true, advantage: options.saveAdvantage });
     diceGroups.push(...roll.diceGroups);
     const passed = roll.total >= dc;
     const multiplier = passed ? (spell.saveSuccess === 'half' ? 0.5 : 0) : 1;
-    const rolled = multiplier ? spellDamage(actor, target, spell, slot, { multiplier }) : null;
+    const rolled = multiplier ? spellDamage(actor, target, spell, slot, { multiplier, castModifier }) : null;
     const damage = rolled?.damage ?? 0;
     if (rolled) diceGroups.push(...rolled.diceGroups);
     result = { damage, text: `${heading}. ${target.name} rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}. ${damage} damage.` };
@@ -614,12 +717,13 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     const damage = applyDamageDefenses(target, 'force', roll.total * darts, true);
     result = { hit: true, projectiles: darts, damage, text: `${heading} at ${target.name} for ${damage} damage.` };
   } else {
-    const { damage, diceGroups: damageDiceGroups } = spellDamage(actor, target, spell, slot);
+    const { damage, diceGroups: damageDiceGroups } = spellDamage(actor, target, spell, slot, { castModifier });
     diceGroups.push(...damageDiceGroups);
     result = { damage, text: `${heading} at ${target.name} for ${damage} damage.` };
   }
 
-  if (slot > 0) actor.slots[slot] -= 1;
+  if (pact) actor.pactMagic.current -= 1;
+  else if (slot > 0) actor.slots[slot] -= 1;
   if (spell.note && (result.damage > 0 || result.healing > 0)) result.text += ` ${spell.note}`;
   return { ...result, slotLevel: slot, diceGroups };
 }

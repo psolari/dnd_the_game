@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GameError, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
-import { catalog } from './rules.mjs';
+import { catalog, migratePactMagic } from './rules.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const saveFile = resolve(process.env.SAVE_FILE ?? fileURLToPath(new URL('../data/campaign.json', import.meta.url)));
@@ -31,6 +31,7 @@ function load() {
   if (saved.version !== 1 || !Array.isArray(saved.maps) || !Array.isArray(saved.actors) || !saved.sessions) {
     throw new Error(`Unrecognized campaign save at ${saveFile}.`);
   }
+  for (const actor of saved.actors) migratePactMagic(actor);
   return saved;
 }
 
@@ -61,7 +62,7 @@ async function readJson(request) {
   if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) {
     throw new GameError('Send a JSON request.', 415);
   }
-  const limit = 16 * 1024;
+  const limit = 64 * 1024;
   if (Number(request.headers['content-length']) > limit) throw new GameError('Request is too large.', 413);
   const chunks = [];
   let size = 0;
