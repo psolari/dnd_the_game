@@ -366,10 +366,92 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 }
 .dice-summary:empty { min-height: 20px; }
 .log-entry.dice { color: #dfc795; }
-@media (max-width: 470px) {
-  .dice-tray { inset: auto 6px 39px; width: calc(100% - 12px); }
+@media (max-width: 760px) {
+  .dice-tray {
+    position: fixed;
+    inset: auto 6px max(8px, env(safe-area-inset-bottom));
+    width: min(440px, calc(100% - 12px));
+  }
   .dice-tray canvas { height: clamp(66px, 11svh, 86px); }
 }
 @media (prefers-reduced-motion: reduce) {
   .dice-tray { animation: none; }
+}
+
+/* Scene building and interaction */
+.scene-build-links, .prop-toolbar, .terrain-brush-options { display: flex; flex-wrap: wrap; gap: 5px; }
+.scene-build-links { display: grid; grid-template-columns: 1fr 1fr; }
+.scene-build-links .button { justify-content: center; text-align: center; }
+.prop-toolbar .button, .terrain-brush-options .button { flex: 1 1 auto; justify-content: center; white-space: nowrap; }
+.studio-terrain { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.studio-terrain .terrain { padding: 8px; }
+.prop-brush-info {
+  display: flex; justify-content: space-between; align-items: center; gap: 9px;
+  padding: 8px; border: 1px solid #6a5437; border-radius: 8px; background: #372e22;
+}
+.prop-brush-info strong, .prop-brush-info small { display: block; }
+.prop-brush-info strong { color: var(--gold-light); font-size: 12px; }
+.prop-brush-info small { color: var(--muted); margin-top: 3px; font-size: 10px; }
+.prop-library-grid {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px;
+  max-height: min(52svh, 460px); overflow: auto; padding: 2px 3px 3px 2px; scrollbar-width: thin;
+}
+.prop-library-grid > .empty { grid-column: 1 / -1; }
+.prop-card {
+  position: relative; display: grid; align-content: start; justify-items: center; min-height: 76px; min-width: 0;
+  background: radial-gradient(ellipse at center 43%, #383226, #25231d 78%); border: 1px solid var(--edge);
+  border-radius: 7px; color: #d3c6ad; font-size: 10px; line-height: 1.13; text-align: center;
+  padding: 3px 3px 6px; overflow: hidden;
+}
+.prop-card img { width: 100%; max-width: 74px; height: 47px; object-fit: contain; filter: drop-shadow(0 4px 2px #0a0a0877); }
+.prop-card span { min-width: 0; overflow-wrap: anywhere; }
+.prop-card i { position: absolute; right: 5px; top: 5px; width: 5px; height: 5px; background: #ad8959; border-radius: 50%; }
+.prop-card:hover, .prop-card.active { border-color: #bea16b; color: #f7e4bd; background: radial-gradient(ellipse at center 44%, #4d3e27, #2d281e 85%); }
+.placed-prop-grid { display: grid; gap: 3px; max-height: 250px; overflow: auto; scrollbar-width: thin; }
+.placed-prop-grid .button { display: flex; text-align: start; justify-content: space-between; min-width: 0; }
+.placed-prop-grid .button span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.placed-prop-grid small { color: var(--muted); font-size: 10px; white-space: nowrap; }
+.placed-props .placed-prop-grid { margin: 0 5px 6px; }
+.player-objects .button { justify-content: start; }
+.player-objects img { width: 35px; height: 24px; object-fit: contain; }
+.player-objects small { margin-left: auto; }
+.prop-identity {
+  display: grid; grid-template-columns: 49px minmax(0,1fr) auto; gap: 7px; align-items: center;
+  padding: 7px; border: 1px solid var(--edge); border-radius: 8px; background: #26231b;
+}
+.prop-identity img, .object-focus-heading img { width: 49px; height: 37px; object-fit: contain; }
+.prop-identity h2 { font-size: 14px; line-height: 1.16; overflow-wrap: anywhere; }
+.prop-identity p { margin-top: 4px; font-size: 10px; color: var(--muted); }
+.prop-identity .icon-button { width: 26px; height: 26px; }
+.object-loot-editor { display: grid; gap: 6px; }
+.object-loot-list { list-style: none; display: grid; gap: 3px; padding: 0; margin: 3px 0 0; max-height: 129px; overflow: auto; }
+.object-loot-list li { display: flex; align-items: center; min-height: 25px; justify-content: space-between; gap: 8px; font-size: 11px; }
+.object-loot-list li .button { padding: 2px 5px; min-height: 23px; }
+.world-prop-label {
+  position: absolute; top: 0; left: 0; z-index: 1; pointer-events: none; max-width: 143px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 6px;
+  border: 1px solid #b58c536e; border-radius: 5px; font-weight: 690; font-size: 10px;
+  color: #f6e4be; background: #2a241bee; box-shadow: 0 2px 8px #14150f88;
+}
+.object-focus {
+  position: absolute; top: 44px; right: 10px; z-index: 4; width: min(236px, calc(100% - 20px));
+  padding: 7px 8px; border: 1px solid #94744d; border-radius: 9px;
+  background: linear-gradient(145deg, #312b20f5, #201d17f6); box-shadow: 0 6px 17px #0707056e;
+}
+.object-focus-heading { display: grid; grid-template-columns: 40px minmax(0, 1fr) 24px; gap: 5px; align-items: center; }
+.object-focus-heading img { width: 37px; height: 31px; }
+.object-focus-heading strong, .object-focus-heading small { display: block; }
+.object-focus-heading strong { font: 700 13px/1.14 var(--serif); overflow-wrap: anywhere; }
+.object-focus-heading small { color: var(--muted); font-size: 10px; padding-top: 3px; }
+.object-focus-heading .icon-button { width: 24px; height: 24px; }
+.object-focus-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.object-focus-actions:empty { display: none; }
+.object-focus kbd, .prop-brush-info kbd { color: #ebcd99; padding: 2px 4px; font: 600 10px/1 system-ui; border: 1px solid #8a6a47; border-radius: 3px; }
+.object-focus .object-loot-list:not(:empty) { margin-top: 6px; padding-top: 4px; border-top: 1px solid #67523675; }
+.dice-tray[data-stage="attack"] { --die-field: #49331d; }
+.dice-tray[data-stage="damage"] { --die-field: #4e2b21; }
+.dice-tray[data-stage] .dice-tray-header { background: linear-gradient(90deg, var(--die-field, transparent), transparent); }
+@media (max-width: 440px) {
+  .object-focus { top: 40px; right: 7px; width: min(198px, calc(100% - 14px)); padding: 5px 6px; }
+  .prop-library-grid { max-height: 52svh; }
 }

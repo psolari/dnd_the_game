@@ -1,7 +1,9 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
+import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import {
-  TILE_TYPES, createMap, createStarterCampaign, findPath, hasLineOfSight, isWalkable, movementCost,
+  TILE_TYPES, acceptsProp, createMap, createStarterCampaign, findPath, hasLineOfSight, isWalkable, movementCost,
 } from './maps.mjs';
 
 export class GameError extends Error {
@@ -89,21 +91,31 @@ function visibleCombat(state, session, actors) {
 }
 
 export function viewFor(state, session) {
-  const maps = session.role === 'dm' ? state.maps : state.maps.filter(({ id }) => id === state.mapId);
+  const maps = session.role === 'dm' ? state.maps : state.maps.filter(({ id }) => id === state.mapId).map(map => ({
+    ...map,
+    objects: (map.objects ?? []).filter(object => !object.hidden).map(object => {
+      const { id, type, x, y, rotation, name, open, locked, lit, armed, spent, on, items, coins, linkId, targetMapId } = object;
+      return {
+        id, type, x, y, rotation, name, open, locked, lit, armed, spent, on,
+        canLink: Boolean(linkId), canTravel: Boolean(targetMapId),
+        ...(open ? { items, coins } : {}),
+      };
+    }),
+  }));
   const actors = state.actors.filter((actor) => (
     canSee(actor, session) && (session.role === 'dm' || actor.mapId === state.mapId)
   ));
   const log = state.log.filter((entry) => (
     session.role === 'dm' || !entry.privateTo || entry.privateTo === session.id
-  )).map(({ id, text, kind, dice }) => ({ id, text, kind, dice }));
+  )).map(({ id, text, kind, dice, animation }) => ({ id, text, kind, dice, animation }));
   return {
     revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
     campaignName: state.name, mode: state.combat ? 'combat' : 'free', maps, mapId: state.mapId,
     actors: actors.map((actor) => {
       if (session.role === 'dm' || actor.id === session.characterId) return actor;
-      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove } = actor;
+      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove, weaponId, seatedAt } = actor;
       return {
-        id, name, mapId, x, y, kind, color, conditions, level, lastMove,
+        id, name, mapId, x, y, kind, color, conditions, level, lastMove, weaponId, seatedAt,
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
     }),
@@ -111,8 +123,8 @@ export function viewFor(state, session) {
   };
 }
 
-function tell(state, message, kind = 'system', privateTo = null, dice) {
-  state.log.push({ id: randomUUID(), text: message, kind, privateTo, dice });
+function tell(state, message, kind = 'system', privateTo = null, dice, animation) {
+  state.log.push({ id: randomUUID(), text: message, kind, privateTo, dice, animation });
   if (state.log.length > 150) state.log.splice(0, state.log.length - 150);
 }
 
@@ -197,6 +209,141 @@ function distance(actor, target) {
 function checkRange(state, actor, target, range) {
   requireGame(distance(actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
   requireGame(hasLineOfSight(findMap(state, actor.mapId), actor, target), 'Terrain blocks line of sight.', 409);
+}
+
+function animationLocation(kind, actor, target) {
+  return {
+    kind, mapId: actor.mapId, actorId: actor.id, targetId: target.id,
+    from: { x: actor.x, y: actor.y }, to: { x: target.x, y: target.y },
+  };
+}
+
+function useObjectAction(state, actor) {
+  const combat = turnFor(state, actor);
+  if (!combat) return;
+  if (combat.objectInteraction) {
+    requireGame(combat.action, 'You already interacted with an object and used your action this turn.', 409);
+    spend(combat, 'action');
+  }
+  combat.objectInteraction = true;
+}
+
+function objectAt(map, id) {
+  const object = (map.objects ?? []).find(entry => entry.id === id);
+  requireGame(object, 'That object is unavailable.', 404);
+  return object;
+}
+
+function visibleObject(map, session, id) {
+  const object = objectAt(map, id);
+  requireGame(session.role === 'dm' || !object.hidden, 'That object is unavailable.', 404);
+  return object;
+}
+
+function canReachObject(map, actor, object, reach = 5) {
+  return propTiles(object).some(tile => distance(actor, tile) <= reach
+    && hasLineOfSight(map, actor, tile, { ignoreObjectId: object.id, fromSeat: Boolean(actor.seatedAt) }));
+}
+
+function adjacentTiles(map, state, actor, object) {
+  const points = new Map();
+  for (const tile of propTiles(object)) {
+    for (let dy = -1; dy <= 1; dy += 1) {
+      for (let dx = -1; dx <= 1; dx += 1) {
+        const x = tile.x + dx;
+        const y = tile.y + dy;
+        if (propCovers(object, x, y) || !isWalkable(map, x, y) || occupied(state, map.id, x, y, actor.id)) continue;
+        const point = { x, y };
+        if (canReachObject(map, point, object)) points.set(`${x},${y}`, point);
+      }
+    }
+  }
+  return [...points.values()];
+}
+
+function toggleDoor(state, map, object, open) {
+  if (!open) {
+    requireGame(propTiles(object).every(({ x, y }) =>
+      !occupied(state, map.id, x, y) && (map.spawn.x !== x || map.spawn.y !== y)),
+      'Clear the doorway and party spawn before closing it.', 409);
+  }
+  object.open = open;
+}
+
+function triggerTraps(state, map, actor) {
+  for (const object of map.objects ?? []) {
+    if (propType(object.type)?.interaction !== 'trap' || !object.armed || !propCovers(object, actor.x, actor.y)) continue;
+    object.hidden = false;
+    object.armed = false;
+    const save = rules.abilityCheck(actor, { ability: 'dex', save: true });
+    const passed = save.total >= object.dc;
+    const label = `${actor.name} · ${object.name}`;
+    const roll = passed ? null : rules.rollDice(propType(object.type).damage, { label: 'Trap damage' });
+    const damage = roll?.total ?? 0;
+    tell(state, `${actor.name} triggers ${object.name}: ${save.total} vs DC ${object.dc}. ${passed ? 'Avoids the trap.' : `${damage} damage.`}`,
+      'combat', null, diceEvent(label, { ...save, diceGroups: [...save.diceGroups, ...(roll?.diceGroups ?? [])] }, {
+        summary: passed ? 'Trap avoided' : `${damage} damage`,
+      }));
+    hurt(state, actor, damage);
+    if (actor.hp === 0) break;
+  }
+}
+
+function validateObjectPosition(state, map, object) {
+  const definition = propType(object.type);
+  requireGame(definition, 'Choose an object from the library.', 404);
+  for (const { x, y } of propTiles(object)) {
+    requireGame(acceptsProp(map, x, y, definition.bridge), 'The object needs compatible ground across its footprint.', 409);
+    requireGame(!(map.objects ?? []).some(existing =>
+      existing.id !== object.id && propType(existing.type)?.layer === definition.layer && propCovers(existing, x, y)),
+      'That layer already has an object on this tile.', 409);
+    if (propBlocks(object)) {
+      requireGame(!occupied(state, map.id, x, y) && (map.spawn.x !== x || map.spawn.y !== y),
+        'Keep occupied squares and the party spawn clear.', 409);
+    }
+  }
+}
+
+function shortText(value, limit, label) {
+  requireGame(typeof value === 'string', `Enter ${label} as text.`);
+  return value.trim().slice(0, limit);
+}
+
+function paintTerrain(state, map, data, tiles, strict) {
+  requireGame(TILE_TYPES.includes(data.tile), 'Unknown terrain type.');
+  let changed = false;
+  for (const point of tiles) {
+    const { x, y } = coordinates(map, point?.x, point?.y);
+    const previous = map.tiles[y][x];
+    if (previous === data.tile) continue;
+    map.tiles[y][x] = data.tile;
+    const overlapping = (map.objects ?? []).filter(object => propCovers(object, x, y));
+    const stillWalkable = isWalkable(map, x, y);
+    const beforeWasObject = overlapping.some(propBlocks);
+    const unavailable = overlapping.some(object => !acceptsProp(map, x, y, propType(object.type)?.bridge))
+      || (!stillWalkable && !beforeWasObject && (occupied(state, map.id, x, y)
+        || (map.spawn.x === x && map.spawn.y === y)));
+    if (unavailable) {
+      map.tiles[y][x] = previous;
+      if (strict) throw new GameError('Move the object, creature, or party spawn before blocking this square.', 409);
+    } else {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function attackStyle(profile) {
+  if (profile.mode === 'ranged') return 'projectile';
+  if (/(?:bite|beak|fang)/i.test(profile.id)) return 'bite';
+  if (/(?:unarmed|fist|slam|claw|talon|kick|hoof|tentacle|pseudopod|ram)/i.test(profile.id)) return 'unarmed';
+  const type = profile.damage[0]?.type;
+  if (type === 'piercing') return 'thrust';
+  return type === 'bludgeoning' ? 'bash' : 'slash';
+}
+
+function defeatedBy(target, damage) {
+  return target.hp > 0 && (damage ?? 0) >= target.hp + (target.temporaryHp ?? 0);
 }
 
 function advantageValue(value) {
@@ -337,6 +484,7 @@ function startTurn(state, index, round) {
   combat.spellSlotSpent = false;
   combat.deathSaveRolled = false;
   combat.weaponEquipped = false;
+  combat.objectInteraction = false;
   if (!actor.hidden) tell(state, `Round ${round} · ${actor.name}'s turn.`, 'combat');
 }
 
@@ -400,15 +548,23 @@ const sharedActions = {
     requireGame(!actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition)),
       `${actor.name} cannot move under their current conditions.`, 409);
     const combat = turnFor(state, actor);
-    const path = findPath(map, actor, destination, (x, y) => occupied(state, map.id, x, y, actor.id));
+    const path = findPath(map, actor, destination, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
     requireGame(path.length, 'There is no open path to that square.', 409);
     const prone = actor.conditions?.includes('prone');
     const cost = path.reduce((sum, { x, y }) => sum + movementCost(map, x, y) + (prone ? 5 : 0), 0);
     requireGame(!combat || cost <= combat.movement,
       `That path uses ${cost} ft, and ${combat?.movement ?? 0} ft remains this turn.`, 409);
-    actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path };
-    Object.assign(actor, destination);
-    if (combat) combat.movement -= cost;
+    const from = { x: actor.x, y: actor.y };
+    const walked = [];
+    delete actor.seatedAt;
+    for (const point of path) {
+      Object.assign(actor, point);
+      walked.push(point);
+      if (combat) combat.movement -= movementCost(map, point.x, point.y) + (prone ? 5 : 0);
+      triggerTraps(state, map, actor);
+      if (actor.hp === 0) break;
+    }
+    actor.lastMove = { id: randomUUID(), from, path: walked };
   },
 
   step(state, session, data) {
@@ -454,9 +610,20 @@ const sharedActions = {
     const privateTo = actor.hidden || target.hidden ? session.id : null;
     const outcome = result.critical ? 'Critical hit' : result.hit ? 'Hit' : result.damage > 0 ? 'Graze' : 'Miss';
     const damage = result.hit || result.damage > 0 ? ` · ${result.damage} damage` : '';
-    tell(state, result.text, 'combat', privateTo, diceEvent(`${actor.name} · ${profile.name}`, result, {
+    const dice = diceEvent(`${actor.name} · ${profile.name}`, result, {
       total: result.roll.total, summary: `${outcome} vs ${target.name}${damage}`,
-    }));
+    });
+    if (dice) dice.attack = {
+      hit: result.hit, checkTotal: result.roll.total, damage: result.damage,
+      verdict: `${outcome} vs ${target.name}${!result.hit && result.damage ? ` · ${result.damage} damage` : ''}`,
+    };
+    const animation = {
+      ...animationLocation('attack', actor, target),
+      weaponId: profile.id, mode: profile.mode, style: attackStyle(profile), damageType: profile.damage[0]?.type,
+      hit: result.hit, grazed: !result.hit && result.damage > 0,
+      critical: result.critical, defeated: defeatedBy(target, result.damage),
+    };
+    tell(state, result.text, 'combat', privateTo, dice, animation);
     hurt(state, target, result.damage, result.critical, privateTo);
     applyMastery(state, combat, profile, actor, target, result, privateTo);
   },
@@ -500,11 +667,33 @@ const sharedActions = {
     } else if (result.damage != null) {
       summary = `Damage to ${target.name}`;
     }
-    tell(state, result.text, 'magic', privateTo, diceEvent(`${actor.name} · ${spell.name}`, result, { total, summary }));
-    if (result.targetResults) {
-      for (const outcome of result.targetResults) {
-        hurt(state, findActor(state, outcome.targetId), outcome.damage, false, privateTo);
-      }
+    const affected = result.targetResults?.map(({ targetId, damage }) => ({ creature: findActor(state, targetId), damage }));
+    const animation = {
+      ...animationLocation('spell', actor, target),
+      spellId: spell.id, school: spell.school, spellType: spell.type, mode: spell.attackMode,
+      damageType: spell.damageType ?? spell.damage?.[0]?.type
+        ?? (spell.id === 'fireball' ? 'fire' : ['magic-missile', 'eldritch-blast'].includes(spell.id) ? 'force' : undefined),
+      area: spell.area, projectiles: result.projectiles, strikes: result.strikes,
+      hit: result.hit ?? (result.damage === undefined ? undefined : result.damage > 0),
+      critical: result.critical, defeated: defeatedBy(target, result.damage),
+      targets: affected?.map(({ creature, damage }) => ({
+        id: creature.id, x: creature.x, y: creature.y, hit: damage > 0, defeated: defeatedBy(creature, damage),
+      })),
+    };
+    const dice = diceEvent(`${actor.name} · ${spell.name}`, result, { total, summary });
+    if (dice && spell.type === 'attack') {
+      const checks = result.diceGroups.filter(group => group.label === 'Attack');
+      const check = checks[0];
+      dice.attack = {
+        hit: result.hit, damage: result.damage,
+        checkTotal: checks.length === 1 ? check.faces[check.kept ?? 0] + (check.modifier ?? 0) : undefined,
+        verdict: result.strikes?.length > 1 ? `${result.strikes.filter(Boolean).length}/${result.strikes.length} beams hit`
+          : `${result.critical ? 'Critical hit' : result.hit ? 'Hit' : 'Miss'} vs ${target.name}`,
+      };
+    }
+    tell(state, result.text, 'magic', privateTo, dice, animation);
+    if (affected) {
+      for (const { creature, damage } of affected) hurt(state, creature, damage, false, privateTo);
     } else {
       hurt(state, target, result.damage, result.critical, privateTo);
     }
@@ -603,6 +792,167 @@ const sharedActions = {
       diceEvent(`${actor.name} · ${label}`, result, { summary }));
   },
 
+  approachObject(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const object = visibleObject(map, session, data.objectId);
+    if (canReachObject(map, actor, object)) return false;
+    const choices = adjacentTiles(map, state, actor, object).map(point => {
+      const path = findPath(map, actor, point, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
+      return { point, path, cost: path.reduce((sum, tile) => sum + movementCost(map, tile.x, tile.y), 0) };
+    }).filter(choice => choice.path.length).sort((a, b) => a.cost - b.cost);
+    requireGame(choices.length, 'There is no open path to that object.', 409);
+    return sharedActions.move(state, session, { ...choices[0].point, actorId: actor.id });
+  },
+
+  standFromSeat(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(actor.seatedAt, 'This creature is already standing.', 409);
+    const map = findMap(state, actor.mapId);
+    const object = objectAt(map, actor.seatedAt);
+    const point = isWalkable(map, actor.x, actor.y) ? { x: actor.x, y: actor.y } : adjacentTiles(map, state, actor, object)[0];
+    requireGame(point, 'Clear a square beside the seat first.', 409);
+    turnFor(state, actor);
+    delete actor.seatedAt;
+    if (point.x !== actor.x || point.y !== actor.y) {
+      actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path: [point] };
+    } else delete actor.lastMove;
+    Object.assign(actor, point);
+    tell(state, `${actor.name} stands up.`, 'system', actor.hidden ? session.id : null);
+  },
+
+  searchObjects(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    useObjectAction(state, actor);
+    const roll = rules.abilityCheck(actor, { skill: 'perception' });
+    const discovered = (map.objects ?? []).filter(object => object.hidden && object.discoverable
+      && canReachObject(map, actor, object, 10) && roll.total >= object.dc);
+    for (const object of discovered) object.hidden = false;
+    const summary = discovered.length ? `Found ${discovered.map(object => object.name).join(', ')}.` : 'Found nothing concealed nearby.';
+    tell(state, `${actor.name} searches nearby. ${summary}`, 'dice', actor.hidden ? session.id : null,
+      diceEvent(`${actor.name} · Search`, roll, { summary }));
+  },
+
+  interactObject(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const object = visibleObject(map, session, data.objectId);
+    const type = propType(object.type)?.interaction;
+    requireGame(type, 'This object is scenery.', 409);
+    requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
+    const action = data.action ?? 'use';
+    const privateTo = object.hidden || actor.hidden ? session.id : null;
+
+    if (type === 'read' && action === 'use') {
+      tell(state, object.text ? `${actor.name} reads ${object.name}: ${object.text}` : `${actor.name} examines ${object.name}.`, 'system', privateTo);
+      return;
+    }
+    useObjectAction(state, actor);
+    if (['door', 'loot'].includes(type) && action === 'unlock') {
+      requireGame(object.locked, 'This object is already unlocked.', 409);
+      const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand' });
+      const success = roll.total >= object.dc;
+      if (success) object.locked = false;
+      tell(state, `${actor.name} ${success ? 'unlocks' : 'fails to unlock'} ${object.name}.`, 'dice', privateTo,
+        diceEvent(`${actor.name} · Lock check`, roll, { summary: `DC ${object.dc} · ${success ? 'Unlocked' : 'Still locked'}` }));
+      return;
+    }
+    if (['door', 'loot'].includes(type) && action === 'use') {
+      requireGame(!object.locked || object.open, 'It is locked. Try to unlock it first.', 409);
+      const open = !object.open;
+      if (type === 'door') toggleDoor(state, map, object, open);
+      else object.open = open;
+      tell(state, `${actor.name} ${open ? 'opens' : 'closes'} ${object.name}.`, 'system', privateTo);
+      return;
+    }
+    if (type === 'loot' && ['take', 'take-coins', 'take-all'].includes(action)) {
+      requireGame(object.open, 'Open the container to take its contents.', 409);
+      const items = object.items ??= [];
+      const index = items.indexOf(data.itemId);
+      if (action === 'take') requireGame(index >= 0, 'That item has already been taken.', 409);
+      if (action === 'take-coins') requireGame(object.coins > 0, 'There are no coins left.', 409);
+      const transfer = action === 'take-all' ? [...items] : action === 'take' ? [items[index]] : [];
+      const coins = action === 'take' ? 0 : object.coins ?? 0;
+      requireGame(transfer.length || coins, 'The container is empty.', 409);
+      actor.inventory ??= [];
+      requireGame(actor.inventory.length + transfer.length <= 100, 'Your inventory is full.', 409);
+      actor.inventory.push(...transfer);
+      actor.gold = (actor.gold ?? 0) + coins;
+      if (action === 'take-all') object.items = [];
+      else if (action === 'take') items.splice(index, 1);
+      if (coins) object.coins = 0;
+      const names = transfer.map(id => catalogEntry('items', id)?.name ?? id);
+      if (coins) names.push(`${coins} gp`);
+      tell(state, `${actor.name} takes ${names.join(', ')} from ${object.name}.`, 'system', privateTo);
+      return;
+    }
+    if (type === 'seat' && action === 'use') {
+      requireGame(!actor.seatedAt, 'Stand up before choosing another seat.', 409);
+      requireGame(!state.actors.some(creature => creature.seatedAt === object.id)
+        && !occupied(state, map.id, object.x, object.y, actor.id), 'That seat is occupied.', 409);
+      const point = { x: object.x, y: object.y };
+      if (point.x !== actor.x || point.y !== actor.y) {
+        actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path: [point] };
+      } else delete actor.lastMove;
+      actor.seatedAt = object.id;
+      Object.assign(actor, point);
+      tell(state, `${actor.name} sits on ${object.name}.`, 'system', privateTo);
+      return;
+    }
+    if (type === 'light' && action === 'use') {
+      object.lit = !object.lit;
+      tell(state, `${actor.name} ${object.lit ? 'lights' : 'extinguishes'} ${object.name}.`, 'system', privateTo);
+      return;
+    }
+    if (type === 'lever' && action === 'use') {
+      const fixture = (map.objects ?? []).find(entry => entry.id === object.linkId && entry.id !== object.id);
+      if (fixture) {
+        const linkedType = propType(fixture.type)?.interaction;
+        if (linkedType === 'door') {
+          if (!fixture.open) fixture.locked = false;
+          toggleDoor(state, map, fixture, !fixture.open);
+        }
+        if (linkedType === 'light') fixture.lit = !fixture.lit;
+        if (linkedType === 'trap') fixture.armed = !fixture.armed;
+      }
+      object.on = !object.on;
+      tell(state, `${actor.name} pulls ${object.name}.${fixture ? ' The mechanism clicks.' : ''}`, 'system', privateTo);
+      return;
+    }
+    if (type === 'trap' && action === 'use') {
+      requireGame(object.armed, 'The trap is already disarmed.', 409);
+      const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand' });
+      const success = roll.total >= object.dc;
+      if (success) object.armed = false;
+      tell(state, `${actor.name} ${success ? 'disarms' : 'fails to disarm'} ${object.name}.`, 'dice', privateTo,
+        diceEvent(`${actor.name} · Disarm trap`, roll, { summary: `DC ${object.dc} · ${success ? 'Disarmed' : 'Still armed'}` }));
+      return;
+    }
+    if (type === 'travel' && action === 'use') {
+      requireGame(actor.kind === 'player' || session.role === 'dm', 'A party member must lead the way.', 403);
+      requireGame(object.targetMapId, 'This passage has no destination yet.', 409);
+      dmActions.activateMap(state, session, { mapId: object.targetMapId });
+      return;
+    }
+    if (type === 'drink' && action === 'use') {
+      requireGame(!object.spent, 'The fountain’s magic is spent.', 409);
+      const roll = rules.rollDice('1d8+2', { label: 'Healing' });
+      const restored = Math.min(actor.maxHp - actor.hp, roll.total);
+      requireGame(restored > 0, 'You are already at full health.', 409);
+      heal(state, actor, restored);
+      object.spent = true;
+      tell(state, `${actor.name} drinks from ${object.name} and regains ${restored} HP.`, 'magic', privateTo,
+        diceEvent(`${actor.name} · Healing fountain`, roll, { summary: `${restored} HP restored` }));
+      return;
+    }
+    throw new GameError('That interaction is unavailable.', 409);
+  },
+
   chat(state, session, data) {
     const actor = data.actorId ? controlled(state, session, data.actorId)
       : session.characterId && findActor(state, session.characterId);
@@ -662,6 +1012,8 @@ const dmActions = {
     const width = integer(data.width, 6, 48, 'Width');
     const height = integer(data.height, 6, 48, 'Height');
     const name = text(data.name, 64, 'a map name');
+    requireGame(!MAP_PRESETS.includes(data.theme) || (width >= 12 && height >= 10),
+      'Furnished maps need at least 12 by 10 tiles.');
     state.maps.push(createMap({ id: randomUUID(), name, width, height, theme: data.theme }));
   },
 
@@ -678,19 +1030,87 @@ const dmActions = {
       if (actor.mapId === map.id) continue;
       Object.assign(actor, openSquare(state, map), { mapId: map.id });
       delete actor.lastMove;
+      delete actor.seatedAt;
     }
     tell(state, `The party arrives at ${map.name}.`);
   },
 
   setTile(state, _session, data) {
+    return paintTerrain(state, findMap(state, data.mapId), data, [data], true);
+  },
+
+  paintTiles(state, _session, data) {
+    requireGame(Array.isArray(data.tiles) && data.tiles.length > 0 && data.tiles.length <= 600, 'Paint up to 600 tiles at a time.');
+    return paintTerrain(state, findMap(state, data.mapId), data, data.tiles, false);
+  },
+
+  placeObject(state, _session, data) {
     const map = findMap(state, data.mapId);
+    const objects = map.objects ??= [];
+    requireGame(objects.length < 300, 'This map already has 300 objects.', 409);
+    const source = data.copyId ? objectAt(map, data.copyId) : null;
+    const type = source?.type ?? data.objectType;
+    requireGame(propType(type), 'Choose an object from the library.', 404);
     const { x, y } = coordinates(map, data.x, data.y);
-    requireGame(TILE_TYPES.includes(data.tile), 'Unknown terrain type.');
-    const previous = map.tiles[y][x];
-    map.tiles[y][x] = data.tile;
-    if (!isWalkable(map, x, y) && (occupied(state, map.id, x, y) || (map.spawn.x === x && map.spawn.y === y))) {
-      map.tiles[y][x] = previous;
-      throw new GameError('Move the creature or party spawn before blocking this square.', 409);
+    const rotation = integer(data.rotation ?? source?.rotation ?? 0, 0, 3, 'Rotation');
+    const id = randomUUID();
+    const object = source ? { ...structuredClone(source), id, x, y, rotation }
+      : standardObject(id, type, x, y, { rotation });
+    validateObjectPosition(state, map, object);
+    objects.push(object);
+  },
+
+  updateObject(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const object = objectAt(map, data.objectId);
+    const definition = propType(object.type);
+    const next = { ...object };
+    const changesPosition = data.x !== undefined || data.y !== undefined || data.rotation !== undefined;
+    if (changesPosition) {
+      requireGame(!state.actors.some(actor => actor.seatedAt === object.id), 'Ask the occupant to stand before moving the seat.', 409);
+      Object.assign(next, coordinates(map, data.x ?? object.x, data.y ?? object.y));
+      next.rotation = integer(data.rotation ?? object.rotation, 0, 3, 'Rotation');
+    }
+    if (data.name !== undefined) next.name = text(data.name, 60, 'an object name');
+    if (data.text !== undefined) next.text = shortText(data.text, 1200, 'description');
+    if (data.dc !== undefined) next.dc = integer(data.dc, 1, 40, 'Difficulty Class');
+    for (const flag of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent']) {
+      if (typeof data[flag] === 'boolean') next[flag] = data[flag];
+    }
+    if (data.items !== undefined && definition.interaction === 'loot') {
+      requireGame(Array.isArray(data.items) && data.items.length <= 30 && data.items.every(id => catalogEntry('items', id)),
+        'Choose up to 30 items from the equipment catalog.');
+      next.items = [...data.items];
+    }
+    if (data.coins !== undefined && definition.interaction === 'loot') next.coins = integer(data.coins, 0, 100000, 'Gold pieces');
+    if (data.linkId !== undefined && definition.interaction === 'lever') {
+      const fixture = data.linkId ? objectAt(map, data.linkId) : null;
+      requireGame(!fixture || ['door', 'light', 'trap'].includes(propType(fixture.type)?.interaction),
+        'Link a door, light, or trap.');
+      next.linkId = fixture?.id;
+    }
+    if (data.targetMapId !== undefined && definition.interaction === 'travel') {
+      const destination = data.targetMapId ? findMap(state, data.targetMapId) : null;
+      requireGame(!destination || destination.id !== map.id, 'Choose a different destination map.');
+      next.targetMapId = destination?.id;
+    }
+    if (next.locked) next.open = false;
+    if (changesPosition || propBlocks(next) !== propBlocks(object)) validateObjectPosition(state, map, next);
+    Object.assign(object, next);
+  },
+
+  deleteObject(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const object = objectAt(map, data.objectId);
+    requireGame(!state.actors.some(actor => actor.seatedAt === object.id), 'Ask the occupant to stand before removing the seat.', 409);
+    if (propType(object.type)?.bridge) {
+      requireGame(propTiles(object).every(({ x, y }) => acceptsProp(map, x, y)
+        || (!occupied(state, map.id, x, y) && (map.spawn.x !== x || map.spawn.y !== y))),
+        'Clear the bridge and the party spawn before removing it.', 409);
+    }
+    map.objects = map.objects.filter(candidate => candidate.id !== object.id);
+    for (const candidate of map.objects) {
+      if (candidate.linkId === object.id) delete candidate.linkId;
     }
   },
 
@@ -740,7 +1160,10 @@ const dmActions = {
     const relocated = next.x !== actor.x || next.y !== actor.y || next.mapId !== actor.mapId;
     const hp = data.hp === undefined ? Math.min(next.hp, next.maxHp) : integer(data.hp, 0, next.maxHp, 'Current HP');
     Object.assign(actor, next);
-    if (relocated) delete actor.lastMove;
+    if (relocated) {
+      delete actor.lastMove;
+      delete actor.seatedAt;
+    }
     updateHp(state, actor, hp);
   },
 

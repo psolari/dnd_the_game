@@ -2,6 +2,8 @@ const TAU = Math.PI * 2;
 const MAX_VISIBLE = 5;
 const MAX_PENDING = 3;
 const TUMBLE_MS = 960;
+const ATTACK_TUMBLE_MS = 720;
+const DAMAGE_TUMBLE_MS = 610;
 const PAUSE_MS = 2550;
 const hues = [[135, 79, 49], [69, 93, 136], [109, 72, 133], [53, 110, 91], [142, 61, 70]];
 const models = new Map();
@@ -112,27 +114,27 @@ function makeDie({ sides, value, index, group, groupIndex }) {
   return { sides, value, group, groupIndex, model, target, pose, kept };
 }
 
-function normalize(payload) {
+function normalize(payload, maximum = MAX_VISIBLE) {
   if (!payload || !Array.isArray(payload.groups)) return null;
   const groups = payload.groups.flatMap((group) => {
     if (!group || !Number.isInteger(group.sides) || group.sides < 2 || !Array.isArray(group.faces)) return [];
     const faces = group.faces.filter((face) => Number.isInteger(face) && face > 0 && face <= group.sides);
     return faces.length ? [{ ...group, faces }] : [];
   });
-  if (!groups.length) return null;
+  if (!groups.length && !payload.fixed) return null;
   const entries = groups.map((group, groupIndex) => group.faces.map((value, index) => ({
     sides: group.sides, value, index, group, groupIndex,
   })));
   const visible = [];
   // Show a representative from each pool first, prioritizing the kept d20.
-  for (let index = 0; index < entries.length && visible.length < MAX_VISIBLE; index += 1) {
+  for (let index = 0; index < entries.length && visible.length < maximum; index += 1) {
     const dice = entries[index];
     const keep = Math.min(dice.length - 1, Math.max(0, groups[index].kept ?? 0));
     if (dice[keep]) visible.push(dice[keep]);
   }
   for (const group of entries) {
     for (const die of group) {
-      if (visible.length >= MAX_VISIBLE) break;
+      if (visible.length >= maximum) break;
       if (!visible.includes(die)) visible.push(die);
     }
   }
@@ -240,7 +242,37 @@ function groupText(group) {
   return `${group.label ? `${group.label} ` : ''}${term}: ${faceList}${modifier ? ` ${modifier > 0 ? '+' : '−'} ${Math.abs(modifier)}` : ''}`;
 }
 
-export function createDiceTray(element) {
+function rollForEntry(entry) {
+  const roll = entry.dice;
+  if (!roll.attack) return normalize(roll);
+  const checks = roll.groups.filter(group => group.label === 'Attack');
+  if (!checks.length) return normalize(roll);
+  const { verdict, checkTotal, hit, damage } = roll.attack;
+  const attackMiss = hit === false;
+  const checkStage = normalize({
+    ...roll, label: `${roll.label} · To hit`, groups: checks, total: checkTotal, summary: verdict,
+  }, 1);
+  checkStage.attackReveal = entry.id;
+  checkStage.stage = 'attack';
+  checkStage.overflow = 0;
+  const extraChecks = checks.slice(1).map(group => group.faces[group.kept ?? 0] + (group.modifier ?? 0));
+  if (extraChecks.length) {
+    checkStage.summary = [verdict, `Other attack rolls ${extraChecks.join(', ')}`].filter(Boolean).join(' · ');
+  } else if (checks[0].faces.length > 1) {
+    checkStage.summary = [verdict, `Rolled ${checks[0].faces.join(' and ')}`].filter(Boolean).join(' · ');
+  }
+  if (!attackMiss) {
+    const damageGroups = roll.groups.filter(group => group.label !== 'Attack');
+    checkStage.follow = normalize({
+      label: `${roll.label} · Damage`, total: damage, groups: damageGroups,
+      fixed: damageGroups.length === 0, summary: damageGroups.length ? '' : 'Fixed damage',
+    });
+    if (checkStage.follow) checkStage.follow.stage = 'damage';
+  }
+  return checkStage;
+}
+
+export function createDiceTray(element, { onAttackReveal } = {}) {
   const canvas = element.querySelector('canvas');
   const context = canvas.getContext('2d');
   const label = element.querySelector('[data-dice-label]');
@@ -271,6 +303,7 @@ export function createDiceTray(element) {
     context.setTransform(density, 0, 0, density, 0, 0);
     context.clearRect(0, 0, bounds.width, bounds.height);
     const row = Math.min(420, bounds.width - 14);
+    if (!active.dice.length) return;
     const step = row / active.dice.length;
     const size = Math.min(bounds.height * .39, step * .40, active.dice.length === 1 ? 45 : 38);
     active.dice.forEach((die, index) => drawDie(context, die, (bounds.width - row) / 2 + step * (index + .5), bounds.height * .53, size, progress, index, motion.matches));
@@ -302,34 +335,47 @@ export function createDiceTray(element) {
     }));
     summary.textContent = [active.summary, active.overflow ? `+${active.overflow} more ${active.overflow === 1 ? 'die' : 'dice'}` : ''].filter(Boolean).join(' · ');
     narration.textContent = [active.label, ...active.groups.map(groupText), active.total === null ? '' : `Total ${active.total}`, active.summary].filter(Boolean).join('. ');
-    timer = setTimeout(next, queue.length ? 1350 : PAUSE_MS);
+    if (active.attackReveal) {
+      onAttackReveal?.(active.attackReveal);
+      active.attackReveal = null;
+    }
+    if (active.follow) {
+      const follow = active.follow;
+      timer = setTimeout(() => show(follow), motion.matches ? 360 : 580);
+    } else {
+      timer = setTimeout(next, queue.length ? 860 : PAUSE_MS);
+    }
   }
 
-  function next() {
+  function show(roll) {
     cancelAnimationFrame(animation);
     clearTimeout(timer);
-    active = queue.shift() || null;
+    active = roll;
     if (!active) {
       element.hidden = true;
       element.dataset.state = 'idle';
+      delete element.dataset.stage;
       return;
     }
     element.hidden = false;
     element.dataset.state = 'rolling';
+    element.dataset.stage = active.stage ?? 'roll';
     label.textContent = active.label;
     total.textContent = '';
     summary.textContent = 'Rolling…';
     results.replaceChildren();
     narration.textContent = '';
-    if (motion.matches || !context) {
+    if (motion.matches || !context || active.dice.length === 0) {
       settle();
       return;
     }
     let start = null;
     progress = 0;
+    const duration = active.stage === 'attack' ? ATTACK_TUMBLE_MS : active.stage === 'damage' ? DAMAGE_TUMBLE_MS : TUMBLE_MS;
+    paint();
     const frame = (now) => {
       start ??= now;
-      progress = Math.min(1, (now - start) / TUMBLE_MS);
+      progress = Math.min(1, (now - start) / duration);
       if (progress === 1 || motion.matches) settle();
       else {
         paint();
@@ -339,9 +385,15 @@ export function createDiceTray(element) {
     animation = requestAnimationFrame(frame);
   }
 
+  function next() {
+    show(queue.shift() || null);
+  }
+
   element.querySelector('[data-dice-dismiss]').addEventListener('click', () => {
+    const dismissed = [active, ...queue];
     queue.length = 0;
     next();
+    for (const roll of dismissed) if (roll?.attackReveal) onAttackReveal?.(roll.attackReveal);
   });
   new ResizeObserver(paint).observe(canvas);
 
@@ -351,15 +403,16 @@ export function createDiceTray(element) {
         if (!entry.id || seen.has(entry.id) || !entry.dice) continue;
         seen.add(entry.id);
         if (primed) {
-          const roll = normalize(entry.dice);
+          const roll = rollForEntry(entry);
           if (roll) queue.push(roll);
         }
       }
       // Keep seen roll IDs for the entire bounded server chronicle plus a buffer.
       while (seen.size > 512) seen.delete(seen.values().next().value);
       primed = true;
-      if (queue.length > MAX_PENDING) queue.splice(0, queue.length - MAX_PENDING);
-      if (!active && queue.length) next();
+      const removed = queue.length > MAX_PENDING ? queue.splice(0, queue.length - MAX_PENDING) : [];
+      for (const roll of removed) if (roll.attackReveal) queueMicrotask(() => onAttackReveal?.(roll.attackReveal));
+      if (queue.length && (!active || element.dataset.state === 'settled' && !active.follow && active.stage !== 'attack')) next();
     },
     reset() {
       primed = false;

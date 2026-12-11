@@ -576,23 +576,27 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     result = { temporaryHp: roll.total, text: `${heading}. ${target.name} gains ${roll.total} temporary HP.` };
   } else if (spell.type === 'attack') {
     const profile = { bonus: attackBonus, mode: spell.attackMode, range: spell.range };
-    const beamCount = spellId === 'eldritch-blast' ? (actor.level >= 17 ? 4 : actor.level >= 11 ? 3 : actor.level >= 5 ? 2 : 1) : 1;
+    const eldritchBlast = spellId === 'eldritch-blast';
+    const beamCount = eldritchBlast ? (actor.level >= 17 ? 4 : actor.level >= 11 ? 3 : actor.level >= 5 ? 2 : 1) : 1;
     let damage = 0;
     let critical = false;
     const checks = [];
+    const strikes = [];
     for (let index = 0; index < beamCount; index += 1) {
       const roll = attackRoll(actor, target, profile, options);
       diceGroups.push(...roll.diceGroups);
+      strikes.push(roll.hit);
       checks.push(`${roll.total} vs AC ${target.ac}${roll.critical ? ' (critical)' : ''}`);
       if (!roll.hit) continue;
       critical ||= roll.critical;
-      const rolled = spellId === 'eldritch-blast'
+      const rolled = eldritchBlast
         ? rollDamage([{ type: 'force', dice: '1d10' }], target, { critical: roll.critical, magical: true })
         : spellDamage(actor, target, spell, slot, roll);
       damage += rolled.damage;
       diceGroups.push(...rolled.diceGroups);
     }
-    result = { damage, critical, text: `${heading} at ${target.name}. ${checks.join(', ')}. ${damage} damage.` };
+    result = { hit: strikes.some(Boolean), damage, critical, text: `${heading} at ${target.name}. ${checks.join(', ')}. ${damage} damage.` };
+    if (eldritchBlast) Object.assign(result, { projectiles: beamCount, strikes });
   } else if (spell.type === 'save') {
     const dc = 8 + attackBonus;
     const roll = abilityCheck(target, { ability: spell.save, save: true, advantage: options.saveAdvantage });
@@ -608,7 +612,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     const roll = rollDice('1d4 + 1', { label: `Damage per dart ×${darts}` });
     diceGroups.push(...roll.diceGroups);
     const damage = applyDamageDefenses(target, 'force', roll.total * darts, true);
-    result = { damage, text: `${heading} at ${target.name} for ${damage} damage.` };
+    result = { hit: true, projectiles: darts, damage, text: `${heading} at ${target.name} for ${damage} damage.` };
   } else {
     const { damage, diceGroups: damageDiceGroups } = spellDamage(actor, target, spell, slot);
     diceGroups.push(...damageDiceGroups);
@@ -617,5 +621,5 @@ export function resolveSpell(actor, target, spellId, options = {}) {
 
   if (slot > 0) actor.slots[slot] -= 1;
   if (spell.note && (result.damage > 0 || result.healing > 0)) result.text += ` ${spell.note}`;
-  return { ...result, diceGroups };
+  return { ...result, slotLevel: slot, diceGroups };
 }

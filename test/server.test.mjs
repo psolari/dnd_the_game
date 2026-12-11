@@ -277,6 +277,16 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
     || entry.dice?.groups.some(group => group.label === hidden.name)));
   await dm.action('endCombat');
 
+  await dm.action('updateActor', { actorId: hidden.id, x: 4, y: 2 });
+  view = await dm.action('attack', { actorId: hidden.id, targetId: enemyId });
+  const hiddenAttack = view.log.findLast(entry => entry.animation?.actorId === hidden.id);
+  assert.equal(hiddenAttack.animation.kind, 'attack');
+  assert.equal(hiddenAttack.animation.targetId, enemyId);
+  assert.ok(!(await player.state()).log.some(entry => entry.id === hiddenAttack.id
+    || entry.animation?.actorId === hidden.id));
+  await dm.action('updateActor', { actorId: hidden.id, x: 7, y: 2 });
+  await dm.action('updateActor', { actorId: enemyId, hp: 100 });
+
   view = await dm.action('startCombat', { actorIds: [playerId, enemyId] });
   assert.equal(view.mode, 'combat');
   assert.equal(view.combat.round, 1);
@@ -301,6 +311,21 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   assert.notEqual(view.combat.action, previousAction);
   const attackRoll = view.log.find(entry => !previousLog.has(entry.id) && entry.dice);
   assertFaces(attackRoll?.dice.groups[0], 20, 1);
+  const swing = attackRoll.animation;
+  assert.equal(swing.kind, 'attack');
+  assert.equal(swing.mapId, mapId);
+  assert.equal(swing.actorId, playerId);
+  assert.equal(swing.targetId, enemyId);
+  assert.equal(swing.weaponId, 'longsword');
+  assert.equal(swing.style, 'slash');
+  assert.equal(swing.mode, 'melee');
+  assert.equal(attackRoll.dice.attack.hit, swing.hit);
+  assert.equal(attackRoll.dice.attack.checkTotal, attackRoll.dice.total);
+  assert.equal(swing.damageType, 'slashing');
+  assert.deepEqual(swing.from, { x: 2, y: 2 });
+  assert.deepEqual(swing.to, { x: 3, y: 2 });
+  assert.equal(swing.hit, attackRoll.dice.summary.includes('Hit') || swing.critical);
+  assert.deepEqual((await guest.state()).log.find(entry => entry.id === attackRoll.id).animation, swing);
   await player.action('attack', { targetId: enemyId }, [400, 403, 409, 422]);
   view = await player.action('endTurn');
   assert.equal(view.combat.activeId, enemyId);
@@ -317,11 +342,29 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   const enemyHp = actorIn(view, enemyId).hp;
   view = await guest.action('cast', { targetId: enemyId, spellId: 'magic-missile', slotLevel: 1 });
   assert.equal(actorIn(view, guestId).slots[1], slots - 1);
-  const spellRoll = view.log.findLast(entry => /magic missile/i.test(entry.text)).dice;
+  const missileEntry = view.log.findLast(entry => /magic missile/i.test(entry.text));
+  const spellRoll = missileEntry.dice;
   assert.ok(spellRoll.groups.length > 0);
   for (const group of spellRoll.groups) assertFaces(group, 4);
   assert.equal(enemyHp - actorIn(await dm.state(), enemyId).hp, spellRoll.total);
+  const missile = missileEntry.animation;
+  assert.equal(missile.kind, 'spell');
+  assert.equal(missile.mapId, mapId);
+  assert.equal(missile.actorId, guestId);
+  assert.equal(missile.targetId, enemyId);
+  assert.equal(missile.spellId, 'magic-missile');
+  assert.equal(missile.damageType, 'force');
+  assert.deepEqual(missile.from, { x: 8, y: 2 });
+  assert.deepEqual(missile.to, { x: 4, y: 2 });
   await dm.action('endCombat');
+
+  view = await guest.action('cast', { targetId: enemyId, spellId: 'fire-bolt' });
+  const fireBolt = view.log.findLast(entry => entry.animation?.spellId === 'fire-bolt').animation;
+  assert.equal(fireBolt.kind, 'spell');
+  assert.equal(fireBolt.damageType, 'fire');
+  assert.equal(fireBolt.spellType, 'attack');
+  assert.equal(typeof fireBolt.hit, 'boolean');
+  assert.deepEqual(fireBolt.to, missile.to);
 
   view = await dm.action('startCombat', { actorIds: [playerId, guestId, enemyId] });
   await dm.action('updateActor', { actorId: playerId, hp: 0 });
@@ -362,7 +405,112 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   assert.deepEqual(resumedPlayer.log.find(entry => entry.id === publicRoll.id), publicRoll);
   assert.deepEqual(resumedDm.log.find(entry => entry.id === secretRoll.id), secretRoll);
   assert.ok(!resumedPlayer.log.some(entry => entry.id === secretRoll.id));
+  assert.deepEqual(resumedPlayer.log.find(entry => entry.id === attackRoll.id).animation, swing);
+  assert.deepEqual(resumedDm.log.find(entry => entry.id === hiddenAttack.id).animation, hiddenAttack.animation);
+  assert.ok(!resumedPlayer.log.some(entry => entry.id === hiddenAttack.id));
 
   const changedScene = await api(server.base, dmSession.token).action('activateMap', { mapId: dmSession.view.mapId });
   assert.equal(actorIn(changedScene, playerId).lastMove, undefined);
+});
+
+test('map objects support editing, discovery, looting, seats, doors, traps and linked scenes', { timeout: 15000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'tablebound-objects-'));
+  const server = await startServer(join(temp, 'campaign.json'));
+  t.after(async () => {
+    await server.stop();
+    await rm(temp, { recursive: true, force: true });
+  });
+  const unauthenticated = api(server.base);
+  const dmSeat = await unauthenticated.join('dm', 'Builder', dmCode);
+  const playerSeat = await unauthenticated.join('player', 'Player', playerCode);
+  const dm = api(server.base, dmSeat.token);
+  const player = api(server.base, playerSeat.token);
+  let view = await dm.action('createMap', { name: 'Object workshop', width: 14, height: 12 });
+  const mapId = view.maps.find(map => map.name === 'Object workshop').id;
+  view = await dm.action('createMap', { name: 'Furnished inn', width: 14, height: 12, theme: 'tavern' });
+  const inn = view.maps.find(map => map.name === 'Furnished inn');
+  assert.ok(inn.objects.some(object => object.type === 'chair'));
+  assert.ok(inn.objects.some(object => object.type === 'chest'));
+  assert.ok(inn.objects.some(object => object.type === 'candle'));
+  const workshop = view => mapIn(view, mapId);
+  const place = async (objectType, x, y) => {
+    const next = await dm.action('placeObject', { mapId, objectType, x, y });
+    return workshop(next).objects.at(-1);
+  };
+  const findProp = (view, objectId) => workshop(view).objects.find(object => object.id === objectId);
+  const edit = (object, changes) => dm.action('updateObject', { mapId, objectId: object.id, ...changes });
+  const use = (object, action, extra) => player.action('interactObject', { objectId: object.id, action, ...extra });
+
+  await dm.action('setSpawn', { mapId, x: 2, y: 2 });
+  const chest = await place('chest', 4, 2);
+  await edit(chest, { name: 'Frozen coffer', items: ['potion-of-healing', 'rope'], coins: 17 });
+  const chair = await place('chair', 4, 4);
+  const door = await place('wood-door', 7, 4);
+  const lever = await place('lever', 7, 5);
+  await edit(lever, { linkId: door.id });
+  const trap = await place('spike-trap', 6, 4);
+  await edit(trap, { hidden: true, discoverable: true, dc: 40 });
+  const sign = await place('signpost', 3, 1);
+  await edit(sign, { text: 'The lamp points east.' });
+  const hidden = await place('sack', 3, 3);
+  await edit(hidden, { hidden: true, discoverable: true, dc: 1 });
+  const portal = await place('portal', 9, 4);
+  await edit(portal, { targetMapId: inn.id });
+
+  await dm.action('placeObject', { mapId, objectType: 'crate', x: 4, y: 4 }, [409]);
+  view = await dm.action('paintTiles', { mapId, tiles: [{ x: 4, y: 4 }, { x: 4, y: 5 }], tile: 'wall' });
+  assert.equal(workshop(view).tiles[4][4], 'grass', 'terrain strokes protect placed objects');
+  assert.equal(workshop(view).tiles[5][4], 'wall');
+  view = await dm.action('placeObject', { mapId, copyId: chair.id, x: 5, y: 5, rotation: 1 });
+  const duplicate = workshop(view).objects.at(-1);
+  assert.notEqual(duplicate.id, chair.id);
+  assert.equal(duplicate.rotation, 1);
+
+  await dm.action('activateMap', { mapId });
+  view = await player.action('createCharacter', { name: 'Delver', classId: 'fighter', ancestryId: 'human', backgroundId: 'soldier' });
+  const id = view.characterId;
+  assert.equal(findProp(view, chest.id).items, undefined, 'closed contents are private');
+  assert.equal(findProp(view, sign.id).text, undefined, 'clues must be read in reach');
+  assert.equal(findProp(view, trap.id), undefined, 'hidden props are absent from player snapshots');
+  await player.action('placeObject', { mapId, objectType: 'table', x: 5, y: 2 }, [403]);
+  await player.action('interactObject', { objectId: chest.id, action: 'use' }, [409]);
+  view = await player.action('searchObjects');
+  assert.ok(findProp(view, hidden.id), 'an easy concealed object nearby is discoverable');
+  view = await use(sign, 'use');
+  assert.match(view.log.at(-1).text, /The lamp points east/);
+  view = await player.action('approachObject', { objectId: chest.id });
+  const position = actorIn(view, id);
+  assert.ok(Math.max(Math.abs(position.x - chest.x), Math.abs(position.y - chest.y)) <= 1);
+  view = await use(chest, 'use');
+  assert.deepEqual(findProp(view, chest.id).items, ['potion-of-healing', 'rope']);
+  const before = actorIn(view, id).inventory.length;
+  view = await use(chest, 'take-all');
+  assert.equal(actorIn(view, id).gold, 17);
+  assert.equal(actorIn(view, id).inventory.length, before + 2);
+  assert.deepEqual(findProp(view, chest.id).items, []);
+  await player.action('interactObject', { objectId: chest.id, action: 'take-all' }, [409]);
+
+  await player.action('approachObject', { objectId: chair.id });
+  view = await use(chair, 'use');
+  assert.equal(actorIn(view, id).seatedAt, chair.id);
+  await dm.action('deleteObject', { mapId, objectId: chair.id }, [409]);
+  view = await player.action('standFromSeat');
+  assert.equal(actorIn(view, id).seatedAt, undefined);
+  await dm.action('updateActor', { actorId: id, x: 5, y: 4, hp: 48, maxHp: 48 });
+  view = await player.action('step', { dx: 1, dy: 0 });
+  assert.equal(findProp(view, trap.id).armed, false);
+  assert.ok(view.log.some(entry => entry.text.includes('triggers Spike trap')));
+  assert.ok(actorIn(view, id).hp < 48);
+  await player.action('move', { x: 7, y: 4 }, [409]);
+  view = await use(lever, 'use');
+  assert.equal(findProp(view, door.id).open, true);
+  view = await player.action('move', { x: 7, y: 4 });
+  assert.equal(actorIn(view, id).x, 7);
+  await player.action('interactObject', { objectId: door.id, action: 'use' }, [409]);
+
+  await player.action('approachObject', { objectId: portal.id });
+  view = await use(portal, 'use');
+  assert.equal(view.mapId, inn.id);
+  assert.equal(actorIn(view, id).mapId, inn.id);
+  assert.equal(actorIn(view, id).gold, 17);
 });

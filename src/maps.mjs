@@ -1,3 +1,6 @@
+import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
+import { applyPreset, furnishStarter } from './map-prefabs.mjs';
+
 export const TILE_TYPES = Object.freeze(['grass', 'stone', 'wood', 'wall', 'water', 'tree', 'road', 'sand']);
 
 const symbols = {
@@ -63,7 +66,7 @@ function loadBlueprint(id, name, rows, spawn) {
     throw new Error(`Invalid map blueprint: ${name}`);
   }
 
-  const map = { id, name, width, height: rows.length, tiles, spawn };
+  const map = { id, name, width, height: rows.length, tiles, spawn, objects: [] };
   if (!isWalkable(map, spawn.x, spawn.y)) throw new Error(`Blocked spawn on ${name}`);
   return map;
 }
@@ -76,12 +79,15 @@ export function createMap({ id, name, width, height, theme = 'grass' }) {
   const tile = Object.hasOwn(tilesByTheme, theme) ? tilesByTheme[theme] : 'grass';
   const tiles = Array.from({ length: height }, () => Array(width).fill(tile));
   const spawn = { x: Math.floor(width / 2), y: Math.floor(height / 2) };
-  return { id, name, width, height, tiles, spawn };
+  const map = { id, name, width, height, tiles, spawn, objects: [] };
+  applyPreset(map, theme);
+  return map;
 }
 
 export function createStarterCampaign() {
   const crossing = loadBlueprint('hollowwatch-crossing', 'Hollowwatch Crossing', crossingRows, { x: 8, y: 14 });
   const vault = loadBlueprint('lantern-vault', 'The Lantern Vault', vaultRows, { x: 9, y: 14 });
+  furnishStarter(crossing, vault);
   const placements = [
     {
       mapId: crossing.id, x: 9, y: 10, name: 'Watchkeeper Iona', kind: 'npc', monsterId: 'commoner',
@@ -122,20 +128,31 @@ function tileAt(map, x, y) {
   return map.tiles[y]?.[x];
 }
 
-export function isWalkable(map, x, y) {
+export function acceptsProp(map, x, y, bridge = false) {
   const tile = tileAt(map, x, y);
-  return tile !== undefined && !blockedTiles.has(tile);
+  return tile !== undefined && (!blockedTiles.has(tile) || (bridge && tile === 'water'));
+}
+
+export function isWalkable(map, x, y) {
+  const at = (map.objects ?? []).filter(object => propCovers(object, x, y));
+  const bridge = at.some(object => propType(object.type)?.bridge);
+  return acceptsProp(map, x, y, bridge) && !at.some(propBlocks);
 }
 
 export function movementCost(map, x, y) {
   return tileAt(map, x, y) === 'sand' ? 10 : 5;
 }
 
-export function findPath(map, from, to, isOccupied = () => false) {
-  if (!isWalkable(map, from.x, from.y) || !isWalkable(map, to.x, to.y)) return [];
+export function findPath(map, from, to, isOccupied = () => false, allowBlockedStart = false) {
+  const keyOf = (x, y) => y * map.width + x;
+  const props = (map.objects ?? []).filter(object => propBlocks(object) || propType(object.type)?.bridge);
+  const covers = (filter) => new Set(props.filter(filter).flatMap(propTiles).map(({ x, y }) => keyOf(x, y)));
+  const blocked = covers(propBlocks);
+  const bridges = covers(object => propType(object.type).bridge);
+  const walkable = (x, y) => acceptsProp(map, x, y, bridges.has(keyOf(x, y))) && !blocked.has(keyOf(x, y));
+  if ((!allowBlockedStart && !walkable(from.x, from.y)) || !walkable(to.x, to.y)) return [];
   if ((from.x === to.x && from.y === to.y) || isOccupied(to.x, to.y)) return [];
 
-  const keyOf = (x, y) => y * map.width + x;
   const estimatedRemainingCost = (x, y) => 5 * Math.max(Math.abs(to.x - x), Math.abs(to.y - y));
   const start = keyOf(from.x, from.y);
   const goal = keyOf(to.x, to.y);
@@ -162,8 +179,8 @@ export function findPath(map, from, to, isOccupied = () => false) {
     for (const [dx, dy] of neighborOffsets) {
       const x = current.x + dx;
       const y = current.y + dy;
-      if (!isWalkable(map, x, y) || isOccupied(x, y)) continue;
-      if (dx && dy && (!isWalkable(map, x, current.y) || !isWalkable(map, current.x, y))) continue;
+      if (!walkable(x, y) || isOccupied(x, y)) continue;
+      if (dx && dy && (!walkable(x, current.y) || !walkable(current.x, y))) continue;
 
       const key = keyOf(x, y);
       const cost = current.cost + movementCost(map, x, y);
@@ -177,10 +194,12 @@ export function findPath(map, from, to, isOccupied = () => false) {
   return [];
 }
 
-export function hasLineOfSight(map, from, to) {
+export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat } = {}) {
+  const obstacles = (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object));
   const opaque = (x, y) => {
     const tile = tileAt(map, x, y);
-    return tile === undefined || opaqueTiles.has(tile);
+    return tile === undefined || opaqueTiles.has(tile)
+      || (!(fromSeat && x === from.x && y === from.y) && obstacles.some(object => propCovers(object, x, y)));
   };
   if (opaque(from.x, from.y) || opaque(to.x, to.y)) return false;
 

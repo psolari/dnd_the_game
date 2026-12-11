@@ -1,4 +1,4 @@
-import { color, Mesh, shade } from './world-mesh.mjs';
+import { color, cross, Mesh, mix, normalize, shade } from './world-mesh.mjs';
 
 const PALETTE = {
   grass: [0.30, 0.37, 0.25],
@@ -209,9 +209,88 @@ export function gridMesh(map) {
   return mesh;
 }
 
+function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
+  if (/unarmed|bite|claw|fist|slam|kick|talon|hoof/.test(id)) return { hand: worldPoint(hand), tip: worldPoint(hand) };
+  const { steel, brass, leather } = shades;
+  const local = (length, side = 0, edge = 0) => {
+    const right = normalize([direction[2], 0, -direction[0]]);
+    const normal = cross(direction, right);
+    return hand.map((value, i) => value + direction[i] * length + right[i] * side + normal[i] * edge);
+  };
+  const point = (...args) => worldPoint(local(...args));
+  const beam = (from, to, width, color, faces) => mesh.beam(worldPoint(from), worldPoint(to), width, color, faces);
+  if (/bow/.test(id)) {
+    const crossbow = /crossbow/.test(id);
+    if (crossbow) {
+      beam(local(-.25), local(.29), .042, leather, 4);
+      beam(local(.10, -.30), local(.10, .30), .026, brass, 4);
+      beam(local(.10, -.30), local(-.05), .008, [.78, .71, .56], 3);
+      beam(local(-.05), local(.10, .30), .008, [.78, .71, .56], 3);
+    } else {
+      beam(local(-.40), local(-.22, -.15), .027, brass, 4);
+      beam(local(-.22, -.15), local(.23, -.15), .030, shade(brass, .83), 4);
+      beam(local(.23, -.15), local(.44), .027, brass, 4);
+      beam(local(.44), local(-.40), .007, [.78, .71, .56], 3);
+    }
+    return { hand: worldPoint(hand), grip: worldPoint(hand), tip: point(crossbow ? .29 : .11) };
+  }
+  if (/staff|spear|javelin|trident|glaive|halberd|pike|blowgun/.test(id)) {
+    const staff = /staff|blowgun/.test(id);
+    const tip = /pike|glaive|halberd/.test(id) ? 1.13 : .91;
+    beam(local(-.43), local(tip - (staff ? 0 : .19)), .029, shade(brass, .68), 5);
+    if (!staff) {
+      mesh.triangle(point(tip), point(tip - .31, -.075), point(tip - .21, .075), shade(steel, 1.56));
+      mesh.triangle(point(tip), point(tip - .21, .075), point(tip - .24, 0, .035), shade(steel, 1.26));
+      if (/trident|halberd/.test(id)) beam(local(tip - .27, -.10), local(tip - .07, -.12), .024, shade(steel, 1.35), 4);
+    }
+    return { hand: worldPoint(hand), grip: worldPoint(hand), tip: point(tip) };
+  }
+  if (/axe|hammer|maul|mace|club|pick|flail/.test(id)) {
+    const length = /maul|greataxe|greatclub/.test(id) ? .69 : .55;
+    beam(local(-.14), local(length), .035, shade(brass, .68), 5);
+    if (/axe|pick/.test(id)) {
+      mesh.quad(point(length - .04, -.02), point(length + .055), point(length + .14, .23), point(length - .13, .25), shade(steel, 1.35));
+      mesh.triangle(point(length + .055), point(length + .14, .23), point(length + .04, .17, .04), shade(steel, 1.54));
+    } else {
+      beam(local(length - .08, -.12), local(length + .02, .12), /club/.test(id) ? .058 : .080, /club/.test(id) ? leather : shade(steel, 1.21), 5);
+    }
+    return { hand: worldPoint(hand), grip: worldPoint(hand), tip: point(length, /axe|pick/.test(id) ? .23 : .11) };
+  }
+  if (/whip|sling|net/.test(id)) {
+    beam(local(-.12), local(.22), .032, leather, 4);
+    beam(local(.22), local(.63, .16), .018, shade(leather, 1.44), 4);
+    beam(local(.63, .16), local(.94, -.04), .012, shade(leather, 1.71), 4);
+    return { hand: worldPoint(hand), grip: point(.14), tip: point(.94, -.04) };
+  }
+  const long = /longsword|greatsword/.test(id);
+  const length = /greatsword/.test(id) ? 1.0 : long ? .79 : /dagger/.test(id) ? .37 : /rapier/.test(id) ? .71 : .56;
+  const width = /rapier/.test(id) ? .026 : /greatsword/.test(id) ? .075 : long ? .058 : .047;
+  const curve = /scimitar/.test(id) ? .12 : 0;
+  beam(local(-.16), local(.11), .034, leather, 5);
+  beam(local(-.155, -.027), local(-.155, .027), .041, brass, 5);
+  beam(local(.09, -.12), local(.09, .12), .030, brass, 5);
+  const a = point(.12, -width);
+  const b = point(.12, width);
+  const c = point(length - .11, width * .64 + curve);
+  const d = point(length - .14, -width * .64 + curve);
+  const ridge = point(.13, 0, .026);
+  const high = point(length - .12, curve, .022);
+  const tip = point(length, curve);
+  mesh.quad(a, ridge, high, d, shade(steel, 1.37));
+  mesh.quad(ridge, b, c, high, shade(steel, 1.81));
+  mesh.triangle(d, high, tip, shade(steel, 1.49));
+  mesh.triangle(high, c, tip, shade(steel, 1.73));
+  mesh.quad(b, a, d, c, shade(steel, 1.23));
+  return { hand: worldPoint(hand), grip: point(.11), tip };
+}
+
 export function actorMesh(mesh, actor, state, flags) {
-  const { x, z, yaw, moving, phase, gait } = state;
-  const alive = actor.hp === undefined || actor.hp > 0 || moving;
+  const { moving, phase, gait } = state;
+  const { action, reaction, seat } = flags;
+  const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
+  const z = state.z + (flags.reducedMotion ? 0 : reaction?.offsetZ ?? 0);
+  const yaw = action?.yaw ?? seat?.yaw ?? state.yaw;
+  const alive = actor.hp === undefined || actor.hp > 0 || moving || reaction?.showStanding;
   const hit = flags.selected || flags.hovering;
   const amber = [0.93, 0.73, 0.40];
   const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
@@ -224,17 +303,34 @@ export function actorMesh(mesh, actor, state, flags) {
   if (!alive) {
     mesh.beam([x - 0.24, 0.09, z - 0.16], [x + 0.22, 0.09, z + 0.16], 0.105, shade(accent, 0.64), 5);
     mesh.pillar(x + 0.27, 0.032, z + 0.20, 0.09, 0.065, 0.115, [0.36, 0.34, 0.30], 5, yaw);
-    return 0.28;
+    return { height: .28 };
   }
 
   const cosine = Math.cos(yaw);
   const sine = Math.sin(yaw);
   const enemy = actor.kind === 'enemy';
   const monster = String(actor.templateId ?? actor.monsterId ?? actor.name).toLowerCase();
-  const stride = Math.sin(phase) * gait;
-  const lift = Math.cos(phase) * gait;
+  const attack = action?.strength ?? 0;
+  const stride = Math.sin(phase) * gait * (1 - attack);
+  const lift = Math.cos(phase) * gait * (1 - attack);
+  const sit = seat?.blend ?? 0;
+  const fall = flags.reducedMotion ? 0 : (reaction?.fall ?? 0);
+  const posture = action?.stance;
+  const lean = (posture?.[6] ?? 0) * (flags.reducedMotion ? .35 : 1);
+  const crouch = (posture?.[7] ?? 0);
+  const torsoTwist = posture?.[5] ?? 0;
+  const seatDrop = (.47 - (seat?.height ?? .36)) * sit + .08 * sit;
   const bob = flags.reducedMotion ? 0 : (1 - Math.cos(phase * 2)) * gait * 0.022;
-  const point = (px, y, pz) => [x + cosine * px - sine * pz, y + bob, z + sine * px + cosine * pz];
+  const point = (px, y, pz) => {
+    const upper = Math.max(0, Math.min(1, (y - .22) / .54));
+    const weight = upper * torsoTwist;
+    const ox = px * Math.cos(weight) - pz * Math.sin(weight);
+    const oz = pz * Math.cos(weight) + px * Math.sin(weight) - upper * lean + upper * (reaction?.shock ?? 0) * .085;
+    const altitude = Math.max(.035, y + bob - upper * (crouch + seatDrop));
+    const face = oz * Math.cos(fall * 1.48) + altitude * Math.sin(fall * 1.48);
+    const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));
+    return [x + cosine * ox - sine * face, normalY, z + sine * ox + cosine * face];
+  };
   const pillar = (px, y, pz, start, end, height, tint, sides = 6, ratio = 1) => {
     const [a, b, c] = point(px, y, pz);
     mesh.pillar(a, b, c, start, end, height, tint, sides, yaw, ratio);
@@ -249,8 +345,9 @@ export function actorMesh(mesh, actor, state, flags) {
   if (enemy && /wolf|hound|boar|rat|spider/.test(monster)) {
     const fur = shade(accent, 0.85);
     box(0, 0.27, 0.045, 0.31, 0.29, 0.60, fur);
-    box(0, 0.43, -0.33, 0.21, 0.24, 0.26, shade(fur, 1.10));
-    box(0, 0.40, -0.47, 0.15, 0.10, 0.17, shade(fur, 0.70));
+    const bite = action?.clip === 'bite' ? Math.max(0, posture[6]) : 0;
+    box(0, 0.43 + bite * .18, -0.33 - bite * .23, 0.21, 0.24, 0.26, shade(fur, 1.10));
+    box(0, 0.40 - bite * .20, -0.47 - bite * .28, 0.15, 0.10, 0.17, shade(fur, 0.70));
     for (const side of [-1, 1]) {
       pillar(side * 0.075, 0.62, -0.31, 0.055, 0, 0.16, shade(fur, 0.82), 4);
       box(side * 0.101, 0.53, -0.42, 0.016, 0.028, 0.036, [0.98, 0.69, 0.25]);
@@ -261,7 +358,7 @@ export function actorMesh(mesh, actor, state, flags) {
       }
     }
     limb([0, 0.43, 0.31], [0.07, 0.56, 0.62], 0.047, fur);
-    return 0.85;
+    return { height: .85 * (1 - fall * .76), hand: point(0, .54, -.40), tip: point(0, .54, -.51 - bite * .24) };
   }
 
   const skin = enemy ? [0.54, 0.48, 0.32] : [0.75, 0.56, 0.39];
@@ -273,9 +370,9 @@ export function actorMesh(mesh, actor, state, flags) {
   const player = actor.kind === 'player';
   const scale = enemy && /goblin|kobold/.test(monster) ? 0.84 : 1;
   for (const side of [-1, 1]) {
-    const footZ = stride * side * 0.221;
+    const footZ = stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
     const footY = Math.max(0, lift * side) * 0.080 - bob;
-    const knee = [side * 0.124, 0.32 * scale + footY * 0.27, footZ * 0.57 - 0.042];
+    const knee = [side * 0.124, 0.32 * scale + footY * 0.27 + sit * .13, footZ * 0.57 - 0.042 - sit * .13];
     box(side * 0.127, 0.049 + footY, footZ - 0.032, 0.134, 0.121, 0.236, leather);
     limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, shade(armor, 0.68));
     limb(knee, [side * 0.127, 0.14 + footY, footZ], 0.069, shade(armor, 0.78));
@@ -292,11 +389,20 @@ export function actorMesh(mesh, actor, state, flags) {
     mesh.quad(point(0.19, 0.93, 0.122), point(-0.19, 0.93, 0.122), point(-0.235, 0.27, 0.229 + foot), point(0.235, 0.27, 0.229 + foot), shade(cape, 0.90));
     limb([-0.13, 0.83, 0.158], [0.13, 0.52, 0.205 + foot / 2], 0.023, brass);
   }
+  const humanoidWeapon = String(action?.event.weaponId || actor.weaponId || (enemy ? 'shortsword' : 'unarmed-strike'));
+  const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
+  const hand = posture ? [posture[0], posture[1] * scale, posture[2]] : idleHand;
   for (const side of [-1, 1]) {
-    const swing = -stride * side * 0.154;
-    pillar(side * 0.255, 0.80 * scale, swing * 0.24, 0.102, 0.127, 0.13, shoulders, 5, 0.93);
-    limb([side * 0.27, 0.86 * scale, swing * 0.24], [side * 0.34, 0.66 * scale, swing * 0.72], 0.069, shade(armor, 0.74));
-    limb([side * 0.34, 0.66 * scale, swing * 0.72], [side * 0.36, 0.55 * scale, swing - 0.06], 0.050, skin);
+    const shoulder = [side * .27, .86 * scale, 0];
+    const swing = -stride * side * .154;
+    const emptyHand = [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
+    const grip = side === 1 ? hand : emptyHand;
+    const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
+    pillar(side * .255, .80 * scale, 0, .102, .127, .13, shoulders, 5, .93);
+    limb(shoulder, elbow, .069, shade(armor, .74));
+    limb(elbow, grip, .050, skin);
+    const [gx, gy, gz] = point(...grip);
+    mesh.pillar(gx, gy - .034, gz, .054, .047, .070, skin, 5, yaw);
   }
   pillar(0, 0.91 * scale, -0.018, 0.101, 0.142, 0.115, skin, 6, 0.90);
   pillar(0, 1.02 * scale, -0.014, 0.151, 0.134, 0.15, steel, 7, 0.93);
@@ -304,25 +410,17 @@ export function actorMesh(mesh, actor, state, flags) {
   box(0, 1.036 * scale, -0.159, 0.190, 0.045, 0.021, shade(leather, 0.66));
   box(0, 1.005 * scale, -0.143, 0.060, 0.112, 0.028, brass);
 
-  const weapon = String(actor.weapon?.name ?? actor.weaponId ?? actor.equipped ?? '').toLowerCase();
-  const weaponSwing = -stride * 0.154;
-  const held = (first, second, width, tint) => {
-    limb([first[0], first[1], first[2] + weaponSwing], [second[0], second[1], second[2] + weaponSwing], width, tint);
-  };
-  if (/staff|bow/.test(weapon)) {
-    const curve = /bow/.test(weapon) ? 0.135 : 0;
-    held([0.36, 0.16, -0.05], [0.36 + curve, 0.56, -0.063], 0.026, brass);
-    held([0.36 + curve, 0.56, -0.063], [0.36, 1.17, -0.084], 0.026, brass);
-    if (curve) held([0.36, 0.16, -0.05], [0.36, 1.17, -0.084], 0.009, skin);
-  } else {
-    held([0.36, 0.55 * scale, -0.06], [0.43, 0.45 * scale, -0.11], 0.032, leather);
-    held([0.34, 0.47 * scale, -0.117], [0.47, 0.51 * scale, -0.067], 0.024, brass);
-    held([0.42, 0.46 * scale, -0.11], [0.66, 0.20 * scale, -0.29], 0.042, shade(steel, 1.27));
-    held([0.64, 0.23 * scale, -0.271], [0.70, 0.16 * scale, -0.326], 0.021, shade(steel, 1.32));
-  }
+  const idlePitch = /bow|staff/.test(humanoidWeapon) ? 1.43 : -.77;
+  const pitch = posture ? posture[4] : idlePitch;
+  const facing = posture ? posture[3] : .55;
+  const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
+  const spellHand = point(...hand);
+  const weapon = action?.clip === 'spell'
+    ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
+    : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
   if (enemy) {
     limb([-0.105, 1.12 * scale, -0.01], [-0.19, 1.26 * scale, -0.04], 0.033, brass);
     limb([0.105, 1.12 * scale, -0.01], [0.19, 1.26 * scale, -0.04], 0.033, brass);
   }
-  return 1.23 * scale + 0.08 + bob;
+  return { ...weapon, height: (1.31 * scale + bob - seatDrop - crouch) * (1 - fall * .76) };
 }

@@ -1,9 +1,14 @@
 import { createDiceTray } from './dice.mjs';
+import { propType } from './prop-catalog.mjs';
+import {
+  objectUseLabel, propDistance, renderNearbyObjects, renderPropEditor, renderPropFocus, renderPropLibrary,
+} from './object-panel.mjs';
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const detail = $('#detail-panel');
 const dialog = $('#session-dialog');
-const diceTray = createDiceTray($('#dice-tray'));
+const diceTray = createDiceTray($('#dice-tray'), { onAttackReveal: revealAttack });
+const pendingAttacks = new Map();
 const sessionStorageKey = 'tablebound.session';
 const catalog = {};
 const terrains = { grass: '#697b49', stone: '#8b8780', wood: '#93714b', wall: '#74736a', water: '#426d77', tree: '#3e5c3c', road: '#8f7655', sand: '#b39965' };
@@ -44,6 +49,16 @@ let pilotId = null;
 let playerCamera = 'follow';
 let tool = 'select';
 let tileType = 'grass';
+let brushSize = 1;
+let propCategory = 'Furniture';
+let propQuery = '';
+let propBrush = 'chair';
+let propRotation = 0;
+let propMoveId = null;
+let propCopyId = null;
+let selectedObjectId = null;
+let mapBusy = false;
+let objectSnapshot = '';
 let preparedSpell = null;
 let activeMapId = null;
 let editorMapId = null;
@@ -69,8 +84,10 @@ const actorBy = (id) => view?.actors?.find((actor) => actor.id === id);
 const currentMap = () => view?.maps?.find((map) => map.id === view.mapId);
 const viewedMap = () => isDM() && view.maps.find((map) => map.id === editorMapId) || currentMap();
 const selectedActor = () => actorBy(selectedId);
+const objectBy = id => viewedMap()?.objects?.find(object => object.id === id);
+const selectedObject = () => objectBy(selectedObjectId);
 const currentActor = () => actorBy(isDM() ? pilotId : view?.characterId);
-const displayActor = () => isDM() ? selectedActor() || currentActor() : currentActor();
+const displayActor = () => heldHealth(isDM() ? selectedActor() || currentActor() : currentActor());
 const signed = (value) => value >= 0 ? `+${value}` : `${value}`;
 const mod = (score) => Math.floor((Number(score) - 10) / 2);
 const title = (value) => String(value || '').replaceAll('-', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -82,6 +99,32 @@ const option = (value, label, chosen) => `<option value="${escape(value)}"${valu
 const optionsFor = (key, chosen) => list(key).map((entry) => option(entry.id, entry.name, chosen)).join('');
 const panelHeader = (label, glyph) => `<div class="section-heading">${icon(glyph)}<h2>${escape(label)}</h2></div>`;
 const actorIcon = (actor, size = '') => `<span class="actor-icon ${size}" style="--actor-color: ${safeColor(actor?.color)}" aria-hidden="true">${escape(nameInitials(actor?.name))}</span>`;
+
+const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
+const presets = [
+  ['grass', 'Open grass'], ['stone', 'Stone floor'], ['sand', 'Sand'], ['wood', 'Wood floor'],
+  ['tavern', 'Furnished tavern'], ['crypt', 'Furnished crypt'],
+  ['forest-camp', 'Forest camp'], ['market', 'Market square'],
+];
+
+function heldHealth(actor) {
+  if (!actor) return actor;
+  for (const check of pendingAttacks.values()) {
+    if (check.actor?.id === actor.id) {
+      return { ...actor, hp: check.actor.hp, deathSaves: check.actor.deathSaves, conditions: check.actor.conditions };
+    }
+  }
+  return actor;
+}
+
+function revealAttack(id) {
+  world?.revealCombat(id);
+  if (!pendingAttacks.delete(id)) return;
+  renderRoster();
+  renderDetail();
+  renderMapControls();
+  renderChronicle();
+}
 
 for (const placeholder of document.querySelectorAll('[data-icon]')) {
   placeholder.innerHTML = `<svg viewBox="0 0 24 24" focusable="false">${icons[placeholder.dataset.icon] || ''}</svg>`;
@@ -125,6 +168,18 @@ function saveToken(nextToken) {
 
 function acceptView(next) {
   if (!next || (next.revision !== undefined && next.revision < lastRevision)) return;
+  const previousEntries = new Set((view?.log ?? []).map(({ id }) => id));
+  const fresh = view ? (next.log ?? []).filter(({ id }) => !previousEntries.has(id)) : [];
+  const combatAnimations = fresh.filter(({ animation }) => animation).map(({ id, animation, dice }) => {
+    const waitForRoll = Boolean(dice?.attack);
+    if (waitForRoll) {
+      const actor = actorBy(animation.targetId);
+      const followed = fresh.slice(fresh.findIndex(entry => entry.id === id) + 1).filter(entry =>
+        !entry.animation && ['combat', 'magic'].includes(entry.kind)).map(entry => entry.id);
+      pendingAttacks.set(id, { actor, label: dice.label, followed });
+    }
+    return { ...animation, id, waitForRoll };
+  });
   lastRevision = next.revision ?? lastRevision;
   view = next;
   if (activeMapId !== view.mapId) {
@@ -135,7 +190,8 @@ function acceptView(next) {
   }
   if (pilotId && !actorBy(pilotId)) pilotId = null;
   if (selectedId && !actorBy(selectedId)) selectedId = null;
-  render();
+  if (selectedObjectId && !selectedObject()) selectedObjectId = null;
+  render(combatAnimations);
 }
 
 function connectEvents() {
@@ -242,7 +298,7 @@ function partyCard(actor, member = false) {
 }
 
 function renderRoster() {
-  const party = view?.actors?.filter((actor) => actor.kind === 'player') || [];
+  const party = view?.actors?.filter((actor) => actor.kind === 'player').map(heldHealth) || [];
   const combat = view?.combat;
   const initiativeActors = combat?.order.map((entry) => {
     const actor = actorBy(entry.id);
@@ -264,12 +320,17 @@ function renderRoster() {
 function renderChronicle() {
   const log = view?.log || [];
   if (view) diceTray.observe(log);
-  const snapshot = JSON.stringify(log);
+  const followUps = new Set([...pendingAttacks.values()].flatMap(entry => entry.followed));
+  const visibleLog = log.filter(({ id }) => !followUps.has(id)).map(entry => {
+    const pending = pendingAttacks.get(entry.id);
+    return pending ? { ...entry, text: `${pending.label} · rolling to hit…` } : entry;
+  });
+  const snapshot = JSON.stringify(visibleLog);
   if (snapshot === logSnapshot) return;
   logSnapshot = snapshot;
   const node = $('#log');
   const atBottom = node.scrollTop + node.clientHeight + 20 >= node.scrollHeight;
-  node.innerHTML = log.length ? log.map((entry) => `<p class="log-entry ${escape(entry.kind)}">${escape(entry.text)}</p>`).join('') : '<p class="empty">Session actions and chat appear here.</p>';
+  node.innerHTML = visibleLog.length ? visibleLog.map((entry) => `<p class="log-entry ${escape(entry.kind)}">${escape(entry.text)}</p>`).join('') : '<p class="empty">Session actions and chat appear here.</p>';
   if (atBottom) node.scrollTop = node.scrollHeight;
 }
 
@@ -280,7 +341,7 @@ function tabBar(entries, value, command) {
 function renderScene() {
   const map = viewedMap();
   const candidates = view.actors.filter((entry) => entry.mapId === view.mapId && entry.hp > 0);
-  const editTools = [['select', 'Select', 'target'], ['paint', 'Paint', 'map'], ['spawn', 'Set spawn', 'pin'], ['place', 'Place NPC', 'plus']];
+  const editTools = [['select', 'Select', 'target'], ['spawn', 'Set spawn', 'pin'], ['place', 'Place NPC', 'plus']];
   if (selectedActor()) editTools.push(['relocate', 'Move selected', 'compass']);
   return `<div class="detail-content">
     ${panelHeader('Scene tools', 'map')}
@@ -290,7 +351,7 @@ function renderScene() {
       ${feedback()}
     </form>
     <div class="pick-tools">${editTools.map(([id, label, glyph]) => action(label, 'map-tool', { value: id, active: tool === id, icon: glyph })).join('')}</div>
-    ${tool === 'paint' ? `<div class="terrain-picker" aria-label="Terrain">${Object.entries(terrains).map(([name, color]) => `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name}</button>`).join('')}</div>` : ''}
+    <div class="scene-build-links">${action('Paint terrain', 'dm-tab', { value: 'terrain', icon: 'map' })}${action('Place objects', 'dm-tab', { value: 'objects', icon: 'bag' })}</div>
     ${tool === 'place' ? `<form class="form-stack" id="npc-placement">
       ${field('Template', `<select name="monsterId">${option('', 'Custom NPC')}${optionsFor('monsters')}</select>`)}
       ${field('Name override', '<input name="name" maxlength="40" placeholder="Optional">')}
@@ -307,7 +368,7 @@ function renderScene() {
     <details><summary>Create map</summary><form data-form="create-map" class="form-stack">
       ${field('Map name', '<input name="name" maxlength="50" required>')}
       <div class="form-grid">${field('Width (tiles)', '<input name="width" type="number" min="6" max="48" value="20" required>')}${field('Height (tiles)', '<input name="height" type="number" min="6" max="48" value="16" required>')}</div>
-      ${field('Ground', `<select name="theme">${['grass', 'stone', 'sand', 'wood'].map((ground) => option(ground, title(ground))).join('')}</select>`)}
+      ${field('Layout', `<select name="theme">${presets.map(([key, name]) => option(key, name)).join('')}</select>`)}
       <button class="button compact" type="submit">Create map</button>
       ${feedback()}
     </form></details>
@@ -322,6 +383,30 @@ function renderScene() {
       ${feedback()}
     </form></details>
   </div>`;
+}
+
+function renderTerrain() {
+  return `<div class="detail-content">
+    ${panelHeader('Terrain brush', 'map')}
+    <div class="prop-toolbar">${action('Paint', 'map-tool', { value: 'paint', active: tool === 'paint', icon: 'map' })}${action('Set spawn', 'map-tool', { value: 'spawn', active: tool === 'spawn', icon: 'pin' })}</div>
+    <div class="terrain-brush-options" role="group" aria-label="Brush size">${[1, 3, 5, 7].map(size => action(`${size} × ${size}`, 'brush-size', { value: size, active: brushSize === size })).join('')}</div>
+    <div class="terrain-picker studio-terrain" aria-label="Terrain">${Object.entries(terrains).map(([name, color]) =>
+      `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${title(name)}</button>`).join('')}</div>
+    <p class="empty">Click or drag across the map. Use right-drag to pan and the wheel to zoom.</p>
+  </div>`;
+}
+
+function renderObjectTools() {
+  const map = viewedMap();
+  if (!map) return '';
+  const object = selectedObject();
+  if (object && tool === 'select') {
+    return renderPropEditor(object, map, view.maps, list('items'), objectUI);
+  }
+  return renderPropLibrary({
+    map, category: propCategory, query: propQuery, selectedType: propBrush, tool,
+    rotation: propRotation, moving: objectBy(propMoveId), copied: objectBy(propCopyId),
+  }, objectUI);
 }
 
 function renderActors() {
@@ -388,7 +473,7 @@ function renderInventory(actor) {
     const item = equipment || data('items', id);
     const equipped = actor.weaponId === id || actor.armorId === id || actor.shieldId === id;
     const usable = item?.effect || item?.heal || item?.consumable || id.includes('potion');
-    return `<div class="sheet-item">
+    return `<p class="empty">Coin purse · ${escape(actor.gold ?? 0)} gp</p><div class="sheet-item">
       <div><strong>${escape(item?.name || title(id))}${count > 1 ? ` ×${count}` : ''}</strong><small>${equipped ? 'Equipped' : equipment ? 'Equipment' : 'Item'}</small></div>
       ${equipment && !equipped ? action('Equip', 'equip', { value: id }) : usable ? action('Use', 'use-item', { value: id }) : ''}
     </div>`;
@@ -450,10 +535,12 @@ function renderSheet(actor) {
 
 function renderDetail() {
   const actor = displayActor();
-  const actorDetails = actor && { ...actor, x: undefined, y: undefined };
+  const actorDetails = actor && { ...actor, x: undefined, y: undefined, lastMove: undefined };
   const mapList = (view?.maps || []).map(({ id, name }) => ({ id, name }));
   const sceneActors = isDM() && panel !== 'sheet' ? view.actors.filter((entry) => entry.mapId === viewedMap()?.id).map(({ id, name, color, kind, hidden, hp }) => ({ id, name, color, kind, hidden, alive: hp > 0 })) : null;
-  const key = JSON.stringify([view?.role, view?.characterId, view?.mapId, Boolean(view?.combat), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, pilotId, tool, tileType, panel, sheetTab, preparedSpell, Object.keys(catalog)]);
+  const objectDetail = (panel === 'objects' && isDM() || sheetTab === 'objects' && !isDM())
+    ? [viewedMap()?.objects, currentActor()?.x, currentActor()?.y, selectedObjectId, propCategory, propQuery, propBrush, propRotation, propMoveId, propCopyId] : null;
+  const key = JSON.stringify([view?.role, view?.characterId, view?.mapId, Boolean(view?.combat), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, pilotId, tool, tileType, panel, sheetTab, preparedSpell, brushSize, objectDetail, Object.keys(catalog)]);
   if (detailSnapshot === key) return;
   detailSnapshot = key;
 
@@ -467,25 +554,30 @@ function renderDetail() {
       const entries = Array.from(form.elements)
         .filter((entry) => entry.name && entry.dataset.dirty === 'true')
         .map((entry) => ({ name: entry.name, value: entry.value, checked: entry.checked }));
-      if (entries.length && (formKey !== 'update-actor' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
+      if (entries.length && (formKey !== 'update-actor' || detail.dataset.actor === selectedId)
+        && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)) prior.set(formKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
   }
   const oldFocus = document.activeElement;
   const conditionsOpen = $('.conditions-drawer', detail)?.open;
   const oldSpellListScroll = $('.spell-list', detail)?.scrollTop;
+  const oldLibraryScroll = $('.prop-library-grid', detail)?.scrollTop;
+  const placedOpen = $('.placed-props', detail)?.open;
   const focusedForm = oldFocus?.form?.dataset.form || oldFocus?.form?.id;
   const focusedName = oldFocus?.name;
   const focusedSummary = oldFocus?.matches('summary') ? oldFocus.parentElement?.querySelector('form')?.dataset.form : undefined;
   const focusSelection = oldFocus?.selectionStart;
   detail.dataset.role = view?.role || 'guest';
   detail.dataset.actor = selectedId || '';
+  detail.dataset.object = selectedObjectId || '';
   if (!view) detail.innerHTML = renderJoin();
   else if (isDM()) {
-    detail.innerHTML = `${tabBar([['scene', 'Scene'], ['actors', 'Actors'], ['sheet', 'Sheet']], panel, 'dm-tab')}
-      ${panel === 'scene' ? renderScene() : panel === 'actors' ? renderActors() : actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}` : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>'}`;
+    detail.innerHTML = `${tabBar([['scene', 'Scene'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['actors', 'Actors'], ['sheet', 'Sheet']], panel, 'dm-tab')}
+      ${panel === 'scene' ? renderScene() : panel === 'terrain' ? renderTerrain() : panel === 'objects' ? renderObjectTools() : panel === 'actors' ? renderActors() : actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}` : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>'}`;
   } else if (!actor) detail.innerHTML = renderCharacterCreation();
-  else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}`;
+  else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells'], ['objects', 'Nearby']], sheetTab, 'sheet-tab')}
+    ${sheetTab === 'objects' ? renderNearbyObjects(viewedMap(), currentActor(), selectedObjectId, objectUI) : renderSheet(actor)}`;
   for (const form of detail.querySelectorAll('form')) {
     const formKey = form.dataset.form || form.id;
     if (open.has(formKey)) form.closest('details').open = true;
@@ -510,6 +602,15 @@ function renderDetail() {
   }
   const newConditions = $('.conditions-drawer', detail);
   if (newConditions && conditionsOpen) newConditions.open = true;
+  const library = $('.prop-library-grid', detail);
+  if (library && oldLibraryScroll) library.scrollTop = oldLibraryScroll;
+  const placed = $('.placed-props', detail);
+  if (placed && placedOpen) placed.open = true;
+  if (oldFocus?.id === 'object-search') {
+    const search = $('#object-search');
+    search?.focus({ preventScroll: true });
+    if (search && typeof focusSelection === 'number') search.setSelectionRange?.(focusSelection, focusSelection);
+  }
   const newSpellList = $('.spell-list', detail);
   if (newSpellList && oldSpellListScroll) newSpellList.scrollTop = oldSpellListScroll;
   if (oldFocus?.id === 'spell-search') {
@@ -519,7 +620,7 @@ function renderDetail() {
   }
 }
 
-function renderMapControls() {
+function renderMapControls(combatAnimations = []) {
   const map = viewedMap();
   const actor = currentActor();
   const active = actorBy(view?.combat?.activeId);
@@ -528,7 +629,12 @@ function renderMapControls() {
   const help = $('#map-help');
   if (!view) help.innerHTML = '';
   else if (preparedSpell) help.textContent = data('spells', preparedSpell)?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
-  else if (isDM() && tool !== 'select') help.textContent = ({ paint: 'Click a tile to paint terrain.', spawn: 'Click a tile to set the party spawn.', place: 'Click a tile to place an actor.', relocate: 'Click a tile to move the selected actor.' })[tool];
+  else if (isDM() && tool !== 'select') help.textContent = ({
+    paint: `Paint ${title(tileType)} · ${brushSize} × ${brushSize} · Click or drag`, spawn: 'Click a tile to set the party spawn.',
+    place: 'Click a tile to place an actor.', relocate: 'Click a tile to move the selected actor.',
+    prop: `${propMoveId ? 'Move' : propCopyId ? 'Duplicate' : 'Place'} ${propType(propBrush)?.name ?? 'object'} · R to rotate`,
+    'erase-prop': 'Click an object to remove it.',
+  })[tool];
   else if (actor) help.innerHTML = playerCamera === 'follow' ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Drag to orbit' : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Right drag to pan';
   else help.textContent = isDM() ? 'Select an actor or a scene tool · Right drag to pan' : 'Create a character to move through the map.';
 
@@ -544,6 +650,8 @@ function renderMapControls() {
   if (actor?.conditions?.includes('prone') && (!combat || ownTurn) && actor.hp > 0) buttons.push(action('Stand', 'stand'));
   if (ownTurn && actor.hp === 0 && !actor.deathSaves?.dead && !actor.deathSaves?.stable) buttons.push(action('Death save', 'death-save', { icon: 'die' }));
   if (isDM() && actor?.attacks?.length > 1) buttons.push(`<select id="attack-choice" aria-label="Attack">${actor.attacks.map((attack) => option(attack.id, attack.name, selectedAttack || actor.attacks[0].id)).join('')}</select>`);
+  if (actor?.seatedAt) buttons.push(action('Stand up', 'object-stand', { icon: 'arrow' }));
+  if (actor) buttons.push(action('Nearby', 'show-nearby', { icon: 'compass' }));
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
   if (combat && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
   if (isDM() && pilotId) buttons.push(action('Stop piloting', 'pilot-actor', { value: pilotId, icon: 'eye' }));
@@ -553,17 +661,20 @@ function renderMapControls() {
     $('#action-buttons').innerHTML = markup;
   }
 
+  renderObjectFocus(actor);
   world?.update({
     map,
-    actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id),
+    actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
     controlledId: actor?.id,
     selectedId,
     mode: actor ? playerCamera : 'overhead',
-    combat,
+    combat, selectedObjectId, allowSelfTarget: Boolean(preparedSpell),
+    editor: isDM() ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId } : null,
+    combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
   });
 }
 
-function render() {
+function render(combatAnimations = []) {
   const combat = view?.combat;
   const map = viewedMap();
   const preparing = Boolean(isDM() && map?.id !== view.mapId);
@@ -582,8 +693,19 @@ function render() {
   $('#camera-switch').hidden = !currentActor();
   renderRoster();
   renderDetail();
+  renderMapControls(combatAnimations);
   renderChronicle();
-  renderMapControls();
+}
+
+function renderObjectFocus(actor) {
+  const element = $('#object-focus');
+  const object = selectedObject();
+  element.hidden = !object || !actor || Boolean(isDM() && !pilotId) || tool !== 'select' || Boolean(preparedSpell);
+  if (element.hidden) return;
+  const key = JSON.stringify([object, propDistance(actor, object), actor.hp, actor.seatedAt]);
+  if (objectSnapshot === key) return;
+  objectSnapshot = key;
+  element.innerHTML = renderPropFocus(object, actor, objectUI);
 }
 
 function setDirty(event) {
@@ -620,6 +742,10 @@ function leave() {
   stream?.close();
   stream = null;
   diceTray.reset();
+  pendingAttacks.clear();
+  selectedObjectId = null;
+  propMoveId = null;
+  propCopyId = null;
   saveToken('');
   view = null;
   activeMapId = null;
@@ -689,6 +815,9 @@ async function recover(form, fields) {
 }
 
 function reviewMap(mapId) {
+  selectedObjectId = null;
+  propMoveId = null;
+  propCopyId = null;
   editorMapId = mapId === view.mapId ? null : mapId;
   if (actorBy(selectedId)?.mapId !== mapId) selectedId = null;
   if (actorBy(pilotId)?.mapId !== mapId) pilotId = null;
@@ -701,6 +830,7 @@ function chooseActor(id) {
   const actor = actorBy(id);
   if (isDM() && actor && actor.mapId !== viewedMap()?.id) reviewMap(actor.mapId);
   selectedId = id;
+  selectedObjectId = null;
   if (isDM()) panel = 'actors';
   render();
 }
@@ -716,6 +846,19 @@ async function castAt(targetId) {
   }
 }
 
+function changePanel(next) {
+  panel = next;
+  if (next === 'terrain') tool = 'paint';
+  else if (next !== 'scene' || !['place', 'spawn', 'relocate'].includes(tool)) tool = 'select';
+  if (next === 'terrain') playerCamera = 'overhead';
+  if (next !== 'objects') {
+    selectedObjectId = null;
+    propMoveId = null;
+    propCopyId = null;
+  }
+  render();
+}
+
 function setTool(next) {
   if (next === 'relocate' && !selectedActor()) {
     notice('Select an actor before relocating.', true);
@@ -724,7 +867,83 @@ function setTool(next) {
   tool = tool === next && next !== 'select' ? 'select' : next;
   if (tool !== 'select') playerCamera = 'overhead';
   if (tool !== 'select') preparedSpell = null;
+  if (tool !== 'prop') {
+    propMoveId = null;
+    propCopyId = null;
+  }
+  if (tool === 'erase-prop') selectedObjectId = null;
   render();
+}
+
+function selectObject(id) {
+  if (!objectBy(id)) return;
+  selectedObjectId = id;
+  selectedId = null;
+  if (isDM()) {
+    panel = 'objects';
+    tool = 'select';
+  }
+  render();
+}
+
+function chooseProp(type) {
+  if (!propType(type)) return;
+  selectedObjectId = null;
+  propMoveId = null;
+  propCopyId = null;
+  propBrush = type;
+  propRotation = 0;
+  tool = 'prop';
+  playerCamera = 'overhead';
+  render();
+}
+
+async function propUse(command, itemId) {
+  const actor = currentActor();
+  const object = selectedObject();
+  if (!actor || !object || actor.hp <= 0) return;
+  if (command === 'stand') {
+    await run('standFromSeat', { actorId: actor.id });
+  } else if (propDistance(actor, object) > 5) {
+    await run('approachObject', { actorId: actor.id, objectId: object.id });
+  } else {
+    await run('interactObject', { actorId: actor.id, objectId: object.id, action: command, itemId });
+  }
+}
+
+async function paintTiles(centers) {
+  const map = viewedMap();
+  if (!isDM() || !map || !centers.length || mapBusy) return;
+  const radius = Math.floor(brushSize / 2);
+  const tile = tileType;
+  const points = new Map();
+  for (const center of centers) {
+    for (let y = center.y - radius; y <= center.y + radius; y++) {
+      for (let x = center.x - radius; x <= center.x + radius; x++) {
+        if (x >= 0 && y >= 0 && x < map.width && y < map.height) points.set(`${x},${y}`, { x, y });
+      }
+    }
+  }
+  mapBusy = true;
+  try {
+    const tiles = [...points.values()];
+    for (let i = 0; i < tiles.length; i += 350) {
+      if (!await run('paintTiles', { mapId: map.id, tiles: tiles.slice(i, i + 350), tile })) break;
+    }
+  } finally { mapBusy = false; }
+}
+
+async function clickObject(id) {
+  if (!view || preparedSpell || !objectBy(id)) return;
+  if (isDM() && tool === 'erase-prop') {
+    await run('deleteObject', { mapId: viewedMap()?.id, objectId: id });
+    return;
+  }
+  if (isDM() && tool !== 'select') {
+    const object = objectBy(id);
+    return clickTile(object.x, object.y);
+  }
+  selectObject(id);
 }
 
 async function clickTile(x, y) {
@@ -735,7 +954,27 @@ async function clickTile(x, y) {
   }
   if (isDM() && tool !== 'select') {
     const point = { mapId: viewedMap()?.id, x, y };
-    if (tool === 'paint') await run('setTile', { ...point, tile: tileType });
+    if (tool === 'paint') await paintTiles([point]);
+    if (tool === 'prop') {
+      if (mapBusy) return;
+      mapBusy = true;
+      try {
+        if (propMoveId) {
+          const id = propMoveId;
+          if (await run('updateObject', { ...point, objectId: id, rotation: propRotation })) {
+            propMoveId = null;
+            selectObject(id);
+          }
+        } else {
+          const prior = new Set(viewedMap()?.objects?.map(entry => entry.id));
+          if (await run('placeObject', { ...point, objectType: propBrush, copyId: propCopyId || undefined, rotation: propRotation }) && propCopyId) {
+            propCopyId = null;
+            const created = viewedMap()?.objects?.findLast(object => !prior.has(object.id));
+            if (created) selectObject(created.id);
+          }
+        }
+      } finally { mapBusy = false; }
+    }
     if (tool === 'spawn' && await run('setSpawn', point)) {
       tool = 'select';
       notice('Party spawn set.');
@@ -807,7 +1046,23 @@ $('#chat-form').addEventListener('submit', async (event) => {
   if (message && await run('chat', { text: message, actorId: isDM() ? pilotId : undefined }) && input.value.trim() === message) input.value = '';
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && preparedSpell && !dialog.open) {
+  if (dialog.open || event.target.closest?.('input, textarea, select, [contenteditable]') || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key.toLowerCase() === 'r' && isDM() && tool === 'prop') {
+    propRotation = (propRotation + 1) % 4;
+    render();
+  }
+  if (event.key.toLowerCase() === 'e' && selectedObject() && currentActor() && tool === 'select') {
+    event.preventDefault();
+    if (!event.repeat) {
+      const [, command] = objectUseLabel(selectedObject(), currentActor());
+      if (command || propDistance(currentActor(), selectedObject()) > 5) propUse(command || 'use');
+    }
+  }
+  if (event.key === 'Escape' && selectedObjectId && !preparedSpell) {
+    selectedObjectId = null;
+    render();
+  }
+  if (event.key === 'Escape' && preparedSpell) {
     preparedSpell = null;
     selectedSpellSlot = '';
     render();
@@ -815,6 +1070,11 @@ document.addEventListener('keydown', (event) => {
 });
 detail.addEventListener('input', (event) => {
   setDirty(event);
+  if (event.target.id === 'object-search') {
+    propQuery = event.target.value;
+    renderDetail();
+    return;
+  }
   if (event.target.id !== 'spell-search') return;
   spellQuery = event.target.value;
   for (const row of detail.querySelectorAll('[data-spell-search]')) row.hidden = !row.dataset.spellSearch.includes(spellQuery.trim().toLowerCase());
@@ -824,6 +1084,11 @@ detail.addEventListener('change', (event) => {
   if (event.target.id === 'spell-slot') selectedSpellSlot = event.target.value;
   if (event.target.name === 'backgroundId') renderBackgroundBonuses(event.target.form);
   if (event.target.name === 'mapId' && isDM()) reviewMap(event.target.value);
+  if (event.target.id === 'object-category') {
+    propCategory = event.target.value;
+    propQuery = '';
+    renderDetail();
+  }
 });
 $('#action-bar').addEventListener('change', (event) => {
   if (event.target.id === 'attack-choice') selectedAttack = event.target.value;
@@ -855,12 +1120,63 @@ document.addEventListener('click', async (event) => {
   }
   if (!view) return;
   if (command === 'map-tool') setTool(value);
-  if (command === 'terrain') { tileType = value; renderDetail(); }
+  if (command === 'terrain') {
+    tileType = value;
+    tool = 'paint';
+    render();
+  }
+  if (command === 'brush-size') { brushSize = Number(value); render(); }
+  if (command === 'prop-brush') chooseProp(value);
+  if (command === 'prop-rotate-brush') { propRotation = (propRotation + 1) % 4; render(); }
+  if (command === 'object-select') selectObject(value);
+  if (command === 'object-clear') { selectedObjectId = null; render(); }
+  if (command === 'object-delete' && selectedObject() && confirm(`Remove ${selectedObject().name}?`)) {
+    await run('deleteObject', { mapId: viewedMap()?.id, objectId: selectedObjectId });
+  }
+  if (command === 'object-rotate' && selectedObject()) {
+    await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, rotation: (selectedObject().rotation + 1) % 4 });
+  }
+  if (['object-move', 'object-copy'].includes(command) && selectedObject()) {
+    const object = selectedObject();
+    propBrush = object.type;
+    propRotation = object.rotation;
+    propMoveId = command === 'object-move' ? object.id : null;
+    propCopyId = command === 'object-copy' ? object.id : null;
+    tool = 'prop';
+    playerCamera = 'overhead';
+    render();
+  }
+  if (command === 'object-add-loot' || command === 'object-remove-loot') {
+    const object = selectedObject();
+    if (!object) return;
+    const items = [...(object.items ?? [])];
+    if (command === 'object-add-loot') {
+      const item = $('[name="addItem"]', detail)?.value;
+      if (!item) return;
+      items.push(item);
+    } else {
+      items.splice(Number(value), 1);
+    }
+    await run('updateObject', { mapId: viewedMap()?.id, objectId: object.id, items });
+  }
+  if (command === 'object-use') propUse(value);
+  if (command === 'object-approach') propUse('use');
+  if (command === 'object-take-one') propUse('take', value);
+  if (command === 'object-survey') run('searchObjects', { actorId: currentActor()?.id });
+  if (command === 'object-stand') run('standFromSeat', { actorId: currentActor()?.id });
+  if (command === 'show-nearby') {
+    if (isDM()) notice('Click an object on the map while piloting.');
+    else {
+      sheetTab = 'objects';
+      renderDetail();
+      if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'nearest' });
+    }
+  }
   if (command === 'select-actor') {
     if (preparedSpell) castAt(value);
     else chooseActor(value);
   }
-  if (command === 'dm-tab') { panel = value; renderDetail(); }
+  if (command === 'dm-tab') changePanel(value);
   if (command === 'sheet-tab') { sheetTab = value; renderDetail(); }
   if (command === 'pilot-actor') {
     if (pilotId === value) {
@@ -966,6 +1282,15 @@ document.addEventListener('submit', async (event) => {
     if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
     if (await run('updateActor', payload, form)) clearDraft(formName);
   }
+  if (formName === 'object-settings' && selectedObject()) {
+    const payload = { mapId: viewedMap()?.id, objectId: selectedObjectId, name: get('name'),
+      text: get('text') ?? undefined, dc: number('dc'), coins: number('coins'),
+      linkId: get('linkId') ?? undefined, targetMapId: get('targetMapId') ?? undefined };
+    for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent']) {
+      if (form.elements.namedItem(key)) payload[key] = fields.has(key);
+    }
+    if (await run('updateObject', payload, form)) clearDraft(formName);
+  }
   if (formName === 'award-xp') run('awardXp', { actorId: selectedId, amount: number('amount') }, form);
   if (formName === 'give-item') run('giveItem', { actorId: selectedId, itemId: get('itemId') }, form);
   if (formName === 'check') {
@@ -1000,7 +1325,7 @@ function renderBackgroundBonuses(form) {
 async function start() {
   render();
   const renderer = import('./world.mjs').then(({ createWorld }) => {
-    world = createWorld($('#world'), { onTile: clickTile, onActor: clickActor, onStep: step, onError: (message) => notice(message, true) });
+    world = createWorld($('#world'), { onTile: clickTile, onActor: clickActor, onObject: clickObject, onPaint: paintTiles, onStep: step, onError: (message) => notice(message, true) });
     renderMapControls();
   }).catch((error) => notice(`The 3D map could not start. ${error.message}`, true));
   const catalogRequest = request('/api/catalog').then((data) => {

@@ -1,5 +1,9 @@
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
 import { advancePose, createPose, updatePose } from './world-motion.mjs';
+import { createCombatTimeline, tileCenter } from './world-combat.mjs';
+import { drawCombatEffect } from './world-effects.mjs';
+import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
+import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType } from './world-terrain.mjs';
 
 const PREVIEW = {
@@ -37,6 +41,7 @@ attribute vec3 a_normal;
 attribute vec4 a_color;
 uniform mat4 u_matrix;
 uniform vec3 u_eye;
+uniform float u_emission;
 varying vec4 v_color;
 varying float v_distance;
 void main() {
@@ -44,7 +49,8 @@ void main() {
   float direct = max(dot(a_normal, sunlight), 0.0);
   float sideLight = max(dot(a_normal, vec3(0.45, 0.35, -0.37)), 0.0);
   vec3 ambient = vec3(0.69, 0.74, 0.71);
-  v_color = vec4(a_color.rgb * (ambient + direct * 0.43 + sideLight * 0.09), a_color.a);
+  vec3 lit = a_color.rgb * (ambient + direct * 0.43 + sideLight * 0.09);
+  v_color = vec4(mix(lit, a_color.rgb * 1.14, u_emission), a_color.a);
   v_distance = distance(u_eye, a_position);
   gl_Position = u_matrix * vec4(a_position, 1.0);
 }`;
@@ -90,6 +96,7 @@ function createGraphics(canvas) {
   const matrix = gl.getUniformLocation(program, 'u_matrix');
   const eye = gl.getUniformLocation(program, 'u_eye');
   const fog = gl.getUniformLocation(program, 'u_fog');
+  const emission = gl.getUniformLocation(program, 'u_emission');
 
   gl.useProgram(program);
   gl.enableVertexAttribArray(position);
@@ -102,6 +109,9 @@ function createGraphics(canvas) {
   const terrain = gl.createBuffer();
   const overlay = gl.createBuffer();
   const actors = gl.createBuffer();
+  const props = gl.createBuffer();
+  const effects = gl.createBuffer();
+  let propCount = 0;
   let terrainCount = 0;
   let overlayCount = 0;
 
@@ -124,13 +134,18 @@ function createGraphics(canvas) {
       terrainCount = upload(terrain, terrainMesh(map), gl.STATIC_DRAW);
       overlayCount = upload(overlay, gridMesh(map), gl.STATIC_DRAW);
     },
-    paint(camera, objects, grid) {
+    setProps(mesh) {
+      propCount = upload(props, mesh, gl.STATIC_DRAW);
+    },
+    paint(camera, objects, visualEffects, grid) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(matrix, false, camera.matrix);
       gl.uniform3fv(eye, camera.eye);
       gl.uniform1f(fog, camera.perspective ? 0.68 : 0);
+      gl.uniform1f(emission, 0);
       draw(terrain, terrainCount);
+      draw(props, propCount);
       if (grid) {
         gl.depthMask(false);
         draw(overlay, overlayCount);
@@ -138,11 +153,20 @@ function createGraphics(canvas) {
       }
       const count = upload(actors, objects, gl.DYNAMIC_DRAW);
       draw(actors, count);
+      if (visualEffects.values.length) {
+        gl.uniform1f(emission, .83);
+        gl.uniform1f(fog, camera.perspective ? .24 : 0);
+        gl.depthMask(false);
+        draw(effects, upload(effects, visualEffects, gl.DYNAMIC_DRAW));
+        gl.depthMask(true);
+      }
     },
     destroy() {
       gl.deleteBuffer(terrain);
       gl.deleteBuffer(overlay);
       gl.deleteBuffer(actors);
+      gl.deleteBuffer(props);
+      gl.deleteBuffer(effects);
       gl.deleteProgram(program);
     },
   };
@@ -199,7 +223,7 @@ function cameraInputsAllowed(event) {
   return !target?.closest?.('input,select,textarea,[contenteditable],dialog') && !document.querySelector('dialog[open]');
 }
 
-export function createWorld(element, { onTile, onActor, onStep, onError } = {}) {
+export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError } = {}) {
   const canvas = document.createElement('canvas');
   const labels = document.createElement('div');
   canvas.tabIndex = 0;
@@ -207,6 +231,10 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
   canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none;cursor:grab';
   labels.style.cssText = 'position:absolute;inset:0;overflow:hidden;pointer-events:none';
   labels.setAttribute('aria-hidden', 'true');
+  const objectLabel = document.createElement('div');
+  objectLabel.className = 'world-prop-label';
+  objectLabel.hidden = true;
+  labels.append(objectLabel);
   element.replaceChildren(canvas, labels);
 
   let graphics;
@@ -230,7 +258,15 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
   let map = PREVIEW;
   let actors = PREVIEW_ACTORS;
   let layout = '';
+  let propLayout = '';
+  let sceneObjects = [];
+  let objectHits = [];
+  let editor;
+  let selectedObjectId;
+  const propVisuals = new Map();
+  const combatTimeline = createCombatTimeline();
   let controlledId;
+  let allowSelfTarget;
   let selectedId;
   let mode = 'overhead';
   let combat;
@@ -269,6 +305,46 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
     graphics?.setTerrain(map);
   }
 
+  function renderStaticProps() {
+    if (!graphics) return;
+    const mesh = new Mesh();
+    for (const { object, elevation, start } of propVisuals.values()) {
+      if (start === null) propMesh(mesh, object, { elevation });
+    }
+    graphics.setProps(mesh);
+  }
+
+  function updateProps(next, now, reset) {
+    const key = JSON.stringify(next.map(object => [
+      object.id, object.type, object.x, object.y, object.rotation,
+      object.hidden, object.open, object.locked, object.lit, object.armed, object.on, object.spent,
+      object.items?.length, object.coins,
+    ]));
+    sceneObjects = next;
+    if (key === propLayout && !reset) return;
+    propLayout = key;
+    if (reset) propVisuals.clear();
+    const live = new Set(next.map(object => object.id));
+    for (const id of propVisuals.keys()) if (!live.has(id)) propVisuals.delete(id);
+    for (const object of next) {
+      const previous = propVisuals.get(object.id);
+      const elevation = propElevation(object, next);
+      const flipped = previous && object.open !== previous.object.open && !reducedMotion.matches;
+      const start = flipped ? now : previous?.start ?? null;
+      const current = previous?.current ?? Number(previous?.object.open ?? object.open);
+      const from = flipped ? current : previous?.from ?? current;
+      propVisuals.set(object.id, { object, elevation, start, current, from });
+    }
+    renderStaticProps();
+  }
+
+  function tileBlocked(x, y) {
+    const terrain = tileType(map, x, y);
+    const occupying = sceneObjects.filter(object => propCovers(object, x, y));
+    if (occupying.some(propBlocks)) return true;
+    return BLOCKED_TILES.has(terrain) && !(terrain === 'water' && occupying.some(object => propType(object.type)?.bridge));
+  }
+
   function update(state = {}) {
     const nextMap = state.map || PREVIEW;
     const nextMode = state.mode === 'follow' && state.controlledId ? 'follow' : 'overhead';
@@ -290,9 +366,12 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
     map = nextMap;
     actors = state.map ? (state.actors ?? []).filter(actor => actor.mapId == null || actor.mapId === map.id) : PREVIEW_ACTORS;
     controlledId = state.controlledId;
+    allowSelfTarget = state.allowSelfTarget;
     selectedId = state.selectedId;
     mode = nextMode;
     combat = state.combat;
+    editor = state.editor;
+    selectedObjectId = state.selectedObjectId;
     const liveIds = new Set(actors.map(actor => actor.id));
     for (const [id, label] of actorLabels) {
       if (!liveIds.has(id)) {
@@ -304,6 +383,8 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
       if (!liveIds.has(id)) pose.delete(id);
     }
     const now = performance.now();
+    updateProps(map.objects ?? [], now, mapChanged);
+    combatTimeline.update(state.combatAnimations, map.id, now, mapChanged);
     for (const actor of actors) {
       const visual = pose.get(actor.id);
       if (!visual) {
@@ -388,10 +469,90 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
     const nextX = controlled.x + dx;
     const nextY = controlled.y + dy;
     if (nextX < 0 || nextY < 0 || nextX >= map.width || nextY >= map.height) return;
-    if (BLOCKED_TILES.has(tileType(map, nextX, nextY))) return;
-    if (dx && dy && (BLOCKED_TILES.has(tileType(map, nextX, controlled.y)) || BLOCKED_TILES.has(tileType(map, controlled.x, nextY)))) return;
+    if (tileBlocked(nextX, nextY)) return;
+    if (dx && dy && (tileBlocked(nextX, controlled.y) || tileBlocked(controlled.x, nextY))) return;
     if (actors.some(actor => !actor.hidden && actor.id !== controlledId && actor.x === nextX && actor.y === nextY && actor.hp !== 0)) return;
     onStep?.(dx, dy);
+  }
+
+  function sceneCoordinates(object, height = 0) {
+    const at = propAnchor(object, height);
+    return [at.x, at.height, at.z];
+  }
+
+  function markTile(mesh, tile, tint) {
+    if (tile.x < 0 || tile.y < 0 || tile.x >= map.width || tile.y >= map.height) return;
+    for (const offset of [0.039, 0.961]) {
+      mesh.box(tile.x + .5, .061, tile.y + offset, .93, .011, .031, tint);
+      mesh.box(tile.x + offset, .061, tile.y + .5, .031, .011, .93, tint);
+    }
+  }
+
+  function paintProps(mesh, effects, now, animations) {
+    let finished = false;
+    const screenObjects = [];
+    for (const visual of propVisuals.values()) {
+      const { object, elevation } = visual;
+      if (visual.start !== null) {
+        const progress = reducedMotion.matches ? 1 : clamp((now - visual.start) / 390, 0, 1);
+        visual.current = mix(visual.from, Number(object.open), progress * progress * (3 - 2 * progress));
+        if (progress < 1) {
+          animations.active = true;
+          propMesh(mesh, object, { elevation, openness: visual.current });
+        } else {
+          visual.start = null;
+          finished = true;
+        }
+      }
+      const anchor = propAnchor(object, elevation);
+      const top = project(camera, [anchor.x, anchor.height, anchor.z], width, height);
+      const ground = project(camera, [anchor.x, Math.max(.06, elevation), anchor.z], width, height);
+      const edge = project(camera, [anchor.x + camera.right[0] * anchor.radius, elevation + anchor.height * .42, anchor.z + camera.right[2] * anchor.radius], width, height);
+      if (!top || !ground || !edge || ground.x < -60 || ground.x > width + 60 || ground.y < -90 || top.y > height + 36) continue;
+      if (propGlow(effects, object, now, elevation, reducedMotion.matches)) animations.active = true;
+      const half = Math.max(8, Math.abs(ground.x - edge.x));
+      if (editor || propType(object.type)?.interaction) {
+        screenObjects.push({ id: object.id, object, top, ground, anchor, depth: ground.depth,
+          left: Math.min(top.x, ground.x) - half, right: Math.max(top.x, ground.x) + half,
+          topEdge: top.y - 6, bottom: Math.max(top.y + 8, ground.y + 5) });
+      }
+    }
+    if (finished) renderStaticProps();
+    objectHits = screenObjects.sort((a, b) => a.depth - b.depth);
+    const label = screenObjects.find(entry => entry.id === (hover?.object ?? selectedObjectId));
+    objectLabel.hidden = !label || Boolean(editor?.tool && editor.tool !== 'select');
+    if (label && !objectLabel.hidden) {
+      objectLabel.textContent = label.object.name;
+      objectLabel.dataset.objectId = label.id;
+      objectLabel.style.transform = `translate3d(${clamp(label.top.x, 45, width - 45)}px,${Math.max(20, label.top.y - 9)}px,0) translate(-50%,-100%)`;
+      const tint = label.id === selectedObjectId ? [1, .78, .40] : [.91, .78, .55];
+      for (const tile of propTiles(label.object)) markTile(effects, tile, tint);
+    }
+  }
+
+  function tilePreview(mesh, effects) {
+    const tile = hover?.tile;
+    if (!tile) return;
+    const tool = editor?.tool;
+    if (tool === 'prop' && editor.objectType) {
+      const object = { type: editor.objectType, x: tile.x, y: tile.y, rotation: editor.rotation };
+      if (!propType(object.type)) return;
+      const cells = propTiles(object);
+      const canPlace = cells.every(({ x, y }) => x >= 0 && y >= 0 && x < map.width && y < map.height
+        && (!BLOCKED_TILES.has(tileType(map, x, y)) || (tileType(map, x, y) === 'water' && propType(object.type).bridge))
+        && !sceneObjects.some(entry => entry.id !== editor.movingId && propType(entry.type).layer === propType(object.type).layer && propCovers(entry, x, y)));
+      propMesh(effects, object, { elevation: propElevation(object, sceneObjects), alpha: canPlace ? .52 : .23 });
+      for (const cell of cells) markTile(effects, cell, canPlace ? [.67, .86, .55, .86] : [.99, .38, .25, .86]);
+    } else if (tool === 'paint') {
+      const radius = Math.floor((editor.brushSize ?? 1) / 2);
+      for (const center of pointer?.cells?.values() ?? [tile]) {
+        for (let y = center.y - radius; y <= center.y + radius; y++) {
+          for (let x = center.x - radius; x <= center.x + radius; x++) markTile(effects, { x, y }, [.98, .73, .45, .6]);
+        }
+      }
+    } else if (!hover.actor && !hover.object) {
+      markTile(mesh, tile, tileBlocked(tile.x, tile.y) ? [.85, .40, .25] : [.91, .77, .49]);
+    }
   }
 
   function paint(now) {
@@ -401,26 +562,39 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
       if (advancePose(visual, now)) animations.active = true;
     }
 
+    const activeCombat = combatTimeline.frame(now, pose);
+    animations.active ||= activeCombat.active;
     camera = cameraForFrame(animations);
     move(now);
     const mesh = new Mesh();
-    const tile = hover?.tile;
-    if (tile && !hover.actor) {
-      const tint = BLOCKED_TILES.has(tileType(map, tile.x, tile.y)) ? [0.85, 0.40, 0.25] : [0.91, 0.77, 0.49];
-      for (const offset of [0.03, 0.97]) {
-        mesh.box(tile.x + 0.5, 0.058, tile.y + offset, 0.96, 0.007, 0.031, tint);
-        mesh.box(tile.x + offset, 0.058, tile.y + 0.5, 0.031, 0.007, 0.96, tint);
-      }
-    }
+    const effects = new Mesh();
+    paintProps(mesh, effects, now, animations);
+    tilePreview(mesh, effects);
+    const anchors = new Map();
     const seen = [];
     for (const actor of actors) {
       const visual = pose.get(actor.id);
       const highlighted = actor.id === hover?.actor;
-      const modelHeight = graphics ? actorMesh(mesh, actor, visual, {
+      const attack = activeCombat.attacks.get(actor.id);
+      if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
+      visual.seatBlend ??= actor.seatedAt ? 1 : 0;
+      const seated = actor.seatedAt && propVisuals.get(actor.seatedAt)?.object;
+      if (seated) {
+        visual.seatHeight = propType(seated.type)?.seatHeight ?? .37;
+        visual.seatYaw = (seated.rotation ?? 0) * Math.PI / 2;
+      }
+      const goal = Number(Boolean(seated && !visual.moving));
+      visual.seatBlend = reducedMotion.matches ? goal : mix(visual.seatBlend, goal, .22);
+      if (Math.abs(visual.seatBlend - goal) > .012) animations.active = true;
+      const reaction = activeCombat.reactions.get(actor.id);
+      const model = graphics ? actorMesh(mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-        reducedMotion: reducedMotion.matches,
-      }) : 1.1;
+        reducedMotion: reducedMotion.matches, action: attack, reaction,
+        seat: visual.seatBlend > .012 ? { blend: visual.seatBlend, height: visual.seatHeight, yaw: visual.moving ? visual.yaw : visual.seatYaw } : null,
+      }) : { height: 1.1 };
+      const modelHeight = model.height;
+      anchors.set(actor.id, { ...model, center: [visual.x, .63, visual.z], ground: [visual.x, .05, visual.z] });
       const feet = project(camera, [visual.x, 0.10, visual.z], width, height);
       const modelTop = project(camera, [visual.x, modelHeight, visual.z], width, height);
       const edge = project(camera, [
@@ -472,12 +646,35 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
       label.wrapper.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
     hitBoxes = seen;
+    const atTile = tile => tile ? { center: tileCenter(tile, .63), ground: tileCenter(tile, .05) } : null;
+    for (const clip of activeCombat.frames) {
+      const { event, elapsed, releaseAt, impactAt, blade } = clip;
+      const source = anchors.get(event.actorId) ?? atTile(event.from);
+      const target = anchors.get(event.targetId) ?? atTile(event.to);
+      if (source && elapsed >= releaseAt) {
+        clip.rememberLaunch(event.kind === 'spell' ? source.tip ?? source.center : source.hand ?? source.center);
+        if (source.grip && source.tip && elapsed <= impactAt + 84 && blade.at(-1)?.elapsed !== elapsed) {
+          blade.push({ grip: source.grip, tip: source.tip, elapsed });
+        }
+      }
+      while (blade.length && elapsed - blade[0].elapsed > 227) blade.shift();
+      drawCombatEffect(effects, clip, source, target, reducedMotion.matches);
+    }
     if (graphics) {
-      graphics.paint(camera, mesh, mode === 'overhead');
+      graphics.paint(camera, mesh, effects, mode === 'overhead');
     } else if (context2d) {
       context2d.setTransform(ratio, 0, 0, ratio, 0, 0);
       context2d.clearRect(0, 0, width, height);
       fallbackTerrain(context2d, camera, map, width, height, mode === 'overhead');
+      for (const object of sceneObjects) {
+        const point = project(camera, sceneCoordinates(object), width, height);
+        if (!point) continue;
+        const color = propType(object.type)?.color ?? '#ad885c';
+        context2d.fillStyle = color;
+        context2d.fillRect(point.x - 5, point.y - 5, 10, 10);
+        context2d.strokeStyle = '#1e2520';
+        context2d.strokeRect(point.x - 5, point.y - 5, 10, 10);
+      }
       for (const entry of [...seen].reverse()) {
         context2d.beginPath();
         context2d.arc(entry.feet.x, entry.feet.y - 4, 6, 0, 2 * Math.PI);
@@ -495,34 +692,62 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
     const bounds = element.getBoundingClientRect();
     const x = clientX - bounds.left;
     const y = clientY - bounds.top;
-    const labelHit = hitBoxes.find(entry => {
+    const eligibleActors = hitBoxes.filter(entry => allowSelfTarget || entry.id !== controlledId);
+    const labelHit = eligibleActors.find(entry => {
       const bounds = actorLabels.get(entry.id)?.wrapper.getBoundingClientRect();
       return bounds && clientX >= bounds.left && clientX <= bounds.right && clientY >= bounds.top && clientY <= bounds.bottom;
     });
-    const hitBox = labelHit ?? hitBoxes.find(entry => actorLabels.has(entry.id) && x >= entry.left && x <= entry.right && y >= entry.top && y <= entry.bottom);
+    const hitBox = labelHit ?? eligibleActors.find(entry => actorLabels.has(entry.id) && x >= entry.left && x <= entry.right && y >= entry.top && y <= entry.bottom);
+    const object = objectHits.find(entry => x >= entry.left && x <= entry.right && y >= entry.topEdge && y <= entry.bottom);
     const tile = groundAt(camera, x, y, width, height);
     const valid = tile && tile.x >= 0 && tile.y >= 0 && tile.x < map.width && tile.y < map.height;
-    return { actor: hitBox?.id, tile: valid ? tile : undefined };
+    const prioritizeActor = labelHit || (hitBox && (!object || hitBox.depth <= object.depth));
+    return { actor: prioritizeActor ? hitBox?.id : undefined, object: prioritizeActor ? undefined : object?.id, tile: valid ? tile : undefined };
   }
 
   function hoverAt(event) {
     const next = hitAt(event.clientX, event.clientY);
-    const changed = next.actor !== hover?.actor || next.tile?.x !== hover?.tile?.x || next.tile?.y !== hover?.tile?.y;
+    const changed = next.actor !== hover?.actor || next.object !== hover?.object || next.tile?.x !== hover?.tile?.x || next.tile?.y !== hover?.tile?.y;
     hover = next;
-    canvas.style.cursor = next.actor ? 'pointer' : next.tile ? 'crosshair' : 'grab';
+    canvas.style.cursor = (next.actor || next.object) && (!editor || editor.tool === 'select') ? 'pointer' : next.tile ? 'crosshair' : 'grab';
     if (changed) schedule();
   }
 
   canvas.addEventListener('pointerdown', event => {
     if (![0, 1, 2].includes(event.button)) return;
-    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, canDrag: event.button !== 0 || event.altKey || event.pointerType === 'touch' || mode === 'follow' };
-    if (pointer.canDrag) {
+    const painting = editor?.tool === 'paint' && event.button === 0 && !event.altKey;
+    pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, painting,
+      canDrag: event.button !== 0 || event.altKey || event.pointerType === 'touch' || mode === 'follow' };
+    if (painting) {
+      pointer.cells = new Map();
+      capturePaint(event);
+    }
+    if (pointer.canDrag || painting) {
       canvas.setPointerCapture(event.pointerId);
       if (event.button !== 0) event.preventDefault();
     }
   }, options);
 
+  function capturePaint(event) {
+    hoverAt(event);
+    const next = hover?.tile;
+    if (!next) return;
+    const previous = pointer.lastTile ?? next;
+    const steps = Math.max(1, Math.abs(next.x - previous.x), Math.abs(next.y - previous.y));
+    for (let i = 0; i <= steps; i++) {
+      const x = Math.round(mix(previous.x, next.x, i / steps));
+      const y = Math.round(mix(previous.y, next.y, i / steps));
+      pointer.cells.set(`${x},${y}`, { x, y });
+    }
+    pointer.lastTile = next;
+    schedule();
+  }
+
   canvas.addEventListener('pointermove', event => {
+    if (pointer?.id === event.pointerId && pointer.painting) {
+      capturePaint(event);
+      return;
+    }
     if (pointer?.id === event.pointerId && pointer.canDrag) {
       const dx = event.clientX - pointer.x;
       const dy = event.clientY - pointer.y;
@@ -548,11 +773,21 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
 
   canvas.addEventListener('pointerup', event => {
     if (pointer?.id !== event.pointerId) return;
+    if (pointer.painting) {
+      capturePaint(event);
+      const cells = [...pointer.cells.values()];
+      pointer = undefined;
+      if (cells.length) onPaint?.(cells);
+      schedule();
+      return;
+    }
     const wasClick = event.button === 0 && !pointer.dragging && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 7;
     pointer = undefined;
     hoverAt(event);
     if (!wasClick || map === PREVIEW) return;
-    if (hover.actor && !(event.shiftKey && hover.tile)) onActor?.(hover.actor);
+    const tileOnly = event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
+    if (!tileOnly && hover.actor) onActor?.(hover.actor);
+    else if (!tileOnly && hover.object) onObject?.(hover.object);
     else if (hover.tile) onTile?.(hover.tile.x, hover.tile.y);
   }, options);
 
@@ -572,6 +807,7 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
   canvas.addEventListener('webglcontextrestored', () => {
     graphics = createGraphics(canvas);
     graphics?.setTerrain(map);
+    renderStaticProps();
     schedule();
   }, options);
 
@@ -594,6 +830,10 @@ export function createWorld(element, { onTile, onActor, onStep, onError } = {}) 
 
   return {
     update,
+    revealCombat(id) {
+      combatTimeline.reveal(id, performance.now());
+      schedule();
+    },
     rotate(amount) {
       if (!Number.isFinite(amount)) return;
       yaw += amount;

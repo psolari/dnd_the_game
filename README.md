@@ -70,7 +70,7 @@ A player's browser seat and character travel together. Return to the same server
 
 | DM workflow | What to do |
 | --- | --- |
-| Prepare a scene | Open the map tools, create a map, and paint terrain. Place the party spawn, NPCs, monsters, and their starting positions. You can edit a prepared map with a separate map active for players. |
+| Prepare a scene | Open **Scene** and choose **Create map**. Start with blank terrain or a furnished tavern, crypt, forest camp, or market. Use **Terrain** to paint and set the party spawn. Use **Objects** to furnish it. You can prepare a map while another map stays active. |
 | Stage a surprise | Place a creature as hidden. It stays out of the player view until you reveal it. Add private encounter notes to the creature. |
 | Play an NPC | Select it, choose **Pilot**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Switch back to the director's view to inspect the map or relocate creatures. |
 | Move the party | Activate a prepared map. The party enters near that map's spawn. |
@@ -82,11 +82,22 @@ A player's browser seat and character travel together. Return to the same server
 | Player workflow | What to do |
 | --- | --- |
 | Explore | Use **WASD**, the arrow keys, or click a walkable square to watch your character walk there along a valid route. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
-| Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. The server rolls the attack and damage using your equipped weapon. Terrain and movement limits apply. |
-| Cast | Choose a known spell from the spell panel. Choose a slot where applicable, then click a creature for targeted spells. |
+| Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. Your weapon winds up while a single d20 tumbles. The hit result comes first, then any damage dice. Advantage and disadvantage still use both server rolls and show the comparison when the check settles. |
+| Cast | Choose a known spell from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
 | Check and roll | Use your sheet for ability checks, skill checks, and saving throws, or use the dice panel for an independent roll. Dice appear on screen with their results, which are also saved in the Chronicle. |
 | Manage gear | Open inventory to equip a weapon or armor or use a supported healing potion. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
+| Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
+
+### Build an interactive map
+
+1. Open **Scene** and create or select a map. Furnished layouts work on maps at least 12 × 10 tiles. Choose **Bring party here** only when it is ready for the group.
+2. In **Terrain**, choose a tile and brush size, then click or drag on the map. Right-drag pans the editing view and the wheel zooms. Brush strokes skip squares that would strand a creature, cover the party spawn, or bury a placed object.
+3. In **Objects**, browse the library or search for a prop. Click its thumbnail, press **R** or **Rotate** to turn it, then click an open tile to place it. Floors, built objects, and small details have separate layers. For example, put a rug below a table and a candle on top. Props with a large footprint show which tiles they occupy before placement.
+4. Use **Select** or the **On this map** list to inspect a placed object. You can move, rotate, copy, rename, hide, or remove it. The settings depend on the object. Add SRD equipment and gold to a chest, write a readable clue on a noticeboard, link a lever to a door, light, or trap, or link stairs and portals to another scene.
+5. Set a door or chest to **Locked** and choose its check DC. For a concealed object, enable both **Hidden from players** and **Can be found by searching**. Players can search from **Nearby**. An armed trap can trigger when someone crosses its square. A closed door and substantial scenery affect pathfinding and may block line of sight.
+
+A creature uses its first simple object interaction for free on its turn. Additional interactions use its action. Gold and taken items go into that character’s saved inventory. Object positions, door and container states, and remaining loot are saved with the campaign.
 
 ## Rules coverage
 
@@ -100,7 +111,7 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 npm test
 ```
 
-The tests exercise terrain, pathfinding, line of sight, multiplayer permissions, hidden creatures, live state updates, encounter flow, and resuming a saved campaign. For a manual smoke test, connect a DM and a player in separate browser profiles, create a character, and start an encounter beside the starter scout.
+The tests exercise terrain, pathfinding, line of sight, multiplayer permissions, hidden creatures, live state updates, combat events, object interactions, and resuming a saved campaign. For a manual smoke test, connect a DM and a player in separate browser profiles, create a character, and start an encounter beside the starter scout.
 
 ## Attribution
 
