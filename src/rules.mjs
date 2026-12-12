@@ -240,6 +240,18 @@ function lineageFor(id) {
   return byId.ancestries.get(ancestryAliases[id] ?? id) ?? byId.ancestries.get('human');
 }
 
+export function carryingLoad(actor) {
+  const size = String(actor.size || lineageFor(actor.ancestryId).size).toLowerCase();
+  const multiplier = { tiny: .5, large: 2, huge: 4, gargantuan: 8 }[size] ?? 1;
+  const build = actor.ancestryId === 'goliath' ? 2 * multiplier : multiplier;
+  const capacity = (actor.abilities?.str ?? 10) * 15 * build;
+  const inventory = (actor.inventory ?? []).reduce((sum, id) => sum + (byId.weapons.get(id)?.weight
+    ?? byId.armor.get(id)?.weight ?? byId.items.get(id)?.weight ?? 0), 0);
+  const coins = (actor.gold ?? 0) + Object.values(actor.currencies ?? {}).reduce((sum, value) => sum + value, 0);
+  const weight = inventory + coins / 50;
+  return { weight, capacity, overloaded: weight > capacity + 1e-8 };
+}
+
 function recalculateGear(actor) {
   const worn = byId.armor.get(actor.armorId) ?? byId.armor.get('unarmored');
   const shield = byId.armor.get(actor.shieldId);
@@ -446,7 +458,7 @@ export function longRest(actor) {
   return actor;
 }
 
-export function equip(actor, itemId) {
+export function equip(actor, itemId, remove = false) {
   const canonical = weaponAliases[itemId] ?? armorAliases[itemId] ?? itemId;
   const item = byId.weapons.get(canonical) ?? byId.armor.get(canonical);
   if (!item) throw new Error('Select a weapon, armor, or shield.');
@@ -454,17 +466,17 @@ export function equip(actor, itemId) {
     throw new Error(`${actor.name} does not carry ${item.name}.`);
   }
 
-  if (item.category === 'weapon') {
+  const slot = item.category === 'weapon' ? 'weaponId' : item.group === 'shield' ? 'shieldId' : 'armorId';
+  if (remove) {
+    if (actor[slot] !== canonical) throw new Error(`${item.name} is already unequipped.`);
+    actor[slot] = { weaponId: unarmed.id, armorId: 'unarmored', shieldId: null }[slot];
+  } else if (slot === 'weaponId') {
     actor.weaponId = canonical;
     if (item.properties.includes('two-handed')) actor.shieldId = null;
-  } else if (item.group === 'shield') {
-    if (actor.shieldId === canonical) {
-      actor.shieldId = null;
-    } else {
-      const current = byId.weapons.get(actor.weaponId);
-      if (current?.properties.includes('two-handed')) throw new Error('Equip a one-handed weapon before raising a shield.');
-      actor.shieldId = canonical;
-    }
+  } else if (slot === 'shieldId') {
+    const current = byId.weapons.get(actor.weaponId);
+    if (current?.properties.includes('two-handed')) throw new Error('Equip a one-handed weapon before raising a shield.');
+    actor.shieldId = canonical;
   } else {
     actor.armorId = canonical;
   }
@@ -709,7 +721,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     const rolled = multiplier ? spellDamage(actor, target, spell, slot, { multiplier, castModifier }) : null;
     const damage = rolled?.damage ?? 0;
     if (rolled) diceGroups.push(...rolled.diceGroups);
-    result = { damage, text: `${heading}. ${target.name} rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}. ${damage} damage.` };
+    result = { damage, save: { passed, dc, total: roll.total }, text: `${heading}. ${target.name} rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}. ${damage} damage.` };
   } else if (spellId === 'magic-missile') {
     const darts = slot + 2;
     const roll = rollDice('1d4 + 1', { label: `Damage per dart ×${darts}` });

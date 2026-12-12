@@ -107,3 +107,16 @@ test('unseen participants stay out of player actor, initiative and target projec
   assert.equal(view.log.some(entry => entry.text.includes(enemy.name) || entry.dice?.groups.some(group => group.actorId === enemy.id)), false);
   assert.throws(() => act(player, 'attack', { targetId: enemy.id }), { status: 404 });
 });
+
+test('a carried light has temporary path terrain even with exploration memory off', () => {
+  const { state, dm, player, other, act } = testTable();
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'darkness', remember: false });
+  for (const itemId of ['torch', 'tinderbox']) act(dm, 'giveItem', { actorId: player.characterId, itemId });
+  act(player, 'useItem', { itemId: 'torch', lightAction: 'light' });
+  act(player, 'move', { x: 20, y: 3 });
+  const map = viewFor(state, player).maps[0];
+  assert.equal(map.tiles[3][2], 'unseen');
+  assert.equal(map.lightTrail.terrain['2,3'][0], 'grass');
+  assert.equal(viewFor(state, other).maps[0].lightTrail, undefined);
+  assert.equal(state.maps[0].lightTrail, undefined);
+});

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getElevationConnections, planDungeon, surfaceAt } from '../public/map-geometry.mjs';
+import { advancePose, createPose, displayedPose, updatePose } from '../public/world-motion.mjs';
 import { terrainMesh } from '../public/world-terrain.mjs';
 import { newCampaign, perform, register } from '../src/game.mjs';
 import {
@@ -42,8 +43,9 @@ test('connectors govern pathfinding, movement costs, and 3D surfaces after terra
   setElevationLink(map, middle, high, 'stairs');
   assert.deepEqual(findPath(map, low, high), [middle, high]);
   assert.equal(stepCost(map, middle, high), 10);
-  assert.equal(surfaceAt(map, 0.75, 0.5), 0.5);
-  assert.equal(surfaceAt(map, 1.75, 0.5), 2);
+  assert.equal(surfaceAt(map, 0.25, 0.02), 0.25, 'full tile and edge used by the slope');
+  assert.equal(surfaceAt(map, 0.75, 0.5), 0.75);
+  assert.equal(surfaceAt(map, 1.75, 0.5), 2.5);
   assert.ok(terrainMesh(map).values.every(Number.isFinite));
 
   paintElevation(map, [high], 5);
@@ -56,6 +58,28 @@ test('connectors govern pathfinding, movement costs, and 3D surfaces after terra
   map.tiles[0][2] = 'wall';
   assert.equal(canTraverse(map, middle, high), false);
   assert.equal(surfaceAt(map, 1.99, 0.5), 1);
+});
+
+test('a taller ladder takes longer and moves the climbing model vertically', () => {
+  function climb(height) {
+    const map = board(3, 3);
+    const from = { x: 0, y: 1 }, to = { x: 1, y: 1 };
+    paintElevation(map, [to], height);
+    setElevationLink(map, from, to, 'ladder');
+    const pose = createPose(from, 0);
+    updatePose(pose, { ...to, lastMove: { id: 'climb', from, path: [to] } }, 0, map);
+    advancePose(pose, 400);
+    const first = displayedPose(map, pose);
+    advancePose(pose, 700);
+    return { first, next: displayedPose(map, pose), moving: pose.moving };
+  }
+  const short = climb(1), tall = climb(4);
+  assert.equal(short.first.climb, true);
+  assert.equal(tall.first.climb, true);
+  assert.equal(tall.first.x, tall.next.x, 'hands and feet stay on the ladder as the model rises');
+  assert.ok(tall.next.floor > tall.first.floor);
+  assert.notEqual(tall.next.phase, tall.first.phase);
+  assert.ok(short.next.x > tall.next.x, 'the shorter climb reaches its landing first');
 });
 
 test('raised terrain blocks sight below it and leaves a clear view from above', () => {

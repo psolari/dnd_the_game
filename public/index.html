@@ -68,6 +68,11 @@
           </div>
           <section id="object-focus" class="object-focus" aria-label="Object interaction" hidden></section>
           <section id="dice-tray" class="dice-tray" aria-label="Dice result" data-state="idle" hidden>
+            <div id="dice-readout" class="dice-readout" hidden>
+              <span><strong data-dice-label></strong><small data-dice-prior></small><small data-dice-summary></small></span>
+              <b data-dice-total></b>
+              <button type="button" class="icon-button" data-dice-dismiss aria-label="Dismiss dice result"><span data-icon="x" aria-hidden="true"></span></button>
+            </div>
             <canvas aria-hidden="true"></canvas>
             <div class="visually-hidden" data-dice-faces aria-hidden="true"></div>
             <p class="visually-hidden" data-dice-narration role="status" aria-live="polite" aria-atomic="true"></p>
@@ -90,12 +95,6 @@
               <button type="submit" class="button compact" aria-label="Send message"><span data-icon="send" aria-hidden="true"></span></button>
             </form>
           </details>
-          <div id="dice-readout" class="dice-readout" hidden>
-            <span data-icon="die" aria-hidden="true"></span>
-            <span><strong data-dice-label></strong><small data-dice-summary></small></span>
-            <b data-dice-total></b>
-            <button type="button" class="icon-button" data-dice-dismiss aria-label="Dismiss dice result"><span data-icon="x" aria-hidden="true"></span></button>
-          </div>
         </div>
       </section>
       <aside class="rail detail-rail" aria-label="Table controls">

@@ -86,9 +86,9 @@ A player's browser seat and character travel together. Return to the same server
 | Explore | Use **WASD**, the arrow keys, or click a walkable square to watch your character walk there along a valid route. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
 | Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. Your weapon winds up while a single d20 tumbles. The hit result comes first, then any damage dice. Advantage and disadvantage still use both server rolls and show the comparison when the check settles. |
 | Cast | Choose a prepared spell or cantrip from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
-| Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. Only the dice appear over the board. The result appears below it. |
+| Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. The board shows the roll's purpose and result for several seconds. The attack die stays visible while damage rolls. |
 | Read and chat | Use a sign, noticeboard, book, or other readable object to open its text in a reading window. Press **Esc** to close it. Open the compact **Chronicle** to see rolls, actions, and table messages, or press **T** to start typing a message. |
-| Manage gear | Open inventory to equip a weapon or armor or use a supported healing potion. |
+| Manage gear | Open **Items** to equip or unequip weapons, shields, and armor, or use an item with a game action such as **Drink**, **Light**, or **Stabilize**. Armor and shields update Armor Class through the character's gear rules. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
 
@@ -102,6 +102,8 @@ A player's browser seat and character travel together. Return to the same server
 6. In **Journal**, record character details, custom features, and named resource counters for things such as class features and item charges. Click **Review**, then **Create character** to enter the map.
 
 Open **Edit sheet** at any time to update these choices, including XP, level, abilities, gear, spells, and conditions. **Adjust HP** opens the current, maximum, and temporary HP fields directly. Blank combat overrides use the calculated values. The Dungeon Master can also open a player’s sheet and make adjustments.
+
+The **Spells** tab shows remaining slots for each level and Pact Magic. Casting a spell through the game spends the selected slot automatically. Use **Spend** or **Restore** when recording a table ruling manually. A DM-granted long rest replenishes slots. The **Abilities** section of **Edit sheet** tracks exhaustion. Each level of exhaustion reduces d20 tests by 2 and Speed by 5 feet. Carrying capacity uses Strength and size, and the sheet displays the total weight of catalogued gear and coins. A character carrying more than their capacity has Speed 0 until the load drops below or meets the limit.
 
 ### Build an interactive map
 
@@ -121,7 +123,7 @@ In **Scene → Player vision**, set the default light to **Bright light**, **Dim
 
 Select a player in **Preview as player** on the active map to inspect their view with the same sight limits. Choose **Exit player preview** to return to the DM view. For a custom sense range, use the sheet’s **Senses** field and enter a value such as `Darkvision 120 ft`, `Blindsight 10 ft`, or `Truesight 60 ft`.
 
-In **Items**, use **Light** to carry and light a torch or lantern with a tinderbox or nearby flame. From that row you can extinguish it, lower a hood, turn a bullseye lantern, refuel with oil, or set it down where applicable. A lantern that needs fuel uses a flask of oil. Placed light sources can also be used from the map. The portable lights use their 2024 bright and dim ranges. Campfires and similar fixtures use scene defaults. The **Scene light** control in Terrain sets the presentation for unrestricted views.
+In **Items**, use **Light** to carry and light a torch or lantern with a tinderbox or nearby flame. From that row you can extinguish it, lower a hood, turn a bullseye lantern, refuel with oil, or set it down where applicable. A flask gives an oil lamp or lantern six hours of burn time. Its remaining time is shown and counts down while lit. Use **Mark oil used** to end the burn after a table time skip. Placed light sources can also be used from the map. The portable lights use their 2024 bright and dim ranges. Campfires and similar fixtures use scene defaults. The **Scene light** control in Terrain sets the presentation for unrestricted views.
 
 ### Build a dungeon with elevation
 

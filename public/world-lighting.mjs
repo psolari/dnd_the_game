@@ -1,4 +1,4 @@
-import { Mesh } from './world-mesh.mjs';
+import { color, Mesh } from './world-mesh.mjs';
 import { propOccludes, propTiles } from './prop-catalog.mjs';
 import { propAnchor } from './world-props.mjs';
 import { inLightCone, lightSourcesForScene } from './light-sources.mjs';
@@ -176,31 +176,34 @@ export function makeRoofs(map, layout, uncover) {
   return { mesh, faces };
 }
 
-export function bakeLighting(map, layout, objects = map.objects ?? [], actors = []) {
+export function bakeLighting(map, layout, objects = map.objects ?? [], actors = [], base) {
   const resolution = 4;
   const width = map.width * resolution;
   const height = map.height * resolution;
   const { width: columns, height: rows } = map;
-  const samples = new Float32Array(width * height * 3);
+  const samples = base?.samples.slice() ?? new Float32Array(width * height * 3);
+  const coverage = base?.coverage.slice() ?? new Uint8Array(columns * rows);
   const key = (x, y) => y * columns + x;
   const inMap = (x, y) => x >= 0 && y >= 0 && x < columns && y < rows;
-  const obstacle = new Uint8Array(columns * rows);
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < columns; x++) {
-      const tile = map.tiles[y]?.[x];
-      obstacle[key(x, y)] = tile === 'wall' ? 2 : tile === 'tree' ? 1 : 0;
+  const obstacle = base?.obstacle ?? new Uint8Array(columns * rows);
+  if (!base) {
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < columns; x++) {
+        const tile = map.tiles[y]?.[x];
+        obstacle[key(x, y)] = tile === 'wall' ? 2 : tile === 'tree' ? 1 : 0;
+      }
     }
-  }
-  for (const object of objects) {
-    if (!object.hidden && propOccludes(object)) {
-      for (const { x, y } of propTiles(object)) obstacle[key(x, y)] = 2;
+    for (const object of objects) {
+      if (!object.hidden && propOccludes(object)) {
+        for (const { x, y } of propTiles(object)) obstacle[key(x, y)] = 2;
+      }
     }
   }
   const wall = (x, y) => inMap(x, y) ? obstacle[key(x, y)] : 0;
   // The DM's atmospheric preset still colors unrestricted views.
   const lighting = map.visibility && map.vision?.ambient;
   const ambient = sceneAmbient[lighting] ?? ambiance[map.lighting] ?? ambiance.day;
-  for (let y = 0; y < height; y++) {
+  if (!base) for (let y = 0; y < height; y++) {
     const z = (y + .5) / resolution;
     for (let x = 0; x < width; x++) {
       const px = (x + .5) / resolution;
@@ -229,7 +232,7 @@ export function bakeLighting(map, layout, objects = map.objects ?? [], actors = 
     }
   }
 
-  function reaches(ax, az, bx, bz) {
+  function reaches(ax, az, bx, bz, sourceHeight) {
     const dx = bx - ax;
     const dz = bz - az;
     const count = Math.ceil(Math.hypot(dx, dz) * 4);
@@ -237,7 +240,7 @@ export function bakeLighting(map, layout, objects = map.objects ?? [], actors = 
     const startZ = Math.floor(az);
     const endX = Math.floor(bx);
     const endZ = Math.floor(bz);
-    const startHeight = elevationAt(map, startX, startZ) + .68;
+    const startHeight = sourceHeight + .68;
     const endHeight = elevationAt(map, endX, endZ) + .15;
     let trees = 1;
     let seen = -1;
@@ -257,19 +260,22 @@ export function bakeLighting(map, layout, objects = map.objects ?? [], actors = 
     return trees;
   }
 
-  const propsById = new Map(objects.map(object => [object.id, object]));
-  const sources = lightSourcesForScene({ ...map, objects }, actors);
-  for (const object of objects) {
+  const propsById = new Map((base ? [] : objects).map(object => [object.id, object]));
+  const carriers = new Map(actors.map(actor => [actor.id, actor]));
+  const sources = lightSourcesForScene({ ...map, objects: base ? [] : objects }, actors);
+  if (!base) for (const object of objects) {
     if (!object.hidden && object.type === 'portal') sources.push({ x: object.x, y: object.y, objectId: object.id, bright: 5, dim: 15, color: '#906bff' });
   }
   for (const source of sources) {
     const radius = source.dim / 5;
     const brightRadius = source.bright / 5;
-    const color = source.color.slice(1).match(/../g).map(channel => parseInt(channel, 16) / 255);
+    const tint = color(source.color);
     const prop = propsById.get(source.objectId);
-    const center = prop ? propAnchor(prop) : { x: source.x + .5, z: source.y + .5 };
+    const carrier = carriers.get(source.actorId);
+    const center = prop ? propAnchor(prop) : { x: carrier?.visualX ?? source.x + .5, z: carrier?.visualZ ?? source.y + .5 };
+    const origin = { ...source, x: center.x - .5, y: center.z - .5 };
     const obstruction = new Map();
-    const sourceHeight = elevationAt(map, source.x, source.y);
+    const sourceHeight = carrier?.visualHeight ?? elevationAt(map, source.x, source.y);
     const minX = Math.max(0, Math.floor((center.x - radius) * resolution));
     const minY = Math.max(0, Math.floor((center.z - radius) * resolution));
     const maxX = Math.min(width, Math.ceil((center.x + radius) * resolution));
@@ -281,19 +287,20 @@ export function bakeLighting(map, layout, objects = map.objects ?? [], actors = 
         const tx = Math.floor(px);
         const tz = Math.floor(z);
         const distance = Math.hypot(px - center.x, z - center.z, elevationAt(map, tx, tz) - sourceHeight);
-        if (distance >= radius || !inLightCone(source, px - .5, z - .5)) continue;
+        if (distance >= radius || !inLightCone(origin, px - .5, z - .5)) continue;
         const tile = key(tx, tz);
-        if (!obstruction.has(tile)) obstruction.set(tile, reaches(center.x, center.z, tx + .5, tz + .5));
+        if (!obstruction.has(tile)) obstruction.set(tile, reaches(center.x, center.z, tx + .5, tz + .5, sourceHeight));
+        if (obstruction.get(tile) > 0) coverage[tile] = Math.max(coverage[tile], distance <= brightRadius ? 4 : 3);
         const intensity = (brightRadius > 0 && distance <= brightRadius ? .86 - .42 * (distance / brightRadius) ** 1.5
           : (brightRadius ? .44 : .35) * (1 - (distance - brightRadius) / (radius - brightRadius))) * obstruction.get(tile);
         const offset = (y * width + x) * 3;
-        for (let channel = 0; channel < 3; channel++) samples[offset + channel] += color[channel] * intensity;
+        for (let channel = 0; channel < 3; channel++) samples[offset + channel] += tint[channel] * intensity;
       }
     }
   }
   const bytes = Uint8Array.from(samples, value => Math.round(clamp(value, 1.5) * 170));
   return {
-    width, height, bytes,
+    width, height, bytes, samples, coverage, obstacle,
     at(x, y) {
       const sampleX = Math.floor(x * resolution + resolution / 2);
       const sampleY = Math.floor(y * resolution + resolution / 2);

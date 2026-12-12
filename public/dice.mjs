@@ -4,7 +4,7 @@ const MAX_PENDING = 3;
 const TUMBLE_MS = 960;
 const ATTACK_TUMBLE_MS = 720;
 const DAMAGE_TUMBLE_MS = 610;
-const PAUSE_MS = 2550;
+const PAUSE_MS = 5400;
 const hues = [[135, 79, 49], [69, 93, 136], [109, 72, 133], [53, 110, 91], [142, 61, 70]];
 const models = new Map();
 
@@ -144,6 +144,7 @@ function normalize(payload, maximum = MAX_VISIBLE) {
     label: String(payload.label || 'Dice roll'),
     total: Number.isFinite(payload.total) ? payload.total : null,
     summary: String(payload.summary || ''),
+    outcome: payload.outcome,
     groups,
     dice: visible.map(makeDie),
     overflow: count - visible.length,
@@ -250,7 +251,7 @@ function rollForEntry(entry) {
   const { verdict, checkTotal, hit, damage } = roll.attack;
   const attackMiss = hit === false;
   const checkStage = normalize({
-    ...roll, label: `${roll.label} · To hit`, groups: checks, total: checkTotal, summary: verdict,
+    ...roll, label: `${roll.label} · To hit`, groups: checks, total: checkTotal, summary: verdict, outcome: hit ? 'success' : 'failure',
   }, 1);
   checkStage.attackReveal = entry.id;
   checkStage.stage = 'attack';
@@ -267,7 +268,10 @@ function rollForEntry(entry) {
       label: `${roll.label} · Damage`, total: damage, groups: damageGroups,
       fixed: damageGroups.length === 0, summary: damageGroups.length ? '' : 'Fixed damage',
     });
-    if (checkStage.follow) checkStage.follow.stage = 'damage';
+    if (checkStage.follow) {
+      checkStage.follow.stage = 'damage';
+      checkStage.follow.prior = { dice: checkStage.dice, total: checkStage.total, summary: checkStage.summary };
+    }
   }
   return checkStage;
 }
@@ -279,6 +283,7 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
   const total = readout.querySelector('[data-dice-total]');
   const results = element.querySelector('[data-dice-faces]');
   const summary = readout.querySelector('[data-dice-summary]');
+  const prior = readout.querySelector('[data-dice-prior]');
   const narration = element.querySelector('[data-dice-narration]');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const seen = new Set();
@@ -302,19 +307,23 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
     }
     context.setTransform(density, 0, 0, density, 0, 0);
     context.clearRect(0, 0, bounds.width, bounds.height);
-    const row = bounds.width - 12;
-    if (!active.dice.length) return;
-    const step = row / active.dice.length;
+    const check = active.stage === 'attack' ? active.dice[0] : active.prior?.dice[0];
+    if (check) drawDie(context, check, bounds.width * .19, bounds.height * .53,
+      Math.min(34, bounds.height * .36, bounds.width * .125), active.prior ? 1 : progress, 0, motion.matches);
+    if (active.stage === 'attack' || !active.dice.length) return;
+    const start = active.prior ? bounds.width * .34 : 6;
+    const step = (bounds.width - start - 6) / active.dice.length;
     const size = Math.min(bounds.height * .36, step * .38, active.dice.length === 1 ? 34 : 29);
-    active.dice.forEach((die, index) => drawDie(context, die, (bounds.width - row) / 2 + step * (index + .5), bounds.height * .53, size, progress, index, motion.matches));
+    active.dice.forEach((die, index) => drawDie(context, die, start + step * (index + .5), bounds.height * .53, size, progress, index, motion.matches));
   }
 
   function settle() {
     progress = 1;
     paint();
     element.dataset.state = 'settled';
+    readout.dataset.outcome = active.outcome ?? '';
     total.textContent = active.total === null ? '' : String(active.total);
-    results.replaceChildren(...active.dice.map((die) => {
+    results.replaceChildren(...[...(active.prior?.dice ?? []), ...active.dice].map((die) => {
       const node = document.createElement('span');
       node.className = 'dice-face-caption';
       node.dataset.face = die.value;
@@ -341,9 +350,9 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
     }
     if (active.follow) {
       const follow = active.follow;
-      timer = setTimeout(() => show(follow), motion.matches ? 360 : 580);
+      timer = setTimeout(() => show(follow), motion.matches ? 850 : 1100);
     } else {
-      timer = setTimeout(next, queue.length ? 860 : PAUSE_MS);
+      timer = setTimeout(next, PAUSE_MS);
     }
   }
 
@@ -362,10 +371,12 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
     readout.hidden = false;
     element.dataset.state = 'rolling';
     element.dataset.stage = active.stage ?? 'roll';
+    readout.dataset.outcome = '';
     label.textContent = active.label;
     total.textContent = '';
     summary.textContent = 'Rolling…';
-    results.replaceChildren();
+    prior.textContent = active.prior ? `To hit ${active.prior.total ?? active.prior.dice[0]?.value} · ${active.prior.summary}` : '';
+    if (!active.prior) results.replaceChildren();
     narration.textContent = '';
     if (motion.matches || !context || active.dice.length === 0) {
       settle();
@@ -414,7 +425,7 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
       primed = true;
       const removed = queue.length > MAX_PENDING ? queue.splice(0, queue.length - MAX_PENDING) : [];
       for (const roll of removed) if (roll.attackReveal) queueMicrotask(() => onAttackReveal?.(roll.attackReveal));
-      if (queue.length && (!active || element.dataset.state === 'settled' && !active.follow && active.stage !== 'attack')) next();
+      if (queue.length && !active) next();
     },
     reset() {
       primed = false;

@@ -7,6 +7,7 @@ import { catalog } from './rules.mjs';
 export const LIGHT_LEVELS = ['bright', 'dim', 'darkness'];
 export const SIGHT = Object.freeze({ unseen: 0, remembered: 1, darkvision: 2, dim: 3, bright: 4 });
 const visibilityCache = new WeakMap();
+const motionLight = new Map();
 const ancestries = new Map(catalog.ancestries.map(ancestry => [ancestry.id, ancestry]));
 const index = (map, x, y) => y * map.width + x;
 const keyAt = (x, y) => `${x},${y}`;
@@ -161,6 +162,8 @@ function rememberCells(memory, map, field) {
 }
 
 export function refreshExploration(state, movedActor) {
+  const now = Date.now();
+  for (const [id, trail] of motionLight) if (trail.expires <= now) motionLight.delete(id);
   const cache = new Map();
   visibilityCache.set(state, cache);
   for (const map of state.maps) {
@@ -175,7 +178,26 @@ export function refreshExploration(state, movedActor) {
     for (const actor of viewers) {
       const field = computeVisibility(map, actor, actors, scene);
       fields.set(actor.id, field);
-      if (!options.remember || map.travel?.startedAt != null) continue;
+      if (map.travel?.startedAt != null) continue;
+      const moved = actor.id === movedActor && actor.lastMove?.id;
+      const temporary = !options.remember && moved && actor.light?.lit && options.ambient === 'darkness';
+      if (!options.remember && !temporary) continue;
+      const terrain = {};
+      if (moved) {
+        const traveled = [actor.lastMove?.from, ...(actor.lastMove?.path ?? []).slice(0, -1)].filter(Boolean);
+        const roster = actors.slice();
+        const actorIndex = roster.indexOf(actor);
+        for (const point of traveled) {
+          const position = { ...actor, ...point };
+          roster[actorIndex] = position;
+          const waypoint = actor.light?.lit ? computeVisibility(map, position, roster) : computeVisibility(map, position, actors, scene);
+          rememberCells(terrain, map, waypoint);
+        }
+      }
+      if (temporary) {
+        motionLight.set(moved, { terrain, expires: now + 15000 });
+        continue;
+      }
       const known = (state.exploration ??= {});
       const visited = (known[actor.id] ??= {});
       const id = memoryKey(map);
@@ -183,16 +205,7 @@ export function refreshExploration(state, movedActor) {
         for (const key of Object.keys(visited)) if (key !== id && key.startsWith(`${map.id}:`)) delete visited[key];
       }
       const memory = (visited[id] ??= {});
-      if (actor.id === movedActor) {
-        const traveled = [actor.lastMove?.from, ...(actor.lastMove?.path ?? []).slice(0, -1)].filter(Boolean);
-        for (const point of traveled) {
-          const position = { ...actor, ...point };
-          const waypoint = actor.light?.lit
-            ? computeVisibility(map, position, actors.map(entry => entry.id === actor.id ? position : entry))
-            : computeVisibility(map, position, actors, scene);
-          rememberCells(memory, map, waypoint);
-        }
-      }
+      Object.assign(memory, terrain);
       rememberCells(memory, map, field);
     }
   }
@@ -206,6 +219,7 @@ export function projectVision(state, map, actor, field) {
   const options = sceneVision(map);
   if (!options.enabled) return { ...map, vision: options };
   const memory = actor && options.remember && map.travel?.startedAt == null ? memoryFor(state, actor, map) : undefined;
+  const trail = !options.remember && actor?.light?.lit && options.ambient === 'darkness' ? motionLight.get(actor.lastMove?.id) : undefined;
   const tiles = [];
   const visibility = [];
   const elevations = {};
@@ -232,5 +246,6 @@ export function projectVision(state, map, actor, field) {
     const endpoints = link.split(':').map(key => key.split(',').map(Number));
     if (endpoints.every(([x, y]) => field.at(x, y) >= SIGHT.darkvision)) elevationLinks[link] = type;
   }
-  return { ...map, tiles, visibility, vision: options, elevations, elevationLinks, roofOverrides };
+  return { ...map, tiles, visibility, vision: options, elevations, elevationLinks, roofOverrides,
+    ...(trail && trail.expires > Date.now() ? { lightTrail: { moveId: actor.lastMove.id, terrain: trail.terrain } } : {}) };
 }

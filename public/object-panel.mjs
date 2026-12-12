@@ -1,6 +1,6 @@
 import { PROP_CATALOG, PROP_CATEGORIES, propSize, propTiles, propType } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
-import { itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
+import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
 
 export function propDistance(actor, object, map) {
@@ -10,9 +10,9 @@ export function propDistance(actor, object, map) {
     Math.abs(elevationAt(map, tile.x, tile.y) - height)))) * 5;
 }
 
-export function itemUseLabel(id) {
-  if (itemLight(id)) return 'Light';
-  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', bell: 'Ring' })[id] ?? 'Use';
+export function itemUseLabel(item) {
+  if (item?.healing) return 'Drink';
+  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', bell: 'Ring' })[item?.id];
 }
 
 export function objectUseLabel(object, actor) {
@@ -180,9 +180,10 @@ export function renderPropFocus(object, actor, ui, map) {
   const loot = definition.interaction === 'loot' && object.open && usable;
   const portable = itemLight(lightItemForProp(object.type));
   const hooded = object.light?.hooded ?? object.hooded;
-  const minutes = object.light && Math.ceil(remainingLightMs(object.light) / 60_000);
+  const fuel = object.light ? remainingLightMs(object.light) : object.lit ? portable?.durationMs ?? 0 : 0;
+  const deadline = object.light?.lit ? object.light.startedAt + object.light.fuelMs : '';
   return `<div class="object-focus-heading">
-    ${picture(object.type)}<div><strong>${escape(object.name)}</strong><small>${[status, `${distance} ft`, minutes ? `${minutes} min of fuel` : ''].filter(Boolean).join(' · ')}</small></div>
+    ${picture(object.type)}<div><strong>${escape(object.name)}</strong><small>${[status, `${distance} ft`].filter(Boolean).join(' · ')}${portable ? ` · <span data-fuel-until="${deadline}">${fuelTimeLabel(fuel)}</span>` : ''}</small></div>
     <button type="button" class="icon-button" data-action="object-clear" title="Close panel" aria-label="Close panel">${ui.icon('x')}</button>
   </div>
   <div class="object-focus-actions">
@@ -193,6 +194,7 @@ export function renderPropFocus(object, actor, ui, map) {
     ${usable && portable?.hood ? action(hooded ? 'Raise hood' : 'Lower hood', 'object-use', { value: hooded ? 'unhood' : 'hood' }) : ''}
     ${usable && portable?.cone ? action('Turn lantern', 'object-use', { value: 'rotate-light' }) : ''}
     ${usable && portable?.oil && actor.inventory?.includes('oil') ? action('Refuel', 'object-use', { value: 'refuel' }) : ''}
+    ${usable && portable?.oil && fuel > 0 ? action('Mark oil used', 'object-use', { value: 'oil-used' }) : ''}
     ${usable && command === 'use' && definition.interaction === 'trap' ? action('Disarm', 'object-use', { value: 'disarm' }) : ''}
     ${loot && ((object.items?.length ?? 0) || object.coins) ? action('Take all', 'object-use', { value: 'take-all', icon: 'bag' }) : ''}
   </div>

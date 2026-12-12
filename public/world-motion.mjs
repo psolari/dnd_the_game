@@ -53,7 +53,7 @@ function readPath(movement, endpoint) {
 }
 
 // Returns true when a relocation changed the rendered position immediately.
-export function updatePose(pose, actor, now) {
+export function updatePose(pose, actor, now, map) {
   const endpoint = worldPoint(actor);
   const previousEndpoint = pose.endpoint;
   pose.endpoint = endpoint;
@@ -81,7 +81,17 @@ export function updatePose(pose, actor, now) {
   const speed = singleStep
     ? distance(movement.origin, movement.path[0]) * 6.25
     : 4.7 + Math.min(1.2, Math.max(0, movement.path.length - 8) * 0.06);
-  for (const point of movement.path) pose.path.push({ ...point, speed });
+  let from = movement.origin;
+  for (const point of movement.path) {
+    const a = { x: Math.floor(from.x), y: Math.floor(from.z) };
+    const b = { x: Math.floor(point.x), y: Math.floor(point.z) };
+    const lower = elevationAt(map, a.x, a.y), upper = elevationAt(map, b.x, b.y);
+    const rise = Math.abs(upper - lower);
+    const ladder = map && rise && elevationLinkAt(map, a, b) === 'ladder';
+    pose.path.push({ ...point, speed: ladder ? 1 / (.35 + rise * .42) : speed,
+      ...(ladder ? { ladder: { from, lower, upper } } : {}) });
+    from = point;
+  }
   pose.moving = true;
   return snapped;
 }
@@ -137,4 +147,24 @@ export function advancePose(pose, now) {
     pose.time = null;
   }
   return pose.time !== null;
+}
+import { elevationAt, elevationLinkAt, surfaceAt } from './map-geometry.mjs';
+
+
+export function displayedPose(map, pose) {
+  const step = pose.path[0];
+  if (!step?.ladder) return { ...pose, floor: surfaceAt(map, pose.x, pose.z) };
+  const { from, lower, upper } = step.ladder;
+  const progress = Math.min(1, distance(pose, from));
+  const ascend = upper > lower;
+  const slide = ascend ? progress : 1 - progress;
+  // Approach the ladder, stay on the rungs during the climb, and step onto the landing.
+  const height = Math.min(1, Math.max(0, (slide - .17) / .67));
+  const at = slide < .17 ? slide / .17 * .25 : slide < .84 ? .25 : .25 + (slide - .84) / .16 * .75;
+  const fraction = ascend ? at : 1 - at;
+  const dx = step.x - from.x, dz = step.z - from.z;
+  return { ...pose, x: from.x + dx * fraction, z: from.z + dz * fraction,
+    floor: Math.min(lower, upper) + height * Math.abs(upper - lower),
+    climb: height > 0 && height < 1, yaw: Math.atan2(ascend ? dx : -dx, ascend ? -dz : dz),
+    phase: height * Math.abs(upper - lower) * Math.PI * 2.8 };
 }

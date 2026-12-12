@@ -4,7 +4,7 @@ import { propType } from './prop-catalog.mjs';
 import { describeRooms, SCENE_LIGHTS } from './world-lighting.mjs';
 import { createPresetPanel } from './preset-panel.mjs';
 import { renderTravelPanel } from './travel-panel.mjs';
-import { itemLight, remainingLightMs } from './light-sources.mjs';
+import { fuelTimeLabel, itemLight, remainingLightMs } from './light-sources.mjs';
 import {
   itemUseLabel, objectUseLabel, propDistance, renderNearbyObjects, renderPropEditor, renderPropFocus, renderPropLibrary,
 } from './object-panel.mjs';
@@ -139,11 +139,10 @@ function visibleInRoom(object, map = viewedMap(), actor = currentActor()) {
 
 const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
 const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, render, run, activate: next => tool === next ? render() : setTool(next), notice });
-const presets = [
-  ['grass', 'Open grass'], ['stone', 'Stone floor'], ['sand', 'Sand'], ['wood', 'Wood floor'],
-  ['tavern', 'Furnished tavern'], ['crypt', 'Furnished crypt'], ['dungeon', 'Furnished dungeon'],
-  ['forest-camp', 'Forest camp'], ['market', 'Market square'],
-];
+const mapLayouts = {
+  'Blank maps': [['grass', 'Open grass'], ['stone', 'Stone floor'], ['sand', 'Sand'], ['wood', 'Wood floor']],
+  'Templates': [['tavern', 'Furnished tavern'], ['crypt', 'Furnished crypt'], ['dungeon', 'Furnished dungeon'], ['forest-camp', 'Forest camp'], ['market', 'Market square']],
+};
 
 function heldHealth(actor) {
   if (!actor) return actor;
@@ -340,6 +339,7 @@ function partyCard(actor, member = false) {
   return `<button class="party-card${current ? ' selected' : ''}" type="button" data-action="select-actor" data-value="${escape(actor.id)}" aria-pressed="${current}">${actorIcon(actor)}
     <span class="party-content"><span class="party-name">${escape(actor.name)}</span>
     ${member && ratio !== null ? `<span class="party-health"><span class="health-track"><i style="width: ${ratio}%"></i></span><span>${isDM() || actor.id === view.characterId ? `${escape(actor.hp)}/${escape(actor.maxHp)} HP` : ['Down', 'Critical', 'Hurt', 'Wounded', 'Healthy'][Number(actor.hp)] || 'HP'}</span></span>` : `<span class="party-health">${actor.hidden ? 'Hidden · ' : ''}${escape(title(actor.kind))}${pilotId === actor.id ? ' · Piloting' : ''}</span>`}
+    ${actor.exhaustion ? `<small class="condition-text">Exhaustion ${escape(actor.exhaustion)}</small>` : ''}${actor.load?.overloaded ? '<small class="condition-text">Overloaded</small>' : ''}
     </span></button>`;
 }
 
@@ -350,7 +350,7 @@ function renderRoster() {
     const actor = actorBy(entry.id);
     return [entry.id, entry.initiative, actor?.name, actor?.color];
   });
-  const snapshot = JSON.stringify([party.map(({ id, name, color, hp, maxHp }) => [id, name, color, hp, maxHp]), selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
+  const snapshot = JSON.stringify([party.map(({ id, name, color, hp, maxHp, exhaustion, load }) => [id, name, color, hp, maxHp, exhaustion, load?.overloaded]), selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
   if (snapshot === rosterSnapshot) return;
   rosterSnapshot = snapshot;
   $('#party-count').textContent = party.length ? String(party.length) : '';
@@ -418,7 +418,7 @@ function renderScene() {
     <details><summary>Create map</summary><form data-form="create-map" class="form-stack">
       ${field('Map name', '<input name="name" maxlength="50" required>')}
       <div class="form-grid">${field('Width (tiles)', '<input name="width" type="number" min="6" max="48" value="20" required>')}${field('Height (tiles)', '<input name="height" type="number" min="6" max="48" value="16" required>')}</div>
-      ${field('Layout', `<select name="theme">${presets.map(([key, name]) => option(key, name)).join('')}</select>`)}
+      ${field('Layout', `<select name="theme">${Object.entries(mapLayouts).map(([group, options]) => `<optgroup label="${group}">${options.map(([key, name]) => option(key, name)).join('')}</optgroup>`).join('')}</select>`)}
       <button class="button compact" type="submit">Create map</button>
       ${feedback()}
     </form></details>
@@ -497,7 +497,7 @@ function renderActors() {
   return `<div class="detail-content">
     ${panelHeader('Scene actors', 'users')}
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">Place an actor using Scene tools.</p>'}</div>
-    ${selected ? `<form data-form="update-actor" class="form-stack">
+    ${selected ? `${actorLoad(actor)}${actor.kind === 'player' ? action('Adjust exhaustion', 'edit-health', { value: actor.id }) : ''}<form data-form="update-actor" class="form-stack">
       ${field('Name', `<input name="name" maxlength="${actor.kind === 'player' ? 60 : 48}" required value="${escape(actor.name)}">`)}
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
       ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}</div>
@@ -550,9 +550,10 @@ function renderInventory(actor) {
     const equipment = data('weapons', id) || data('armor', id);
     const item = equipment || data('items', id);
     const equipped = actor.weaponId === id || actor.armorId === id || actor.shieldId === id;
-    const usable = itemUseLabel(id);
+    const usable = itemUseLabel(item);
     const profile = itemLight(id);
-    const held = profile && actor.light?.itemId === id ? actor.light : null;
+    const held = profile && (actor.light?.itemId === id ? actor.light : actor.lightReserves?.[id]);
+    const fuel = remainingLightMs(held);
     const lit = Boolean(held?.lit && remainingLightMs(held) > 0);
     const lightButton = (label, command) => action(label, 'inventory-light', { value: `${command}:${id}` });
     const lightButtons = profile && [
@@ -560,12 +561,14 @@ function renderInventory(actor) {
       ...(held && profile.hood ? [lightButton(held.hooded ? 'Raise hood' : 'Lower hood', held.hooded ? 'unhood' : 'hood')] : []),
       ...(held && profile.cone ? [lightButton('Turn', 'turn')] : []),
       ...(profile.oil && inventory.includes('oil') ? [lightButton('Refuel', 'refuel')] : []),
+      ...(profile.oil && fuel > 0 ? [lightButton('Mark oil used', 'oil-used')] : []),
       lightButton('Set down', 'drop'),
     ].join('');
     const lightInfo = profile ? (held?.hooded ? 'Hooded · 5 ft dim' : `${profile.bright} ft bright · ${profile.dim} ft total${profile.cone ? ' · cone' : ''}`) : '';
     return `<div class="sheet-item">
-      <div><strong>${escape(item?.name || title(id))}${count > 1 ? ` ×${count}` : ''}</strong><small>${profile ? `${lit ? 'Lit · ' : ''}${lightInfo}` : equipped ? 'Equipped' : equipment ? 'Equipment' : 'Item'}</small></div>
-      ${equipment && !equipped ? action('Equip', 'equip', { value: id }) : usable && !profile ? action(usable, 'use-item', { value: id }) : ''}
+      <div><strong>${escape(item?.name || title(id))}${count > 1 ? ` ×${count}` : ''}</strong><small>${profile ? `${lit ? 'Lit · ' : ''}${lightInfo}` : equipped ? 'Equipped' : equipment ? 'Equipment' : 'Item'}</small>
+      ${profile?.oil ? `<small>Oil · <span data-fuel-until="${lit ? held.startedAt + held.fuelMs : ''}">${fuelTimeLabel(fuel)}</span></small>` : ''}</div>
+      ${equipment ? action(equipped ? 'Unequip' : 'Equip', equipped ? 'unequip' : 'equip', { value: id }) : usable && !profile ? action(usable, 'use-item', { value: id }) : ''}
       ${lightButtons ? `<div class="item-light-actions">${lightButtons}</div>` : ''}
     </div>`;
   };
@@ -583,12 +586,17 @@ function renderSpells(actor) {
   const selectedSpell = preparedSpell && data('spells', preparedSpell);
   const pact = actor.pactMagic;
   const unprepared = (actor.knownSpellIds ?? []).filter(id => !spellIds.includes(id));
-  const slotOptions = slots.filter(([level]) => Number(level) >= Number(selectedSpell?.level)).map(([level, max]) =>
-    option(level, `Level ${level} (${actor.slots?.[level] ?? 0}/${max})`, selectedSpellSlot)).join('');
+  const slotOptions = slots.filter(([level]) => Number(level) >= Number(selectedSpell?.level)).map(([level, max]) => {
+    const remaining = actor.slots?.[level] ?? 0;
+    return `<option value="${escape(level)}"${level === selectedSpellSlot ? ' selected' : ''}${remaining ? '' : ' disabled'}>Level ${escape(level)} (${remaining}/${max})</option>`;
+  }).join('');
+  const slotCounter = (id, label, remaining, max) => `<div class="sheet-item slot-counter"><div><strong>${label}</strong><small>${remaining} of ${max} remaining</small></div><div class="button-row">
+    ${action('Spend', 'adjust-spell-slot', { value: `${id}:-1`, disabled: remaining <= 0 })}${action('Restore', 'adjust-spell-slot', { value: `${id}:1`, disabled: remaining >= max })}
+  </div></div>`;
   return `<section class="sheet-section">
     <h3>Spell slots</h3>
-    ${slots.length || pact ? `<div class="slot-chips">${slots.map(([level, max]) => `<span>Level ${escape(level)} · ${escape(actor.slots?.[level] ?? 0)}/${escape(max)}</span>`).join('')}
-      ${pact ? `<span>Pact ${escape(pact.level)} · ${escape(pact.current)}/${escape(pact.max)}</span>` : ''}</div>` : '<p class="empty">No spell slots available.</p>'}
+    ${slots.length || pact ? `<p class="empty">Casting spends slots automatically. Adjust the counts here for spells resolved at the table.</p>${slots.map(([level, max]) => slotCounter(level, `Level ${escape(level)}`, actor.slots?.[level] ?? 0, max)).join('')}
+      ${pact ? slotCounter('pact', `Pact Magic · Level ${escape(pact.level)}`, pact.current, pact.max) : ''}` : '<p class="empty">No spell slots available.</p>'}
     ${actor.spellAttack != null || actor.spellSaveDc != null ? `<p class="empty">${actor.spellAttack != null ? `Spell attack ${signed(actor.spellAttack)}` : ''}${actor.spellSaveDc != null ? ` · Save DC ${escape(actor.spellSaveDc)}` : ''}</p>` : ''}
   </section>
   ${selectedSpell ? `<section class="sheet-section">
@@ -619,6 +627,15 @@ function renderSpells(actor) {
 function sheetFacts(rows) {
   return `<dl class="sheet-facts">${rows.filter(([, values]) => Array.isArray(values) ? values.length : values).map(([label, values]) =>
     `<div><dt>${escape(label)}</dt><dd>${escape(Array.isArray(values) ? values.join(', ') : values)}</dd></div>`).join('')}</dl>`;
+}
+
+function actorLoad(actor) {
+  if (!actor.load && !actor.exhaustion) return '';
+  const weight = number => new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(number);
+  return `<div class="actor-load">
+    ${actor.load ? `<p class="${actor.load.overloaded ? 'condition-text' : 'empty'}">Carrying ${weight(actor.load.weight)} / ${weight(actor.load.capacity)} lb${actor.load.overloaded ? ' · Overloaded · Speed 0' : ''}</p>` : ''}
+    ${actor.exhaustion ? `<p class="condition-text">Exhaustion ${escape(actor.exhaustion)} · −${actor.exhaustion * 2} to d20 tests · −${actor.exhaustion * 5} ft Speed</p>` : ''}
+  </div>`;
 }
 
 function renderProficiencies(actor) {
@@ -652,7 +669,8 @@ function renderSheet(actor) {
   return `<div class="detail-content">
     <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
     ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${action('Adjust HP', 'edit-health', { value: actor.id })}</div>` : ''}
-    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.speed)} ft</dd></div></dl>
+    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
+    ${actorLoad(actor)}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
     ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}
@@ -662,7 +680,7 @@ function renderSheet(actor) {
       ${actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map((entry) => title(entry.name || entry.id || entry)).join(', '))}</p>` : ''}
       ${player ? sheetFacts([['Subclass', levelList.map(entry => entry.subclassName).filter(Boolean)],
         ['Lineage', data('ancestries', actor.ancestryId)?.subspecies?.find(entry => entry.id === actor.lineageId)?.name],
-        ['Heroic inspiration', actor.heroicInspiration ? 'Available' : ''], ['Exhaustion', actor.exhaustion],
+        ['Heroic inspiration', actor.heroicInspiration ? 'Available' : ''],
         ['Senses', actor.senses], ['Movement', actor.movement]]) : ''}
     </div>${renderChecks(actor)}${player ? renderProficiencies(actor) : ''}
     ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}</details>` : ''}
@@ -676,7 +694,7 @@ function renderDetail() {
   const actor = displayActor();
   const actorDetails = actor && { ...actor, x: undefined, y: undefined, lastMove: undefined };
   const mapList = (view?.maps || []).map(({ id, name }) => ({ id, name }));
-  const sceneActors = isDM() && panel !== 'sheet' ? view.actors.filter((entry) => entry.mapId === viewedMap()?.id).map(({ id, name, color, kind, hidden, hp }) => ({ id, name, color, kind, hidden, alive: hp > 0 })) : null;
+  const sceneActors = isDM() && panel !== 'sheet' ? view.actors.filter((entry) => entry.mapId === viewedMap()?.id).map(({ id, name, color, kind, hidden, hp, load, exhaustion }) => ({ id, name, color, kind, hidden, alive: hp > 0, overloaded: load?.overloaded, exhaustion })) : null;
   const objectDetail = (panel === 'objects' && isDM() || sheetTab === 'objects' && !isDM())
     ? [viewedMap()?.objects, viewedMap()?.roofOverrides, currentActor()?.x, currentActor()?.y, selectedObjectId, propCategory, propQuery, propBrush, propRotation, propMoveId, propCopyId] : null;
   const map = viewedMap();
@@ -1446,7 +1464,11 @@ document.addEventListener('click', async (event) => {
   if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
   if (command === 'combat-action') run('combatAction', { actorId: currentActor()?.id, action: value });
   if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value });
-  if (command === 'equip') run('equip', { actorId: displayActor()?.id, itemId: value });
+  if (command === 'equip' || command === 'unequip') run('equip', { actorId: displayActor()?.id, itemId: value, remove: command === 'unequip' });
+  if (command === 'adjust-spell-slot') {
+    const [level, delta] = value.split(':');
+    run('adjustSpellSlots', { actorId: displayActor()?.id, level, delta: Number(delta) });
+  }
   if (command === 'use-item') run('useItem', { actorId: displayActor()?.id, itemId: value });
   if (command === 'inventory-light') {
     const [lightAction, itemId] = value.split(':');
@@ -1566,6 +1588,13 @@ document.addEventListener('submit', async (event) => {
 });
 
 let selectedAttack = '';
+
+setInterval(() => {
+  const now = Date.now();
+  for (const clock of document.querySelectorAll('[data-fuel-until]')) {
+    if (clock.dataset.fuelUntil) clock.textContent = fuelTimeLabel(Number(clock.dataset.fuelUntil) - now);
+  }
+}, 1000);
 
 function clearDraft(formName) {
   for (const field of detail.querySelectorAll(`[data-form="${formName}"] [data-dirty]`)) field.removeAttribute('data-dirty');

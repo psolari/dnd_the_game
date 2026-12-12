@@ -1,12 +1,12 @@
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
-import { advancePose, createPose, updatePose } from './world-motion.mjs';
+import { advancePose, createPose, displayedPose, updatePose } from './world-motion.mjs';
 import { createCombatTimeline, tileCenter } from './world-combat.mjs';
 import { bakeLighting, describeRooms, makeRoofs } from './world-lighting.mjs';
 import { drawCombatEffect } from './world-effects.mjs';
 import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType } from './world-terrain.mjs';
-import { elevationAt, planDungeon, surfaceAt } from './map-geometry.mjs';
+import { elevationAt, planDungeon } from './map-geometry.mjs';
 import { travelFrame } from './travel-route.mjs';
 
 const PREVIEW = {
@@ -45,7 +45,7 @@ attribute vec4 a_color;
 uniform mat4 u_matrix;
 uniform vec3 u_eye;
 uniform mediump float u_emission;
-uniform float u_travel_shift;
+uniform mediump float u_travel_shift;
 varying vec4 v_color;
 varying float v_distance;
 varying vec2 v_ground;
@@ -69,12 +69,14 @@ varying float v_distance;
 varying vec2 v_ground;
 uniform float u_fog;
 uniform mediump float u_emission;
+uniform mediump float u_travel_shift;
 uniform float u_roof;
 uniform vec2 u_scene_size;
 uniform vec3 u_sky;
 uniform sampler2D u_lightmap;
 uniform sampler2D u_visibility;
 void main() {
+  if (u_travel_shift > 0.0 && v_ground.y + u_travel_shift > u_scene_size.y) discard;
   vec3 shade = texture2D(u_lightmap, clamp(v_ground / u_scene_size, 0.0, 1.0)).rgb * 1.5;
   shade = mix(shade, u_sky, u_roof);
   vec3 haze = vec3(0.29, 0.33, 0.31) * u_sky;
@@ -145,6 +147,7 @@ function createGraphics(canvas) {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.clearColor(0, 0, 0, 0);
+  const board = gl.createBuffer();
   const terrain = gl.createBuffer();
   const overlay = gl.createBuffer();
   const actors = gl.createBuffer();
@@ -170,6 +173,8 @@ function createGraphics(canvas) {
   gl.uniform1i(visibilityMap, 1);
   let roofCount = 0;
   let propCount = 0;
+  let boardCount = 0;
+  let boardKey;
   let terrainCount = 0;
   let overlayCount = 0;
 
@@ -189,7 +194,10 @@ function createGraphics(canvas) {
 
   return {
     setTerrain(map) {
-      terrainCount = upload(terrain, terrainMesh(map), gl.STATIC_DRAW);
+      const route = map.travel?.startedAt == null ? null : `${map.id}:${map.travel.startedAt}`;
+      if (!route || boardKey !== route) boardCount = upload(board, terrainMesh(map, { scenery: false }), gl.STATIC_DRAW);
+      boardKey = route;
+      terrainCount = upload(terrain, terrainMesh(map, { board: false }), gl.STATIC_DRAW);
       overlayCount = upload(overlay, gridMesh(map), gl.STATIC_DRAW);
     },
     setProps(mesh) {
@@ -220,6 +228,8 @@ function createGraphics(canvas) {
       gl.uniform1f(fog, camera.perspective ? 0.68 : 0);
       gl.uniform1f(emission, 0);
       gl.uniform1f(roofPass, 0);
+      gl.uniform1f(travelShift, 0);
+      draw(board, boardCount);
       gl.uniform1f(travelShift, shift);
       draw(terrain, terrainCount);
       draw(props, propCount);
@@ -248,6 +258,7 @@ function createGraphics(canvas) {
     },
     destroy() {
       gl.deleteBuffer(terrain);
+      gl.deleteBuffer(board);
       gl.deleteBuffer(overlay);
       gl.deleteBuffer(actors);
       gl.deleteBuffer(props);
@@ -269,10 +280,20 @@ const FALLBACK_COLORS = {
 
 function fallbackTerrain(ctx, camera, map, width, height, grid, atlas, shift) {
   const squares = [];
+  const board = [[0, -.1, 0], [map.width, -.1, 0], [map.width, -.1, map.height], [0, -.1, map.height]]
+    .map(point => project(camera, point, width, height));
+  if (board.every(Boolean)) {
+    ctx.beginPath();
+    for (const [index, point] of board.entries()) ctx[index ? 'lineTo' : 'moveTo'](point.x, point.y);
+    ctx.closePath();
+    ctx.fillStyle = '#2a2b25';
+    ctx.fill();
+  }
   for (let y = 0; y < map.height; y++) {
     for (let x = 0; x < map.width; x++) {
       const level = elevationAt(map, x, y);
-      const points = [[x, level, y + shift], [x + 1, level, y + shift], [x + 1, level, y + 1 + shift], [x, level, y + 1 + shift]]
+      const end = Math.min(map.height, y + 1 + shift);
+      const points = [[x, level, y + shift], [x + 1, level, y + shift], [x + 1, level, end], [x, level, end]]
         .map(point => project(camera, point, width, height));
       if (points.every(Boolean)) squares.push({ points, tile: tileType(map, x, y), x, y });
     }
@@ -357,6 +378,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let authoritativeMap = PREVIEW;
   let routeWindow;
   let routeClock;
+  let litTrailMap;
   let routeShift = 0;
   let traveling = false;
   let actors = PREVIEW_ACTORS;
@@ -418,7 +440,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function visibilityAt(x, y) {
-    return map.visibility?.[y]?.[x] ?? 4;
+    return (frameVisibility ?? map.visibility)?.[y]?.[x] ?? 4;
   }
 
   function indoorsBlocked(x, y) {
@@ -426,19 +448,50 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     return room !== 0 && uncovered !== 'all' && uncovered !== room;
   }
 
+  let baseLighting;
+  let lightLayout;
+  let frameVisibility;
+  let visibleProps;
+
   function updateArchitecture() {
-    const carriers = actors.filter(actor => actor.light?.lit && !actor.hidden);
-    const carriedLights = carriers.map(({ x, y, light }) => [x, y, light]);
-    const key = `${layout}|${propLayout}|${map.lighting ?? 'day'}|${JSON.stringify([map.roofOverrides, map.vision, map.visibility, carriedLights])}`;
+    const key = `${layout}|${propLayout}|${map.lighting ?? 'day'}|${JSON.stringify([map.roofOverrides, map.vision, map.visibility])}`;
     if (key === artLayout) return;
     artLayout = key;
     rooms = describeRooms(map);
-    atlas = bakeLighting(map, rooms, map.objects ?? [], carriers);
-    graphics?.setLighting(map, atlas);
-    graphics?.setVisibility(map.visibility, map.width, map.height);
+    baseLighting = bakeLighting(map, rooms);
+    atlas = baseLighting;
+    lightLayout = undefined;
+    frameVisibility = undefined;
+    visibleProps = undefined;
     element.dataset.lighting = map.lighting ?? 'day';
     element.dataset.vision = map.visibility ? 'limited' : 'full';
     roofs = null;
+  }
+
+  function updateCarriedLights() {
+    const carriers = actors.filter(actor => actor.light?.lit && !actor.hidden).map(actor => {
+      const position = pose.get(actor.id);
+      const visual = position && displayedPose(map, position);
+      const sample = coordinate => Math.round(coordinate * 8) / 8;
+      return { ...actor, visualX: sample(visual?.x ?? actor.x + .5), visualZ: sample(visual?.z ?? actor.y + .5),
+        visualHeight: sample(visual?.floor ?? elevationAt(map, actor.x, actor.y)), moving: Boolean(position?.moving) };
+    });
+    const isWalkingWithLight = map.vision?.ambient === 'darkness' && map.visibility && carriers.some(carrier => carrier.id === controlledId && carrier.moving);
+    const key = JSON.stringify([Boolean(isWalkingWithLight), carriers.map(({ id, light, visualX, visualZ, visualHeight }) => [id, light, visualX, visualZ, visualHeight])]);
+    if (lightLayout === key) return;
+    lightLayout = key;
+    atlas = carriers.length ? bakeLighting(map, rooms, map.objects ?? [], carriers, baseLighting) : baseLighting;
+    frameVisibility = isWalkingWithLight ? map.visibility.map((row, y) => row.map((sight, x) => {
+      if (!sight) return 0;
+      return atlas.coverage[y * map.width + x] || Math.min(2, sight === 2 ? 2 : 1);
+    })) : undefined;
+    graphics?.setLighting(map, atlas);
+    graphics?.setVisibility(frameVisibility ?? map.visibility, map.width, map.height);
+    const props = frameVisibility ? sceneObjects.filter(object => visibilityAt(object.x, object.y) >= 2).map(object => object.id).join('|') : undefined;
+    if (props !== visibleProps) {
+      visibleProps = props;
+      renderStaticProps();
+    }
   }
 
   function syncRoofs() {
@@ -456,7 +509,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     if (!graphics) return;
     const mesh = new Mesh();
     for (const { object, elevation, start } of propVisuals.values()) {
-      if (start === null && !indoorsBlocked(object.x, object.y)) propMesh(mesh, object, { elevation });
+      if (start === null && !indoorsBlocked(object.x, object.y) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
     }
     graphics.setProps(mesh);
   }
@@ -530,6 +583,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       keyState.clear();
     }
     if (mapChanged || state.resetMotion) pose.clear();
+    if (nextMap !== authoritativeMap) litTrailMap = undefined;
     if (mapChanged || state.resetMotion || state.controlledId !== controlledId || mode !== nextMode) {
       followX = undefined;
       followZ = undefined;
@@ -567,7 +621,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const visual = pose.get(actor.id);
       if (!visual) {
         pose.set(actor.id, createPose(actor, -yaw));
-      } else if (updatePose(visual, actor, now) && actor.id === controlledId) {
+      } else if (updatePose(visual, actor, now, map) && actor.id === controlledId) {
         followX = undefined;
         followZ = undefined;
         followFloor = undefined;
@@ -592,12 +646,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function cameraForFrame(animations) {
     const aspect = width / height;
-    const follow = pose.get(controlledId);
+    const position = pose.get(controlledId);
+    const follow = position && displayedPose(map, position);
     if (mode === 'follow' && follow && graphics) {
       const tracking = reducedMotion.matches ? 1 : 0.26;
       followX = mix(followX ?? follow.x, follow.x, tracking);
       followZ = mix(followZ ?? follow.z, follow.z, tracking);
-      const floor = surfaceAt(map, follow.x, follow.z);
+      const floor = follow.floor;
       followFloor = mix(followFloor ?? floor, floor, tracking);
       if (Math.hypot(followX - follow.x, followZ - follow.z, followFloor - floor) > 0.009) animations.active = true;
       const distance = 5.7 * zoom;
@@ -613,8 +668,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     const mx = map.width / 2 + panX;
     const mz = map.height / 2 + panZ;
-    const terrainDepth = levels[0] - levels.at(-1);
-    const floor = levels.at(-1) + terrainDepth / 2;
+    const terrainDepth = traveling ? 0 : levels[0] - levels.at(-1);
+    const floor = traveling ? 0 : levels.at(-1) + terrainDepth / 2;
     const focus = [mx, floor, mz];
     const elevation = 1.04;
     const span = Math.max(map.width, map.height) + 15;
@@ -631,7 +686,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function move(now) {
     const controlled = actors.find(actor => actor.id === controlledId);
-    if (traveling || !controlled || mode !== 'follow' || !keyState.size || !camera || document.querySelector('dialog[open]')) return;
+    if (traveling || !controlled || pose.get(controlledId)?.path[0]?.ladder || mode !== 'follow' || !keyState.size || !camera || document.querySelector('dialog[open]')) return;
     if (combat && (combat.activeId !== controlledId || combat.movement < 5)) return;
     if (now - movementClock < 164) return;
     movementClock = now;
@@ -676,7 +731,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const screenObjects = [];
     for (const visual of propVisuals.values()) {
       const { object, elevation } = visual;
-      if (indoorsBlocked(object.x, object.y)) continue;
+      if (indoorsBlocked(object.x, object.y) || frameVisibility && visibilityAt(object.x, object.y) < 2) continue;
       if (visual.start !== null) {
         const progress = reducedMotion.matches ? 1 : clamp((now - visual.start) / 390, 0, 1);
         visual.current = mix(visual.from, Number(object.open), progress * progress * (3 - 2 * progress));
@@ -760,6 +815,34 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (advancePose(visual, now)) animations.active = true;
     }
 
+    const trail = authoritativeMap.lightTrail;
+    const wearer = pose.get(controlledId);
+    if (!traveling && trail?.moveId && wearer?.lastMoveId === trail.moveId && wearer.moving) {
+      if (!litTrailMap) {
+        const tiles = authoritativeMap.tiles.map(row => [...row]);
+        const visibility = authoritativeMap.visibility.map(row => [...row]);
+        const elevations = { ...authoritativeMap.elevations };
+        for (const [key, [tile, elevation]] of Object.entries(trail.terrain)) {
+          const [x, y] = key.split(',').map(Number);
+          if (visibility[y]?.[x] !== 0) continue;
+          tiles[y][x] = tile;
+          visibility[y][x] = 1;
+          if (elevation) elevations[key] = elevation;
+        }
+        litTrailMap = { ...authoritativeMap, tiles, visibility, elevations };
+      }
+      if (map !== litTrailMap) {
+        map = litTrailMap;
+        updateTerrain();
+        updateArchitecture();
+      }
+    } else if (litTrailMap && map === litTrailMap) {
+      map = authoritativeMap;
+      litTrailMap = undefined;
+      updateTerrain();
+      updateArchitecture();
+    }
+    updateCarriedLights();
     syncRoofs();
     const activeCombat = combatTimeline.frame(now, pose);
     animations.active ||= activeCombat.active;
@@ -777,7 +860,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const anchors = new Map();
     const seen = [];
     for (const actor of actors) {
-      const visual = pose.get(actor.id);
+      const position = pose.get(actor.id);
+      const visual = displayedPose(map, position);
       const tileX = Math.floor(visual.x);
       const tileY = Math.floor(visual.z);
       if (indoorsBlocked(tileX, tileY) || (visibilityAt(tileX, tileY) < 2 && actor.id !== controlledId)) {
@@ -791,23 +875,22 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const highlighted = actor.id === hover?.actor;
       const attack = activeCombat.attacks.get(actor.id);
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
-      visual.seatBlend ??= actor.seatedAt ? 1 : 0;
+      position.seatBlend ??= actor.seatedAt ? 1 : 0;
       const seated = actor.seatedAt && propVisuals.get(actor.seatedAt)?.object;
       if (seated) {
-        visual.seatHeight = propType(seated.type)?.seatHeight ?? .37;
-        visual.seatYaw = (seated.rotation ?? 0) * Math.PI / 2;
+        position.seatHeight = propType(seated.type)?.seatHeight ?? .37;
+        position.seatYaw = (seated.rotation ?? 0) * Math.PI / 2;
       }
       const goal = Number(Boolean(seated && !visual.moving));
-      visual.seatBlend = reducedMotion.matches ? goal : mix(visual.seatBlend, goal, .22);
-      if (Math.abs(visual.seatBlend - goal) > .012) animations.active = true;
+      position.seatBlend = reducedMotion.matches ? goal : mix(position.seatBlend, goal, .22);
+      if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
       const reaction = activeCombat.reactions.get(actor.id);
-      const floor = surfaceAt(map, visual.x, visual.z);
-      visual.floor = floor;
+      const floor = visual.floor;
       const model = graphics ? actorMesh(mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
         reducedMotion: reducedMotion.matches, action: attack, reaction,
-        seat: visual.seatBlend > .012 ? { blend: visual.seatBlend, height: visual.seatHeight, yaw: visual.moving ? visual.yaw : visual.seatYaw } : null,
+        seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
       }) : { height: 1.1 };
       const modelHeight = model.height;
       anchors.set(actor.id, { ...model, center: [visual.x, floor + .63, visual.z], ground: [visual.x, floor + .05, visual.z] });
@@ -887,7 +970,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     } else if (context2d) {
       context2d.setTransform(ratio, 0, 0, ratio, 0, 0);
       context2d.clearRect(0, 0, width, height);
-      fallbackTerrain(context2d, camera, map, width, height, mode === 'overhead' && !traveling, atlas, routeShift);
+      fallbackTerrain(context2d, camera, frameVisibility ? { ...map, visibility: frameVisibility } : map, width, height, mode === 'overhead' && !traveling, atlas, routeShift);
       for (const object of sceneObjects) {
         if (indoorsBlocked(object.x, object.y)) continue;
         const point = project(camera, sceneCoordinates(object), width, height);
@@ -1050,7 +1133,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     graphics = createGraphics(canvas);
     graphics?.setTerrain(map);
     if (atlas) graphics?.setLighting(map, atlas);
-    graphics?.setVisibility(map.visibility, map.width, map.height);
+    graphics?.setVisibility(frameVisibility ?? map.visibility, map.width, map.height);
     if (roofs) graphics?.setRoofs(roofs.mesh);
     renderStaticProps();
     schedule();

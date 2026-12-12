@@ -38,7 +38,7 @@ export function getElevationConnections(map) {
   });
 }
 
-// The connecting surface extends from a lower tile's center to the higher tile's edge.
+// Stairs and slopes occupy the entire lower tile, up to the higher tile's edge.
 export function surfaceAt(map, x, z) {
   const tile = { x: Math.floor(x), y: Math.floor(z) };
   const base = elevationAt(map, tile.x, tile.y);
@@ -51,9 +51,9 @@ export function surfaceAt(map, x, z) {
     const type = elevationLinkAt(map, tile, next);
     const rise = elevationAt(map, next.x, next.y) - base;
     const along = offsetX * dx + offsetZ * dy;
-    if (!linkSpansRise(type, rise) || along <= 0 || Math.abs(offsetX * dy - offsetZ * dx) > .37
+    if (!linkSpansRise(type, rise) || (type === 'ladder' && (along <= .34 || Math.abs(offsetX * dy - offsetZ * dx) > .37))
       || blockedConnectionTiles.has(map.tiles[next.y]?.[next.x])) continue;
-    const progress = type === 'ladder' ? Math.max(0, (along - .34) / .16) : along * 2;
+    const progress = type === 'ladder' ? Math.max(0, (along - .34) / .16) : along + .5;
     level = Math.max(level, base + progress * rise);
   }
   return level;

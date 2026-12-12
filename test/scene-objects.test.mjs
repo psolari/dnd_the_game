@@ -64,8 +64,55 @@ test('portable lanterns use oil and preserve their state when placed and picked 
   assert.equal(lightSourcesForScene(map, state.actors).length, 0);
   assert.ok(remainingLightMs(actor.light) > 0, 'extinguishing preserves unburned fuel');
   use('light');
+  use('oil-used');
+  assert.equal(actor.light.fuelMs, 0);
+  assert.equal(actor.light.lit, false);
+  assert.throws(() => use('light'), /flask of oil/);
+  give('oil');
+  use('light');
   act(player, 'editCharacter', { sheet: { inventory: actor.inventory.filter(item => item !== id) } });
   assert.equal(actor.light, undefined, 'removing the equipment also removes its light');
+});
+
+test('gear has real equip actions and carrying more than capacity stops movement', () => {
+  const { state, actor, dm, player, act, give } = table();
+  const ac = actor.ac;
+  act(player, 'equip', { itemId: 'shield', remove: true });
+  assert.equal(actor.shieldId, null);
+  assert.equal(actor.ac, ac - 2);
+  act(player, 'equip', { itemId: 'shield' });
+  assert.equal(actor.ac, ac);
+  act(player, 'equip', { itemId: 'longsword', remove: true });
+  assert.equal(actor.weaponId, 'unarmed-strike');
+  give('waterskin');
+  assert.throws(() => act(player, 'useItem', { itemId: 'waterskin' }), /no automated action/i);
+
+  const inventory = [...actor.inventory];
+  act(player, 'editCharacter', { sheet: { inventory: [...inventory, ...Array(5).fill('chain-mail')] } });
+  const playerLoad = viewFor(state, player).actors.find(entry => entry.id === actor.id).load;
+  assert.ok(playerLoad.overloaded);
+  assert.deepEqual(viewFor(state, dm).actors.find(entry => entry.id === actor.id).load, playerLoad);
+  assert.throws(() => act(player, 'move', { x: actor.x + 1, y: actor.y }), /capacity/);
+  act(player, 'editCharacter', { sheet: { inventory, exhaustion: 2 } });
+  assert.equal(actor.speed, 20);
+  act(player, 'check', { ability: 'str', dc: 40 });
+  assert.equal(state.log.at(-1).dice.outcome, 'failure');
+  assert.equal(state.log.at(-1).dice.groups[0].modifier, Math.floor((actor.abilities.str - 10) / 2) - 4);
+  act(player, 'move', { x: 4, y: 3 });
+  assert.equal(actor.x, 4);
+});
+
+test('spell slot adjustments use current counters and enforce their limits', () => {
+  const { state, player, act, actor } = table();
+  act(player, 'editCharacter', { sheet: { autoSlots: false, maxSlots: { 1: 2 } } });
+  act(player, 'adjustSpellSlots', { level: 1, delta: -1 });
+  assert.equal(actor.slots[1], 1);
+  act(player, 'adjustSpellSlots', { level: 1, delta: 1 });
+  assert.equal(act(player, 'adjustSpellSlots', { level: 1, delta: 1 }), false);
+  assert.equal(actor.slots[1], 2);
+  const other = register(state, 'player', 'Other').session;
+  act(other, 'createCharacter', { name: 'Other' });
+  assert.throws(() => act(other, 'adjustSpellSlots', { actorId: actor.id, level: 1, delta: -1 }), /own character/);
 });
 
 test('light profiles direct a bullseye cone and expire only after burning time', () => {

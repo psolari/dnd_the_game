@@ -147,7 +147,7 @@ export function viewFor(state, session) {
     ...(full ? presetView(state) : {}),
     campaignName: state.name, mode: state.combat ? 'combat' : 'free', maps, mapId: state.mapId,
     actors: actors.map((actor) => {
-      if (full || actor.id === viewerId) return actor;
+      if (full || actor.id === viewerId) return actor.kind === 'player' ? { ...actor, load: rules.carryingLoad(actor) } : actor;
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove, weaponId, seatedAt, light } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && field.at(point.x, point.y) >= SIGHT.darkvision));
@@ -168,9 +168,9 @@ function tell(state, message, kind = 'system', privateTo = null, dice, animation
   return entry;
 }
 
-function diceEvent(label, roll, { total = roll.total, summary } = {}) {
+function diceEvent(label, roll, { total = roll.total, summary, outcome } = {}) {
   if (!roll.diceGroups?.length) return undefined;
-  return { label, groups: roll.diceGroups, total, summary };
+  return { label, groups: roll.diceGroups, total, summary, outcome };
 }
 
 function findMap(state, mapId) {
@@ -378,6 +378,14 @@ function fuelLantern(actor, light, now) {
   light.startedAt = light.lit ? now : null;
 }
 
+function useUpOil(light) {
+  if (!light.lit && !light.fuelMs) return false;
+  light.fuelMs = 0;
+  light.lit = false;
+  light.startedAt = null;
+  return true;
+}
+
 function lightWithFire(state, actor, source) {
   const map = findMap(state, actor.mapId);
   const flame = lightSourcesForScene(map, state.actors).some(entry => {
@@ -408,6 +416,11 @@ function useCarriedLight(state, actor, item, action, privateTo) {
   const attached = current?.itemId === item.id;
   const next = attached ? current : actor.lightReserves?.[item.id] ?? newLight(item.id);
   const command = action ?? (attached && current.lit ? 'extinguish' : 'light');
+  if (command === 'oil-used' && profile.oil) {
+    if (!useUpOil(next)) return false;
+    tell(state, `${actor.name} marks the oil in ${item.name} as used.`, 'system', privateTo);
+    return;
+  }
   if (command === 'drop') {
     const map = findMap(state, actor.mapId);
     requireGame((map.objects?.length ?? 0) < 300, 'This map already has 300 objects.', 409);
@@ -470,7 +483,8 @@ function triggerTraps(state, map, actor, previousPoint) {
     const damage = roll?.total ?? 0;
     tell(state, `${actor.name} triggers ${object.name}: ${save.total} vs DC ${object.dc}. ${passed ? 'Avoids the trap.' : `${damage} damage.`}`,
       'combat', null, diceEvent(label, { ...save, diceGroups: [...save.diceGroups, ...(roll?.diceGroups ?? [])] }, {
-        summary: passed ? 'Trap avoided' : `${damage} damage`,
+        summary: passed ? `DC ${object.dc} · Trap avoided` : `DC ${object.dc} · ${damage} damage`,
+        outcome: passed ? 'success' : 'failure',
       }));
     hurt(state, actor, damage);
     if (actor.hp === 0) break;
@@ -613,7 +627,8 @@ function heal(state, target, amount) {
 
 function currentSpeed(actor, combat) {
   const slowed = combat?.mastery?.slow.some(({ target }) => target === actor.id);
-  if (actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))) return 0;
+  if (actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))
+    || (actor.kind === 'player' && rules.carryingLoad(actor).overloaded)) return 0;
   return Math.max(0, actor.speed - (slowed ? 10 : 0));
 }
 
@@ -737,15 +752,31 @@ const sharedActions = {
     if (deathSaves) actor.deathSaves = deathSaves;
   },
 
+  adjustSpellSlots(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    const delta = integer(data.delta, -1, 1, 'Slot adjustment');
+    if (!delta) return false;
+    const level = data.level === 'pact' ? data.level : integer(Number(data.level), 1, 9, 'Spell slot level');
+    const pact = level === 'pact' ? actor.pactMagic : null;
+    const maximum = pact?.max ?? actor.maxSlots?.[level];
+    requireGame(maximum > 0, 'Choose a spell slot on this character.');
+    const remaining = pact?.current ?? actor.slots?.[level] ?? 0;
+    const next = Math.min(maximum, Math.max(0, remaining + delta));
+    if (next === remaining) return false;
+    if (pact) pact.current = next;
+    else (actor.slots ??= {})[level] = next;
+  },
+
   move(state, session, data, directStep = false) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
     const destination = coordinates(map, data.x, data.y);
     if (actor.x === destination.x && actor.y === destination.y) return false;
-    requireGame(!actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition)),
-      `${actor.name} cannot move under their current conditions.`, 409);
     const combat = turnFor(state, actor);
+    const overloaded = actor.kind === 'player' && rules.carryingLoad(actor).overloaded;
+    requireGame(!overloaded && currentSpeed(actor, combat) > 0,
+      overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
     const path = directStep ? [destination] : findPath(map, actor, destination,
       (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
     requireGame(path.length, 'There is no open path to that square.', 409);
@@ -856,11 +887,13 @@ const sharedActions = {
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
     const privateTo = actor.hidden || target.hidden || targets?.some((other) => other.hidden) ? session.id : null;
-    const total = result.damage ?? result.healing ?? result.temporaryHp;
+    const total = result.save?.total ?? result.damage ?? result.healing ?? result.temporaryHp;
     let summary;
     if (result.targetResults) {
-      const count = result.targetResults.length;
-      summary = `${count} saving throw${count === 1 ? '' : 's'}`;
+      const passed = result.targetResults.filter(save => save.save >= save.dc).length;
+      summary = `${passed} passed · ${result.targetResults.length - passed} failed`;
+    } else if (result.save) {
+      summary = `${target.name} ${result.save.passed ? 'passed' : 'failed'} · DC ${result.save.dc} · ${result.damage} damage`;
     } else if (result.temporaryHp != null) {
       summary = 'Temporary HP';
     } else if (result.healing != null) {
@@ -881,7 +914,9 @@ const sharedActions = {
         id: creature.id, x: creature.x, y: creature.y, hit: damage > 0, defeated: defeatedBy(creature, damage),
       })),
     };
-    const dice = diceEvent(`${actor.name} · ${spell.name}`, result, { total, summary });
+    const dice = diceEvent(`${actor.name} · ${spell.name}${result.save ? ' · Saving throw' : ''}`, result, {
+      total, summary, outcome: result.save ? result.save.passed ? 'success' : 'failure' : undefined,
+    });
     if (dice && spell.type === 'attack') {
       const checks = result.diceGroups.filter(group => group.label === 'Attack');
       const check = checks[0];
@@ -967,7 +1002,7 @@ const sharedActions = {
     saves.dead = saves.failures >= 3;
     const status = saves.dead ? ' · dies' : saves.stable ? ' · stabilizes' : '';
     tell(state, `${actor.name} rolls ${total} on a death save (${saves.successes} successes, ${saves.failures} failures)${status}.`, 'dice', null,
-      diceEvent(label, roll, { summary: saves.dead ? 'Dies' : saves.stable ? 'Stabilizes' : total >= 10 ? 'Success' : 'Failure' }));
+      diceEvent(label, roll, { summary: saves.dead ? 'Dies' : saves.stable ? 'Stabilizes' : total >= 10 ? 'Success' : 'Failure', outcome: total >= 10 ? 'success' : 'failure' }));
   },
 
   roll(state, session, data) {
@@ -990,7 +1025,7 @@ const sharedActions = {
     const summary = dc == null ? undefined : `DC ${dc} · ${passed ? 'Success' : 'Failure'}`;
     tell(state, `${actor.name} rolls a ${label}: ${result.total}${outcome} [${result.rolls.join(', ')}]`, 'dice',
       actor.hidden || (session.role === 'dm' && data.secret) ? session.id : null,
-      diceEvent(`${actor.name} · ${label}`, result, { summary }));
+      diceEvent(`${actor.name} · ${label}`, result, { summary, outcome: dc == null ? undefined : passed ? 'success' : 'failure' }));
   },
 
   approachObject(state, session, data) {
@@ -1063,6 +1098,12 @@ const sharedActions = {
       const itemId = lightItemForProp(object.type);
       const profile = itemLight(itemId);
       const now = Date.now();
+      if (action === 'oil-used' && profile?.oil) {
+        if (!useUpOil(placedLightState(object, itemId, profile, now))) return false;
+        object.lit = false;
+        tell(state, `${actor.name} marks the oil in ${object.name} as used.`, 'system', privateTo);
+        return;
+      }
       if (action === 'take-light' && itemId) {
         requireGame(!actor.light?.lit, 'Extinguish your held light before taking this one.', 409);
         requireGame(!object.light || profile.oil || remainingLightMs(object.light, now) > 0, 'This light has burned out.', 409);
@@ -1115,7 +1156,7 @@ const sharedActions = {
       const success = roll.total >= object.dc;
       if (success) object.locked = false;
       tell(state, `${actor.name} ${success ? 'unlocks' : 'fails to unlock'} ${object.name}.`, 'dice', privateTo,
-        diceEvent(`${actor.name} · Lock check`, roll, { summary: `DC ${object.dc} · ${success ? 'Unlocked' : 'Still locked'}` }));
+        diceEvent(`${actor.name} · Lock check`, roll, { summary: `DC ${object.dc} · ${success ? 'Unlocked' : 'Still locked'}`, outcome: success ? 'success' : 'failure' }));
       return;
     }
     if (['door', 'loot'].includes(type) && action === 'use') {
@@ -1196,7 +1237,7 @@ const sharedActions = {
       const success = roll.total >= object.dc;
       if (success) object.armed = false;
       tell(state, `${actor.name} ${success ? 'disarms' : 'fails to disarm'} ${object.name}.`, 'dice', privateTo,
-        diceEvent(`${actor.name} · Disarm trap`, roll, { summary: `DC ${object.dc} · ${success ? 'Disarmed' : 'Still armed'}` }));
+        diceEvent(`${actor.name} · Disarm trap`, roll, { summary: `DC ${object.dc} · ${success ? 'Disarmed' : 'Still armed'}`, outcome: success ? 'success' : 'failure' }));
       return;
     }
     if (type === 'travel' && action === 'use') {
@@ -1240,11 +1281,12 @@ const sharedActions = {
     const item = catalogEntry('items', data.itemId);
     const armor = catalogEntry('armor', data.itemId);
     const combat = turnFor(state, actor);
-    requireGame(!combat || !armor, 'Change armor outside combat.', 409);
-    requireGame(!combat || !combat.weaponEquipped, 'You already changed weapons this turn.', 409);
-    rules.equip(actor, data.itemId);
-    if (combat) combat.weaponEquipped = true;
-    tell(state, `${actor.name} equips ${item?.name ?? data.itemId}.`, 'system', actor.hidden ? session.id : null);
+    requireGame(!combat || !armor || armor.group === 'shield', 'Change armor outside combat.', 409);
+    if (combat && armor?.group === 'shield') spend(turnFor(state, actor, 'action'), 'action');
+    else requireGame(!combat || !combat.weaponEquipped, 'You already changed weapons this turn.', 409);
+    const gear = rules.equip(actor, data.itemId, data.remove === true);
+    if (combat && !armor) combat.weaponEquipped = true;
+    tell(state, `${actor.name} ${data.remove === true ? 'unequips' : 'equips'} ${item?.name ?? gear.name}.`, 'system', actor.hidden ? session.id : null);
   },
 
   useItem(state, session, data) {
@@ -1295,11 +1337,7 @@ const sharedActions = {
       'potion-of-healing-supreme': '10d4+20',
     };
     const expression = item.healing ?? healingPotions[item.id];
-    if (typeof expression !== 'string') {
-      useObjectAction(state, actor);
-      tell(state, `${actor.name} wants to use ${item.name}. The Dungeon Master can resolve its effect.`, 'system', privateTo);
-      return;
-    }
+    requireGame(typeof expression === 'string', 'This item has no automated action.', 409);
     const target = data.targetId ? targetFor(state, session, actor, data.targetId) : actor;
     checkRange(state, actor, target, 5);
     const combat = turnFor(state, actor, 'bonus');

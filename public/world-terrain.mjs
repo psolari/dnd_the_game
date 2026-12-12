@@ -170,22 +170,30 @@ function water(mesh, x, z, tint, map) {
   }
 }
 
-export function terrainMesh(map) {
+export function terrainMesh(map, { board = true, scenery = true } = {}) {
   const mesh = new Mesh();
   const edge = [0.17, 0.18, 0.15];
   const pitDepth = map.tiles.some(row => row.includes('pit')) ? 1.25 : 0;
   const baseY = Math.min(0, ...Object.values(map.elevations ?? {})) - .55 - pitDepth;
-  mesh.box(map.width / 2, baseY, map.height / 2, map.width, .46, map.height, edge);
-  mesh.box(map.width / 2, baseY - .06, map.height / 2, map.width + .08, .075, map.height + .08, shade(edge, .82));
+  if (board) {
+    mesh.box(map.width / 2, baseY, map.height / 2, map.width, .46, map.height, edge);
+    mesh.box(map.width / 2, baseY - .06, map.height / 2, map.width + .08, .075, map.height + .08, shade(edge, .82));
+  }
+  if (!scenery) return mesh;
+  const connections = getElevationConnections(map);
+  const ramps = new Set(connections.filter(connection => connection.type !== 'ladder').map(({ low }) => `${low.x},${low.y}`));
   for (let z = 0; z < map.height; z++) {
     for (let x = 0; x < map.width; x++) {
       const type = tileType(map, x, z);
       const level = elevationAt(map, x, z);
+      const ramp = ramps.has(`${x},${z}`);
       const random = seeded(x, z);
       const mood = 0.98 + 0.08 * Math.sin(x * 0.41 + z * 0.44);
       const tint = shade(PALETTE[type], (0.88 + random * 0.24) * mood);
       const start = mesh.values.length;
-      if (type === 'wood') {
+      if (ramp) {
+        floor(mesh, x, z, tint);
+      } else if (type === 'wood') {
         planks(mesh, x, z, tint);
       } else if (type === 'stone') {
         pavement(mesh, x, z, tint);
@@ -248,11 +256,11 @@ export function terrainMesh(map) {
       }
     }
   }
-  for (const connection of getElevationConnections(map)) addElevationConnection(mesh, connection);
+  for (const connection of connections) addElevationConnection(mesh, map, connection);
   return mesh;
 }
 
-function addElevationConnection(mesh, { low, high, type }) {
+function addElevationConnection(mesh, map, { low, high, type }) {
   const dx = high.x - low.x;
   const dz = high.y - low.y;
   const lift = high.height - low.height;
@@ -270,17 +278,23 @@ function addElevationConnection(mesh, { low, high, type }) {
   } else if (type === 'stairs') {
     const steps = lift * 5;
     for (let index = 0; index < steps; index++) {
-      const distance = .50 * (index + .5) / steps;
+      const distance = (index + .5) / steps - .5;
       const [x, y, z] = at(distance, low.height, 0);
-      const size = .50 / steps + .001;
-      mesh.box(x, y, z, dx ? size : .74, lift * (index + 1) / steps, dz ? size : .74, shade(stone, .92 + (index % 3) * .08));
+      const size = 1 / steps;
+      mesh.box(x, y, z, dx ? size : 1, lift * (index + 1) / steps, dz ? size : 1, shade(stone, .92 + (index % 3) * .08));
     }
   } else {
-    const lowerLeft = at(0, low.height + .017, -.37), lowerRight = at(0, low.height + .017, .37);
-    const higherLeft = at(.50, high.height, -.37), higherRight = at(.50, high.height, .37);
-    mesh.quad(lowerLeft, lowerRight, higherRight, higherLeft, stone);
-    mesh.triangle(lowerLeft, higherLeft, at(.50, low.height, -.37), shade(stone, .57));
-    mesh.triangle(lowerRight, at(.50, low.height, .37), higherRight, shade(stone, .57));
+    const tint = PALETTE[tileType(map, low.x, low.y)];
+    const upper = PALETTE[tileType(map, high.x, high.y)];
+    const blend = factor => tint.map((channel, i) => mix(channel, upper[i], factor));
+    for (let segment = 0; segment < 4; segment++) {
+      const a = segment / 4, b = (segment + 1) / 4;
+      mesh.quad(at(a - .5, low.height + lift * a, -.5), at(a - .5, low.height + lift * a, .5),
+        at(b - .5, low.height + lift * b, .5), at(b - .5, low.height + lift * b, -.5), blend((a + b) / 2));
+    }
+    const lowerLeft = at(-.5, low.height, -.5), lowerRight = at(-.5, low.height, .5);
+    mesh.triangle(lowerLeft, at(.5, high.height, -.5), at(.5, low.height, -.5), shade(tint, .57));
+    mesh.triangle(lowerRight, at(.5, low.height, .5), at(.5, high.height, .5), shade(tint, .57));
   }
 }
 
@@ -386,6 +400,7 @@ function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
 
 export function actorMesh(mesh, actor, state, flags) {
   const { moving, phase, gait } = state;
+  const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat } = flags;
   const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
@@ -397,8 +412,8 @@ export function actorMesh(mesh, actor, state, flags) {
   const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
   const accent = color(actor.color, actor.kind === 'npc' ? [0.56, 0.43, 0.31] : faction);
   const shadow = [0.13, 0.15, 0.12, alive ? 0.42 : 0.26];
-  mesh.ring(x + 0.07, floorHeight + 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
-  if (hit || flags.active || flags.controlled) {
+  if (!climbing) mesh.ring(x + 0.07, floorHeight + 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
+  if (!climbing && (hit || flags.active || flags.controlled)) {
     mesh.ring(x, floorHeight + 0.061, z, 0.47, hit ? 0.052 : 0.031, flags.active ? amber : faction, 30);
   }
   if (!alive) {
@@ -471,8 +486,8 @@ export function actorMesh(mesh, actor, state, flags) {
   const player = actor.kind === 'player';
   const scale = enemy && /goblin|kobold/.test(monster) ? 0.84 : 1;
   for (const side of [-1, 1]) {
-    const footZ = stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
-    const footY = Math.max(0, lift * side) * 0.080 - bob;
+    const footZ = climbing ? -.105 + side * Math.cos(phase) * .035 : stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
+    const footY = climbing ? .09 + Math.sin(phase) * side * .09 : Math.max(0, lift * side) * 0.080 - bob;
     const knee = [side * 0.124, 0.32 * scale + footY * 0.27 + sit * .13, footZ * 0.57 - 0.042 - sit * .13];
     box(side * 0.127, 0.049 + footY, footZ - 0.032, 0.134, 0.121, 0.236, leather);
     limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, shade(armor, 0.68));
@@ -497,7 +512,7 @@ export function actorMesh(mesh, actor, state, flags) {
     const shoulder = [side * .27, .86 * scale, 0];
     const swing = -stride * side * .154;
     const emptyHand = [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
-    const grip = side === 1 ? hand : emptyHand;
+    const grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19] : side === 1 ? hand : emptyHand;
     const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
     pillar(side * .255, .80 * scale, 0, .102, .127, .13, shoulders, 5, .93);
     limb(shoulder, elbow, .069, shade(armor, .74));
@@ -516,7 +531,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const facing = posture ? posture[3] : .55;
   const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
   const spellHand = point(...hand);
-  const weapon = action?.clip === 'spell'
+  const weapon = climbing ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
   if (enemy) {

@@ -41,6 +41,13 @@ export function remainingLightMs(light, now = Date.now()) {
   return Math.max(0, light.fuelMs - elapsed);
 }
 
+export function fuelTimeLabel(milliseconds) {
+  const minutes = Math.ceil(Math.max(0, milliseconds) / minute);
+  if (!minutes) return 'Empty';
+  if (minutes < 60) return `${minutes} min left`;
+  return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m left`;
+}
+
 export function inLightCone(source, x, y) {
   if (!source.cone) return true;
   const dx = x - source.x;
