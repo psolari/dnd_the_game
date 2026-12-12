@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GameError, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
+import { GameError, mapIdForSeat, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { travelDistance } from '../public/travel-route.mjs';
@@ -105,13 +105,16 @@ function rateLimit(bucket, key, limit, windowMs) {
   if (entry.count > limit) throw new GameError('Too many requests. Try again in a few moments.', 429);
 }
 
-function sendView(stream) {
+function sendView(stream, now = Date.now()) {
   const session = campaign.sessions[stream.key];
   if (!session || stream.response.writableLength > 1024 * 1024) {
     stream.response.end();
     return;
   }
-  stream.response.write(`data: ${JSON.stringify(viewFor(campaign, session))}\n\n`);
+  const view = viewFor(campaign, session, { now });
+  const map = view.maps.find(map => map.id === view.mapId);
+  stream.travelSlice = map?.travel?.projected ? travelSlice(map, map.travel.projectedAt) : undefined;
+  stream.response.write(`data: ${JSON.stringify(view)}\n\n`);
 }
 
 function publish(next) {
@@ -261,22 +264,20 @@ const heartbeat = setInterval(() => {
 }, 15_000);
 heartbeat.unref();
 
-let lastTravelSlice;
+const travelSlice = (map, row) => `${map.id}:${map.travel.startedAt}:${row}`;
 const travelTicker = setInterval(() => {
   if (!streams.size) return;
-  const map = campaign.maps.find(entry => entry.id === campaign.mapId);
-  if (map?.travel?.startedAt == null || map.vision?.enabled !== true) {
-    lastTravelSlice = undefined;
-    return;
-  }
-  const slice = `${map.id}:${map.travel.startedAt}:${Math.floor(travelDistance(map.travel))}`;
-  if (slice === lastTravelSlice) return;
-  lastTravelSlice = slice;
+  const now = Date.now();
+  const routes = new Map(campaign.maps.filter(map => map.travel?.startedAt != null && map.vision?.enabled === true)
+    .map(map => [map.id, travelSlice(map, Math.floor(travelDistance(map.travel, now)))]));
+  if (!routes.size) return;
   for (const stream of streams) {
     const seat = campaign.sessions[stream.key];
-    if (seat?.previewActorId || seat?.characterId) sendView(stream);
+    if (!seat?.previewActorId && seat?.role !== 'player') continue;
+    const slice = routes.get(mapIdForSeat(campaign, seat));
+    if (slice && slice !== stream.travelSlice) sendView(stream, now);
   }
-}, 250);
+}, 100);
 travelTicker.unref();
 
 server.listen(port, host, () => {

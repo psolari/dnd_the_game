@@ -75,8 +75,8 @@ A player's browser seat and character travel together. Return to the same server
 | Prepare a scene | Open **Scene** and choose **Create map**. Start with blank terrain or a furnished tavern, crypt, forest camp, or market. Use **Terrain** to paint and set the party spawn. Use **Objects** to furnish it. You can prepare a map while another map stays active. |
 | Stage a surprise | Place a creature as hidden. It stays out of the player view until you reveal it. Add private encounter notes to the creature. |
 | Play an NPC | Select it, choose **Pilot**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Switch back to the director's view to inspect the map or relocate creatures. |
-| Move the party | Activate a prepared map. The party enters near that map's spawn. |
-| Run a fight | Reveal the participants and start combat to roll initiative. By default, visible players and enemies on the active map enter initiative. End the encounter to return everyone to free roam. |
+| Move the party | Choose **Bring party here** to regroup near a map’s spawn or **Split the party** to send selected characters. |
+| Run a fight | Reveal the participants and start combat on the map you are viewing. Visible players and enemies on that map enter initiative by default. |
 | Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, award XP, or grant a long rest. |
 
 **Try the starter adventure.** At Hollowwatch Crossing, Watchkeeper Iona wants help recovering a signal lantern from an old vault. Start with the visible Briar Scout and reveal the hidden hound or lookout as needed. Once the party is ready, activate **The Lantern Vault** and use its two hidden creatures and DM notes to run the next encounter.
@@ -87,7 +87,7 @@ A player's browser seat and character travel together. Return to the same server
 | Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. Your weapon winds up while a single d20 tumbles. The hit result comes first, then any damage dice. Advantage and disadvantage still use both server rolls and show the comparison when the check settles. |
 | Cast | Choose a prepared spell or cantrip from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
 | Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. The board shows the roll's purpose and result for several seconds. The attack die stays visible while damage rolls. |
-| Read and chat | Use a sign, noticeboard, book, or other readable object to open its text in a reading window. Press **Esc** to close it. Open the compact **Chronicle** to see rolls, actions, and table messages, or press **T** to start typing a message. |
+| Read and chat | Use a sign, noticeboard, or book to open its text. Reopen it later from **Journal**, or choose **Share with party**. Open **Chronicle** for table messages, or press **T** to start typing. |
 | Manage gear | Open **Items** to equip or unequip weapons, shields, and armor, or use an item with a game action such as **Drink**, **Light**, or **Stabilize**. Armor and shields update Armor Class through the character's gear rules. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
@@ -121,7 +121,7 @@ A creature uses its first simple object interaction for free on its turn. Additi
 
 In **Scene → Player vision**, set the default light to **Bright light**, **Dim light**, or **Darkness**. Enable **Limit vision to the character’s sight** to make walls, closed doors, lighting, and character senses control what each player can see. Existing maps start with that limit disabled. Enable **Remember explored terrain** to keep a shaded copy of terrain a character has seen. The remembered view contains terrain and elevation. The game reveals creatures and interactions through live sight.
 
-Select a player in **Preview as player** on the active map to inspect their view with the same sight limits. Choose **Exit player preview** to return to the DM view. For a custom sense range, use the sheet’s **Senses** field and enter a value such as `Darkvision 120 ft`, `Blindsight 10 ft`, or `Truesight 60 ft`.
+Select a player in **Preview as player** on the map you are viewing to inspect their view with the same sight limits. Choose **Exit player preview** to return to the DM view. For a custom sense range, use the sheet’s **Senses** field and enter a value such as `Darkvision 120 ft`, `Blindsight 10 ft`, or `Truesight 60 ft`.
 
 In **Items**, use **Light** to carry and light a torch or lantern with a tinderbox or nearby flame. From that row you can extinguish it, lower a hood, turn a bullseye lantern, refuel with oil, or set it down where applicable. A flask gives an oil lamp or lantern six hours of burn time. Its remaining time is shown and counts down while lit. Use **Mark oil used** to end the burn after a table time skip. Placed light sources can also be used from the map. The portable lights use their 2024 bright and dim ranges. Campfires and similar fixtures use scene defaults. The **Scene light** control in Terrain sets the presentation for unrestricted views.
 
@@ -145,11 +145,37 @@ Open **Travel** and create a route from a forest road, mountain pass, desert tra
 
 Use **Scene → Bring party here**, switch to **Travel**, then choose **Start or resume travel**. Choose **Pause travel** to stop at the current stretch. While paused, the party can explore and the DM can place objects, drop in an enemy group, or start an encounter. End combat before resuming. Stops you edit or populate are saved as separate maps when the journey continues.
 
+### Split the party
+
+Choose a destination under **Scene → Map to edit**. Open **Split the party** and check the characters to send. Players follow their own characters and play in their own scenes. The DM can select a map from **Scene** or click a player in the grouped party list to switch views. Each map has its own exploration and initiative. Use **Bring party here** to regroup and set the arrival map for new characters.
+
+To let players split themselves, select a linked stairway or portal in **Objects**, set its **Destination**, then choose **Who travels → Only the character who uses it**. Existing group passages bring the characters on the same map. Pause journeys and finish any encounter involving the characters before transferring them.
+
+### Resolve combat reactions
+
+An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.
+
+The prompt stays below the map until the eligible player chooses or the DM resolves it. The attack or step waits, including if the player reloads the page. The DM can pass for an absent player, and groups on other maps can keep playing. A character regains their reaction at the start of their next turn.
+
+### Keep a campaign journal
+
+Open **Journal** in the header to add notes, clues, handouts, locations, NPCs, or quests. A DM entry starts as a private draft. Select **Reveal to party** when the players discover it. Players can write and edit their own shared entries and pin their current tile. **Show on map** centers a pin on a scene the player is currently exploring.
+
+Written objects you read are saved privately in your journal. Choose **Share with party** in the reading window or journal to publish a copy to the other players. The journal is saved with the campaign.
+
+### Set the weather
+
+Choose **Scene → Weather** and select **Clear**, **Rain**, **Thunderstorm**, **Snow**, or **Fog** and an intensity. **Apply weather** updates the selected map for everyone there, including during travel. Weather is a visual effect.
+
 ## Rules coverage
 
 The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
 
-This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reactions, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
+This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reaction spells beyond Shield, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
+
+## Backlog
+
+- Positional sound and scene ambience, with per-player volume and mute controls.
 
 ## Verification
 

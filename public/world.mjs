@@ -7,7 +7,7 @@ import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
-import { TRAVEL_PADDING, travelFrame, travelScenery } from './travel-route.mjs';
+import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery } from './travel-route.mjs';
 
 const PREVIEW = {
   id: 'preview', name: 'Hollowwatch Crossing', width: 17, height: 13, spawn: { x: 7, y: 10 },
@@ -461,6 +461,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let scenery;
   let routeWindow;
   let routeClock;
+  let routePlayback;
   let litTrailMap;
   let routeShift = 0;
   let traveling = false;
@@ -489,6 +490,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let ratio = 1;
   let camera;
   let hover;
+  let journalTile;
   let hitBoxes = [];
   let yaw = -0.49;
   let pitch = 0.52;
@@ -515,7 +517,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function updateTerrain() {
-    const key = `${map.id}:${map.width}:${map.height}:${traveling}:${map.travelRowOffset ?? ''}:${JSON.stringify([map.tiles, map.elevations, map.elevationLinks])}`;
+    const scene = scenery ?? map;
+    const key = `${map.id}:${map.width}:${map.height}:${traveling}:${map.travelRowOffset ?? ''}:${JSON.stringify([scene.tiles, scene.elevations, scene.elevationLinks])}`;
     if (layout === key) return;
     layout = key;
     levels = [...new Set([0, ...Object.values(map.elevations ?? {})])].sort((a, b) => b - a);
@@ -539,7 +542,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function updateArchitecture() {
     const scene = scenery ?? map;
-    const key = `${layout}|${propLayout}|${map.lighting ?? 'day'}|${JSON.stringify([map.roofOverrides, map.vision, map.visibility])}`;
+    const key = `${layout}|${propLayout}|${map.lighting ?? 'day'}|${JSON.stringify([map.roofOverrides, map.vision, scene.visibility])}`;
     if (key === artLayout) return;
     artLayout = key;
     rooms = describeRooms(scene);
@@ -639,7 +642,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     if (!traveling && authoritativeMap.travel?.startedAt == null && !updateScene) return;
     const previous = traveling;
     const sceneTime = routeClock ? routeClock.sampledAt + Math.max(0, now - routeClock.receivedAt) : Date.now();
-    const route = travelFrame(authoritativeMap, sceneTime, reset ? undefined : routeWindow);
+    const route = routePlayback?.frame(now) ?? travelFrame(authoritativeMap, sceneTime, reset ? undefined : routeWindow);
     traveling = route.moving;
     routeWindow = route.window;
     routeShift = reducedMotion.matches ? 0 : route.shift;
@@ -650,11 +653,12 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       keyState.clear();
       pointer = undefined;
     }
-    if (route.map) {
+    const sceneChanged = route.map && (route.map !== map || previous !== traveling);
+    if (sceneChanged) {
       map = route.map;
       scenery = traveling ? travelScenery(map) : undefined;
     }
-    if (route.map || updateScene) {
+    if (sceneChanged || updateScene) {
       updateTerrain();
       updateProps((scenery ?? map).objects ?? [], now, reset);
       updateArchitecture();
@@ -666,7 +670,12 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const nextMode = state.mode === 'follow' && state.controlledId ? 'follow' : 'overhead';
     const mapChanged = nextMap.id !== authoritativeMap.id;
     const travelChanged = nextMap.travel?.startedAt !== authoritativeMap.travel?.startedAt;
-    const viewChanged = nextMap !== authoritativeMap && nextMap.travel?.projected;
+    const snapshotChanged = nextMap !== authoritativeMap;
+    const projected = Boolean(nextMap.travel?.projected);
+    const projectionChanged = projected !== Boolean(authoritativeMap.travel?.projected);
+    const visionChanged = nextMap.vision?.ambient !== authoritativeMap.vision?.ambient;
+    const resetRoute = mapChanged || travelChanged || projectionChanged || state.resetMotion
+      || (projected && (state.controlledId !== controlledId || visionChanged));
     if (mapChanged || mode !== nextMode) {
       panX = 0;
       panZ = 0;
@@ -676,8 +685,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       hover = undefined;
       keyState.clear();
     }
+    if (mapChanged || travelChanged || nextMode !== 'overhead') journalTile = undefined;
     if (mapChanged || travelChanged || state.resetMotion) pose.clear();
-    if (nextMap !== authoritativeMap) litTrailMap = undefined;
+    if (snapshotChanged) litTrailMap = undefined;
     if (mapChanged || travelChanged || state.resetMotion || state.controlledId !== controlledId || mode !== nextMode) {
       followX = undefined;
       followZ = undefined;
@@ -705,11 +715,16 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     const now = performance.now();
     const { startedAt, sampledAt } = nextMap.travel ?? {};
-    if (startedAt == null || !Number.isFinite(sampledAt)) routeClock = undefined;
-    else if (mapChanged || routeClock?.startedAt !== startedAt || routeClock.sampledAt < sampledAt) {
-      routeClock = { startedAt, sampledAt, receivedAt: now };
+    if (projected && startedAt != null) {
+      if (!routePlayback || resetRoute) routePlayback = createTravelPlayback();
+      routePlayback.receive(nextMap, now);
+      routeClock = undefined;
+    } else {
+      routePlayback = undefined;
+      if (startedAt == null || !Number.isFinite(sampledAt)) routeClock = undefined;
+      else if (!routeClock || resetRoute) routeClock = { sampledAt, receivedAt: now };
     }
-    syncTravel(now, mapChanged || viewChanged, true);
+    syncTravel(now, resetRoute || visionChanged, true);
     combatTimeline.update(state.combatAnimations, nextMap.id, now, mapChanged);
     for (const actor of actors) {
       const visual = pose.get(actor.id);
@@ -945,6 +960,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     } else {
       paintProps(mesh, effects, now, animations);
       tilePreview(mesh, effects);
+      if (journalTile && visibilityAt(journalTile.x, journalTile.y) > 0) {
+        markTile(effects, journalTile, [.99, .76, .41]);
+      }
     }
     const anchors = new Map();
     const seen = [];
@@ -1205,6 +1223,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     pointer = undefined;
     hoverAt(event);
     if (!wasClick || map === PREVIEW || traveling) return;
+    journalTile = undefined;
     const tileOnly = event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
     if (!tileOnly && hover.actor) onActor?.(hover.actor);
     else if (!tileOnly && hover.object) onObject?.(hover.object);
@@ -1261,6 +1280,14 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     rotate(amount) {
       if (!Number.isFinite(amount)) return;
       yaw += amount;
+      schedule();
+    },
+    focusTile(x, y) {
+      if (traveling || x < 0 || x >= map.width || y < 0 || y >= map.height) return;
+      journalTile = { x, y };
+      panX = x + .5 - map.width / 2;
+      panZ = y + .5 - map.height / 2;
+      zoom = Math.min(.8, zoom);
       schedule();
     },
     destroy() {

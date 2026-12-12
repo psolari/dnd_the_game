@@ -7,6 +7,7 @@ export const TRAVEL_BLUEPRINTS = Object.freeze([
 ]);
 
 export const TRAVEL_PADDING = 2;
+const PROJECTION_DELAY = 300;
 
 const bands = {
   'forest-road': ['road', 'grass', 'tree'],
@@ -107,16 +108,54 @@ export function travelScenery(map) {
   const padding = TRAVEL_PADDING;
   if (!map.travel.projected) return materializeRoute(map, -map.travelRowOffset, padding);
 
-  // Restricted viewers receive only the server's current, visibility-filtered window.
+  const leading = map.travel.leadingRow;
   const height = map.height + padding * 2;
-  const padRows = (rows, fill) => Array.from({ length: height }, (_, y) => rows?.[y - padding] ?? Array(map.width).fill(fill));
+  const padRows = (rows, fill, first) => Array.from({ length: height }, (_, y) =>
+    rows?.[y - padding] ?? (y === padding - 1 ? first : undefined) ?? Array(map.width).fill(fill));
   const elevations = Object.fromEntries(Object.entries(map.elevations ?? {}).map(([key, value]) => {
     const [x, y] = key.split(',').map(Number);
     return [`${x},${y + padding}`, value];
   }));
-  return { ...map, height, tiles: padRows(map.tiles, 'unseen'), visibility: padRows(map.visibility, 0), elevations,
-    objects: (map.objects ?? []).map(object => ({ ...object, y: object.y + padding })),
+  for (const [x, value] of Object.entries(leading?.elevations ?? {})) elevations[`${x},${padding - 1}`] = value;
+  return { ...map, height,
+    tiles: padRows(map.tiles, 'unseen', leading?.tiles), visibility: padRows(map.visibility, 0, leading?.visibility), elevations,
+    objects: [...(map.objects ?? []).map(object => ({ ...object, y: object.y + padding })),
+      ...(leading?.objects ?? []).map(object => ({ ...object, y: padding - 1 }))],
     spawn: { ...map.spawn, y: map.spawn.y + padding }, travelRowOffset: map.travelRowOffset - padding };
+}
+
+export function createTravelPlayback() {
+  const slices = [];
+  let distance;
+  let lastFrame;
+
+  return {
+    receive(map, now) {
+      const { projectedAt, sampledAt, pace } = map.travel;
+      const previous = slices.at(-1)?.travel;
+      if (!previous) {
+        distance = travelDistance(map.travel, sampledAt) - PROJECTION_DELAY / 1000 * pace;
+        lastFrame = now;
+      } else {
+        if (projectedAt < previous.projectedAt || sampledAt < previous.sampledAt) return;
+        if (projectedAt === previous.projectedAt) slices.pop();
+      }
+      slices.push(map);
+    },
+
+    frame(now) {
+      const { projectedAt, pace } = slices.at(-1).travel;
+      // Keep the playhead continuous while new snapshots arrive and cap it at authorized scenery.
+      distance = Math.min(projectedAt + 1, distance + Math.max(0, now - lastFrame) / 1000 * pace);
+      lastFrame = Math.max(lastFrame, now);
+      while (slices.length > 1 && distance >= slices[0].travel.projectedAt + 1) {
+        slices.shift();
+        distance = Math.max(distance, slices[0].travel.projectedAt);
+      }
+      const map = slices[0];
+      return { map, moving: true, shift: Math.max(0, distance - map.travel.projectedAt) };
+    },
+  };
 }
 
 export function travelFrame(map, now = Date.now(), cachedWindow) {

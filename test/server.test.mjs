@@ -330,6 +330,11 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
   view = await player.action('endTurn');
   assert.equal(view.combat.activeId, enemyId);
   view = await dm.action('step', { actorId: enemyId, dx: 1, dy: 0 });
+  assert.equal(actorIn(view, enemyId).x, 3);
+  const opportunity = (await player.state()).combat.reaction;
+  assert.equal(opportunity.kind, 'opportunity');
+  await player.action('resolveReaction', { reactionId: opportunity.id, choice: 'pass' });
+  view = await dm.state();
   assert.equal(actorIn(view, enemyId).x, 4);
   await dm.action('endCombat');
 

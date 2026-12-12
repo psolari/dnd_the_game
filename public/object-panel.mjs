@@ -27,7 +27,7 @@ export function objectUseLabel(object, actor) {
     case 'light': return [object.lit ? 'Extinguish' : 'Light', 'use'];
     case 'lever': return ['Pull lever', 'use'];
     case 'trap': return object.armed ? switchReady ? ['Activate', 'use'] : ['Disarm', 'disarm'] : [];
-    case 'travel': return object.canTravel || object.targetMapId ? ['Travel', 'use'] : [];
+    case 'travel': return object.canTravel || object.targetMapId ? [object.travelScope === 'actor' ? 'Go through' : 'Travel', 'use'] : [];
     case 'drink': return object.spent ? [] : ['Drink', 'use'];
     case 'consume': return object.spent ? [] : [definition.verb ?? 'Use', 'use'];
     default: return switchReady ? ['Activate', 'use'] : [];
@@ -141,7 +141,8 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
       ${type === 'trap' ? checkbox('armed', 'Armed', object.armed) : ''}
       ${['drink', 'consume'].includes(type) ? checkbox('spent', 'Already used', object.spent) : ''}
       ${lockable || type === 'trap' || object.discoverable ? field('Difficulty Class', `<input name="dc" type="number" min="1" max="40" value="${object.dc ?? 13}">`) : ''}
-      ${type === 'travel' ? field('Party destination', `<select name="targetMapId">${option('', 'Choose map', object.targetMapId || '')}${maps.filter(entry => entry.id !== map.id).map(entry => option(entry.id, entry.name, object.targetMapId)).join('')}</select>`) : ''}
+      ${type === 'travel' ? `${field('Destination', `<select name="targetMapId">${option('', 'Choose map', object.targetMapId || '')}${maps.filter(entry => entry.id !== map.id).map(entry => option(entry.id, entry.name, object.targetMapId)).join('')}</select>`)}
+        ${field('Who travels', `<select name="travelScope">${option('party', 'Party members on this map', object.travelScope ?? 'party')}${option('actor', 'Only the character who uses it', object.travelScope)}</select>`)}` : ''}
       ${type === 'lever' && object.linkId && !object.trigger ? field('Legacy toggle link', `<select name="linkId">${option('', 'Choose object', object.linkId || '')}${fixtures.map(entry => option(entry.id, entry.name, object.linkId)).join('')}</select>`) : ''}
       ${triggerEditor(object, map, actors, ui)}
       ${type === 'loot' ? `<div class="object-loot-editor">

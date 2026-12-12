@@ -506,11 +506,11 @@ function weaponProficiency(actor, weapon) {
   return proficiencies.includes(known[weapon.id] ?? `${weapon.id}s`) ? actor.proficiency ?? 2 : 0;
 }
 
-export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = false } = {}) {
-  const attacks = actor.attacks ?? [];
+export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = false, unarmedOnly = false } = {}) {
+  const attacks = unarmedOnly ? [] : actor.attacks ?? [];
   const monsterAttack = attacks.find(attack => attack.id === (attackId ?? actor.attackId)) ?? attacks[0];
   if (monsterAttack && (actor.monsterId || attackId)) return monsterAttack;
-  const weapon = byId.weapons.get(weaponAliases[actor.weaponId] ?? actor.weaponId) ?? unarmed;
+  const weapon = unarmedOnly ? unarmed : byId.weapons.get(weaponAliases[actor.weaponId] ?? actor.weaponId) ?? unarmed;
   const dex = modifierFor(actor, 'dex');
   const str = modifierFor(actor, 'str');
   const thrownMelee = Boolean(thrown && weapon.throwRange);
@@ -563,22 +563,25 @@ function rollDamage(parts, target, { critical = false, multiplier = 1, magical =
   return { damage, diceGroups };
 }
 
-function attackRoll(actor, target, profile, { advantage, context, distance } = {}) {
+export function rollAttackCheck(actor, target, profile, { advantage, context, distance } = {}) {
   const favorable = context?.advantage || advantageValue(advantage) > 0;
   const unfavorable = context?.disadvantage || advantageValue(advantage) < 0
     || profile.burdenedByHeavyWeapon || impairedByArmor(actor)
     || (profile.mode === 'ranged' && typeof distance === 'number' && distance <= 5)
     || (profile.longRange && typeof distance === 'number' && distance > profile.range);
   const adjusted = Number(Boolean(favorable)) - Number(Boolean(unfavorable));
-  const roll = d20(profile.bonus, adjusted, actor, 'Attack');
+  return againstArmor(d20(profile.bonus, adjusted, actor, 'Attack'), target);
+}
+
+function againstArmor(roll, target) {
   const critical = roll.natural === 20;
   const hit = critical || (roll.natural !== 1 && roll.total >= target.ac);
   return { ...roll, critical, hit };
 }
 
 export function resolveAttack(actor, target, options = {}) {
-  const profile = getAttackProfile(actor, options);
-  const roll = attackRoll(actor, target, profile, options);
+  const profile = options.profile ?? getAttackProfile(actor, options);
+  const roll = options.roll ? againstArmor(options.roll, target) : rollAttackCheck(actor, target, profile, options);
   const grazed = !roll.hit && profile.mastery === 'graze';
   const damageRoll = roll.hit ? rollDamage(profile.damage, target, roll) : null;
   const damage = damageRoll?.damage ?? (grazed ? applyDamageDefenses(target, profile.damage[0]?.type, profile.ability, false) : 0);
@@ -632,6 +635,17 @@ function chooseSlot(actor, spell, requested) {
   return { slot, pact: false };
 }
 
+export function canCastSpell(actor, spellId) {
+  const spell = byId.spells.get(spellId);
+  if (!spell || !actor.spellIds?.includes(spellId) || impairedByArmor(actor)) return false;
+  try {
+    chooseSlot(actor, spell);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function spellDamage(actor, target, spell, slot, { critical = false, multiplier = 1, castModifier = modifierFor(actor, actor.spellAbility) } = {}) {
   const parts = (spell.damage ?? []).map(part => {
     const content = valueAtOrBefore(part.byLevel, actor.level)
@@ -641,9 +655,9 @@ function spellDamage(actor, target, spell, slot, { critical = false, multiplier 
   return rollDamage(parts, target, { critical, multiplier, magical: true });
 }
 
-export function resolveSpell(actor, target, spellId, options = {}) {
+export function prepareSpell(actor, target, spellId, options = {}) {
   const spell = byId.spells.get(spellId);
-  if (!spell || !actor.spellIds.includes(spellId)) throw new Error('This spell is not available to this character.');
+  if (!spell || !actor.spellIds?.includes(spellId)) throw new Error('This spell is not available to this character.');
   if (impairedByArmor(actor)) throw new Error('Remove any armor or shield you cannot use proficiently before casting.');
   if (!target && spell.type !== 'manual' && spell.target !== 'self') throw new Error('Choose a creature to target.');
   target ??= actor;
@@ -656,6 +670,25 @@ export function resolveSpell(actor, target, spellId, options = {}) {
   const castModifier = modifierFor(actor, ability);
   const attackBonus = actor.sheetOverrides?.spellAttack ?? actor.proficiency + castModifier;
   const saveDc = actor.sheetOverrides?.spellSaveDc ?? 8 + attackBonus;
+  let attackRolls;
+  if (spell.type === 'attack') {
+    const profile = { bonus: attackBonus, mode: spell.attackMode, range: spell.range };
+    const count = spellId === 'eldritch-blast' ? 1 + [5, 11, 17].filter(level => actor.level >= level).length : 1;
+    attackRolls = Array.from({ length: count }, () => rollAttackCheck(actor, target, profile, options));
+  }
+  return { slot, pact, heading, castModifier, saveDc, attackRolls };
+}
+
+export function spendPreparedSlot(actor, { slot, pact }) {
+  if (pact) actor.pactMagic.current -= 1;
+  else if (slot > 0) actor.slots[slot] -= 1;
+}
+
+export function resolveSpell(actor, target, spellId, options = {}) {
+  const spell = byId.spells.get(spellId);
+  const prepared = options.prepared ?? prepareSpell(actor, target, spellId, options);
+  const { slot, heading, castModifier, saveDc, attackRolls } = prepared;
+  target ??= actor;
   const diceGroups = [];
   let result;
 
@@ -690,15 +723,13 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     diceGroups.push(...roll.diceGroups);
     result = { temporaryHp: roll.total, text: `${heading}. ${target.name} gains ${roll.total} temporary HP.` };
   } else if (spell.type === 'attack') {
-    const profile = { bonus: attackBonus, mode: spell.attackMode, range: spell.range };
     const eldritchBlast = spellId === 'eldritch-blast';
-    const beamCount = eldritchBlast ? (actor.level >= 17 ? 4 : actor.level >= 11 ? 3 : actor.level >= 5 ? 2 : 1) : 1;
     let damage = 0;
     let critical = false;
     const checks = [];
     const strikes = [];
-    for (let index = 0; index < beamCount; index += 1) {
-      const roll = attackRoll(actor, target, profile, options);
+    for (const attack of attackRolls) {
+      const roll = againstArmor(attack, target);
       diceGroups.push(...roll.diceGroups);
       strikes.push(roll.hit);
       checks.push(`${roll.total} vs AC ${target.ac}${roll.critical ? ' (critical)' : ''}`);
@@ -711,7 +742,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
       diceGroups.push(...rolled.diceGroups);
     }
     result = { hit: strikes.some(Boolean), damage, critical, text: `${heading} at ${target.name}. ${checks.join(', ')}. ${damage} damage.` };
-    if (eldritchBlast) Object.assign(result, { projectiles: beamCount, strikes });
+    if (eldritchBlast) Object.assign(result, { projectiles: attackRolls.length, strikes });
   } else if (spell.type === 'save') {
     const dc = saveDc;
     const roll = abilityCheck(target, { ability: spell.save, save: true, advantage: options.saveAdvantage });
@@ -724,18 +755,21 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     result = { damage, save: { passed, dc, total: roll.total }, text: `${heading}. ${target.name} rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}. ${damage} damage.` };
   } else if (spellId === 'magic-missile') {
     const darts = slot + 2;
-    const roll = rollDice('1d4 + 1', { label: `Damage per dart ×${darts}` });
-    diceGroups.push(...roll.diceGroups);
-    const damage = applyDamageDefenses(target, 'force', roll.total * darts, true);
-    result = { hit: true, projectiles: darts, damage, text: `${heading} at ${target.name} for ${damage} damage.` };
+    if (options.absorbMissiles) {
+      result = { hit: false, projectiles: darts, damage: 0, text: `${heading} at ${target.name}. Shield blocks the darts.` };
+    } else {
+      const roll = rollDice('1d4 + 1', { label: `Damage per dart ×${darts}` });
+      diceGroups.push(...roll.diceGroups);
+      const damage = applyDamageDefenses(target, 'force', roll.total * darts, true);
+      result = { hit: true, projectiles: darts, damage, text: `${heading} at ${target.name} for ${damage} damage.` };
+    }
   } else {
     const { damage, diceGroups: damageDiceGroups } = spellDamage(actor, target, spell, slot, { castModifier });
     diceGroups.push(...damageDiceGroups);
     result = { damage, text: `${heading} at ${target.name} for ${damage} damage.` };
   }
 
-  if (pact) actor.pactMagic.current -= 1;
-  else if (slot > 0) actor.slots[slot] -= 1;
+  if (!options.prepared) spendPreparedSlot(actor, prepared);
   if (spell.note && (result.damage > 0 || result.healing > 0)) result.text += ` ${spell.note}`;
   return { ...result, slotLevel: slot, diceGroups };
 }

@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { materializeRoute, travelDistance, TRAVEL_BLUEPRINTS } from '../public/travel-route.mjs';
-import { propType } from '../public/prop-catalog.mjs';
+import { propTiles, propType } from '../public/prop-catalog.mjs';
 import { standardObject } from './map-prefabs.mjs';
 import { isWalkable } from './maps.mjs';
+import { encounterAt } from './encounters.mjs';
+import { computeVisibility, SIGHT } from './vision.mjs';
 
 const MAX_MAPS = 24;
 const actorActions = new Set([
@@ -66,6 +68,7 @@ export function createTravelMap(state, data) {
   const map = {
     id, name, width, height, lighting: source?.lighting ?? (blueprint === 'underpass' ? 'dusk' : 'day'),
     ...(source?.vision ? { vision: structuredClone(source.vision) } : {}),
+    ...(source?.weather ? { weather: { ...source.weather } } : {}),
     travel: {
       blueprint, pace, seed: routeSeed(id), pathX, spawn: { x: pathX, y: height - 8 },
       distance: 0, startedAt: null, ...(source ? { recipe: recipeFrom(source) } : {}),
@@ -125,9 +128,12 @@ function setFormation(state, map, repairOnly = false) {
 export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
   const map = state.maps.find(entry => entry.id === (data.mapId ?? state.mapId));
   if (!map?.travel) throw new TravelError('Choose a scrolling travel map.', 404);
-  if (map.id !== state.mapId) throw new TravelError('Bring the party to the travel map first.', 409);
+  if (map.travel.startedAt == null && map.id !== state.mapId
+    && !state.actors.some(actor => actor.kind === 'player' && actor.mapId === map.id)) {
+    throw new TravelError('Send characters to the travel map first.', 409);
+  }
   if (typeof data.moving !== 'boolean') throw new TravelError('Choose whether to start or pause travel.');
-  if (state.combat) throw new TravelError('Finish the encounter before changing travel.', 409);
+  if (encounterAt(state, map.id)) throw new TravelError('Finish the encounter before changing travel.', 409);
   const travel = { ...map.travel };
   if ((travel.startedAt != null) === data.moving) return false;
   if (data.moving) {
@@ -138,20 +144,24 @@ export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
     delete clean.elevationLinks;
     setFormation(state, clean);
     state.maps[state.maps.indexOf(map)] = clean;
-    tell?.(state, `The party sets out along ${map.name}.`);
+    const entry = tell?.(state, `The party sets out along ${map.name}.`);
+    if (entry) entry.mapId = map.id;
   } else {
     travel.distance = Math.round(travelDistance(travel, now));
     travel.startedAt = null;
     const stopped = playableWindow({ ...map, travel }, travel.distance);
     setFormation(state, stopped, true);
     state.maps[state.maps.indexOf(map)] = stopped;
-    tell?.(state, `The party pauses at ${map.name}.`);
+    const entry = tell?.(state, `The party pauses at ${map.name}.`);
+    if (entry) entry.mapId = map.id;
   }
 }
 
 export function travelActionBlocked(state, session, data) {
   const moving = mapId => state.maps.find(map => map.id === mapId)?.travel?.startedAt != null;
-  if (['activateMap', 'startCombat'].includes(data.type)) return moving(state.mapId);
+  if (data.type === 'activateMap') return moving(data.mapId ?? state.mapId)
+    || state.actors.some(actor => actor.kind === 'player' && moving(actor.mapId));
+  if (data.type === 'startCombat') return moving(state.maps.find(map => map.id === data.mapId)?.id ?? state.mapId);
   if (mapActions.has(data.type)) return moving(data.mapId ?? state.mapId);
   const dropsLight = data.type === 'useItem' && data.lightAction === 'drop';
   if (!actorActions.has(data.type) && data.type !== 'updateActor' && !dropsLight) return false;
@@ -172,4 +182,24 @@ export function projectTravelMap(map, { restricted = false, now = Date.now() } =
   const projectedAt = Math.floor(travelDistance(travel, now));
   const scene = materializeRoute(map, projectedAt);
   return { ...scene, travel: { ...travel, sampledAt: now, projected: true, projectedAt } };
+}
+
+export function addTravelLeadingRow(state, source, projected, viewer) {
+  const distance = projected.travel?.projectedAt;
+  if (!projected.travel?.projected || viewer?.mapId !== source.id || !Number.isInteger(distance)) return projected;
+
+  // The leading row slides onto the board before the next whole-tile window.
+  const scene = materializeRoute(source, distance, 1);
+  const actors = state.actors.filter(actor => actor.mapId === source.id).map(actor => ({ ...actor, y: actor.y + 1 }));
+  const field = computeVisibility(scene, { ...viewer, y: viewer.y + 1 }, actors);
+  const visibility = scene.tiles[0].map((_, x) => field.at(x, 0));
+  const tiles = scene.tiles[0].map((tile, x) => visibility[x] >= SIGHT.darkvision ? tile : 'unseen');
+  const elevations = {};
+  for (const [x, sight] of visibility.entries()) {
+    const height = scene.elevations[`${x},0`];
+    if (height && sight >= SIGHT.darkvision) elevations[x] = height;
+  }
+  const objects = scene.objects.filter(object => object.y === 0
+    && propTiles(object).every(({ x, y }) => field.at(x, y) >= SIGHT.darkvision));
+  return { ...projected, travel: { ...projected.travel, leadingRow: { tiles, visibility, elevations, objects } } };
 }

@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
+
+function table() {
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'Dungeon Master').session;
+  const alice = register(state, 'player', 'Alice').session;
+  const bob = register(state, 'player', 'Bob').session;
+  const act = (session, type, data = {}) => perform(state, session, { type, ...data });
+  const createMap = name => {
+    act(dm, 'createMap', { name, width: 12, height: 12, theme: 'stone' });
+    const map = state.maps.at(-1);
+    act(dm, 'setSpawn', { mapId: map.id, x: 3, y: 3 });
+    return map;
+  };
+  const archive = createMap('Archive');
+  const hideout = createMap('Unmarked Hideout');
+  act(dm, 'activateMap', { mapId: archive.id });
+  act(alice, 'createCharacter', { name: 'Ada', ancestryId: 'human', classId: 'fighter' });
+  act(bob, 'createCharacter', { name: 'Bram', ancestryId: 'human', classId: 'fighter' });
+  return { state, dm, alice, bob, archive, hideout, act };
+}
+
+test('DM journal drafts reveal only when published and preview stays read-only', () => {
+  const { state, dm, alice, bob, archive, hideout, act } = table();
+  delete state.journal;
+  assert.deepEqual(viewFor(state, alice).journal, []);
+  const data = { title: 'Find the lost seal', category: 'quest', body: 'Ask Vella about the seal.', location: { mapId: hideout.id, x: 2, y: 9 } };
+  act(dm, 'saveJournalEntry', data);
+  const [draft] = viewFor(state, dm).journal;
+  assert.equal(draft.shared, false);
+  assert.equal(draft.canEdit, true);
+  assert.deepEqual(draft.location, { ...data.location, mapName: hideout.name });
+  const privateView = JSON.stringify(viewFor(state, alice));
+  assert.ok(!privateView.includes(data.title));
+  assert.ok(!privateView.includes(hideout.name));
+  assert.throws(() => act(alice, 'saveJournalEntry', { ...data, entryId: draft.id }), { status: 404 });
+  assert.throws(() => act(alice, 'setJournalVisibility', { entryId: draft.id, shared: true }), { status: 403 });
+  assert.throws(() => act(dm, 'saveJournalEntry', { ...data, location: { ...data.location, x: hideout.width } }), { status: 400 });
+
+  act(dm, 'setJournalVisibility', { entryId: draft.id, shared: true });
+  const published = viewFor(state, bob);
+  assert.deepEqual(published.maps.map(map => map.id), [archive.id]);
+  assert.equal(published.journal[0].body, data.body);
+  assert.equal(published.journal[0].location.mapName, hideout.name);
+  assert.equal(published.journal[0].canEdit, false);
+  assert.equal(published.journal[0].canSetVisibility, false);
+
+  act(alice, 'saveJournalEntry', { title: 'The party’s notes', category: 'note' });
+  act(dm, 'setVisionPreview', { actorId: alice.characterId });
+  assert.equal(viewFor(state, dm).journal.length, 2);
+  assert.ok(viewFor(state, dm).journal.every(entry => !entry.canEdit && !entry.canShare && !entry.canSetVisibility));
+  assert.throws(() => act(dm, 'setJournalVisibility', { entryId: draft.id, shared: false }), { status: 409 });
+  act(dm, 'setVisionPreview', { actorId: null });
+  act(dm, 'setJournalVisibility', { entryId: draft.id, shared: false });
+  assert.deepEqual(viewFor(state, alice).journal.map(entry => entry.category), ['note']);
+  assert.equal(viewFor(state, dm).journal.find(entry => entry.id === draft.id).title, data.title);
+});
+
+test('players share their notes from their own scene and keep edit ownership', () => {
+  const { state, dm, alice, bob, archive, hideout, act } = table();
+  act(dm, 'sendCharacters', { mapId: hideout.id, actorIds: [alice.characterId] });
+  const actor = state.actors.find(candidate => candidate.id === alice.characterId);
+  const data = { title: 'Low entrance', category: 'location', body: 'A narrow stair leads down.' };
+  assert.throws(() => act(alice, 'saveJournalEntry', { ...data, location: { mapId: archive.id, x: 3, y: 3 } }), { status: 403 });
+  act(alice, 'saveJournalEntry', { ...data, location: 'current', shared: false, authorId: bob.id });
+  const [note] = viewFor(state, alice).journal;
+  assert.equal(note.shared, true);
+  assert.equal(note.canEdit, true);
+  assert.equal(note.authorName, alice.name);
+  assert.deepEqual(note.location, { mapId: hideout.id, mapName: hideout.name, x: actor.x, y: actor.y });
+  assert.equal(viewFor(state, bob).mapId, archive.id);
+  assert.equal(viewFor(state, bob).journal[0].body, data.body);
+  assert.equal(viewFor(state, bob).journal[0].canEdit, false);
+  assert.throws(() => act(bob, 'saveJournalEntry', { ...data, entryId: note.id }), { status: 403 });
+  assert.throws(() => act(bob, 'deleteJournalEntry', { entryId: note.id }), { status: 403 });
+  assert.equal(act(alice, 'saveJournalEntry', { ...data, entryId: note.id, version: note.version }), false);
+
+  act(alice, 'saveJournalEntry', { ...data, entryId: note.id, version: note.version, title: 'Passage confirmed' });
+  assert.deepEqual(viewFor(state, bob).journal[0].location, note.location);
+  assert.throws(() => act(alice, 'saveJournalEntry', { ...data, entryId: note.id, version: note.version }), { status: 409 });
+  act(alice, 'deleteJournalEntry', { entryId: note.id, version: note.version + 1 });
+  assert.deepEqual(viewFor(state, bob).journal, []);
+});
+
+test('discovered writing survives log rollover and a save reload while sharing only what was read', () => {
+  const { state, dm, alice, bob, archive, hideout, act } = table();
+  act(dm, 'sendCharacters', { mapId: hideout.id, actorIds: [bob.characterId] });
+  act(dm, 'placeObject', { mapId: archive.id, objectType: 'scroll', x: 4, y: 3 });
+  const letter = archive.objects.at(-1);
+  const text = 'The seal was moved at midnight.';
+  act(dm, 'updateObject', { mapId: archive.id, objectId: letter.id, name: 'Sealed dispatch', text, hidden: true });
+  const read = () => act(alice, 'interactObject', { objectId: letter.id, action: 'use' });
+  assert.throws(read, { status: 404 });
+  assert.deepEqual(viewFor(state, alice).journal, []);
+  act(dm, 'updateObject', { mapId: archive.id, objectId: letter.id, hidden: false });
+  read();
+  read();
+  const aliceView = viewFor(state, alice);
+  assert.equal(aliceView.journal.length, 1);
+  const [reading] = aliceView.journal;
+  assert.equal(reading.body, text);
+  assert.equal(reading.canShare, true);
+  const readingEvent = aliceView.log.findLast(event => event.reading);
+  assert.deepEqual(readingEvent.reading, { title: 'Sealed dispatch', body: text });
+  assert.equal(readingEvent.journalEntryId, reading.id);
+  assert.deepEqual(viewFor(state, bob).journal, []);
+  assert.throws(() => act(bob, 'shareJournalReading', { entryId: reading.id }), { status: 404 });
+
+  state.log = [];
+  const restored = JSON.parse(JSON.stringify(state));
+  const replacement = 'The seal was taken to a secret room.';
+  perform(restored, dm, { type: 'updateObject', mapId: archive.id, objectId: letter.id, text: replacement });
+  assert.equal(viewFor(restored, alice).journal[0].body, text);
+  perform(restored, alice, { type: 'shareJournalReading', entryId: reading.id });
+  assert.equal(viewFor(restored, bob).journal[0].body, text);
+  assert.ok(!JSON.stringify(viewFor(restored, bob)).includes(replacement));
+  assert.equal(perform(restored, alice, { type: 'shareJournalReading', entryId: reading.id }), false);
+
+  perform(restored, alice, { type: 'interactObject', objectId: letter.id, action: 'use' });
+  assert.equal(viewFor(restored, alice).journal.length, 2);
+  assert.equal(viewFor(restored, alice).journal[0].body, replacement);
+  assert.equal(viewFor(restored, alice).journal[0].shared, false);
+  perform(restored, dm, { type: 'setJournalVisibility', entryId: reading.id, shared: false });
+  assert.deepEqual(viewFor(restored, bob).journal, []);
+  assert.equal(viewFor(restored, alice).journal.find(entry => entry.id === reading.id).body, text);
+});
+
+test('inspecting an ordinary prop leaves the campaign journal empty', () => {
+  const { state, dm, alice, archive, act } = table();
+  act(dm, 'placeObject', { mapId: archive.id, objectType: 'table', x: 4, y: 3 });
+  act(alice, 'interactObject', { objectId: archive.objects.at(-1).id, action: 'use' });
+  const view = viewFor(state, alice);
+  const event = view.log.findLast(event => event.reading);
+  assert.ok(event.reading.body);
+  assert.equal(event.journalEntryId, undefined);
+  assert.deepEqual(view.journal, []);
+});
