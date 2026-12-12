@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { materializeRoute, travelDistance, travelFrame } from '../public/travel-route.mjs';
+import { materializeRoute, travelDistance, travelFrame, travelScenery } from '../public/travel-route.mjs';
 import { createMap, isWalkable } from '../src/maps.mjs';
 import { standardObject } from '../src/map-prefabs.mjs';
 import { createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from '../src/travel.mjs';
@@ -100,4 +100,35 @@ test('a custom scenery pattern repeats and its restricted projection omits the s
   projection.tiles = projection.tiles.map(row => row.map(() => 'unseen'));
   const frame = travelFrame(projection, 4750);
   assert.ok(frame.map.tiles.every(row => row.every(cell => cell === 'unseen')));
+});
+
+test('scenery feeds the next route row into the board without exposing it in a restricted view', () => {
+  const source = createMap({ id: 'striped', name: 'Striped road', width: 10, height: 7 });
+  source.tiles[6][1] = 'sand';
+  source.elevations = { '1,6': 2 };
+  source.objects.push(standardObject('tree', 'oak', 1, 6));
+  const state = { maps: [source], actors: [], mapId: null, combat: null };
+  createTravelMap(state, { name: 'The sandbank', blueprint: 'map', sourceMapId: source.id, pace: 1 });
+  state.mapId = state.maps[1].id;
+  setTravelMotion(state, { moving: true }, { now: 1000 });
+  const moving = state.maps[1];
+  const earlier = travelScenery(travelFrame(moving, 1750).map);
+  const later = travelScenery(travelFrame(moving, 2000).map);
+  const padding = (earlier.height - moving.height) / 2;
+
+  assert.equal(earlier.tiles[padding - 1][1], 'sand', 'the row enters before the one-tile rollover');
+  assert.equal(later.tiles[padding][1], 'sand', 'the same row occupies the first board tile after rollover');
+  assert.equal(earlier.elevations[`1,${padding - 1}`], 2);
+  assert.equal(later.elevations[`1,${padding}`], 2);
+  const tree = earlier.objects.find(object => object.y === padding - 1);
+  assert.ok(tree);
+  assert.equal(later.objects.find(object => object.id === tree.id).y, padding);
+
+  const projected = projectTravelMap(moving, { restricted: true, now: 1750 });
+  projected.visibility = projected.tiles.map(row => row.map(() => 4));
+  const restricted = travelScenery(projected);
+  assert.deepEqual(restricted.tiles[padding - 1], Array(10).fill('unseen'));
+  assert.deepEqual(restricted.visibility[padding - 1], Array(10).fill(0));
+  assert.equal(restricted.elevations[`1,${padding - 1}`], undefined);
+  assert.ok(restricted.objects.every(object => object.y >= padding));
 });

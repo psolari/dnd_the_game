@@ -31,23 +31,46 @@ function seeded(x, y, channel = 0) {
   return number - Math.floor(number);
 }
 
+function tileTint(type, x, row, random) {
+  const mood = 0.98 + 0.08 * Math.sin(x * 0.41 + row * 0.44);
+  return shade(PALETTE[type], (0.88 + random * 0.24) * mood);
+}
+
+const recessedTiles = new Set(['water', 'shallow-water', 'pit', 'lava', 'grate']);
+const levelFloor = (type, level) => level === 0 && !recessedTiles.has(type);
+const floorTint = (type, tint) => shade(tint, type === 'wood' ? .59 : type === 'stone' ? .67 : 1);
+
+export function travelFloorColors(map) {
+  const bytes = new Uint8Array(map.width * map.height * 4);
+  for (let z = 0; z < map.height; z++) {
+    const row = z + map.travelRowOffset;
+    for (let x = 0; x < map.width; x++) {
+      const type = tileType(map, x, z);
+      if (!levelFloor(type, elevationAt(map, x, z))) continue;
+      const tint = floorTint(type, tileTint(type, x, row, seeded(x, row)));
+      bytes.set(tint.map(channel => Math.round(channel * 255)), (z * map.width + x) * 4);
+    }
+  }
+  return bytes;
+}
+
 function floor(mesh, x, z, tint, y = 0) {
   mesh.quad([x, y, z], [x, y, z + 1], [x + 1, y, z + 1], [x + 1, y, z], tint);
 }
 
-function grassScenery(mesh, x, z, tint) {
-  const first = seeded(x, z, 7);
+function grassScenery(mesh, x, z, tint, sample) {
+  const first = sample(7);
   if (first < 0.15) {
     const height = 0.06 + first * 0.9;
     const rock = [0.39, 0.39, 0.34];
     mesh.pillar(x + 0.7, 0, z + 0.25, height * 1.25, height * 0.6, height, rock, 5, first, 0.8);
   }
   for (let index = 0; index < 3; index++) {
-    const px = x + 0.15 + 0.7 * seeded(x, z, 8 + index);
-    const pz = z + 0.15 + 0.7 * seeded(x, z, 11 + index);
-    const green = shade(tint, 1.16 + seeded(x, z, 14 + index) * 0.35);
+    const px = x + 0.15 + 0.7 * sample(8 + index);
+    const pz = z + 0.15 + 0.7 * sample(11 + index);
+    const green = shade(tint, 1.16 + sample(14 + index) * 0.35);
     const lean = 0.04 + 0.06 * first;
-    const size = 0.08 + 0.17 * seeded(x, z, 17 + index);
+    const size = 0.08 + 0.17 * sample(17 + index);
     if (first < 0.48) {
       mesh.triangle([px - 0.05, 0.008, pz], [px + lean, size, pz + 0.035], [px + 0.04, 0.006, pz], green);
       mesh.triangle([px, 0.008, pz - 0.04], [px - lean, size * 0.8, pz + 0.035], [px, 0.008, pz + 0.04], green);
@@ -84,11 +107,9 @@ function tree(mesh, x, z, random) {
   }
 }
 
-function pavement(mesh, x, z, tint) {
-  const dark = shade(tint, 0.67);
-  floor(mesh, x, z, dark);
-  const first = 0.30 + seeded(x, z, 3) * 0.37;
-  const second = 0.41 + seeded(x, z, 4) * 0.20;
+function pavement(mesh, x, z, tint, sample) {
+  const first = 0.30 + sample(3) * 0.37;
+  const second = 0.41 + sample(4) * 0.20;
   const gaps = 0.024;
   const pieces = [
     [0, 0, first, second],
@@ -97,16 +118,15 @@ function pavement(mesh, x, z, tint) {
     [1 - first, second, first, 1 - second],
   ];
   for (const [index, [px, pz, width, length]] of pieces.entries()) {
-    const stone = shade(tint, 0.83 + 0.32 * seeded(x, z, index + 5));
+    const stone = shade(tint, 0.83 + 0.32 * sample(index + 5));
     mesh.box(x + px + width / 2, 0, z + pz + length / 2, width - gaps, 0.026, length - gaps, stone);
   }
 }
 
-function planks(mesh, x, z, tint) {
-  floor(mesh, x, z, shade(tint, 0.59));
+function planks(mesh, x, z, tint, sample) {
   for (let index = 0; index < 5; index++) {
     const px = x + 0.1 + index * 0.2;
-    const factor = 0.82 + 0.36 * seeded(x, z, index + 6);
+    const factor = 0.82 + 0.36 * sample(index + 6);
     mesh.box(px, 0, z + 0.5, 0.184, 0.035, 0.989, shade(tint, factor));
     if (index % 2 === 0) {
       for (const end of [0.07, 0.94]) {
@@ -116,7 +136,7 @@ function planks(mesh, x, z, tint) {
   }
 }
 
-function wall(mesh, x, z, tint, cell, random) {
+function wall(mesh, x, z, tint, cell, random, sample) {
   const eastWest = tileType(cell, x - 1, z) === 'wall' || tileType(cell, x + 1, z) === 'wall';
   const northSouth = tileType(cell, x, z - 1) === 'wall' || tileType(cell, x, z + 1) === 'wall';
   const width = eastWest ? 1.005 : 0.79;
@@ -127,8 +147,8 @@ function wall(mesh, x, z, tint, cell, random) {
   mesh.box(xMid, 0, zMid, width - 0.045, height, depth - 0.045, shade(tint, 0.64));
   for (let row = 0; row < 3; row++) {
     const space = 0.019;
-    const ratio = 0.32 + 0.32 * seeded(x, z, 18 + row);
-    const rock = shade(tint, 0.91 + 0.20 * seeded(x, z, 22 + row));
+    const ratio = 0.32 + 0.32 * sample(18 + row);
+    const rock = shade(tint, 0.91 + 0.20 * sample(22 + row));
     const main = (eastWest || !northSouth) ? width : depth;
     const slices = [main * ratio, main * (1 - ratio)];
     let offset = -main / 2;
@@ -154,12 +174,12 @@ function wall(mesh, x, z, tint, cell, random) {
   }
 }
 
-function water(mesh, x, z, tint, map) {
+function water(mesh, x, z, tint, map, sample) {
   floor(mesh, x, z, tint, -0.070);
-  const w = seeded(x, z, 10);
+  const w = sample(10);
   const ripple = shade(tint, 1.18 + w * 0.23);
   for (let index = 0; index < 3; index++) {
-    const px = x + 0.1 + 0.35 * seeded(x, z, 14 + index);
+    const px = x + 0.1 + 0.35 * sample(14 + index);
     const pz = z + 0.16 + index * 0.29 + 0.09 * w;
     mesh.box(px + 0.14, -0.073, pz, 0.18 + 0.25 * w, 0.004 + 0.003 * index, 0.011 + 0.015 * w, ripple);
   }
@@ -170,7 +190,7 @@ function water(mesh, x, z, tint, map) {
   }
 }
 
-export function terrainMesh(map, { board = true, scenery = true } = {}) {
+export function terrainMesh(map, { board = true, scenery = true, travelFloor = false } = {}) {
   const mesh = new Mesh();
   const edge = [0.17, 0.18, 0.15];
   const pitDepth = map.tiles.some(row => row.includes('pit')) ? 1.25 : 0;
@@ -183,63 +203,66 @@ export function terrainMesh(map, { board = true, scenery = true } = {}) {
   const connections = getElevationConnections(map);
   const ramps = new Set(connections.filter(connection => connection.type !== 'ladder').map(({ low }) => `${low.x},${low.y}`));
   for (let z = 0; z < map.height; z++) {
+    const row = z + (map.travelRowOffset ?? 0);
     for (let x = 0; x < map.width; x++) {
       const type = tileType(map, x, z);
       const level = elevationAt(map, x, z);
       const ramp = ramps.has(`${x},${z}`);
-      const random = seeded(x, z);
-      const mood = 0.98 + 0.08 * Math.sin(x * 0.41 + z * 0.44);
-      const tint = shade(PALETTE[type], (0.88 + random * 0.24) * mood);
+      const sample = channel => seeded(x, row, channel);
+      const random = sample(0);
+      const tint = tileTint(type, x, row, random);
       const start = mesh.values.length;
-      if (ramp) {
-        floor(mesh, x, z, tint);
-      } else if (type === 'wood') {
-        planks(mesh, x, z, tint);
-      } else if (type === 'stone') {
-        pavement(mesh, x, z, tint);
-      } else if (['water', 'shallow-water'].includes(type)) {
-        water(mesh, x, z, tint, map);
-      } else if (type === 'pit') {
-        floor(mesh, x, z, tint, -1.25);
-        for (const [dx, dz] of CARDINAL_DIRECTIONS) {
-          if (tileType(map, x + dx, z + dz) === 'pit') continue;
-          mesh.box(x + .5 + dx * .47, -1.25, z + .5 + dz * .47, dx ? .06 : 1, 1.25, dz ? .06 : 1, shade(tint, 1.5));
-        }
-      } else if (type === 'lava') {
-        floor(mesh, x, z, tint, -.07);
-        for (let index = 0; index < 4; index++) {
-          mesh.pillar(x + .20 + seeded(x, z, 8 + index) * .60, -.062, z + .17 + index * .21, .13 + random * .09, .16, .013,
-            [1, .37 + random * .18, .12], 6, random + index, .60);
-        }
-      } else if (type === 'grate') {
-        floor(mesh, x, z, [.13, .11, .10], -.13);
-        for (let index = 0; index < 6; index++) {
-          mesh.box(x + .08 + index * .168, 0, z + .5, .047, .03, 1, tint);
-          mesh.box(x + .5, 0, z + .08 + index * .168, 1, .03, .047, tint);
-        }
-      } else {
-        floor(mesh, x, z, tint);
-        if (type === 'wall') wall(mesh, x, z, tint, map, random);
-        if (type === 'tree') tree(mesh, x, z, random);
-        if (type === 'grass' || type === 'tree') grassScenery(mesh, x, z, tint);
-        if ((type === 'sand' || type === 'road') && random > 0.18) {
-          for (let index = 0; index < 5; index++) {
-            const px = x + 0.08 + 0.84 * seeded(x, z, index + 8);
-            const pz = z + 0.10 + 0.80 * seeded(x, z, index + 13);
-            mesh.pillar(px, 0, pz, 0.024 + random * 0.025, 0.018, 0.008 + random * 0.014, shade(tint, 0.76 + index * 0.10), 4, random * 6);
+      if (ramp || (!recessedTiles.has(type) && (!travelFloor || level !== 0))) {
+        floor(mesh, x, z, ramp ? tint : floorTint(type, tint));
+      }
+      if (!ramp) {
+        if (type === 'wood') {
+          planks(mesh, x, z, tint, sample);
+        } else if (type === 'stone') {
+          pavement(mesh, x, z, tint, sample);
+        } else if (['water', 'shallow-water'].includes(type)) {
+          water(mesh, x, z, tint, map, sample);
+        } else if (type === 'pit') {
+          floor(mesh, x, z, tint, -1.25);
+          for (const [dx, dz] of CARDINAL_DIRECTIONS) {
+            if (tileType(map, x + dx, z + dz) === 'pit') continue;
+            mesh.box(x + .5 + dx * .47, -1.25, z + .5 + dz * .47, dx ? .06 : 1, 1.25, dz ? .06 : 1, shade(tint, 1.5));
           }
-        }
-        if (type === 'rubble') {
+        } else if (type === 'lava') {
+          floor(mesh, x, z, tint, -.07);
+          for (let index = 0; index < 4; index++) {
+            mesh.pillar(x + .20 + sample(8 + index) * .60, -.062, z + .17 + index * .21, .13 + random * .09, .16, .013,
+              [1, .37 + random * .18, .12], 6, random + index, .60);
+          }
+        } else if (type === 'grate') {
+          floor(mesh, x, z, [.13, .11, .10], -.13);
           for (let index = 0; index < 6; index++) {
-            const size = .035 + seeded(x, z, index + 3) * .14;
-            mesh.pillar(x + .16 + .66 * seeded(x, z, index + 12), 0, z + .13 + .74 * seeded(x, z, index + 21),
-              size, size * .55, size * .53, shade(tint, .78 + index * .06), 5, random + index);
+            mesh.box(x + .08 + index * .168, 0, z + .5, .047, .03, 1, tint);
+            mesh.box(x + .5, 0, z + .08 + index * .168, 1, .03, .047, tint);
           }
-        }
-        if (type === 'ice') {
-          for (let index = 0; index < 3; index++) {
-            const start = x + .1 + seeded(x, z, index) * .77;
-            mesh.beam([start, .012, z + .09], [start + .07, .015, z + .70 + random * .22], .011, shade(tint, .68), 3);
+        } else {
+          if (type === 'wall') wall(mesh, x, z, tint, map, random, sample);
+          if (type === 'tree') tree(mesh, x, z, random);
+          if (type === 'grass' || type === 'tree') grassScenery(mesh, x, z, tint, sample);
+          if ((type === 'sand' || type === 'road') && random > 0.18) {
+            for (let index = 0; index < 5; index++) {
+              const px = x + 0.08 + 0.84 * sample(index + 8);
+              const pz = z + 0.10 + 0.80 * sample(index + 13);
+              mesh.pillar(px, 0, pz, 0.024 + random * 0.025, 0.018, 0.008 + random * 0.014, shade(tint, 0.76 + index * 0.10), 4, random * 6);
+            }
+          }
+          if (type === 'rubble') {
+            for (let index = 0; index < 6; index++) {
+              const size = .035 + sample(index + 3) * .14;
+              mesh.pillar(x + .16 + .66 * sample(index + 12), 0, z + .13 + .74 * sample(index + 21),
+                size, size * .55, size * .53, shade(tint, .78 + index * .06), 5, random + index);
+            }
+          }
+          if (type === 'ice') {
+            for (let index = 0; index < 3; index++) {
+              const start = x + .1 + sample(index) * .77;
+              mesh.beam([start, .012, z + .09], [start + .07, .015, z + .70 + random * .22], .011, shade(tint, .68), 3);
+            }
           }
         }
       }

@@ -141,7 +141,7 @@ Open **Presets → Enemy groups → Build a group**. Name a group, pick a creatu
 
 ### Run a scrolling journey
 
-Open **Travel** and create a route from a forest road, mountain pass, desert track, underground passage, or a static map. For a custom blueprint, lay out a north–south route with a walkable path near the spawn, then select it as the source. The journey reuses its terrain and scenery as the background scrolls around the stationary party.
+Open **Travel** and create a route from a forest road, mountain pass, desert track, underground passage, or a static map. For a custom blueprint, lay out a north–south route with a walkable path near the spawn, then select it as the source. During the journey, the board, grid, and party stay in place while terrain and roadside scenery flow through the grid.
 
 Use **Scene → Bring party here**, switch to **Travel**, then choose **Start or resume travel**. Choose **Pause travel** to stop at the current stretch. While paused, the party can explore and the DM can place objects, drop in an enemy group, or start an encounter. End combat before resuming. Stops you edit or populate are saved as separate maps when the journey continues.
 

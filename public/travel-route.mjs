@@ -6,6 +6,8 @@ export const TRAVEL_BLUEPRINTS = Object.freeze([
   ['map', 'Repeat an existing map'],
 ]);
 
+export const TRAVEL_PADDING = 2;
+
 const bands = {
   'forest-road': ['road', 'grass', 'tree'],
   'mountain-pass': ['stone', 'grass', 'wall'],
@@ -61,15 +63,17 @@ function roadsideProps(route, worldY) {
   return [{ x, type: choices[Math.floor(noise(route.seed, 48, worldY) * choices.length)], rotation: 0 }];
 }
 
-export function materializeRoute(map, distance) {
+export function materializeRoute(map, distance, padding = 0) {
   const route = map.travel;
-  const tiles = Array.from({ length: map.height }, (_, y) =>
-    Array.from({ length: map.width }, (_, x) => roadsideTile(route, x, y - distance)));
+  const height = map.height + padding * 2;
+  const travelRowOffset = -distance - padding;
+  const tiles = Array.from({ length: height }, (_, y) =>
+    Array.from({ length: map.width }, (_, x) => roadsideTile(route, x, y + travelRowOffset)));
   const objects = [];
   const elevations = {};
 
-  for (let y = 0; y < map.height; y++) {
-    const worldY = y - distance;
+  for (let y = 0; y < height; y++) {
+    const worldY = y + travelRowOffset;
     if (route.recipe?.elevations) {
       const sourceY = modulo(worldY, route.recipe.tiles.length);
       for (let x = 0; x < map.width; x++) {
@@ -95,7 +99,24 @@ export function materializeRoute(map, distance) {
     }
   }
 
-  return { ...map, tiles, objects, elevations, spawn: { ...route.spawn }, travelRowOffset: -distance };
+  return { ...map, height, tiles, objects, elevations,
+    spawn: { ...route.spawn, y: route.spawn.y + padding }, travelRowOffset };
+}
+
+export function travelScenery(map) {
+  const padding = TRAVEL_PADDING;
+  if (!map.travel.projected) return materializeRoute(map, -map.travelRowOffset, padding);
+
+  // Restricted viewers receive only the server's current, visibility-filtered window.
+  const height = map.height + padding * 2;
+  const padRows = (rows, fill) => Array.from({ length: height }, (_, y) => rows?.[y - padding] ?? Array(map.width).fill(fill));
+  const elevations = Object.fromEntries(Object.entries(map.elevations ?? {}).map(([key, value]) => {
+    const [x, y] = key.split(',').map(Number);
+    return [`${x},${y + padding}`, value];
+  }));
+  return { ...map, height, tiles: padRows(map.tiles, 'unseen'), visibility: padRows(map.visibility, 0), elevations,
+    objects: (map.objects ?? []).map(object => ({ ...object, y: object.y + padding })),
+    spawn: { ...map.spawn, y: map.spawn.y + padding }, travelRowOffset: map.travelRowOffset - padding };
 }
 
 export function travelFrame(map, now = Date.now(), cachedWindow) {
