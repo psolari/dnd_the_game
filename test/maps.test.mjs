@@ -43,6 +43,20 @@ test('local lights warm adjoining tiles and terrain blocks light across walls', 
   assert.ok(bakeLighting({ ...map, lighting: 'day' }, layout).at(1, 3)[0] > unlit.at(1, 3)[0]);
 });
 
+test('carried lanterns illuminate their facing or a hooded circle', () => {
+  const map = openMap(12, 12);
+  map.lighting = 'night';
+  const layout = describeRooms(map);
+  const holder = { mapId: map.id, x: 5, y: 5, light: { lit: true, rotation: 0, fuelMs: 10000, startedAt: Date.now() } };
+  const baseline = bakeLighting(map, layout);
+  const beam = bakeLighting(map, layout, [], [{ ...holder, light: { ...holder.light, itemId: 'lantern-bullseye' } }]);
+  assert.ok(beam.at(5, 2)[0] > baseline.at(5, 2)[0] + .3);
+  assert.deepEqual(beam.at(2, 5), baseline.at(2, 5));
+  const hooded = bakeLighting(map, layout, [], [{ ...holder, light: { ...holder.light, itemId: 'lantern-hooded', hooded: true } }]);
+  assert.ok(hooded.at(5, 5)[0] > baseline.at(5, 5)[0]);
+  assert.deepEqual(hooded.at(5, 7), baseline.at(5, 7));
+});
+
 test('starter maps use valid tiles and each prepared actor is reachable', () => {
   const { maps, mapId, placements } = createStarterCampaign();
   assert.equal(maps[0].id, mapId);

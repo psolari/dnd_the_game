@@ -1,0 +1,236 @@
+import { inLightCone, lightSourcesForScene } from '../public/light-sources.mjs';
+import { elevationAt } from '../public/map-geometry.mjs';
+import { propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
+import { hasLineOfSight } from './maps.mjs';
+import { catalog } from './rules.mjs';
+
+export const LIGHT_LEVELS = ['bright', 'dim', 'darkness'];
+export const SIGHT = Object.freeze({ unseen: 0, remembered: 1, darkvision: 2, dim: 3, bright: 4 });
+const visibilityCache = new WeakMap();
+const ancestries = new Map(catalog.ancestries.map(ancestry => [ancestry.id, ancestry]));
+const index = (map, x, y) => y * map.width + x;
+const keyAt = (x, y) => `${x},${y}`;
+
+export function sceneVision(map) {
+  const options = map?.vision;
+  const ambient = LIGHT_LEVELS.includes(options?.ambient) ? options.ambient
+    : map?.lighting === 'night' ? 'darkness' : map?.lighting === 'dusk' ? 'dim' : 'bright';
+  return { enabled: options?.enabled === true, remember: options?.remember !== false, ambient };
+}
+
+function senseRange(text, sense) {
+  if (typeof text !== 'string') return undefined;
+  if (sense === 'darkvision' && /\bno\s+darkvision\b/i.test(text)) return 0;
+  const match = text.match(new RegExp(`\\b${sense}\\s*[:(]?\\s*(\\d{1,4})\\s*(?:ft\\b|feet\\b|[’'])?`, 'i'));
+  return match ? Math.min(999, Number(match[1])) : undefined;
+}
+
+export function characterVision(actor) {
+  const species = ancestries.get(actor.ancestryId) ?? (actor.ancestryId === 'high-elf' ? ancestries.get('elf')
+    : actor.ancestryId === 'hill-dwarf' ? ancestries.get('dwarf') : null);
+  const senses = [actor.senses, species?.traits?.join(', ')];
+  const baseDarkvision = actor.lineageId === 'elven-lineage-drow' ? 120 : senseRange(senses[1], 'darkvision') ?? 0;
+  return {
+    darkvision: Math.max(senseRange(senses[0], 'darkvision') ?? baseDarkvision, actor.darkvision ?? 0),
+    blindsight: senseRange(senses[0], 'blindsight') ?? 0,
+    truesight: senseRange(senses[0], 'truesight') ?? 0,
+    blinded: actor.conditions?.includes('blinded') ?? false,
+    unconscious: actor.hp === 0 || actor.conditions?.includes('unconscious') === true,
+  };
+}
+
+function rangeBetween(map, from, to) {
+  const rise = elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y);
+  return 5 * Math.hypot(from.x - to.x, from.y - to.y, rise);
+}
+
+function within(map, x, y) {
+  return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < map.width && y < map.height;
+}
+
+function trace(map, obstacles, from, to) {
+  return hasLineOfSight(map, from, to, { fromSeat: true, allowOpaqueTarget: true, obstacles });
+}
+
+function lightField(map, actors, options, obstacles) {
+  const ambient = options.ambient === 'bright' ? SIGHT.bright : options.ambient === 'dim' ? SIGHT.dim : SIGHT.unseen;
+  const light = new Uint8Array(map.width * map.height).fill(ambient);
+  const revealing = new Uint8Array(light.length);
+  for (const source of lightSourcesForScene(map, actors)) {
+    if (!within(map, source.x, source.y)) continue;
+    if (ambient === SIGHT.bright && !source.revealsInvisible) continue;
+    const radius = Math.ceil(source.dim / 5);
+    for (let y = Math.max(0, source.y - radius); y <= Math.min(map.height - 1, source.y + radius); y++) {
+      for (let x = Math.max(0, source.x - radius); x <= Math.min(map.width - 1, source.x + radius); x++) {
+        const at = index(map, x, y);
+        if (light[at] === SIGHT.bright && (!source.revealsInvisible || revealing[at])) continue;
+        const distance = rangeBetween(map, source, { x, y });
+        if (distance > source.dim || !inLightCone(source, x, y) || !trace(map, obstacles, source, { x, y })) continue;
+        const bright = source.bright > 0 && distance <= source.bright;
+        light[at] = Math.max(light[at], bright ? SIGHT.bright : SIGHT.dim);
+        if (bright && source.revealsInvisible) revealing[at] = 1;
+      }
+    }
+  }
+  return { light, revealing };
+}
+
+function prepareSight(map, actors) {
+  const options = sceneVision(map);
+  const obstacles = new Set((map.objects ?? []).filter(propOccludes).flatMap(propTiles)
+    .map(({ x, y }) => index(map, x, y)));
+  return { options, obstacles, ...lightField(map, actors, options, obstacles) };
+}
+
+export function computeVisibility(map, actor, actors = [], scene = prepareSight(map, actors)) {
+  const { options, obstacles, light, revealing } = scene;
+  const levels = new Uint8Array(map.width * map.height);
+  const invisible = new Uint8Array(levels.length);
+  const sight = actor && characterVision(actor);
+  if (!options.enabled) levels.fill(SIGHT.bright);
+  else if (sight && !sight.unconscious && within(map, actor.x, actor.y)) {
+    for (let y = 0; y < map.height; y++) {
+      for (let x = 0; x < map.width; x++) {
+        const distance = rangeBetween(map, actor, { x, y });
+        const clear = distance === 0 || trace(map, obstacles, actor, { x, y });
+        if (!clear) continue;
+        const at = index(map, x, y);
+        if (sight.blindsight > 0 && distance <= sight.blindsight) {
+          levels[at] = SIGHT.darkvision;
+          invisible[at] = 1;
+        }
+        if (sight.blinded) continue;
+        if (sight.truesight > 0 && distance <= sight.truesight) {
+          levels[at] = SIGHT.bright;
+          invisible[at] = 1;
+        } else {
+          const darkvision = sight.darkvision > 0 && distance <= sight.darkvision;
+          const visible = darkvision ? light[at] === SIGHT.unseen ? SIGHT.darkvision : SIGHT.bright : light[at];
+          levels[at] = Math.max(levels[at], visible);
+          if (visible && revealing[at]) invisible[at] = 1;
+        }
+      }
+    }
+  }
+  return {
+    levels,
+    sight,
+    at(x, y) {
+      return within(map, x, y) ? levels[index(map, x, y)] : SIGHT.unseen;
+    },
+    canSee(position) {
+      if (!options.enabled) return true;
+      const points = position.type && propType(position.type) ? propTiles(position) : [position];
+      return points.some(({ x, y }) => within(map, x, y) && levels[index(map, x, y)] >= SIGHT.darkvision
+        && (!position.conditions?.includes('invisible') || invisible[index(map, x, y)]));
+    },
+  };
+}
+
+export function visibleTo(state, map, actor) {
+  if (!map) return null;
+  const cached = visibilityCache.get(state)?.get(map.id);
+  if (cached?.map === map && cached.actors.has(actor?.id)) return cached.actors.get(actor?.id);
+  return computeVisibility(map, actor, state.actors.filter(entry => entry.mapId === map.id));
+}
+
+export function playerCanSee(state, session, map, position) {
+  if (session.role === 'dm' || !sceneVision(map).enabled || position.id === session.characterId) return true;
+  const viewer = state.actors.find(actor => actor.id === session.characterId && actor.mapId === map.id);
+  return Boolean(viewer && visibleTo(state, map, viewer).canSee(position));
+}
+
+function memoryKey(map) {
+  // Every paused stretch of a procedural route has different terrain at the same grid coordinates.
+  return map.travel ? `${map.id}:${map.travel.distance ?? 0}` : map.id;
+}
+
+function memoryFor(state, actor, map) {
+  return state.exploration?.[actor.id]?.[memoryKey(map)];
+}
+
+function rememberCells(memory, map, field) {
+  for (let y = 0; y < map.height; y++) {
+    for (let x = 0; x < map.width; x++) {
+      if (field.at(x, y) >= SIGHT.darkvision) {
+        const key = keyAt(x, y);
+        memory[key] = [map.tiles[y][x], elevationAt(map, x, y), map.roofOverrides?.[key]];
+      }
+    }
+  }
+}
+
+export function refreshExploration(state, movedActor) {
+  const cache = new Map();
+  visibilityCache.set(state, cache);
+  for (const map of state.maps) {
+    const options = sceneVision(map);
+    if (!options.enabled) continue;
+    const actors = state.actors.filter(actor => actor.mapId === map.id);
+    const viewers = actors.filter(actor => actor.kind === 'player');
+    if (!viewers.length) continue;
+    const scene = prepareSight(map, actors);
+    const fields = new Map();
+    cache.set(map.id, { map, actors: fields });
+    for (const actor of viewers) {
+      const field = computeVisibility(map, actor, actors, scene);
+      fields.set(actor.id, field);
+      if (!options.remember || map.travel?.startedAt != null) continue;
+      const known = (state.exploration ??= {});
+      const visited = (known[actor.id] ??= {});
+      const id = memoryKey(map);
+      if (map.travel) {
+        for (const key of Object.keys(visited)) if (key !== id && key.startsWith(`${map.id}:`)) delete visited[key];
+      }
+      const memory = (visited[id] ??= {});
+      if (actor.id === movedActor) {
+        const traveled = [actor.lastMove?.from, ...(actor.lastMove?.path ?? []).slice(0, -1)].filter(Boolean);
+        for (const point of traveled) {
+          const position = { ...actor, ...point };
+          const waypoint = actor.light?.lit
+            ? computeVisibility(map, position, actors.map(entry => entry.id === actor.id ? position : entry))
+            : computeVisibility(map, position, actors, scene);
+          rememberCells(memory, map, waypoint);
+        }
+      }
+      rememberCells(memory, map, field);
+    }
+  }
+}
+
+export function resetVisibilityCache(state) {
+  visibilityCache.delete(state);
+}
+
+export function projectVision(state, map, actor, field) {
+  const options = sceneVision(map);
+  if (!options.enabled) return { ...map, vision: options };
+  const memory = actor && options.remember && map.travel?.startedAt == null ? memoryFor(state, actor, map) : undefined;
+  const tiles = [];
+  const visibility = [];
+  const elevations = {};
+  const roofOverrides = {};
+  for (let y = 0; y < map.height; y++) {
+    const row = [];
+    const shades = [];
+    for (let x = 0; x < map.width; x++) {
+      const key = keyAt(x, y);
+      const current = field.at(x, y);
+      const remembered = current ? undefined : memory?.[key];
+      const [tile, height, roof] = current ? [map.tiles[y][x], elevationAt(map, x, y), map.roofOverrides?.[key]]
+        : remembered ?? ['unseen', actor?.x === x && actor?.y === y ? elevationAt(map, x, y) : 0];
+      row.push(tile);
+      shades.push(remembered ? SIGHT.remembered : current);
+      if (height) elevations[key] = height;
+      if (roof) roofOverrides[key] = roof;
+    }
+    tiles.push(row);
+    visibility.push(shades);
+  }
+  const elevationLinks = {};
+  for (const [link, type] of Object.entries(map.elevationLinks ?? {})) {
+    const endpoints = link.split(':').map(key => key.split(',').map(Number));
+    if (endpoints.every(([x, y]) => field.at(x, y) >= SIGHT.darkvision)) elevationLinks[link] = type;
+  }
+  return { ...map, tiles, visibility, vision: options, elevations, elevationLinks, roofOverrides };
+}

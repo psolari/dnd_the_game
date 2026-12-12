@@ -115,6 +115,34 @@ Open **Edit sheet** at any time to update these choices, including XP, level, ab
 
 A creature uses its first simple object interaction for free on its turn. Additional interactions use its action. Gold and taken items go into that character’s saved inventory. Object positions, door and container states, and remaining loot are saved with the campaign.
 
+### Set up vision and light
+
+In **Scene → Player vision**, set the default light to **Bright light**, **Dim light**, or **Darkness**. Enable **Limit vision to the character’s sight** to make walls, closed doors, lighting, and character senses control what each player can see. Existing maps start with that limit disabled. Enable **Remember explored terrain** to keep a shaded copy of terrain a character has seen. The remembered view contains terrain and elevation. The game reveals creatures and interactions through live sight.
+
+Select a player in **Preview as player** on the active map to inspect their view with the same sight limits. Choose **Exit player preview** to return to the DM view. For a custom sense range, use the sheet’s **Senses** field and enter a value such as `Darkvision 120 ft`, `Blindsight 10 ft`, or `Truesight 60 ft`.
+
+In **Items**, use **Light** to carry and light a torch or lantern with a tinderbox or nearby flame. From that row you can extinguish it, lower a hood, turn a bullseye lantern, refuel with oil, or set it down where applicable. A lantern that needs fuel uses a flask of oil. Placed light sources can also be used from the map. The portable lights use their 2024 bright and dim ranges. Campfires and similar fixtures use scene defaults. The **Scene light** control in Terrain sets the presentation for unrestricted views.
+
+### Build a dungeon with elevation
+
+Start with **Scene → Create map → Furnished dungeon** or a blank map. In **Terrain**, choose **Room** or **Cavern** and click two opposite corners. Use **Corridor** to connect areas with an L-shaped passage. Paint individual tiles to add openings, rubble, shallow water, ice, grates, pits, and lava. Place doors, pressure plates, and traps from **Objects**. Inspect a trap to set its DC, discovery options, and armed state.
+
+Use **Terrain → Elevation** to paint heights in 5-foot increments. Choose **Connect heights** and click two adjacent tiles at different heights to add stairs, a ladder, or a slope. These connectors affect pathfinding and combat movement. The active board stores one surface height per tile, so use linked maps for separate floors that occupy the same footprint.
+
+In an object’s settings, use its **Trigger** controls to pick an event and effects. A pressure plate can open a door as a character enters its tile. A lever can reveal a creature. Choose automatic, one-time, or manual reset behavior. A manual trigger has its own reset control in the object editor.
+
+### Save dungeon pieces and enemy groups
+
+Open **Presets → Dungeon pieces → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Pieces include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
+
+Open **Presets → Enemy groups → Build a group**. Name a group, pick a creature from the bestiary, and add a quantity. For example, add five Bandits and save **Five Bandits**. You can mix creatures, adjust their formation, and mark individual members as hidden. Select **Place** beside the saved group and click a tile to add its members as separate creatures.
+
+### Run a scrolling journey
+
+Open **Travel** and create a route from a forest road, mountain pass, desert track, underground passage, or a static map. For a custom blueprint, lay out a north–south route with a walkable path near the spawn, then select it as the source. The journey reuses its terrain and scenery as the background scrolls around the stationary party.
+
+Use **Scene → Bring party here**, switch to **Travel**, then choose **Start or resume travel**. Choose **Pause travel** to stop at the current stretch. While paused, the party can explore and the DM can place objects, drop in an enemy group, or start an encounter. End combat before resuming. Stops you edit or populate are saved as separate maps when the journey continues.
+
 ## Rules coverage
 
 The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
@@ -127,7 +155,7 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 npm test
 ```
 
-The tests exercise terrain, pathfinding, line of sight, room and light calculation, multiplayer permissions, live combat events, object interactions, editable sheets, and campaign persistence. For a manual smoke test, connect a DM and a player in separate browser profiles. Build a furnished tavern, set it to night, and walk inside. Roll 2d4 and edit your character's HP before starting an encounter.
+The tests cover pathfinding and height, per-player vision and exploration, light ranges, triggers, reusable presets, route generation, multiplayer permissions, combat, and campaign persistence. For a manual smoke test, use separate browser profiles for the DM and two players. Create a dark dungeon and compare the view of a human and an elf before lighting a torch. Try a ladder, start and pause a journey, and place a saved enemy group at the stop.
 
 ## Attribution
 

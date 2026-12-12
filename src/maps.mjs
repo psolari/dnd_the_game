@@ -1,14 +1,17 @@
 import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
+import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
 import { applyPreset, furnishStarter } from './map-prefabs.mjs';
 
-export const TILE_TYPES = Object.freeze(['grass', 'stone', 'wood', 'wall', 'water', 'tree', 'road', 'sand']);
+export { elevationAt } from '../public/map-geometry.mjs';
+export const TILE_TYPES = Object.freeze(['grass', 'stone', 'wood', 'wall', 'water', 'tree', 'road', 'sand', 'rubble', 'shallow-water', 'ice', 'pit', 'lava', 'grate']);
 
 const symbols = {
   '.': 'grass', s: 'stone', w: 'wood', '#': 'wall', '~': 'water', T: 'tree', '=': 'road', ':': 'sand',
 };
 
-const blockedTiles = new Set(['wall', 'water', 'tree']);
-const opaqueTiles = new Set(['wall', 'tree']);
+const blockedTiles = new Set(['wall', 'water', 'tree', 'pit', 'lava']);
+const bridgeableTiles = new Set(['water', 'pit']);
+const difficultTiles = new Set(['sand', 'rubble', 'ice', 'shallow-water']);
 const tilesByTheme = {
   grass: 'grass', forest: 'grass', meadow: 'grass', stone: 'stone', dungeon: 'stone',
   wood: 'wood', tavern: 'wood', sand: 'sand', desert: 'sand',
@@ -130,7 +133,7 @@ function tileAt(map, x, y) {
 
 export function acceptsProp(map, x, y, bridge = false) {
   const tile = tileAt(map, x, y);
-  return tile !== undefined && (!blockedTiles.has(tile) || (bridge && tile === 'water'));
+  return tile !== undefined && (!blockedTiles.has(tile) || (bridge && bridgeableTiles.has(tile)));
 }
 
 export function isWalkable(map, x, y) {
@@ -140,7 +143,74 @@ export function isWalkable(map, x, y) {
 }
 
 export function movementCost(map, x, y) {
-  return tileAt(map, x, y) === 'sand' ? 10 : 5;
+  return difficultTiles.has(tileAt(map, x, y)) ? 10 : 5;
+}
+
+function permittedElevation(map, from, to) {
+  const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
+  if (!rise) return true;
+  return linkSpansRise(elevationLinkAt(map, from, to), rise);
+}
+
+function traversable(map, from, to, walkable, allowBlockedStart) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if ((!allowBlockedStart && !walkable(from.x, from.y)) || !walkable(to.x, to.y) || (!dx && !dy)
+    || Math.abs(dx) > 1 || Math.abs(dy) > 1) return false;
+  if (!dx || !dy) return permittedElevation(map, from, to);
+  const sameElevation = (x, y) => elevationAt(map, x, y) === elevationAt(map, from.x, from.y);
+  return walkable(from.x + dx, from.y) && walkable(from.x, from.y + dy)
+    && sameElevation(to.x, to.y) && sameElevation(from.x + dx, from.y) && sameElevation(from.x, from.y + dy);
+}
+
+export function canTraverse(map, from, to, { fromSeat = false } = {}) {
+  return traversable(map, from, to, (x, y) => isWalkable(map, x, y), fromSeat);
+}
+
+export function stepCost(map, from, to, { prone = false } = {}) {
+  const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
+  const climbing = rise && elevationLinkAt(map, from, to) === 'ladder';
+  const distance = movementCost(map, to.x, to.y) + (climbing ? rise * 10 : Math.max(0, rise - 1) * 5);
+  return distance + (prone ? 5 : 0);
+}
+
+export function paintElevation(map, tiles, height) {
+  if (!Number.isInteger(height) || height < ELEVATION_MIN || height > ELEVATION_MAX) {
+    throw new Error(`Elevation must be between ${ELEVATION_MIN * 5} and ${ELEVATION_MAX * 5} feet, in 5-foot steps.`);
+  }
+  if (tiles.some(({ x, y }) => tileAt(map, x, y) === undefined)) throw new Error('Choose tiles on this map.');
+  let changed = false;
+  for (const { x, y } of tiles) {
+    if (elevationAt(map, x, y) === height) continue;
+    const elevations = map.elevations ??= {};
+    const key = elevationKey(x, y);
+    if (height === 0) delete elevations[key];
+    else elevations[key] = height;
+    changed = true;
+  }
+  return changed;
+}
+
+export function setElevationLink(map, from, to, type) {
+  if (!from || !to || tileAt(map, from.x, from.y) === undefined || tileAt(map, to.x, to.y) === undefined
+    || Math.abs(to.x - from.x) + Math.abs(to.y - from.y) !== 1) {
+    throw new Error('Choose two adjacent squares sharing an edge.');
+  }
+  const key = linkKey(from, to);
+  if (type === null || type === 'remove') {
+    if (!Object.hasOwn(map.elevationLinks ?? {}, key)) return false;
+    delete map.elevationLinks[key];
+    return true;
+  }
+  if (!ELEVATION_LINKS.includes(type)) throw new Error('Choose stairs, a ladder, or a slope.');
+  if (!acceptsProp(map, from.x, from.y) || !acceptsProp(map, to.x, to.y)) throw new Error('Both ends need a walkable floor.');
+  const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
+  if (!linkSpansRise(type, rise)) {
+    throw new Error('Change one tile’s elevation first. Slopes span 5 feet, stairs 5 or 10 feet, and ladders can span any height.');
+  }
+  if (map.elevationLinks?.[key] === type) return false;
+  (map.elevationLinks ??= {})[key] = type;
+  return true;
 }
 
 export function findPath(map, from, to, isOccupied = () => false, allowBlockedStart = false) {
@@ -179,11 +249,10 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
     for (const [dx, dy] of neighborOffsets) {
       const x = current.x + dx;
       const y = current.y + dy;
-      if (!walkable(x, y) || isOccupied(x, y)) continue;
-      if (dx && dy && (!walkable(x, current.y) || !walkable(current.x, y))) continue;
+      if (!traversable(map, current, { x, y }, walkable, allowBlockedStart && current.key === start) || isOccupied(x, y)) continue;
 
       const key = keyOf(x, y);
-      const cost = current.cost + movementCost(map, x, y);
+      const cost = current.cost + stepCost(map, current, { x, y });
       if (cost >= (costs.get(key) ?? Infinity)) continue;
       costs.set(key, cost);
       previous.set(key, current.key);
@@ -194,14 +263,24 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
   return [];
 }
 
-export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat } = {}) {
-  const obstacles = (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object));
-  const opaque = (x, y) => {
+export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight } = {}) {
+  const keyOf = (x, y) => y * map.width + x;
+  const fromEye = fromHeight ?? elevationAt(map, from.x, from.y) + .75;
+  const toEye = toHeight ?? elevationAt(map, to.x, to.y) + .75;
+  const props = obstacles ? [] : (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object));
+  const opaque = (x, y, progress, endpoint = false) => {
     const tile = tileAt(map, x, y);
-    return tile === undefined || opaqueTiles.has(tile)
-      || (!(fromSeat && x === from.x && y === from.y) && obstacles.some(object => propCovers(object, x, y)));
+    if (tile === undefined) return true;
+    if (allowOpaqueTarget && x === to.x && y === to.y) return false;
+    const terrainHeight = elevationAt(map, x, y);
+    const eye = fromEye + (toEye - fromEye) * progress;
+    const wallHeight = tile === 'wall' ? 1.05 : tile === 'tree' ? 2.35 : 0;
+    if (wallHeight && (endpoint || eye < terrainHeight + wallHeight)) return true;
+    if (eye < terrainHeight) return true;
+    return !(fromSeat && x === from.x && y === from.y) && (endpoint || eye < terrainHeight + 1.55)
+      && (obstacles ? obstacles.has(keyOf(x, y)) : props.some(object => propCovers(object, x, y)));
   };
-  if (opaque(from.x, from.y) || opaque(to.x, to.y)) return false;
+  if (opaque(from.x, from.y, 0, true) || opaque(to.x, to.y, 1, true)) return false;
 
   let { x, y } = from;
   const width = Math.abs(to.x - x);
@@ -214,7 +293,8 @@ export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat } = {})
   // Walk the cells crossed by a ray joining the centers of the two tiles.
   while (crossedX < width || crossedY < height) {
     const nextBoundary = (2 * crossedX + 1) * height - (2 * crossedY + 1) * width;
-    if (nextBoundary === 0 && opaque(x + dx, y) && opaque(x, y + dy)) return false;
+    const progress = nextBoundary <= 0 ? (crossedX + .5) / width : (crossedY + .5) / height;
+    if (nextBoundary === 0 && opaque(x + dx, y, progress) && opaque(x, y + dy, progress)) return false;
     if (nextBoundary <= 0) {
       x += dx;
       crossedX += 1;
@@ -223,7 +303,8 @@ export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat } = {})
       y += dy;
       crossedY += 1;
     }
-    if (opaque(x, y)) return false;
+    const exit = Math.min(width ? (crossedX + .5) / width : 1, height ? (crossedY + .5) / height : 1, 1);
+    if (opaque(x, y, toEye < fromEye ? exit : progress)) return false;
   }
 
   return true;

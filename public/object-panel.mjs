@@ -1,33 +1,46 @@
 import { PROP_CATALOG, PROP_CATEGORIES, propSize, propTiles, propType } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
+import { itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
+import { elevationAt } from './map-geometry.mjs';
 
-export function propDistance(actor, object) {
+export function propDistance(actor, object, map) {
   if (!actor) return Infinity;
-  return Math.min(...propTiles(object).map(tile => Math.max(Math.abs(tile.x - actor.x), Math.abs(tile.y - actor.y)))) * 5;
+  const height = elevationAt(map, actor.x, actor.y);
+  return Math.min(...propTiles(object).map(tile => Math.max(Math.abs(tile.x - actor.x), Math.abs(tile.y - actor.y),
+    Math.abs(elevationAt(map, tile.x, tile.y) - height)))) * 5;
+}
+
+export function itemUseLabel(id) {
+  if (itemLight(id)) return 'Light';
+  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', bell: 'Ring' })[id] ?? 'Use';
 }
 
 export function objectUseLabel(object, actor) {
-  switch (propType(object.type)?.interaction) {
+  const definition = propType(object.type);
+  const switchReady = object.canActivate || object.trigger?.event === 'use' && !object.triggerFired;
+  switch (definition?.interaction) {
     case 'door': case 'loot':
       return object.locked ? ['Try lock', 'unlock'] : [object.open ? 'Close' : 'Open', 'use'];
     case 'seat':
       return actor?.seatedAt === object.id ? ['Stand up', 'stand'] : ['Sit', 'use'];
-    case 'read': return ['Read', 'use'];
+    case 'read': return [definition.verb ?? 'Read', 'use'];
     case 'light': return [object.lit ? 'Extinguish' : 'Light', 'use'];
     case 'lever': return ['Pull lever', 'use'];
-    case 'trap': return object.armed ? ['Disarm', 'use'] : [];
+    case 'trap': return object.armed ? switchReady ? ['Activate', 'use'] : ['Disarm', 'disarm'] : [];
     case 'travel': return object.canTravel || object.targetMapId ? ['Travel', 'use'] : [];
     case 'drink': return object.spent ? [] : ['Drink', 'use'];
-    default: return [];
+    case 'consume': return object.spent ? [] : [definition.verb ?? 'Use', 'use'];
+    default: return switchReady ? ['Activate', 'use'] : [];
   }
 }
 
 function statusLabel(object) {
   switch (propType(object.type)?.interaction) {
     case 'door': case 'loot': return object.locked ? 'Locked' : object.open ? 'Open' : 'Closed';
-    case 'light': return object.lit ? 'Lit' : 'Unlit';
+    case 'light': return object.lit ? (object.light?.hooded ?? object.hooded) ? 'Hood lowered' : 'Lit' : 'Unlit';
     case 'trap': return object.armed ? 'Armed' : 'Disarmed';
     case 'drink': return object.spent ? 'Spent' : 'Ready';
+    case 'consume': return object.spent ? 'Used' : 'Ready';
     default: return '';
   }
 }
@@ -38,6 +51,33 @@ function picture(type, css = '') {
 
 function checkbox(name, label, checked) {
   return `<label class="field check-field"><input name="${name}" type="checkbox"${checked ? ' checked' : ''}> ${label}</label>`;
+}
+
+const effects = [
+  ['open', 'Open'], ['close', 'Close'], ['toggle', 'Toggle'], ['unlock', 'Unlock'],
+  ['ignite', 'Light'], ['extinguish', 'Extinguish'], ['arm', 'Arm'], ['disarm', 'Disarm'],
+  ['reset', 'Reset'], ['reveal', 'Reveal'], ['hide', 'Hide'],
+];
+
+function triggerEditor(object, map, actors, ui) {
+  const { action, field, option } = ui;
+  const trigger = object.trigger;
+  const targets = [...(map.objects ?? []), ...actors.filter(actor => actor.kind !== 'player')].filter(target => target.id !== object.id);
+  const formRows = Array.from({ length: 8 }, (_, index) => {
+    const effect = trigger?.effects?.[index];
+    return `<div class="form-grid">
+      ${field(`Target ${index + 1}`, `<select name="trigger-target">${option('', 'None', effect ? undefined : '')}${targets.map(target => option(target.id, target.name, effect?.targetId)).join('')}</select>`)}
+      ${field(`Effect ${index + 1}`, `<select name="trigger-effect">${effects.map(([id, name]) => option(id, name, effect?.action ?? 'toggle')).join('')}</select>`)}
+    </div>`;
+  });
+  return `<details${trigger ? ' open' : ''}><summary>Linked trigger${object.triggerFired ? ' · Fired' : ''}</summary>
+    <div class="form-stack">
+      ${field('When it fires', `<select name="trigger-event">${[['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves']].map(([id, name]) => option(id, name, trigger?.event ?? '')).join('')}</select>`)}
+      ${field('Reset', `<select name="trigger-reset">${[['auto', 'Repeat automatically'], ['manual', 'DM resets after firing'], ['once', 'Fire once']].map(([id, name]) => option(id, name, trigger?.reset ?? 'auto')).join('')}</select>`)}
+      ${formRows.slice(0, 2).join('')}
+      <details${trigger?.effects?.length > 2 ? ' open' : ''}><summary>More effects</summary><div class="form-stack">${formRows.slice(2).join('')}</div></details>
+      ${trigger?.reset === 'manual' && object.triggerFired ? action('Reset trigger', 'object-trigger-reset', { icon: 'rotate-left' }) : ''}
+    </div></details>`;
 }
 
 export function renderPropLibrary({ map, category, query, selectedType, tool, rotation, moving, copied }, ui) {
@@ -71,7 +111,7 @@ export function renderPropLibrary({ map, category, query, selectedType, tool, ro
     </div>`;
 }
 
-export function renderPropEditor(object, map, maps, items, ui) {
+export function renderPropEditor(object, map, maps, items, ui, actors = []) {
   const { escape, action, field, option, feedback } = ui;
   const definition = propType(object.type);
   const type = definition?.interaction;
@@ -99,10 +139,11 @@ export function renderPropEditor(object, map, maps, items, ui) {
       ${lockable ? `<div class="form-grid">${checkbox('open', 'Open', object.open)}${checkbox('locked', 'Locked', object.locked)}</div>` : ''}
       ${type === 'light' ? checkbox('lit', 'Lit', object.lit) : ''}
       ${type === 'trap' ? checkbox('armed', 'Armed', object.armed) : ''}
-      ${type === 'drink' ? checkbox('spent', 'Healing used', object.spent) : ''}
+      ${['drink', 'consume'].includes(type) ? checkbox('spent', 'Already used', object.spent) : ''}
       ${lockable || type === 'trap' || object.discoverable ? field('Difficulty Class', `<input name="dc" type="number" min="1" max="40" value="${object.dc ?? 13}">`) : ''}
       ${type === 'travel' ? field('Party destination', `<select name="targetMapId">${option('', 'Choose map', object.targetMapId || '')}${maps.filter(entry => entry.id !== map.id).map(entry => option(entry.id, entry.name, object.targetMapId)).join('')}</select>`) : ''}
-      ${type === 'lever' ? field('Linked door, light, or trap', `<select name="linkId">${option('', 'Choose object', object.linkId || '')}${fixtures.map(entry => option(entry.id, entry.name, object.linkId)).join('')}</select>`) : ''}
+      ${type === 'lever' && object.linkId && !object.trigger ? field('Legacy toggle link', `<select name="linkId">${option('', 'Choose object', object.linkId || '')}${fixtures.map(entry => option(entry.id, entry.name, object.linkId)).join('')}</select>`) : ''}
+      ${triggerEditor(object, map, actors, ui)}
       ${type === 'loot' ? `<div class="object-loot-editor">
         ${field('Gold pieces', `<input type="number" name="coins" min="0" max="100000" value="${object.coins ?? 0}">`)}
         <ul class="object-loot-list">${(object.items ?? []).map((id, i) => `<li><span>${escape(names.get(id) ?? id)}</span>${action('Remove', 'object-remove-loot', { value: i, icon: 'x' })}</li>`).join('')}</ul>
@@ -115,36 +156,44 @@ export function renderPropEditor(object, map, maps, items, ui) {
   </div>`;
 }
 
-export function renderNearbyObjects(objects, actor, selected, ui) {
+export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => propType(object.type)?.interaction && !object.hidden && propDistance(actor, object) <= 20)
-    .sort((a, b) => propDistance(actor, a) - propDistance(actor, b)).slice(0, 14);
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate) && !object.hidden && propDistance(actor, object, map) <= 20)
+    .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
     ${action('Search nearby', 'object-survey', { icon: 'eye' })}
     <div class="placed-prop-grid player-objects">
-      ${around.map(object => `<button class="button ghost compact${selected === object.id ? ' active' : ''}" type="button" data-action="object-select" data-value="${escape(object.id)}">${picture(object.type)}<span>${escape(object.name)}</span><small>${propDistance(actor, object)} ft</small></button>`).join('') || '<p class="empty">Explore the map to find objects you can interact with.</p>'}
+      ${around.map(object => `<button class="button ghost compact${selected === object.id ? ' active' : ''}" type="button" data-action="object-select" data-value="${escape(object.id)}">${picture(object.type)}<span>${escape(object.name)}</span><small>${propDistance(actor, object, map)} ft</small></button>`).join('') || '<p class="empty">Explore the map to find objects you can interact with.</p>'}
     </div>
   </div>`;
 }
 
-export function renderPropFocus(object, actor, ui) {
+export function renderPropFocus(object, actor, ui, map) {
   const { escape, action, lookupName } = ui;
   const definition = propType(object.type);
   if (!definition) return '';
-  const distance = propDistance(actor, object);
+  const distance = propDistance(actor, object, map);
   const usable = distance <= 5 && actor.hp > 0;
   const [verb, command] = objectUseLabel(object, actor);
   const status = statusLabel(object);
   const loot = definition.interaction === 'loot' && object.open && usable;
+  const portable = itemLight(lightItemForProp(object.type));
+  const hooded = object.light?.hooded ?? object.hooded;
+  const minutes = object.light && Math.ceil(remainingLightMs(object.light) / 60_000);
   return `<div class="object-focus-heading">
-    ${picture(object.type)}<div><strong>${escape(object.name)}</strong><small>${[status, `${distance} ft`].filter(Boolean).join(' · ')}</small></div>
+    ${picture(object.type)}<div><strong>${escape(object.name)}</strong><small>${[status, `${distance} ft`, minutes ? `${minutes} min of fuel` : ''].filter(Boolean).join(' · ')}</small></div>
     <button type="button" class="icon-button" data-action="object-clear" title="Close panel" aria-label="Close panel">${ui.icon('x')}</button>
   </div>
   <div class="object-focus-actions">
     ${distance > 5 ? action('Approach', 'object-approach', { icon: 'arrow', variant: 'primary' }) : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
     ${usable && verb ? '<kbd>E</kbd>' : ''}
+    ${usable && portable ? action('Pick up', 'object-use', { value: 'take-light', icon: 'bag', disabled: actor.light?.lit }) : ''}
+    ${usable && portable?.hood ? action(hooded ? 'Raise hood' : 'Lower hood', 'object-use', { value: hooded ? 'unhood' : 'hood' }) : ''}
+    ${usable && portable?.cone ? action('Turn lantern', 'object-use', { value: 'rotate-light' }) : ''}
+    ${usable && portable?.oil && actor.inventory?.includes('oil') ? action('Refuel', 'object-use', { value: 'refuel' }) : ''}
+    ${usable && command === 'use' && definition.interaction === 'trap' ? action('Disarm', 'object-use', { value: 'disarm' }) : ''}
     ${loot && ((object.items?.length ?? 0) || object.coins) ? action('Take all', 'object-use', { value: 'take-all', icon: 'bag' }) : ''}
   </div>
   ${loot ? `<ul class="object-loot-list">

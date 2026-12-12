@@ -167,7 +167,7 @@ export function project(camera, point, width, height) {
   return { x: (screenX + 1) * width / 2, y: (1 - screenY) * height / 2, depth };
 }
 
-export function groundAt(camera, x, y, width, height) {
+export function groundAt(camera, x, y, width, height, floor = 0) {
   const nx = 2 * x / width - 1;
   const ny = 1 - 2 * y / height;
   const { forward, right, up, eye, aspect, slope } = camera;
@@ -178,6 +178,7 @@ export function groundAt(camera, x, y, width, height) {
     ? eye
     : eye.map((value, i) => value + right[i] * nx * aspect * camera.height / 2 + up[i] * ny * camera.height / 2);
   if (direction[1] >= -0.0001) return null;
-  const length = -origin[1] / direction[1];
+  const length = (floor - origin[1]) / direction[1];
+  if (length < 0) return null;
   return { x: Math.floor(origin[0] + direction[0] * length), y: Math.floor(origin[2] + direction[2] * length) };
 }

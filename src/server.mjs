@@ -6,6 +6,8 @@ import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GameError, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
+import { expireLights, nextLightExpiry } from './scene-objects.mjs';
+import { travelDistance } from '../public/travel-route.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const saveFile = resolve(process.env.SAVE_FILE ?? fileURLToPath(new URL('../data/campaign.json', import.meta.url)));
@@ -47,6 +49,7 @@ const streams = new Set();
 const attempts = new Map();
 const commands = new Map();
 const catalogJson = JSON.stringify(catalog);
+let lightTimer;
 
 function sendJson(response, status, body) {
   const data = typeof body === 'string' ? body : JSON.stringify(body);
@@ -115,8 +118,23 @@ function publish(next) {
   next.revision += 1;
   persist(next);
   campaign = next;
+  scheduleLightExpiry();
   for (const stream of streams) sendView(stream);
 }
+
+function scheduleLightExpiry() {
+  clearTimeout(lightTimer);
+  const expiry = nextLightExpiry(campaign);
+  if (!Number.isFinite(expiry)) return;
+  lightTimer = setTimeout(() => {
+    const next = structuredClone(campaign);
+    if (expireLights(next)) publish(next);
+    else scheduleLightExpiry();
+  }, Math.max(1, Math.min(expiry - Date.now(), 2_147_483_647)));
+  lightTimer.unref();
+}
+
+scheduleLightExpiry();
 
 const fileTypes = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -242,6 +260,24 @@ const heartbeat = setInterval(() => {
   }
 }, 15_000);
 heartbeat.unref();
+
+let lastTravelSlice;
+const travelTicker = setInterval(() => {
+  if (!streams.size) return;
+  const map = campaign.maps.find(entry => entry.id === campaign.mapId);
+  if (map?.travel?.startedAt == null || map.vision?.enabled !== true) {
+    lastTravelSlice = undefined;
+    return;
+  }
+  const slice = `${map.id}:${map.travel.startedAt}:${Math.floor(travelDistance(map.travel))}`;
+  if (slice === lastTravelSlice) return;
+  lastTravelSlice = slice;
+  for (const stream of streams) {
+    const seat = campaign.sessions[stream.key];
+    if (seat?.previewActorId || seat?.characterId) sendView(stream);
+  }
+}, 250);
+travelTicker.unref();
 
 server.listen(port, host, () => {
   const address = server.address();

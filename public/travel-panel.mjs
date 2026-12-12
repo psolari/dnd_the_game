@@ -1,0 +1,29 @@
+import { TRAVEL_BLUEPRINTS } from './travel-route.mjs';
+
+export function renderTravelPanel({ view, map }, ui) {
+  const { action, field, option, feedback, panelHeader, escape } = ui;
+  const travel = map?.travel;
+  const active = map?.id === view.mapId;
+  const moving = travel?.startedAt != null;
+  const sources = view.maps.filter(entry => !entry.travel);
+  return `<div class="detail-content">
+    ${panelHeader('Travel', 'compass')}
+    ${travel ? `<section class="sheet-section">
+      <h3>${escape(map.name)}</h3>
+      <p class="empty">${moving ? 'The party is travelling.' : `Journey paused at ${travel.distance * 5} ft.`}</p>
+      ${action(moving ? 'Pause travel' : 'Start or resume travel', 'travel-toggle',
+        { value: moving ? 'pause' : 'resume', variant: 'primary', disabled: !active || Boolean(view.combat) })}
+      ${!active ? '<p class="empty">Bring the party here from Scene tools to run this journey.</p>' : ''}
+      ${view.combat ? '<p class="empty">Finish the encounter before continuing the journey.</p>' : ''}
+    </section>` : ''}
+    <form data-form="create-travel-map" class="form-stack sheet-section">
+      ${field('Journey name', '<input name="name" required maxlength="64" autocomplete="off">')}
+      ${field('Route blueprint', `<select name="blueprint">${TRAVEL_BLUEPRINTS.map(([id, name]) => option(id, name)).join('')}</select>`)}
+      ${field('Source map (for a custom route)', `<select name="sourceMapId">${option('', 'Choose a static map')}${sources.map(entry => option(entry.id, entry.name)).join('')}</select>`)}
+      ${field('Pace (tiles per second)', '<input name="pace" type="number" min="0.25" max="4" step="0.25" value="1.25" required>')}
+      <p class="empty">For a custom route, lay out terrain and scenery along a north–south path and set the spawn on that path. The game repeats the pattern as the party travels.</p>
+      <button type="submit" class="button compact">Create travel map</button>
+      ${feedback()}
+    </form>
+  </div>`;
+}

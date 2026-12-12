@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createMap } from '../src/maps.mjs';
+import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
+import { characterVision, computeVisibility, SIGHT } from '../src/vision.mjs';
+
+const createTestMap = () => createMap({ id: 'vision', name: 'Dark hall', width: 30, height: 7 });
+const actor = (name, x, y, options = {}) => ({
+  id: name, name, kind: 'player', mapId: 'vision', x, y, hp: 10, maxHp: 10, ancestryId: 'human', ...options,
+});
+
+test('ambient light, carried light, darkvision range and blindness affect sight', () => {
+  const map = createTestMap();
+  map.vision = { enabled: true, ambient: 'darkness' };
+  const human = actor('human', 2, 3);
+  const dwarf = actor('dwarf', 2, 3, { ancestryId: 'dwarf' });
+  const drow = actor('drow', 2, 3, { ancestryId: 'elf', lineageId: 'elven-lineage-drow' });
+  assert.equal(characterVision(drow).darkvision, 120);
+  assert.equal(characterVision({ ...drow, senses: 'Darkvision (30 ft.)' }).darkvision, 30);
+  assert.equal(computeVisibility(map, human).at(3, 3), SIGHT.unseen);
+  assert.equal(computeVisibility(map, dwarf).at(26, 3), SIGHT.darkvision);
+  assert.equal(computeVisibility(map, dwarf).at(27, 3), SIGHT.unseen);
+  const torchbearer = { ...human, inventory: ['torch'], light: { itemId: 'torch', lit: true, fuelMs: 3_600_000, startedAt: Date.now() } };
+  const torch = computeVisibility(map, torchbearer, [torchbearer]);
+  assert.equal(torch.at(6, 3), SIGHT.bright);
+  assert.equal(torch.at(10, 3), SIGHT.dim);
+  assert.equal(torch.at(11, 3), SIGHT.unseen);
+  map.vision.ambient = 'dim';
+  assert.equal(computeVisibility(map, human).at(3, 3), SIGHT.dim);
+  assert.equal(computeVisibility(map, dwarf).at(3, 3), SIGHT.bright);
+  assert.equal(computeVisibility(map, { ...dwarf, conditions: ['blinded'] }).at(3, 3), SIGHT.unseen);
+  assert.equal(computeVisibility(map, { ...human, conditions: ['blinded'], senses: 'Blindsight (10 ft.)' }).at(3, 3), SIGHT.darkvision);
+});
+
+test('closed doors obstruct light and a Revealing Lantern exposes invisible targets only in bright light', () => {
+  const map = createTestMap();
+  map.vision = { enabled: true, ambient: 'darkness' };
+  const human = actor('human', 2, 3);
+  for (const row of map.tiles) row[5] = 'wall';
+  map.tiles[3][5] = 'stone';
+  const door = { id: 'door', type: 'wood-door', x: 5, y: 3, rotation: 0, open: false };
+  map.objects.push(door, { id: 'lamp', type: 'revealing-lantern', x: 3, y: 3, lit: true });
+  const unseen = actor('invisible', 7, 3, { conditions: ['invisible'] });
+  assert.equal(computeVisibility(map, human).at(5, 3), SIGHT.bright, 'the closed door itself is lit');
+  assert.equal(computeVisibility(map, human).at(6, 3), SIGHT.unseen);
+  assert.equal(computeVisibility(map, human).canSee(unseen), false);
+  door.open = true;
+  assert.equal(computeVisibility(map, human).canSee(unseen), true);
+  assert.equal(computeVisibility(map, human).canSee({ ...unseen, x: 10 }), false);
+  assert.equal(computeVisibility(map, human).at(10, 3), SIGHT.dim);
+});
+
+function testTable() {
+  const map = createTestMap();
+  map.spawn = { x: 2, y: 3 };
+  const state = { ...newCampaign(), maps: [map], mapId: map.id, actors: [] };
+  const dm = register(state, 'dm', 'DM').session;
+  const player = register(state, 'player', 'Player').session;
+  const other = register(state, 'player', 'Another player').session;
+  const act = (seat, type, data = {}) => perform(state, seat, { type, ...data });
+  act(player, 'createCharacter', { name: 'Merrin', ancestryId: 'human' });
+  act(other, 'createCharacter', { name: 'Rowan', ancestryId: 'dwarf' });
+  return { state, map, dm, player, other, act };
+}
+
+test('explored terrain is remembered per character and preview matches the player snapshot', () => {
+  const { state, map, dm, player, other, act } = testTable();
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'bright', remember: true });
+  map.objects.push({ id: 'lantern', type: 'lantern', x: 19, y: 3, lit: false });
+  act(dm, 'setSceneVision', { ambient: 'darkness' });
+  act(dm, 'setTile', { x: 4, y: 3, tile: 'water' });
+  const human = viewFor(state, player);
+  const dwarf = viewFor(state, other);
+  assert.equal(human.maps[0].visibility[3][4], SIGHT.remembered);
+  assert.equal(human.maps[0].tiles[3][4], 'grass', 'last seen terrain survives an unseen terrain change');
+  assert.equal(human.maps[0].objects.length, 0);
+  assert.equal(human.actors.length, 1);
+  assert.equal(dwarf.maps[0].tiles[3][4], 'water');
+  assert.ok(dwarf.maps[0].objects.some(prop => prop.id === 'lantern'));
+  act(dm, 'setVisionPreview', { actorId: player.characterId });
+  const preview = viewFor(state, dm);
+  assert.equal(preview.previewActorId, player.characterId);
+  assert.deepEqual(preview.maps, human.maps);
+  assert.deepEqual(preview.actors, human.actors);
+  assert.throws(() => act(dm, 'setSceneVision', { enabled: false }), { status: 409 });
+  act(dm, 'setVisionPreview', { actorId: null });
+
+  const saved = JSON.parse(JSON.stringify(state));
+  assert.equal(viewFor(saved, player).maps[0].tiles[3][4], 'grass');
+  act(dm, 'setSceneVision', { remember: false });
+  assert.equal(viewFor(state, player).maps[0].tiles[3][4], 'unseen');
+  assert.throws(() => act(player, 'setSceneVision', { enabled: false }), { status: 403 });
+  assert.throws(() => act(player, 'setVisionPreview', { actorId: other.characterId }), { status: 403 });
+});
+
+test('unseen participants stay out of player actor, initiative and target projections', () => {
+  const { state, map, dm, player, act } = testTable();
+  for (const row of map.tiles) row[6] = 'wall';
+  act(dm, 'spawnActor', { x: 8, y: 3, kind: 'enemy', monsterId: 'bandit', name: 'Unseen bandit' });
+  const enemy = state.actors.find(actor => actor.kind === 'enemy');
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'bright' });
+  act(dm, 'startCombat', { actorIds: [enemy.id, player.characterId] });
+  const view = viewFor(state, player);
+  assert.equal(view.maps[0].tiles[3][8], 'unseen');
+  assert.equal(view.actors.some(actor => actor.id === enemy.id), false);
+  assert.equal(view.combat.order.some(entry => entry.id === enemy.id), false);
+  assert.equal(view.log.some(entry => entry.text.includes(enemy.name) || entry.dice?.groups.some(group => group.actorId === enemy.id)), false);
+  assert.throws(() => act(player, 'attack', { targetId: enemy.id }), { status: 404 });
+});

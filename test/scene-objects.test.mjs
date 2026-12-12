@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { inLightCone, itemLight, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
+import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
+import { expireLights, newLight, nextLightExpiry, setLightBurning } from '../src/scene-objects.mjs';
+
+function table() {
+  const state = newCampaign();
+  const { session: dm } = register(state, 'dm', 'Director');
+  const { session: player } = register(state, 'player', 'Explorer');
+  const act = (session, type, data = {}) => perform(state, session, { type, ...data });
+  act(dm, 'createMap', { name: 'The Sluice', width: 16, height: 14, theme: 'stone' });
+  const map = state.maps.at(-1);
+  act(dm, 'setSpawn', { mapId: map.id, x: 3, y: 3 });
+  act(dm, 'activateMap', { mapId: map.id });
+  act(player, 'createCharacter', { name: 'Jules', ancestryId: 'human', classId: 'fighter' });
+  const actor = state.actors.find(candidate => candidate.id === player.characterId);
+  const place = (objectType, x, y) => {
+    act(dm, 'placeObject', { objectType, x, y });
+    return map.objects.at(-1);
+  };
+  const give = itemId => act(dm, 'giveItem', { actorId: actor.id, itemId });
+  return { state, dm, player, actor, map, act, give, place };
+}
+
+test('portable lanterns use oil and preserve their state when placed and picked up', () => {
+  const { state, dm, player, actor, map, act, give } = table();
+  const id = 'lantern-hooded';
+  const use = lightAction => act(player, 'useItem', { itemId: id, lightAction });
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'darkness' });
+  give(id);
+  assert.throws(() => use('light'), /Tinderbox/);
+  give('tinderbox');
+  assert.throws(() => use('light'), /flask of oil/);
+  give('oil');
+  use('light');
+  assert.equal(actor.inventory.includes('oil'), false);
+  assert.equal(actor.light.lit, true);
+  const [lantern] = lightSourcesForScene(map, state.actors);
+  assert.deepEqual([lantern.bright, lantern.dim], [30, 60]);
+  const visibility = () => viewFor(state, player).maps[0].visibility;
+  assert.equal(visibility()[3][9], 4, '30 feet of bright light');
+  assert.equal(visibility()[3][10], 3, 'dim light beyond the bright radius');
+
+  use('hood');
+  const [dimmed] = lightSourcesForScene(map, state.actors);
+  assert.deepEqual([dimmed.bright, dimmed.dim], [0, 5]);
+  assert.equal(visibility()[3][4], 3);
+  assert.equal(visibility()[3][5], 1, 'terrain farther away is remembered');
+  use('drop');
+  assert.equal(actor.light, undefined);
+  assert.equal(actor.inventory.includes(id), false);
+  const fixture = map.objects.at(-1);
+  assert.deepEqual([fixture.x, fixture.y, fixture.lit, fixture.light.hooded], [3, 3, true, true]);
+  give('oil');
+  act(player, 'interactObject', { objectId: fixture.id, action: 'refuel' });
+  assert.equal(actor.inventory.includes('oil'), false);
+  act(player, 'interactObject', { objectId: fixture.id, action: 'take-light' });
+  assert.equal(map.objects.includes(fixture), false);
+  assert.equal(actor.light.hooded, true);
+  assert.equal(actor.light.lit, true);
+  assert.ok(actor.inventory.includes(id));
+  use('extinguish');
+  assert.equal(lightSourcesForScene(map, state.actors).length, 0);
+  assert.ok(remainingLightMs(actor.light) > 0, 'extinguishing preserves unburned fuel');
+  use('light');
+  act(player, 'editCharacter', { sheet: { inventory: actor.inventory.filter(item => item !== id) } });
+  assert.equal(actor.light, undefined, 'removing the equipment also removes its light');
+});
+
+test('light profiles direct a bullseye cone and expire only after burning time', () => {
+  const profile = itemLight('lantern-bullseye');
+  assert.deepEqual([profile.bright, profile.dim], [60, 120]);
+  const cone = { x: 4, y: 4, cone: profile.cone, rotation: 1 };
+  assert.equal(inLightCone(cone, 6, 5), true);
+  assert.equal(inLightCone(cone, 5, 5), false);
+  assert.equal(inLightCone(cone, 2, 4), false);
+
+  const light = newLight('torch', { lit: true, now: 20 });
+  const actor = { inventory: ['torch', 'rations'], light };
+  const state = { actors: [actor], maps: [] };
+  assert.equal(nextLightExpiry(state), 3_600_020);
+  setLightBurning(light, false, 600_020);
+  assert.equal(nextLightExpiry(state), Infinity);
+  setLightBurning(light, true, 1_200_020);
+  assert.equal(nextLightExpiry(state), 4_200_020);
+  assert.equal(expireLights(state, 4_200_019), false);
+  assert.equal(expireLights(state, 4_200_020), true);
+  assert.deepEqual(actor.inventory, ['rations']);
+  assert.equal(actor.light, undefined);
+});
+
+test('linked triggers fire on boundary crossings and honor manual and automatic resets', () => {
+  const { state, dm, player, map, act, place } = table();
+  const plate = place('pressure-plate', 4, 3);
+  const gate = place('iron-gate', 5, 3);
+  act(dm, 'spawnActor', { kind: 'enemy', monsterId: 'bandit', name: 'Ambusher', x: 7, y: 3, hidden: true });
+  const enemy = state.actors.at(-1);
+  act(dm, 'updateObject', { objectId: plate.id, trigger: { event: 'enter', reset: 'manual', effects: [
+    { targetId: gate.id, action: 'open' }, { targetId: enemy.id, action: 'reveal' },
+  ] } });
+  const step = dx => act(player, 'step', { dx, dy: 0 });
+  step(1);
+  assert.equal(gate.open, true);
+  assert.equal(enemy.hidden, false);
+  assert.equal(plate.triggerFired, true);
+  assert.equal(viewFor(state, player).maps[0].objects.find(object => object.id === plate.id).trigger, undefined);
+  act(dm, 'updateObject', { objectId: gate.id, open: false });
+  step(-1);
+  step(1);
+  assert.equal(gate.open, false);
+  assert.throws(() => act(player, 'resetObjectTrigger', { objectId: plate.id }), { status: 403 });
+  act(dm, 'resetObjectTrigger', { objectId: plate.id });
+  step(-1);
+  step(1);
+  assert.equal(gate.open, true);
+
+  const lamp = place('brazier', 7, 5);
+  act(dm, 'updateObject', { objectId: plate.id, trigger: { event: 'leave', reset: 'auto', effects: [
+    { targetId: lamp.id, action: 'toggle' }, { targetId: enemy.id, action: 'hide' },
+  ] } });
+  step(-1);
+  assert.equal(lamp.lit, false);
+  assert.equal(enemy.hidden, true);
+  step(1);
+  assert.equal(lamp.lit, false, 'entering does not fire a leave trigger');
+  step(-1);
+  assert.equal(lamp.lit, true);
+  act(dm, 'deleteActor', { actorId: enemy.id });
+  assert.deepEqual(plate.trigger.effects, [{ targetId: lamp.id, action: 'toggle' }]);
+  act(dm, 'deleteObject', { mapId: map.id, objectId: lamp.id });
+  assert.equal(plate.trigger, undefined);
+});

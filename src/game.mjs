@@ -1,10 +1,17 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
+import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
+import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
 import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
+import { planDungeon } from '../public/map-geometry.mjs';
+import { presetActions, presetView } from './presets.mjs';
+import { createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from './travel.mjs';
 import {
-  TILE_TYPES, acceptsProp, createMap, createStarterCampaign, findPath, hasLineOfSight, isWalkable, movementCost,
+  TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight,
+  isWalkable, paintElevation, setElevationLink, stepCost,
 } from './maps.mjs';
 
 export class GameError extends Error {
@@ -92,31 +99,61 @@ function visibleCombat(state, session, actors) {
 }
 
 export function viewFor(state, session) {
-  const maps = session.role === 'dm' ? state.maps : state.maps.filter(({ id }) => id === state.mapId).map(map => ({
-    ...map,
-    objects: (map.objects ?? []).filter(object => !object.hidden).map(object => {
-      const { id, type, x, y, rotation, name, open, locked, lit, armed, spent, on, items, coins, linkId, targetMapId } = object;
+  const active = state.maps.find(map => map.id === state.mapId);
+  const preview = session.role === 'dm' && state.actors.find(actor =>
+    actor.id === session.previewActorId && actor.kind === 'player' && actor.mapId === state.mapId);
+  const full = session.role === 'dm' && !preview;
+  const viewerId = preview?.id ?? session.characterId;
+  const viewer = state.actors.find(actor => actor.id === viewerId && actor.mapId === state.mapId);
+  const viewerSessionId = preview ? Object.values(state.sessions).find(seat => seat.characterId === preview.id)?.id : session.id;
+  const restricted = !full && sceneVision(active).enabled;
+  const scene = active && !full ? projectTravelMap(active, { restricted }) : null;
+  const field = restricted ? visibleTo(state, scene, viewer) : null;
+  const positionKnown = position => !restricted || field.canSee(position);
+  const maps = full ? state.maps.map(map => ({ ...projectTravelMap(map), vision: sceneVision(map) })) : active ? [{
+    ...projectVision(state, scene, viewer, field),
+    objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
+      const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId } = object;
       return {
-        id, type, x, y, rotation, name, open, locked, lit, armed, spent, on,
-        canLink: Boolean(linkId), canTravel: Boolean(targetMapId),
+        id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on,
+        canLink: Boolean(linkId), canTravel: Boolean(targetMapId), canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
       };
     }),
-  }));
-  const actors = state.actors.filter((actor) => (
-    canSee(actor, session) && (session.role === 'dm' || actor.mapId === state.mapId)
-  ));
-  const log = state.log.filter((entry) => (
-    session.role === 'dm' || !entry.privateTo || entry.privateTo === session.id
-  )).map(({ id, text, kind, dice, animation, reading, readerId }) => ({ id, text, kind, dice, animation, reading: readerId === session.id ? reading : undefined }));
+  }] : [];
+  const actors = state.actors.filter(actor => full || (actor.mapId === state.mapId && (actor.id === viewerId
+    || (!actor.hidden && positionKnown(actor)))));
+  const actorIds = new Set(actors.map(actor => actor.id));
+  const log = state.log.flatMap(entry => {
+    const { id, text, kind, dice, animation, reading, readerId, audience } = entry;
+    if (!full && entry.privateTo && entry.privateTo !== viewerSessionId) return [];
+    if (!full && audience && !audience.includes(viewerId)) return [];
+    if (restricted && animation && (animation.mapId !== state.mapId || !actorIds.has(animation.actorId)
+      || !actorIds.has(animation.targetId) || !positionKnown(animation.from) || !positionKnown(animation.to))) {
+      return animation.targetId === viewerId ? [{ id, kind, text: 'Something happens beyond your vision.' }] : [];
+    }
+    let publicDice = restricted && dice?.groups.some(group => group.actorId)
+      ? { ...dice, groups: dice.groups.filter(group => !group.actorId || actorIds.has(group.actorId)) } : dice;
+    const targets = restricted && animation?.targets?.filter(target => actorIds.has(target.id) && positionKnown(target));
+    if (targets && targets.length !== animation.targets.length && publicDice) {
+      publicDice = { ...publicDice, groups: publicDice.groups.filter(group => group.label?.startsWith('Damage')), summary: 'Area damage' };
+    }
+    return [{ id, text, kind, dice: publicDice, animation: targets ? { ...animation, targets } : animation,
+      reading: readerId === viewerSessionId ? reading : undefined }];
+  });
   return {
     revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
+    ...(preview ? { previewActorId: preview.id } : {}),
+    ...(full ? presetView(state) : {}),
     campaignName: state.name, mode: state.combat ? 'combat' : 'free', maps, mapId: state.mapId,
     actors: actors.map((actor) => {
-      if (session.role === 'dm' || actor.id === session.characterId) return actor;
-      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove, weaponId, seatedAt } = actor;
+      if (full || actor.id === viewerId) return actor;
+      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove, weaponId, seatedAt, light } = actor;
+      const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
+        .every(point => point && field.at(point.x, point.y) >= SIGHT.darkvision));
       return {
-        id, name, mapId, x, y, kind, color, conditions, level, lastMove, weaponId, seatedAt,
+        id, name, mapId, x, y, kind, color, conditions, level, weaponId, seatedAt, light,
+        ...(seenMove ? { lastMove } : {}),
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
     }),
@@ -174,7 +211,8 @@ function controlled(state, session, actorId) {
 
 function targetFor(state, session, actor, id) {
   const target = findActor(state, id);
-  requireGame(canSee(target, session) && target.mapId === actor.mapId, 'That creature is unavailable.', 404);
+  requireGame(canSee(target, session) && target.mapId === actor.mapId
+    && playerCanSee(state, session, findMap(state, actor.mapId), target), 'That creature is unavailable.', 404);
   return target;
 }
 
@@ -205,13 +243,15 @@ function spend(combat, resource) {
   }
 }
 
-function distance(actor, target) {
-  return Math.max(Math.abs(actor.x - target.x), Math.abs(actor.y - target.y)) * 5;
+function distance(map, actor, target) {
+  const height = Math.abs(elevationAt(map, actor.x, actor.y) - elevationAt(map, target.x, target.y));
+  return Math.max(Math.abs(actor.x - target.x), Math.abs(actor.y - target.y), height) * 5;
 }
 
 function checkRange(state, actor, target, range) {
-  requireGame(distance(actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
-  requireGame(hasLineOfSight(findMap(state, actor.mapId), actor, target), 'Terrain blocks line of sight.', 409);
+  const map = findMap(state, actor.mapId);
+  requireGame(distance(map, actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
+  requireGame(hasLineOfSight(map, actor, target), 'Terrain blocks line of sight.', 409);
 }
 
 function animationLocation(kind, actor, target) {
@@ -237,14 +277,14 @@ function objectAt(map, id) {
   return object;
 }
 
-function visibleObject(map, session, id) {
+function visibleObject(state, map, session, id) {
   const object = objectAt(map, id);
-  requireGame(session.role === 'dm' || !object.hidden, 'That object is unavailable.', 404);
+  requireGame(session.role === 'dm' || (!object.hidden && playerCanSee(state, session, map, object)), 'That object is unavailable.', 404);
   return object;
 }
 
 function canReachObject(map, actor, object, reach = 5) {
-  return propTiles(object).some(tile => distance(actor, tile) <= reach
+  return propTiles(object).some(tile => distance(map, actor, tile) <= reach
     && hasLineOfSight(map, actor, tile, { ignoreObjectId: object.id, fromSeat: Boolean(actor.seatedAt) }));
 }
 
@@ -264,18 +304,163 @@ function adjacentTiles(map, state, actor, object) {
   return [...points.values()];
 }
 
+function canCloseDoor(state, map, object) {
+  return propTiles(object).every(({ x, y }) => !occupied(state, map.id, x, y) && (map.spawn.x !== x || map.spawn.y !== y));
+}
+
 function toggleDoor(state, map, object, open) {
-  if (!open) {
-    requireGame(propTiles(object).every(({ x, y }) =>
-      !occupied(state, map.id, x, y) && (map.spawn.x !== x || map.spawn.y !== y)),
-      'Clear the doorway and party spawn before closing it.', 409);
-  }
+  requireGame(open || canCloseDoor(state, map, object), 'Clear the doorway and party spawn before closing it.', 409);
   object.open = open;
 }
 
-function triggerTraps(state, map, actor) {
+function setPlacedLight(object, lit) {
+  if (object.light) {
+    if (lit && remainingLightMs(object.light) <= 0) return false;
+    setLightBurning(object.light, lit);
+  }
+  object.lit = lit;
+  return true;
+}
+
+function triggerEffect(state, map, { targetId, action }) {
+  const fixture = (map.objects ?? []).find(entry => entry.id === targetId);
+  const target = fixture ?? state.actors.find(actor => actor.id === targetId && actor.mapId === map.id && actor.kind !== 'player');
+  if (!target) return false;
+  if (action === 'reveal' || action === 'hide') {
+    target.hidden = action === 'hide';
+    return true;
+  }
+  if (!fixture) return false;
+  const kind = propType(fixture.type)?.interaction;
+  if (kind === 'door' || kind === 'loot') {
+    if (action === 'unlock') fixture.locked = false;
+    else {
+      const open = action === 'toggle' ? !fixture.open : action === 'open';
+      if (kind === 'door' && !open && !canCloseDoor(state, map, fixture)) return false;
+      if (open) fixture.locked = false;
+      fixture.open = open;
+    }
+  }
+  if (kind === 'light') return setPlacedLight(fixture, action === 'toggle' ? !fixture.lit : action === 'ignite');
+  if (kind === 'trap') fixture.armed = action !== 'disarm';
+  if (action === 'reset') {
+    fixture.triggerFired = false;
+    fixture.spent = false;
+    fixture.on = false;
+  }
+  return true;
+}
+
+function fireObjectTrigger(state, map, object, event) {
+  const trigger = object.trigger;
+  if (trigger?.event !== event || object.triggerFired || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
+  let activated = false;
+  for (const effect of trigger.effects) activated = triggerEffect(state, map, effect) || activated;
+  if (activated && trigger.reset !== 'auto') object.triggerFired = true;
+  return activated;
+}
+
+function storeLight(actor, next, now) {
+  const previous = actor.light;
+  if (previous && previous.itemId !== next.itemId && actor.inventory?.includes(previous.itemId)) {
+    const saved = actor.lightReserves ??= {};
+    saved[previous.itemId] = { ...previous, fuelMs: remainingLightMs(previous, now), lit: false, startedAt: null };
+  }
+  if (actor.lightReserves) delete actor.lightReserves[next.itemId];
+  actor.light = next;
+}
+
+function fuelLantern(actor, light, now) {
+  const index = (actor.inventory ?? []).indexOf('oil');
+  requireGame(index >= 0, 'Carry a flask of oil to fuel this light.', 409);
+  actor.inventory.splice(index, 1);
+  light.fuelMs = itemLight(light.itemId).durationMs;
+  light.startedAt = light.lit ? now : null;
+}
+
+function lightWithFire(state, actor, source) {
+  const map = findMap(state, actor.mapId);
+  const flame = lightSourcesForScene(map, state.actors).some(entry => {
+    const fixture = map.objects?.find(object => object.id === entry.objectId);
+    return entry.actorId !== actor.id && fixture?.type !== 'magic-crystal' && (!source || fixture?.id !== source.id)
+      && canReachObject(map, actor, { x: entry.x, y: entry.y, id: entry.objectId });
+  });
+  requireGame(flame || actor.inventory?.includes('tinderbox'), 'Use a Tinderbox or move beside an existing flame to light this.', 409);
+  if (!flame) spend(turnFor(state, actor, 'bonus'), 'bonus');
+}
+
+function placedLightState(object, itemId, profile, now) {
+  return object.light ??= newLight(itemId, {
+    lit: object.lit, hooded: object.hooded, rotation: object.rotation,
+    fuelMs: object.lit ? profile.durationMs : undefined, now,
+  });
+}
+
+function extinguishAction(state, actor, profile) {
+  if (profile?.oil) spend(turnFor(state, actor, 'action'), 'action');
+  else useObjectAction(state, actor);
+}
+
+function useCarriedLight(state, actor, item, action, privateTo) {
+  const now = Date.now();
+  const current = actor.light;
+  const profile = itemLight(item.id);
+  const attached = current?.itemId === item.id;
+  const next = attached ? current : actor.lightReserves?.[item.id] ?? newLight(item.id);
+  const command = action ?? (attached && current.lit ? 'extinguish' : 'light');
+  if (command === 'drop') {
+    const map = findMap(state, actor.mapId);
+    requireGame((map.objects?.length ?? 0) < 300, 'This map already has 300 objects.', 409);
+    const object = standardObject(randomUUID(), lightPropForItem(item.id), actor.x, actor.y, {
+      name: item.name, lit: next.lit, light: next, rotation: next.rotation,
+    });
+    validateObjectPosition(state, map, object);
+    useObjectAction(state, actor);
+    (map.objects ??= []).push(object);
+    actor.inventory.splice(actor.inventory.indexOf(item.id), 1);
+    if (attached) delete actor.light;
+    if (actor.lightReserves) delete actor.lightReserves[item.id];
+  } else {
+    requireGame(attached || !current?.lit, 'Extinguish your held light before switching to another one.', 409);
+    if (command === 'light') {
+      if (next.lit) return false;
+      lightWithFire(state, actor);
+      if (profile.oil && remainingLightMs(next, now) === 0) fuelLantern(actor, next, now);
+      requireGame(remainingLightMs(next, now) > 0, 'This light has burned out.', 409);
+      setLightBurning(next, true, now);
+    } else if (command === 'extinguish') {
+      if (!next.lit) return false;
+      extinguishAction(state, actor, profile);
+      setLightBurning(next, false, now);
+    } else if ((command === 'hood' || command === 'unhood') && profile.hood) {
+      spend(turnFor(state, actor, 'bonus'), 'bonus');
+      next.hooded = command === 'hood';
+    } else if (command === 'turn' && profile.cone) {
+      useObjectAction(state, actor);
+      next.rotation = (next.rotation + 1) % 4;
+    } else if (command === 'refuel' && profile.oil) {
+      useObjectAction(state, actor);
+      fuelLantern(actor, next, now);
+    } else throw new GameError('This light does not support that action.', 409);
+    storeLight(actor, next, now);
+  }
+  const verbs = { light: 'lights', extinguish: 'extinguishes', hood: 'lowers the hood on', unhood: 'raises the hood on', turn: 'turns', refuel: 'refuels', drop: 'sets down' };
+  tell(state, `${actor.name} ${verbs[command]} ${item.name}.`, 'system', privateTo);
+}
+
+function triggerTraps(state, map, actor, previousPoint) {
   for (const object of map.objects ?? []) {
-    if (propType(object.type)?.interaction !== 'trap' || !object.armed || !propCovers(object, actor.x, actor.y)) continue;
+    const inside = propCovers(object, actor.x, actor.y);
+    const previouslyInside = previousPoint && propCovers(object, previousPoint.x, previousPoint.y);
+    if (inside === Boolean(previouslyInside)) continue;
+    const event = inside ? 'enter' : 'leave';
+    if (object.trigger) {
+      if (fireObjectTrigger(state, map, object, event) && !object.hidden && !actor.hidden) {
+        tell(state, `${actor.name} triggers ${object.name}.`);
+      }
+      continue;
+    }
+    if (!inside || propType(object.type)?.interaction !== 'trap' || !object.armed) continue;
     object.hidden = false;
     object.armed = false;
     const save = rules.abilityCheck(actor, { ability: 'dex', save: true });
@@ -358,10 +543,11 @@ function advantageValue(value) {
 function attackAdvantage(state, actor, target, requested, melee, effects = {}) {
   const conditions = target.conditions ?? [];
   const attackerConditions = actor.conditions ?? [];
-  const close = distance(actor, target) <= 5;
+  const map = findMap(state, actor.mapId);
+  const close = distance(map, actor, target) <= 5;
   const threatened = !melee && state.actors.some((other) => (
     !other.hidden && other.hp > 0 && other.id !== actor.id && other.mapId === actor.mapId
-      && isAlly(actor, other) === false && distance(actor, other) <= 5
+      && isAlly(actor, other) === false && distance(map, actor, other) <= 5
   ));
   const positive = advantageValue(requested) === 1 || effects.advantage
     || conditions.some((condition) => ['blinded', 'restrained', 'paralyzed', 'stunned', 'unconscious'].includes(condition))
@@ -488,7 +674,7 @@ function startTurn(state, index, round) {
   combat.deathSaveRolled = false;
   combat.weaponEquipped = false;
   combat.objectInteraction = false;
-  if (!actor.hidden) tell(state, `Round ${round} · ${actor.name}'s turn.`, 'combat');
+  if (!actor.hidden) tell(state, `Round ${round} · ${actor.name}'s turn.`, 'combat').sightActors = [actor.id];
 }
 
 function endCombat(state) {
@@ -551,7 +737,7 @@ const sharedActions = {
     if (deathSaves) actor.deathSaves = deathSaves;
   },
 
-  move(state, session, data) {
+  move(state, session, data, directStep = false) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
@@ -560,20 +746,24 @@ const sharedActions = {
     requireGame(!actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition)),
       `${actor.name} cannot move under their current conditions.`, 409);
     const combat = turnFor(state, actor);
-    const path = findPath(map, actor, destination, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
+    const path = directStep ? [destination] : findPath(map, actor, destination,
+      (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
     requireGame(path.length, 'There is no open path to that square.', 409);
     const prone = actor.conditions?.includes('prone');
-    const cost = path.reduce((sum, { x, y }) => sum + movementCost(map, x, y) + (prone ? 5 : 0), 0);
+    const cost = path.reduce((sum, point, index) => sum + stepCost(map, path[index - 1] ?? actor, point, { prone }), 0);
     requireGame(!combat || cost <= combat.movement,
       `That path uses ${cost} ft, and ${combat?.movement ?? 0} ft remains this turn.`, 409);
     const from = { x: actor.x, y: actor.y };
     const walked = [];
+    const fromSeat = Boolean(actor.seatedAt);
     delete actor.seatedAt;
     for (const point of path) {
+      const previousPoint = { x: actor.x, y: actor.y };
+      if (!canTraverse(map, previousPoint, point, { fromSeat: fromSeat && !walked.length })) break;
+      if (combat) combat.movement -= stepCost(map, previousPoint, point, { prone });
       Object.assign(actor, point);
       walked.push(point);
-      if (combat) combat.movement -= movementCost(map, point.x, point.y) + (prone ? 5 : 0);
-      triggerTraps(state, map, actor);
+      triggerTraps(state, map, actor, previousPoint);
       if (actor.hp === 0) break;
     }
     actor.lastMove = { id: randomUUID(), from, path: walked };
@@ -584,10 +774,9 @@ const sharedActions = {
     const dx = integer(data.dx, -1, 1, 'Horizontal step');
     const dy = integer(data.dy, -1, 1, 'Vertical step');
     const map = findMap(state, actor.mapId);
-    if (!isWalkable(map, actor.x + dx, actor.y + dy)) return false;
-    if (dx && dy && (!isWalkable(map, actor.x + dx, actor.y) || !isWalkable(map, actor.x, actor.y + dy))) return false;
+    if (!canTraverse(map, actor, { x: actor.x + dx, y: actor.y + dy }, { fromSeat: Boolean(actor.seatedAt) })) return false;
     if (occupied(state, map.id, actor.x + dx, actor.y + dy, actor.id)) return false;
-    return sharedActions.move(state, session, { actorId: actor.id, x: actor.x + dx, y: actor.y + dy });
+    return sharedActions.move(state, session, { actorId: actor.id, x: actor.x + dx, y: actor.y + dy }, true);
   },
 
   attack(state, session, data) {
@@ -607,7 +796,7 @@ const sharedActions = {
       disadvantage: effects?.sap.some(({ target }) => target === actor.id),
     };
     const result = rules.resolveAttack(actor, target, {
-      attackId: data.attackId, distance: distance(actor, target),
+      attackId: data.attackId, distance: distance(findMap(state, actor.mapId), actor, target),
       context: attackAdvantage(state, actor, target, data.advantage, profile.mode !== 'ranged', mastery),
     });
     if (effects) {
@@ -657,11 +846,11 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     const targets = spell.type === 'area-save' ? state.actors.filter((other) => (
       other.mapId === target.mapId && other.hp > 0 && canSee(other, session)
-        && Math.hypot(other.x - target.x, other.y - target.y) * 5 <= spell.area.size
+        && Math.hypot(other.x - target.x, other.y - target.y, elevationAt(map, other.x, other.y) - elevationAt(map, target.x, target.y)) * 5 <= spell.area.size
         && hasLineOfSight(map, target, other)
     )) : undefined;
     const result = rules.resolveSpell(actor, target, spell.id, {
-      slotLevel: data.slotLevel, targets, distance: distance(actor, target),
+      slotLevel: data.slotLevel, targets, distance: distance(map, actor, target),
       context: attackAdvantage(state, actor, target, data.advantage, spell.attackMode !== 'ranged'),
     });
     spend(combat, resource);
@@ -808,11 +997,11 @@ const sharedActions = {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
-    const object = visibleObject(map, session, data.objectId);
+    const object = visibleObject(state, map, session, data.objectId);
     if (canReachObject(map, actor, object)) return false;
     const choices = adjacentTiles(map, state, actor, object).map(point => {
       const path = findPath(map, actor, point, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
-      return { point, path, cost: path.reduce((sum, tile) => sum + movementCost(map, tile.x, tile.y), 0) };
+      return { point, path, cost: path.reduce((sum, tile, index) => sum + stepCost(map, path[index - 1] ?? actor, tile), 0) };
     }).filter(choice => choice.path.length).sort((a, b) => a.cost - b.cost);
     requireGame(choices.length, 'There is no open path to that object.', 409);
     return sharedActions.move(state, session, { ...choices[0].point, actorId: actor.id });
@@ -842,7 +1031,7 @@ const sharedActions = {
     useObjectAction(state, actor);
     const roll = rules.abilityCheck(actor, { skill: 'perception' });
     const discovered = (map.objects ?? []).filter(object => object.hidden && object.discoverable
-      && canReachObject(map, actor, object, 10) && roll.total >= object.dc);
+      && canReachObject(map, actor, object, 10) && propTiles(object).some(tile => playerCanSee(state, session, map, tile)) && roll.total >= object.dc);
     for (const object of discovered) object.hidden = false;
     const summary = discovered.length ? `Found ${discovered.map(object => object.name).join(', ')}.` : 'Found nothing concealed nearby.';
     tell(state, `${actor.name} searches nearby. ${summary}`, 'dice', actor.hidden ? session.id : null,
@@ -853,20 +1042,72 @@ const sharedActions = {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
-    const object = visibleObject(map, session, data.objectId);
+    const object = visibleObject(state, map, session, data.objectId);
     const type = propType(object.type)?.interaction;
-    requireGame(type, 'This object is scenery.', 409);
+    requireGame(type || object.trigger?.event === 'use', 'This object is scenery.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
     const action = data.action ?? 'use';
     const privateTo = object.hidden || actor.hidden ? session.id : null;
+    const fireTrigger = () => fireObjectTrigger(state, map, object, 'use');
 
     if (type === 'read' && action === 'use') {
       if (!privateTo) tell(state, `${actor.name} inspects ${object.name}.`);
       const entry = tell(state, object.text ? `${actor.name} reads ${object.name}: ${object.text}` : `${actor.name} examines ${object.name}.`, 'system', session.id);
       entry.readerId = session.id;
-      entry.reading = { title: object.name, body: object.text || 'There is no writing on this object.' };
+      entry.reading = { title: object.name, body: object.text || propType(object.type)?.description || 'There is no writing on this object.' };
+      fireTrigger();
       return;
     }
+
+    if (type === 'light') {
+      const itemId = lightItemForProp(object.type);
+      const profile = itemLight(itemId);
+      const now = Date.now();
+      if (action === 'take-light' && itemId) {
+        requireGame(!actor.light?.lit, 'Extinguish your held light before taking this one.', 409);
+        requireGame(!object.light || profile.oil || remainingLightMs(object.light, now) > 0, 'This light has burned out.', 409);
+        const inventory = actor.inventory ??= [];
+        requireGame(inventory.length < 100, 'Your inventory is full.', 409);
+        useObjectAction(state, actor);
+        inventory.push(itemId);
+        storeLight(actor, { ...placedLightState(object, itemId, profile, now) }, now);
+        map.objects = map.objects.filter(candidate => candidate.id !== object.id);
+        clearTargetLinks(map, object.id);
+        tell(state, `${actor.name} takes ${object.name}.`, 'system', privateTo);
+        return;
+      }
+      if (action === 'use') {
+        if (itemId) {
+          const light = placedLightState(object, itemId, profile, now);
+          if (object.lit) extinguishAction(state, actor, profile);
+          else {
+            lightWithFire(state, actor, object);
+            if (profile.oil && remainingLightMs(light, now) === 0) fuelLantern(actor, light, now);
+          }
+        } else useObjectAction(state, actor);
+        requireGame(setPlacedLight(object, !object.lit), 'This light has burned out.', 409);
+        tell(state, `${actor.name} ${object.lit ? 'lights' : 'extinguishes'} ${object.name}.`, 'system', privateTo);
+        fireTrigger();
+        return;
+      }
+      if (['hood', 'unhood'].includes(action) && profile?.hood) {
+        spend(turnFor(state, actor, 'bonus'), 'bonus');
+        placedLightState(object, itemId, profile, now).hooded = action === 'hood';
+        return;
+      }
+      if (action === 'refuel' && profile?.oil) {
+        useObjectAction(state, actor);
+        fuelLantern(actor, placedLightState(object, itemId, profile, now), now);
+        return;
+      }
+      if (action === 'rotate-light' && profile?.cone) {
+        useObjectAction(state, actor);
+        object.rotation = (object.rotation + 1) % 4;
+        if (object.light) object.light.rotation = object.rotation;
+        return;
+      }
+    }
+
     useObjectAction(state, actor);
     if (['door', 'loot'].includes(type) && action === 'unlock') {
       requireGame(object.locked, 'This object is already unlocked.', 409);
@@ -883,6 +1124,7 @@ const sharedActions = {
       if (type === 'door') toggleDoor(state, map, object, open);
       else object.open = open;
       tell(state, `${actor.name} ${open ? 'opens' : 'closes'} ${object.name}.`, 'system', privateTo);
+      fireTrigger();
       return;
     }
     if (type === 'loot' && ['take', 'take-coins', 'take-all'].includes(action)) {
@@ -917,29 +1159,38 @@ const sharedActions = {
       actor.seatedAt = object.id;
       Object.assign(actor, point);
       tell(state, `${actor.name} sits on ${object.name}.`, 'system', privateTo);
+      fireTrigger();
       return;
     }
-    if (type === 'light' && action === 'use') {
-      object.lit = !object.lit;
-      tell(state, `${actor.name} ${object.lit ? 'lights' : 'extinguishes'} ${object.name}.`, 'system', privateTo);
+    if (type === 'consume' && action === 'use') {
+      requireGame(!object.spent, 'This object has already been used.', 409);
+      object.spent = true;
+      tell(state, `${actor.name} ${propType(object.type).consumes ?? 'uses'} ${object.name}.`, 'system', privateTo);
+      fireTrigger();
       return;
     }
     if (type === 'lever' && action === 'use') {
-      const fixture = (map.objects ?? []).find(entry => entry.id === object.linkId && entry.id !== object.id);
+      const fixture = !object.trigger && (map.objects ?? []).find(entry => entry.id === object.linkId && entry.id !== object.id);
       if (fixture) {
         const linkedType = propType(fixture.type)?.interaction;
         if (linkedType === 'door') {
           if (!fixture.open) fixture.locked = false;
           toggleDoor(state, map, fixture, !fixture.open);
         }
-        if (linkedType === 'light') fixture.lit = !fixture.lit;
+        if (linkedType === 'light') setPlacedLight(fixture, !fixture.lit);
         if (linkedType === 'trap') fixture.armed = !fixture.armed;
       }
+      const fired = fireTrigger();
       object.on = !object.on;
-      tell(state, `${actor.name} pulls ${object.name}.${fixture ? ' The mechanism clicks.' : ''}`, 'system', privateTo);
+      tell(state, `${actor.name} pulls ${object.name}.${fixture || fired ? ' The mechanism clicks.' : ''}`, 'system', privateTo);
       return;
     }
-    if (type === 'trap' && action === 'use') {
+    if (type === 'trap' && (action === 'use' || action === 'disarm')) {
+      if (action === 'use' && object.trigger?.event === 'use') {
+        requireGame(fireTrigger(), 'This mechanism needs to be reset.', 409);
+        tell(state, `${actor.name} triggers ${object.name}.`, 'system', privateTo);
+        return;
+      }
       requireGame(object.armed, 'The trap is already disarmed.', 409);
       const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand' });
       const success = roll.total >= object.dc;
@@ -951,6 +1202,7 @@ const sharedActions = {
     if (type === 'travel' && action === 'use') {
       requireGame(actor.kind === 'player' || session.role === 'dm', 'A party member must lead the way.', 403);
       requireGame(object.targetMapId, 'This passage has no destination yet.', 409);
+      fireTrigger();
       dmActions.activateMap(state, session, { mapId: object.targetMapId });
       return;
     }
@@ -963,6 +1215,12 @@ const sharedActions = {
       object.spent = true;
       tell(state, `${actor.name} drinks from ${object.name} and regains ${restored} HP.`, 'magic', privateTo,
         diceEvent(`${actor.name} · Healing fountain`, roll, { summary: `${restored} HP restored` }));
+      fireTrigger();
+      return;
+    }
+    if (action === 'use' && object.trigger?.event === 'use') {
+      requireGame(fireTrigger(), 'This mechanism needs to be reset.', 409);
+      tell(state, `${actor.name} triggers ${object.name}.`, 'system', privateTo);
       return;
     }
     throw new GameError('That interaction is unavailable.', 409);
@@ -995,6 +1253,41 @@ const sharedActions = {
     const item = catalogEntry('items', data.itemId);
     const index = actor.inventory?.indexOf(data.itemId) ?? -1;
     requireGame(item && index >= 0, 'That item is not in your inventory.', 409);
+    const privateTo = actor.hidden ? session.id : null;
+    if (itemLight(item.id)) return useCarriedLight(state, actor, item, data.lightAction, privateTo);
+    if (item.id === 'explorers-pack') {
+      const contents = ['backpack', 'bedroll', 'oil', 'oil', 'tinderbox', 'waterskin',
+        ...Array(10).fill('rations'), ...Array(10).fill('torch')];
+      requireGame(actor.inventory.length - 1 + contents.length <= 100, 'Make more room in your inventory before unpacking.', 409);
+      useObjectAction(state, actor);
+      actor.inventory.splice(index, 1, ...contents);
+      tell(state, `${actor.name} unpacks ${item.name}.`, 'system', privateTo);
+      return;
+    }
+    if (item.id === 'healers-kit') {
+      const target = data.targetId ? targetFor(state, session, actor, data.targetId) : state.actors.find(candidate =>
+        candidate.mapId === actor.mapId && candidate.kind === 'player' && candidate.hp === 0 && candidate.deathSaves
+        && !candidate.deathSaves.dead && !candidate.deathSaves.stable && !candidate.hidden
+        && distance(findMap(state, actor.mapId), actor, candidate) <= 5);
+      requireGame(target?.hp === 0 && target.deathSaves && !target.deathSaves.dead && !target.deathSaves.stable, 'Move within 5 ft of a dying creature to stabilize it.', 409);
+      checkRange(state, actor, target, 5);
+      spend(turnFor(state, actor, 'action'), 'action');
+      const used = actor.itemUses ??= {};
+      used[item.id] = (used[item.id] ?? 0) + 1;
+      if (used[item.id] === 10) {
+        actor.inventory.splice(index, 1);
+        delete used[item.id];
+      }
+      target.deathSaves = { successes: 0, failures: 0, stable: true, dead: false };
+      tell(state, `${actor.name} stabilizes ${target.name} with a healer’s kit.`, 'system', privateTo);
+      return;
+    }
+    if (item.id === 'rations' || item.id === 'bell') {
+      useObjectAction(state, actor);
+      if (item.id === 'rations') actor.inventory.splice(index, 1);
+      tell(state, item.id === 'rations' ? `${actor.name} eats a day’s rations.` : `${actor.name} rings a bell.`, 'system', privateTo);
+      return;
+    }
     const healingPotions = {
       'potion-of-healing': '2d4+2', 'potion-of-greater-healing': '4d4+4',
       'potion-of-superior-healing': '8d4+8', 'potion-of-supreme-healing': '10d4+20',
@@ -1002,7 +1295,11 @@ const sharedActions = {
       'potion-of-healing-supreme': '10d4+20',
     };
     const expression = item.healing ?? healingPotions[item.id];
-    requireGame(typeof expression === 'string', 'Ask your Dungeon Master to adjudicate this item.', 409);
+    if (typeof expression !== 'string') {
+      useObjectAction(state, actor);
+      tell(state, `${actor.name} wants to use ${item.name}. The Dungeon Master can resolve its effect.`, 'system', privateTo);
+      return;
+    }
     const target = data.targetId ? targetFor(state, session, actor, data.targetId) : actor;
     checkRange(state, actor, target, 5);
     const combat = turnFor(state, actor, 'bonus');
@@ -1018,6 +1315,56 @@ const sharedActions = {
 };
 
 const dmActions = {
+  ...presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, occupied, tell }),
+
+  createTravelMap(state, _session, data) {
+    return createTravelMap(state, data);
+  },
+
+  setTravelMotion(state, _session, data) {
+    return setTravelMotion(state, data, { tell });
+  },
+
+  carveDungeon(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const from = coordinates(map, data.from?.x, data.from?.y);
+    const to = coordinates(map, data.to?.x, data.to?.y);
+    const plans = planDungeon(map, from, to, data.layout, data.floor, data.width);
+    requireGame(plans.length, 'Choose a valid dungeon shape.');
+    let changed = false;
+    for (const point of plans) changed = paintTerrain(state, map, point, [point], true) || changed;
+    return changed;
+  },
+
+  paintElevation(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    requireGame(Array.isArray(data.tiles) && data.tiles.length > 0 && data.tiles.length <= 600, 'Paint up to 600 tiles at a time.');
+    const tiles = data.tiles.map(point => coordinates(map, point?.x, point?.y));
+    return paintElevation(map, tiles, data.height);
+  },
+
+  setElevationLink(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    return setElevationLink(map, coordinates(map, data.from?.x, data.from?.y), coordinates(map, data.to?.x, data.to?.y), data.connection);
+  },
+
+  setSceneVision(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const previous = sceneVision(map);
+    const { enabled = previous.enabled, remember = previous.remember, ambient = previous.ambient } = data;
+    requireGame(typeof enabled === 'boolean' && typeof remember === 'boolean' && LIGHT_LEVELS.includes(ambient),
+      'Choose valid vision and light settings.');
+    if (map.vision && previous.enabled === enabled && previous.remember === remember && previous.ambient === ambient) return false;
+    map.vision = { enabled, remember, ambient };
+  },
+
+  setVisionPreview(state, session, data) {
+    const actor = state.actors.find(actor => actor.id === data.actorId && actor.kind === 'player' && actor.mapId === state.mapId);
+    requireGame(data.actorId === null || actor, 'Choose a player character on the active map.', 404);
+    if ((session.previewActorId ?? null) === data.actorId) return false;
+    session.previewActorId = data.actorId;
+  },
+
   setCampaignName(state, _session, data) {
     state.name = text(data.name, 64, 'a campaign name');
   },
@@ -1133,12 +1480,22 @@ const dmActions = {
         'Link a door, light, or trap.');
       next.linkId = fixture?.id;
     }
+    if (data.trigger !== undefined) {
+      const trigger = configureTrigger(map, object, data.trigger, state.actors) ?? undefined;
+      if (JSON.stringify(trigger) !== JSON.stringify(object.trigger)) next.triggerFired = false;
+      next.trigger = trigger;
+      if (trigger) next.linkId = undefined;
+    }
     if (data.targetMapId !== undefined && definition.interaction === 'travel') {
       const destination = data.targetMapId ? findMap(state, data.targetMapId) : null;
       requireGame(!destination || destination.id !== map.id, 'Choose a different destination map.');
       next.targetMapId = destination?.id;
     }
     if (next.locked) next.open = false;
+    if (next.light && (changesPosition || next.lit !== object.lit)) {
+      next.light = { ...next.light, rotation: next.rotation };
+      requireGame(setPlacedLight(next, next.lit), 'This light needs fresh fuel before lighting it.', 409);
+    }
     if (changesPosition || propBlocks(next) !== propBlocks(object)) validateObjectPosition(state, map, next);
     Object.assign(object, next);
   },
@@ -1153,9 +1510,16 @@ const dmActions = {
         'Clear the bridge and the party spawn before removing it.', 409);
     }
     map.objects = map.objects.filter(candidate => candidate.id !== object.id);
-    for (const candidate of map.objects) {
-      if (candidate.linkId === object.id) delete candidate.linkId;
-    }
+    clearTargetLinks(map, object.id);
+  },
+
+  resetObjectTrigger(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const object = objectAt(map, data.objectId);
+    requireGame(object.trigger?.reset === 'manual', 'Only a manual trigger needs to be reset.', 409);
+    object.triggerFired = false;
+    object.on = false;
+    if (propType(object.type)?.interaction === 'trap') object.armed = true;
   },
 
   setSpawn(state, _session, data) {
@@ -1179,6 +1543,7 @@ const dmActions = {
 
   updateActor(state, _session, data) {
     const actor = findActor(state, data.actorId);
+    const previousMapId = actor.mapId;
     const next = { ...actor };
     if (data.name !== undefined) next.name = text(data.name, actor.kind === 'player' ? 60 : 48, 'a creature name');
     if (data.notes !== undefined) {
@@ -1210,6 +1575,7 @@ const dmActions = {
     if (relocated) {
       delete actor.lastMove;
       delete actor.seatedAt;
+      if (actor.mapId !== previousMapId) clearTargetLinks(findMap(state, previousMapId), actor.id);
     }
     updateHp(state, actor, hp);
   },
@@ -1219,6 +1585,7 @@ const dmActions = {
     requireGame(actor.kind !== 'player', 'Player characters cannot be removed through the map editor.');
     requireGame(!state.combat?.order.some(({ id }) => id === actor.id), 'Remove encounter participants after combat.', 409);
     state.actors = state.actors.filter(({ id }) => id !== actor.id);
+    clearTargetLinks(findMap(state, actor.mapId), actor.id);
   },
 
   startCombat(state, session, data) {
@@ -1237,7 +1604,7 @@ const dmActions = {
     const publicRolls = rolls.filter(({ actor }) => !actor.hidden);
     const hiddenRolls = rolls.filter(({ actor }) => actor.hidden);
     const makeDice = (label, entries) => diceEvent(label, {
-      diceGroups: entries.flatMap(({ actor, roll }) => roll.diceGroups.map((group) => ({ ...group, label: actor.name }))),
+      diceGroups: entries.flatMap(({ actor, roll }) => roll.diceGroups.map((group) => ({ ...group, label: actor.name, actorId: actor.id }))),
     });
     tell(state, 'Initiative is rolled. Turn-based play begins.', 'combat', null, makeDice('Initiative', publicRolls));
     if (hiddenRolls.length) {
@@ -1285,10 +1652,31 @@ const dmActions = {
 
 export function perform(state, session, data) {
   requireGame(data && typeof data === 'object' && typeof data.type === 'string', 'Choose an action.');
-  if (Object.hasOwn(dmActions, data.type)) {
-    requireGame(session.role === 'dm', 'Only the Dungeon Master can do that.', 403);
-    return dmActions[data.type](state, session, data);
+  const dm = Object.hasOwn(dmActions, data.type);
+  if (dm) requireGame(session.role === 'dm', 'Only the Dungeon Master can do that.', 403);
+  else requireGame(Object.hasOwn(sharedActions, data.type), 'Unknown action.', 404);
+  requireGame(!travelActionBlocked(state, session, data), 'Pause the journey before using the map.', 409);
+  requireGame(!session.previewActorId || data.type === 'setVisionPreview', 'Exit the player preview before making changes.', 409);
+  resetVisibilityCache(state);
+  const actorId = data.actorId ?? session.characterId;
+  const previousMove = state.actors.find(actor => actor.id === actorId)?.lastMove?.id;
+  const lastEvent = state.log.at(-1);
+  const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
+  if (changed === false) return false;
+  const actor = state.actors.find(actor => actor.id === actorId);
+  const moved = actor?.lastMove?.id && actor.lastMove.id !== previousMove;
+  refreshExploration(state, moved ? actor.id : undefined);
+  for (const entry of state.log.slice(state.log.indexOf(lastEvent) + 1)) {
+    const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]
+      : actor && ['combat', 'magic'].includes(entry.kind) ? [actor.id, data.targetId].filter(Boolean) : []);
+    delete entry.sightActors;
+    if (!participants.length) continue;
+    const subjects = state.actors.filter(actor => participants.includes(actor.id));
+    const map = state.maps.find(map => map.id === (entry.animation?.mapId ?? subjects[0]?.mapId));
+    if (!sceneVision(map).enabled) continue;
+    entry.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id
+      && (entry.animation?.targetId === viewer.id || subjects.every(subject => subject.id === viewer.id
+        || (!subject.hidden && visibleTo(state, map, viewer).canSee(subject))))).map(viewer => viewer.id);
   }
-  requireGame(Object.hasOwn(sharedActions, data.type), 'Unknown action.', 404);
-  return sharedActions[data.type](state, session, data);
+  return changed;
 }

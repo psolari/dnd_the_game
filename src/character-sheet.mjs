@@ -1,4 +1,5 @@
 import { abilityModifier, catalog, makeCharacter, refreshProgression, standardArray } from './rules.mjs';
+import { pruneCarriedLights } from './scene-objects.mjs';
 
 const lookups = Object.fromEntries(['abilities', 'skills', 'classes', 'ancestries', 'backgrounds', 'feats', 'items', 'weapons', 'armor', 'spells', 'conditions']
   .map(key => [key, new Map(catalog[key].map(entry => [entry.id, entry]))]));
@@ -108,7 +109,10 @@ function startingMaximum(actor) {
 }
 
 function applyEquipment(actor, input) {
-  if (present(input.inventory)) actor.inventory = available(input.inventory, lookups.items, 'inventory items', 100, true);
+  if (present(input.inventory)) {
+    actor.inventory = available(input.inventory, lookups.items, 'inventory items', 100, true);
+    pruneCarriedLights(actor);
+  }
   const variants = ['weaponId', 'armorId', 'shieldId'];
   for (const key of variants) {
     const none = { weaponId: 'unarmed-strike', armorId: 'unarmored', shieldId: null }[key];

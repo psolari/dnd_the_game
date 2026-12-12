@@ -4,7 +4,7 @@ export const PROP_CATEGORIES = [
 
 const furniture = { blocks: true };
 const seat = { ...furniture, interaction: 'seat', seatHeight: .37 };
-const surface = { ...furniture, surface: .63 };
+const surface = { ...furniture, surface: .63, interaction: 'read', verb: 'Inspect', description: 'An open surface where items can be set down.' };
 const container = { blocks: true, interaction: 'loot' };
 const door = { blocks: true, opaque: true, interaction: 'door' };
 const light = { blocks: true, interaction: 'light' };
@@ -54,6 +54,9 @@ const definitions = [
   ['torch', 'Brazier torch', 3, '#e0a051', { ...light, blocks: false }],
   ['brazier', 'Iron brazier', 3, '#dc884d', light],
   ['lantern', 'Hooded lantern', 3, '#d2ae62', { ...light, blocks: false, layer: 'detail' }],
+  ['bullseye-lantern', 'Bullseye lantern', 3, '#e2bb7a', { ...light, blocks: false, layer: 'detail' }],
+  ['revealing-lantern', 'Lantern of revealing', 3, '#dece93', { ...light, blocks: false, layer: 'detail' }],
+  ['lamp', 'Oil lamp', 3, '#b99760', { ...light, blocks: false, layer: 'detail' }],
   ['candle', 'Candelabrum', 3, '#e6c18b', { ...light, blocks: false, layer: 'detail' }],
   ['campfire', 'Campfire', 3, '#e77b4b', light],
   ['magic-crystal', 'Runelight crystal', 3, '#8d9add', light],
@@ -75,9 +78,9 @@ const definitions = [
   ['pine', 'Pine', 5, '#70a288', { blocks: true, opaque: true }],
   ['boulder', 'Boulder', 5, '#a5a69d', furniture],
   ['log', 'Fallen log', 5, '#a28261', seat],
-  ['bush', 'Berry bush', 5, '#8eac66', { layer: 'detail' }],
+  ['bush', 'Berry bush', 5, '#8eac66', { layer: 'detail', interaction: 'consume', verb: 'Pick berries', consumes: 'gathers berries from' }],
   ['flowers', 'Wildflowers', 5, '#c5a1b7', { layer: 'detail' }],
-  ['tent', 'Canvas tent', 5, '#c7a17e', { blocks: true, opaque: true, size: [2, 2] }],
+  ['tent', 'Canvas tent', 5, '#c7a17e', { ...clue, blocks: true, opaque: true, size: [2, 2], verb: 'Inspect', description: 'A place to shelter in during a rest.' }],
   ['well', 'Stone well', 5, '#a8a391', { ...furniture, ...clue }],
   ['cart', 'Handcart', 5, '#a38361', { ...container, size: [2, 1] }],
   ['market-stall', 'Market stall', 5, '#c88a73', { ...surface, size: [2, 1] }],
@@ -89,12 +92,12 @@ const definitions = [
   ['noticeboard', 'Noticeboard', 6, '#a5906b', clue],
   ['books', 'Stack of books', 6, '#a98e72', { layer: 'detail', ...clue }],
   ['scroll', 'Parchment scroll', 6, '#d5b787', { layer: 'detail', ...clue }],
-  ['mug', 'Tankard', 6, '#b69574', { layer: 'detail' }],
-  ['feast', 'Food platter', 6, '#c19762', { layer: 'detail' }],
-  ['bones', 'Scattered bones', 6, '#c7be9e', { layer: 'detail' }],
-  ['pottery', 'Painted pottery', 6, '#bd7f68', { layer: 'detail' }],
-  ['mushrooms', 'Wild mushrooms', 6, '#c38883', { layer: 'detail' }],
-  ['anvil', 'Anvil', 6, '#9da7a9', furniture],
+  ['mug', 'Tankard', 6, '#b69574', { layer: 'detail', interaction: 'consume', verb: 'Drink', consumes: 'drinks from' }],
+  ['feast', 'Food platter', 6, '#c19762', { layer: 'detail', interaction: 'consume', verb: 'Eat', consumes: 'eats from' }],
+  ['bones', 'Scattered bones', 6, '#c7be9e', { ...clue, layer: 'detail', verb: 'Inspect', description: 'A scattering of old bones.' }],
+  ['pottery', 'Painted pottery', 6, '#bd7f68', { ...clue, layer: 'detail', verb: 'Inspect', description: 'Painted pottery, perhaps left by an earlier visitor.' }],
+  ['mushrooms', 'Wild mushrooms', 6, '#c38883', { ...clue, layer: 'detail', verb: 'Inspect', description: 'Wild mushrooms grow here. Ask the Dungeon Master before eating them.' }],
+  ['anvil', 'Anvil', 6, '#9da7a9', { ...furniture, ...clue, verb: 'Inspect', description: 'A smith can use this anvil to work metal.' }],
 ];
 
 export const PROP_CATALOG = definitions.map(([id, name, category, color, options]) => Object.freeze({

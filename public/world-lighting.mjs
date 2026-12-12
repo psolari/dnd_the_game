@@ -1,24 +1,18 @@
 import { Mesh } from './world-mesh.mjs';
 import { propOccludes, propTiles } from './prop-catalog.mjs';
 import { propAnchor } from './world-props.mjs';
+import { inLightCone, lightSourcesForScene } from './light-sources.mjs';
+import { elevationAt } from './map-geometry.mjs';
 
 export const SCENE_LIGHTS = { day: 'Daylight', dusk: 'Dusk', night: 'Night' };
 const CARDINALS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const ARCHITECTURE = new Set(['wood-door', 'stone-door', 'secret-door', 'iron-gate', 'arch']);
-const lights = {
-  lantern: [4.2, 1.22, 0.62, .13, .50],
-  torch: [5.3, 1.12, 0.46, .08, .59],
-  campfire: [6.3, 1.24, 0.42, .11, .66],
-  brazier: [5.6, 1.15, 0.49, .10, .60],
-  candle: [2.8, .89, .46, .14, .40],
-  'magic-crystal': [4.4, .38, .53, 1.22, .58],
-  portal: [3.1, .44, .49, 1.08, .36],
-};
 const ambiance = {
   day: [.82, .87, .89],
   dusk: [.50, .45, .53],
   night: [.26, .34, .50],
 };
+const sceneAmbient = { bright: ambiance.day, dim: ambiance.dusk, darkness: [.05, .07, .10] };
 
 const clamp = (number, range = 1) => Math.min(range, Math.max(0, number));
 
@@ -122,8 +116,13 @@ function roofFaces(map, layout, rooms, addFace) {
     const middle = acrossX ? (maxX + minX) * .5 : (maxY + minY) * .5;
     const half = acrossX ? (maxX - minX) * .5 : (maxY - minY) * .5;
     const rise = Math.min(1.17, .37 * half + .19);
-    const point = (x, z) => [x, 1.65 + rise * Math.max(0, 1 - Math.abs((acrossX ? x : z) - middle) / (half + .32)), z];
     const boundary = (x, z) => x >= 0 && z >= 0 && x < map.width && z < map.height && layout.boundaries[z * map.width + x];
+    let roofBase = -Infinity;
+    for (const [x, z] of room.cells) {
+      roofBase = Math.max(roofBase, elevationAt(map, x, z));
+      for (const [dx, dz] of CARDINALS) if (boundary(x + dx, z + dz)) roofBase = Math.max(roofBase, elevationAt(map, x + dx, z + dz));
+    }
+    const point = (x, z) => [x, roofBase + 1.65 + rise * Math.max(0, 1 - Math.abs((acrossX ? x : z) - middle) / (half + .32)), z];
     const overhang = (x, z) => layout.roomAt(x, z) === id ? 0 : boundary(x, z) ? .59 : .13;
     for (const [x, z] of room.cells) {
       const left = x - overhang(x - 1, z);
@@ -156,7 +155,7 @@ function roofFaces(map, layout, rooms, addFace) {
         const b = point(dx === -1 ? left : right, dz === -1 ? top : bottom);
         addFace([a, b, [b[0], b[1] - .10, b[2]], [a[0], a[1] - .10, a[2]]], [.19, .15, .15]);
         if (!boundary(neighborX, neighborZ)) continue;
-        const base = map.tiles[neighborZ][neighborX] === 'wall' ? .79 : 1.53;
+        const base = elevationAt(map, neighborX, neighborZ) + (map.tiles[neighborZ][neighborX] === 'wall' ? .79 : 1.53);
         const inset = (point) => [point[0] - dx * .16, point[1] - .06, point[2] - dz * .16];
         const u = inset(a);
         const v = inset(b);
@@ -177,7 +176,7 @@ export function makeRoofs(map, layout, uncover) {
   return { mesh, faces };
 }
 
-export function bakeLighting(map, layout, objects = map.objects ?? []) {
+export function bakeLighting(map, layout, objects = map.objects ?? [], actors = []) {
   const resolution = 4;
   const width = map.width * resolution;
   const height = map.height * resolution;
@@ -198,7 +197,9 @@ export function bakeLighting(map, layout, objects = map.objects ?? []) {
     }
   }
   const wall = (x, y) => inMap(x, y) ? obstacle[key(x, y)] : 0;
-  const ambient = ambiance[map.lighting] ?? ambiance.day;
+  // The DM's atmospheric preset still colors unrestricted views.
+  const lighting = map.visibility && map.vision?.ambient;
+  const ambient = sceneAmbient[lighting] ?? ambiance[map.lighting] ?? ambiance.day;
   for (let y = 0; y < height; y++) {
     const z = (y + .5) / resolution;
     for (let x = 0; x < width; x++) {
@@ -223,7 +224,7 @@ export function bakeLighting(map, layout, objects = map.objects ?? []) {
         }
       }
       const brightness = Math.max(.31, 1 - shade);
-      const original = indoors ? [.29, .29, .34] : ambient;
+      const original = indoors ? lighting ? ambient.map(channel => channel * .8) : [.29, .29, .34] : ambient;
       samples.set(original.map(channel => channel * brightness), (y * width + x) * 3);
     }
   }
@@ -236,6 +237,8 @@ export function bakeLighting(map, layout, objects = map.objects ?? []) {
     const startZ = Math.floor(az);
     const endX = Math.floor(bx);
     const endZ = Math.floor(bz);
+    const startHeight = elevationAt(map, startX, startZ) + .68;
+    const endHeight = elevationAt(map, endX, endZ) + .15;
     let trees = 1;
     let seen = -1;
     for (let step = 1; step < count; step++) {
@@ -246,17 +249,27 @@ export function bakeLighting(map, layout, objects = map.objects ?? []) {
       if (square === seen) continue;
       seen = square;
       const barrier = wall(x, z);
-      if (barrier === 2) return 0;
-      if (barrier === 1) trees *= .54;
+      const floor = elevationAt(map, x, z);
+      const ray = startHeight + (endHeight - startHeight) * (step / count);
+      if (ray < floor || barrier === 2 && ray < floor + 1.55) return 0;
+      if (barrier === 1 && ray < floor + 2.6) trees *= .54;
     }
     return trees;
   }
 
+  const propsById = new Map(objects.map(object => [object.id, object]));
+  const sources = lightSourcesForScene({ ...map, objects }, actors);
   for (const object of objects) {
-    const light = lights[object.type];
-    if (!light || object.hidden || (!object.lit && object.type !== 'portal')) continue;
-    const [radius, red, green, blue, power] = light;
-    const center = propAnchor(object);
+    if (!object.hidden && object.type === 'portal') sources.push({ x: object.x, y: object.y, objectId: object.id, bright: 5, dim: 15, color: '#906bff' });
+  }
+  for (const source of sources) {
+    const radius = source.dim / 5;
+    const brightRadius = source.bright / 5;
+    const color = source.color.slice(1).match(/../g).map(channel => parseInt(channel, 16) / 255);
+    const prop = propsById.get(source.objectId);
+    const center = prop ? propAnchor(prop) : { x: source.x + .5, z: source.y + .5 };
+    const obstruction = new Map();
+    const sourceHeight = elevationAt(map, source.x, source.y);
     const minX = Math.max(0, Math.floor((center.x - radius) * resolution));
     const minY = Math.max(0, Math.floor((center.z - radius) * resolution));
     const maxX = Math.min(width, Math.ceil((center.x + radius) * resolution));
@@ -265,13 +278,16 @@ export function bakeLighting(map, layout, objects = map.objects ?? []) {
       const z = (y + .5) / resolution;
       for (let x = minX; x < maxX; x++) {
         const px = (x + .5) / resolution;
-        const distance = Math.hypot(px - center.x, z - center.z);
-        if (distance >= radius) continue;
-        const intensity = (1 - (distance / radius) ** 1.36) ** 2 * power * reaches(center.x, center.z, px, z);
+        const tx = Math.floor(px);
+        const tz = Math.floor(z);
+        const distance = Math.hypot(px - center.x, z - center.z, elevationAt(map, tx, tz) - sourceHeight);
+        if (distance >= radius || !inLightCone(source, px - .5, z - .5)) continue;
+        const tile = key(tx, tz);
+        if (!obstruction.has(tile)) obstruction.set(tile, reaches(center.x, center.z, tx + .5, tz + .5));
+        const intensity = (brightRadius > 0 && distance <= brightRadius ? .86 - .42 * (distance / brightRadius) ** 1.5
+          : (brightRadius ? .44 : .35) * (1 - (distance - brightRadius) / (radius - brightRadius))) * obstruction.get(tile);
         const offset = (y * width + x) * 3;
-        samples[offset] += red * intensity;
-        samples[offset + 1] += green * intensity;
-        samples[offset + 2] += blue * intensity;
+        for (let channel = 0; channel < 3; channel++) samples[offset + channel] += color[channel] * intensity;
       }
     }
   }

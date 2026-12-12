@@ -1,6 +1,7 @@
 import { propTiles, propType, propBlocks } from '../public/prop-catalog.mjs';
+import { elevationKey, linkKey, planDungeon } from '../public/map-geometry.mjs';
 
-export const MAP_PRESETS = Object.freeze(['tavern', 'crypt', 'forest-camp', 'market']);
+export const MAP_PRESETS = Object.freeze(['tavern', 'crypt', 'forest-camp', 'market', 'dungeon']);
 
 export function standardObject(id, type, x, y, options = {}) {
   const definition = propType(type);
@@ -44,6 +45,46 @@ export function applyPreset(map, theme) {
   if (!MAP_PRESETS.includes(theme)) return;
   const { width, height, tiles } = map;
   const middle = Math.floor(width / 2);
+
+  if (theme === 'dungeon' && width >= 12 && height >= 10) {
+    const division = Math.max(5, Math.floor(height * .54));
+    const left = Math.floor(middle / 2);
+    const right = Math.min(width - 4, middle + 2);
+    for (const row of tiles) row.fill('wall');
+    const carve = (from, to, tool = 'room') => {
+      for (const { x, y, tile } of planDungeon(map, from, to, tool)) tiles[y][x] = tile;
+    };
+    carve({ x: 1, y: division }, { x: width - 2, y: height - 1 });
+    carve({ x: 1, y: 1 }, { x: middle - 1, y: division });
+    carve({ x: middle + 1, y: 1 }, { x: width - 2, y: division });
+    carve({ x: left, y: division - 1 }, { x: left, y: division + 1 }, 'corridor');
+    carve({ x: right, y: division - 1 }, { x: right, y: division + 1 }, 'corridor');
+    map.spawn = { x: middle, y: height - 2 };
+    map.lighting = 'night';
+    map.elevations = { [elevationKey(right, 2)]: 1, [elevationKey(right + 1, 2)]: 1 };
+    map.elevationLinks = {
+      [linkKey({ x: right, y: 3 }, { x: right, y: 2 })]: 'stairs',
+      [linkKey({ x: right + 1, y: 3 }, { x: right + 1, y: 2 })]: 'ladder',
+    };
+    tiles[division + 1][left + 1] = 'rubble';
+    tiles[division - 1][left - 1] = 'shallow-water';
+    tiles[2][left] = 'grate';
+    tiles[division + 1][right + 1] = 'pit';
+    furnish(map, [
+      ['brazier', middle - 1, division + 1], ['lantern', right, division - 1],
+      ['iron-gate', left, division, { name: 'Crypt gate', rotation: 1, open: true }],
+      ['pressure-plate', left, division - 1, { hidden: true, discoverable: true }],
+      ['rune-trap', right, division, { hidden: true, discoverable: true }],
+      ['bones', left, 3], ['sarcophagus', left - 1, 2, { locked: true, coins: 16 }],
+      ['ornate-chest', right + 1, 4, { name: 'Watch vault coffer', items: ['potion-of-healing'], coins: 24 }],
+      ['torch', right + 1, 3], ['lever', middle - 1, division + 2, { name: 'Crypt gate lever' }],
+      ['noticeboard', middle + 1, division + 1, { name: 'Guard’s notice', text: 'Use the stair at the watch vault. Mind the marked stones underfoot.' }],
+    ]);
+    const lever = map.objects.find(object => object.type === 'lever');
+    const gate = map.objects.find(object => object.type === 'iron-gate');
+    if (lever && gate) lever.linkId = gate.id;
+    return;
+  }
 
   if (theme === 'tavern') {
     room(map, 'wood', middle);

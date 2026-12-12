@@ -11,6 +11,7 @@ const CLOTH = [0.62, 0.27, 0.27];
 const PAPER = [0.86, 0.73, 0.51];
 const POOL = [0.25, 0.51, 0.59];
 const TAU = Math.PI * 2;
+const portableLamps = new Set(['lantern', 'bullseye-lantern', 'revealing-lantern', 'lamp']);
 
 const objectInfo = {
   'wood-door': [1.68, .49], 'stone-door': [1.68, .49], 'secret-door': [1.68, .49], 'iron-gate': [1.66, .50],
@@ -21,7 +22,8 @@ const objectInfo = {
   'weapon-rack': [1.14, .75], 'signpost': [1.18, .32], noticeboard: [1.11, .38],
   chair: [.86, .27], throne: [1.15, .36], stool: [.35, .29], bench: [.43, .75],
   chest: [.60, .36], 'ornate-chest': [.64, .36], strongbox: [.25, .22],
-  flame: [.52, .37], candle: [.32, .18], lantern: [.35, .20], urn: [.44, .24], bed: [.62, .70],
+  flame: [.52, .37], candle: [.32, .18], lantern: [.35, .20], 'bullseye-lantern': [.39, .23],
+  'revealing-lantern': [.35, .20], lamp: [.24, .21], urn: [.44, .24], bed: [.62, .70],
   fountain: [.83, .46], lever: [.62, .22], 'magic-crystal': [.77, .27], boulder: [.61, .45],
   'pressure-plate': [.13, .40], trapdoor: [.14, .41], rug: [.07, .75], 'rune-trap': [.14, .44],
   mushrooms: [.24, .27], flowers: [.18, .30], books: [.17, .19], scroll: [.13, .22], feast: [.22, .22],
@@ -209,7 +211,7 @@ function doorway(g, portal) {
   }
 }
 
-function lightBase(g, id) {
+function lightBase(g, id, hooded) {
   if (id === 'torch') {
     g.pillar(0, 0, 0, .15, .08, .12, STONE, 6);
     g.line([0, .08, 0], [.08, .84, .03], .052, WOOD, 6);
@@ -226,11 +228,21 @@ function lightBase(g, id) {
     }
     g.line([-.20, .07, -.17], [.20, .07, .17], .064, DARK_WOOD);
     g.line([.21, .09, -.13], [-.20, .10, .14], .059, WOOD);
-  } else if (id === 'lantern') {
+  } else if (id === 'lamp') {
+    g.pillar(0, 0, 0, .15, .185, .07, BRASS, 10);
+    g.pillar(0, .07, 0, .185, .10, .06, shade(BRASS, 1.15), 10);
+    g.line([0, .12, 0], [0, .175, -.08], .025, DARK_WOOD, 6);
+  } else if (portableLamps.has(id)) {
     g.pillar(0, 0, 0, .14, .13, .055, DARK_WOOD, 6);
-    for (const x of [-.077, .077]) for (const z of [-.07, .07]) g.box(x, .04, z, .024, .23, .024, BRASS);
+    const metal = id === 'revealing-lantern' ? [.74, .75, .68] : BRASS;
+    for (const x of [-.077, .077]) for (const z of [-.07, .07]) g.box(x, .04, z, .024, .23, .024, metal);
     g.pillar(0, .25, 0, .14, .045, .091, IRON, 6);
-    g.line([-.05, .35, 0], [.05, .35, 0], .018, BRASS);
+    g.line([-.05, .35, 0], [.05, .35, 0], .018, metal);
+    if (hooded || id === 'bullseye-lantern') g.box(0, .06, 0, .145, .20, .14, shade(metal, .72));
+    if (id === 'bullseye-lantern') {
+      g.line([0, .17, -.07], [0, .17, -.16], .08, metal, 10);
+      g.line([0, .17, -.16], [0, .17, -.17], .057, [0.67, .77, .72], 10);
+    }
   } else {
     g.pillar(0, 0, 0, .13, .053, .06, BRASS, 8);
     for (const x of [-.13, 0, .13]) {
@@ -548,7 +560,7 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
   } else if (['wood-door', 'iron-gate', 'stone-door', 'secret-door', 'cage'].includes(type)) gate(g, object, openness);
   else if (type === 'arch' || type === 'portal') doorway(g, type === 'portal');
   else if (['fence', 'barricade', 'stairs', 'ladder', 'bridge', 'trapdoor'].includes(type)) timberStructure(g, type);
-  else if (['torch', 'brazier', 'campfire', 'lantern', 'candle'].includes(type)) lightBase(g, type);
+  else if (portableLamps.has(type) || ['torch', 'brazier', 'campfire', 'candle'].includes(type)) lightBase(g, type, object.light?.hooded ?? object.hooded);
   else if (type === 'magic-crystal') {
     g.pillar(0, 0, 0, .24, .21, .16, MORTAR, 6);
     g.pillar(0, .14, 0, .11, .15, .35, shade([.37, .41, .68], object.lit ? 1.32 : .62), 5);
@@ -588,6 +600,7 @@ export function propGlow(mesh, object, now, elevation, reducedMotion) {
     torch: [[.08, .83, .03, .15]], brazier: [[0, .60, 0, .28]], campfire: [[0, .12, 0, .37]],
     candle: [[-.13, .225, 0, .082], [0, .285, 0, .10], [.13, .225, 0, .083]],
     lantern: [[0, .10, 0, .134]],
+    'bullseye-lantern': [[0, .15, -.18, .092]], 'revealing-lantern': [[0, .10, 0, .134]], lamp: [[0, .14, -.08, .087]],
   };
   for (const [x, y, z, size] of positions[object.type] ?? []) {
     const flicker = .86 + Math.sin(time * 8.8) * .15 + Math.sin(time * 4.9) * .09;
@@ -600,7 +613,7 @@ export function propGlow(mesh, object, now, elevation, reducedMotion) {
         .022, .006, .036, [1, .60, .23, (1 - progress) * .61], 4);
     }
   }
-  if (object.type !== 'candle' && object.type !== 'lantern') {
+  if (object.type !== 'candle' && !portableLamps.has(object.type)) {
     g.ring(.008, object.type === 'campfire' ? .64 : .39, .060, [1, .64, .27, .115], 22);
   }
   return !reducedMotion;

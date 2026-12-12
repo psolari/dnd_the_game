@@ -1,4 +1,5 @@
 import { color, cross, Mesh, mix, normalize, shade } from './world-mesh.mjs';
+import { CARDINAL_DIRECTIONS, elevationAt, getElevationConnections } from './map-geometry.mjs';
 
 const PALETTE = {
   grass: [0.30, 0.37, 0.25],
@@ -9,9 +10,16 @@ const PALETTE = {
   tree: [0.29, 0.35, 0.23],
   road: [0.42, 0.37, 0.26],
   sand: [0.52, 0.44, 0.31],
+  rubble: [0.40, 0.36, 0.32],
+  'shallow-water': [0.25, 0.40, 0.38],
+  ice: [0.40, 0.63, 0.71],
+  pit: [0.11, 0.10, 0.12],
+  lava: [0.73, 0.23, 0.11],
+  grate: [0.38, 0.36, 0.32],
+  unseen: [0.07, 0.075, 0.09],
 };
 
-export const BLOCKED_TILES = new Set(['water', 'tree', 'wall']);
+export const BLOCKED_TILES = new Set(['water', 'tree', 'wall', 'pit', 'lava']);
 
 export function tileType(map, x, y) {
   const value = map.tiles?.[y]?.[x];
@@ -165,20 +173,42 @@ function water(mesh, x, z, tint, map) {
 export function terrainMesh(map) {
   const mesh = new Mesh();
   const edge = [0.17, 0.18, 0.15];
-  mesh.box(map.width / 2, -0.55, map.height / 2, map.width, 0.46, map.height, edge);
-  mesh.box(map.width / 2, -0.61, map.height / 2, map.width + 0.08, 0.075, map.height + 0.08, shade(edge, 0.82));
+  const pitDepth = map.tiles.some(row => row.includes('pit')) ? 1.25 : 0;
+  const baseY = Math.min(0, ...Object.values(map.elevations ?? {})) - .55 - pitDepth;
+  mesh.box(map.width / 2, baseY, map.height / 2, map.width, .46, map.height, edge);
+  mesh.box(map.width / 2, baseY - .06, map.height / 2, map.width + .08, .075, map.height + .08, shade(edge, .82));
   for (let z = 0; z < map.height; z++) {
     for (let x = 0; x < map.width; x++) {
       const type = tileType(map, x, z);
+      const level = elevationAt(map, x, z);
       const random = seeded(x, z);
       const mood = 0.98 + 0.08 * Math.sin(x * 0.41 + z * 0.44);
       const tint = shade(PALETTE[type], (0.88 + random * 0.24) * mood);
+      const start = mesh.values.length;
       if (type === 'wood') {
         planks(mesh, x, z, tint);
       } else if (type === 'stone') {
         pavement(mesh, x, z, tint);
-      } else if (type === 'water') {
+      } else if (['water', 'shallow-water'].includes(type)) {
         water(mesh, x, z, tint, map);
+      } else if (type === 'pit') {
+        floor(mesh, x, z, tint, -1.25);
+        for (const [dx, dz] of CARDINAL_DIRECTIONS) {
+          if (tileType(map, x + dx, z + dz) === 'pit') continue;
+          mesh.box(x + .5 + dx * .47, -1.25, z + .5 + dz * .47, dx ? .06 : 1, 1.25, dz ? .06 : 1, shade(tint, 1.5));
+        }
+      } else if (type === 'lava') {
+        floor(mesh, x, z, tint, -.07);
+        for (let index = 0; index < 4; index++) {
+          mesh.pillar(x + .20 + seeded(x, z, 8 + index) * .60, -.062, z + .17 + index * .21, .13 + random * .09, .16, .013,
+            [1, .37 + random * .18, .12], 6, random + index, .60);
+        }
+      } else if (type === 'grate') {
+        floor(mesh, x, z, [.13, .11, .10], -.13);
+        for (let index = 0; index < 6; index++) {
+          mesh.box(x + .08 + index * .168, 0, z + .5, .047, .03, 1, tint);
+          mesh.box(x + .5, 0, z + .08 + index * .168, 1, .03, .047, tint);
+        }
       } else {
         floor(mesh, x, z, tint);
         if (type === 'wall') wall(mesh, x, z, tint, map, random);
@@ -191,15 +221,85 @@ export function terrainMesh(map) {
             mesh.pillar(px, 0, pz, 0.024 + random * 0.025, 0.018, 0.008 + random * 0.014, shade(tint, 0.76 + index * 0.10), 4, random * 6);
           }
         }
+        if (type === 'rubble') {
+          for (let index = 0; index < 6; index++) {
+            const size = .035 + seeded(x, z, index + 3) * .14;
+            mesh.pillar(x + .16 + .66 * seeded(x, z, index + 12), 0, z + .13 + .74 * seeded(x, z, index + 21),
+              size, size * .55, size * .53, shade(tint, .78 + index * .06), 5, random + index);
+          }
+        }
+        if (type === 'ice') {
+          for (let index = 0; index < 3; index++) {
+            const start = x + .1 + seeded(x, z, index) * .77;
+            mesh.beam([start, .012, z + .09], [start + .07, .015, z + .70 + random * .22], .011, shade(tint, .68), 3);
+          }
+        }
+      }
+      if (level) {
+        for (let vertex = start + 1; vertex < mesh.values.length; vertex += 10) mesh.values[vertex] += level;
+      }
+      for (const [dx, dz] of CARDINAL_DIRECTIONS) {
+        const next = map.tiles[z + dz]?.[x + dx];
+        const lower = next ? elevationAt(map, x + dx, z + dz) : baseY + .46;
+        if (level <= lower || next === 'unseen' || type === 'unseen' || (!next && !level && !pitDepth && baseY === -.55)) continue;
+        const a = [x + (dx > 0 ? 1 : 0), level, z + (dz > 0 ? 1 : 0)];
+        const b = [x + (dx < 0 ? 0 : 1), level, z + (dz < 0 ? 0 : 1)];
+        mesh.quad(a, [a[0], lower, a[2]], [b[0], lower, b[2]], b, shade(tint, .53));
       }
     }
   }
+  for (const connection of getElevationConnections(map)) addElevationConnection(mesh, connection);
   return mesh;
+}
+
+function addElevationConnection(mesh, { low, high, type }) {
+  const dx = high.x - low.x;
+  const dz = high.y - low.y;
+  const lift = high.height - low.height;
+  const stone = [.48, .47, .41];
+  const wood = [.54, .34, .20];
+  const at = (distance, y, across) => [low.x + .5 + dx * distance - dz * across, y, low.y + .5 + dz * distance + dx * across];
+  if (type === 'ladder') {
+    for (const side of [-1, 1]) {
+      mesh.beam(at(.39, low.height + .05, .29 * side), at(.46, high.height + .25, .29 * side), .036, wood, 5);
+    }
+    for (let rung = .16; rung < lift + .15; rung += .19) {
+      const reach = .39 + .07 * Math.min(1, rung / lift);
+      mesh.beam(at(reach, low.height + rung, -.29), at(reach, low.height + rung, .29), .030, shade(wood, 1.16), 5);
+    }
+  } else if (type === 'stairs') {
+    const steps = lift * 5;
+    for (let index = 0; index < steps; index++) {
+      const distance = .50 * (index + .5) / steps;
+      const [x, y, z] = at(distance, low.height, 0);
+      const size = .50 / steps + .001;
+      mesh.box(x, y, z, dx ? size : .74, lift * (index + 1) / steps, dz ? size : .74, shade(stone, .92 + (index % 3) * .08));
+    }
+  } else {
+    const lowerLeft = at(0, low.height + .017, -.37), lowerRight = at(0, low.height + .017, .37);
+    const higherLeft = at(.50, high.height, -.37), higherRight = at(.50, high.height, .37);
+    mesh.quad(lowerLeft, lowerRight, higherRight, higherLeft, stone);
+    mesh.triangle(lowerLeft, higherLeft, at(.50, low.height, -.37), shade(stone, .57));
+    mesh.triangle(lowerRight, at(.50, low.height, .37), higherRight, shade(stone, .57));
+  }
 }
 
 export function gridMesh(map) {
   const mesh = new Mesh();
   const tint = [0.16, 0.17, 0.15, 0.38];
+  if (Object.keys(map.elevations ?? {}).length) {
+    for (let z = 0; z < map.height; z++) {
+      for (let x = 0; x < map.width; x++) {
+        if (['pit', 'unseen'].includes(tileType(map, x, z))) continue;
+        const y = elevationAt(map, x, z) + .046;
+        for (const edge of [.009, .991]) {
+          mesh.box(x + .5, y, z + edge, 1, .001, .017, tint);
+          mesh.box(x + edge, y, z + .5, .017, .001, 1, tint);
+        }
+      }
+    }
+    return mesh;
+  }
   for (let x = 0; x <= map.width; x++) {
     mesh.box(x, 0.046, map.height / 2, 0.017, 0.001, map.height, tint);
   }
@@ -286,6 +386,7 @@ function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
 
 export function actorMesh(mesh, actor, state, flags) {
   const { moving, phase, gait } = state;
+  const floorHeight = state.floor ?? 0;
   const { action, reaction, seat } = flags;
   const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
   const z = state.z + (flags.reducedMotion ? 0 : reaction?.offsetZ ?? 0);
@@ -296,13 +397,13 @@ export function actorMesh(mesh, actor, state, flags) {
   const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
   const accent = color(actor.color, actor.kind === 'npc' ? [0.56, 0.43, 0.31] : faction);
   const shadow = [0.13, 0.15, 0.12, alive ? 0.42 : 0.26];
-  mesh.ring(x + 0.07, 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
+  mesh.ring(x + 0.07, floorHeight + 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
   if (hit || flags.active || flags.controlled) {
-    mesh.ring(x, 0.061, z, 0.47, hit ? 0.052 : 0.031, flags.active ? amber : faction, 30);
+    mesh.ring(x, floorHeight + 0.061, z, 0.47, hit ? 0.052 : 0.031, flags.active ? amber : faction, 30);
   }
   if (!alive) {
-    mesh.beam([x - 0.24, 0.09, z - 0.16], [x + 0.22, 0.09, z + 0.16], 0.105, shade(accent, 0.64), 5);
-    mesh.pillar(x + 0.27, 0.032, z + 0.20, 0.09, 0.065, 0.115, [0.36, 0.34, 0.30], 5, yaw);
+    mesh.beam([x - 0.24, floorHeight + 0.09, z - 0.16], [x + 0.22, floorHeight + 0.09, z + 0.16], 0.105, shade(accent, 0.64), 5);
+    mesh.pillar(x + 0.27, floorHeight + 0.032, z + 0.20, 0.09, 0.065, 0.115, [0.36, 0.34, 0.30], 5, yaw);
     return { height: .28 };
   }
 
@@ -329,7 +430,7 @@ export function actorMesh(mesh, actor, state, flags) {
     const altitude = Math.max(.035, y + bob - upper * (crouch + seatDrop));
     const face = oz * Math.cos(fall * 1.48) + altitude * Math.sin(fall * 1.48);
     const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));
-    return [x + cosine * ox - sine * face, normalY, z + sine * ox + cosine * face];
+    return [x + cosine * ox - sine * face, floorHeight + normalY, z + sine * ox + cosine * face];
   };
   const pillar = (px, y, pz, start, end, height, tint, sides = 6, ratio = 1) => {
     const [a, b, c] = point(px, y, pz);
