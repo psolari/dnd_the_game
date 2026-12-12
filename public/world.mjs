@@ -7,7 +7,7 @@ import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
-import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery } from './travel-route.mjs';
+import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
 const PREVIEW = {
   id: 'preview', name: 'Hollowwatch Crossing', width: 17, height: 13, spawn: { x: 7, y: 10 },
@@ -86,6 +86,16 @@ uniform vec3 u_sky;
 uniform sampler2D u_lightmap;
 uniform sampler2D u_visibility;
 uniform sampler2D u_floor_colors;
+uniform vec2 u_travel_sight_fade;
+
+vec3 terrainColor(vec3 tint, vec3 color, vec3 haze, float fog, float sight) {
+  if (sight < 0.1) return vec3(0.019, 0.020, 0.028);
+  float gray = dot(tint, vec3(0.22, 0.70, 0.08));
+  if (sight < 0.4) return gray * vec3(0.20, 0.22, 0.30);
+  if (sight < 0.6) return vec3(gray * 0.57);
+  return mix(color * (sight < 0.9 ? 0.74 : 1.0), haze, fog);
+}
+
 void main() {
   if (u_travel_draw == ${TRAVEL_DRAW.border}.0) {
     gl_FragColor = vec4(v_color.rgb * u_sky, v_color.a);
@@ -114,23 +124,29 @@ void main() {
   float fog = smoothstep(7.0, 34.0, v_distance) * u_fog;
   vec3 color = tint * mix(shade, vec3(1.0), u_emission);
   vec2 sightGround = u_travel_draw > 0.0 ? sceneryGround : v_ground + vec2(0.0, u_travel_padding);
-  float sight = texture2D(u_visibility, clamp((floor(sightGround) + 0.5) / u_scene_size, 0.0, 1.0)).r;
-  if (sight < 0.1) {
-    gl_FragColor = vec4(vec3(0.019, 0.020, 0.028), v_color.a);
-    return;
+  vec3 sight = texture2D(u_visibility, clamp((floor(sightGround) + 0.5) / u_scene_size, 0.0, 1.0)).rgb;
+  vec3 result = terrainColor(tint, color, haze, fog, sight.r);
+  if (u_travel_draw > 0.0 && any(greaterThan(u_travel_sight_fade, vec2(0.0)))) {
+    // Fade newly visible scenery in after the boundary and obscured scenery out before it.
+    // The current view always limits what can be drawn.
+    vec2 fade = u_travel_sight_fade * (1.0 - step(sight.rr, sight.gb));
+    vec2 hidden = 1.0 - step(vec2(0.1), sight.gb);
+    float occlusion = dot(fade, hidden);
+    if (u_travel_draw == ${TRAVEL_DRAW.scenery}.0 && occlusion > 0.0
+        && texture2D(u_floor_colors, sceneryGround / u_scene_size).a > 0.5) {
+      // Let geometry fade away above the changing floor instead of leaving a solid black silhouette.
+      float threshold = fract(dot(mod(gl_FragCoord.xy, 13.0), vec2(0.754877, 0.56984)));
+      if (threshold >= 1.0 - occlusion) discard;
+      fade *= 1.0 - hidden;
+    }
+    if (fade.x > 0.0) {
+      result = mix(result, terrainColor(tint, color, haze, fog, sight.g), fade.x);
+    }
+    if (fade.y > 0.0) {
+      result = mix(result, terrainColor(tint, color, haze, fog, sight.b), fade.y);
+    }
   }
-  if (sight < 0.4) {
-    float memory = dot(tint, vec3(0.22, 0.70, 0.08));
-    gl_FragColor = vec4(memory * vec3(0.20, 0.22, 0.30), v_color.a);
-    return;
-  }
-  if (sight < 0.6) {
-    float gray = dot(tint, vec3(0.22, 0.70, 0.08));
-    gl_FragColor = vec4(vec3(gray * 0.57), v_color.a);
-    return;
-  }
-  if (sight < 0.9) color *= 0.74;
-  gl_FragColor = vec4(mix(color, haze, fog), v_color.a);
+  gl_FragColor = vec4(result, v_color.a);
 }`;
 
 function travelBorder(width, height) {
@@ -184,6 +200,7 @@ function createGraphics(canvas) {
   const travelShift = gl.getUniformLocation(program, 'u_travel_shift');
   const travelPadding = gl.getUniformLocation(program, 'u_travel_padding');
   const travelDraw = gl.getUniformLocation(program, 'u_travel_draw');
+  const travelSightFade = gl.getUniformLocation(program, 'u_travel_sight_fade');
   const floorColors = gl.getUniformLocation(program, 'u_floor_colors');
   const dimensions = gl.getUniformLocation(program, 'u_scene_size');
   const sky = gl.getUniformLocation(program, 'u_sky');
@@ -280,16 +297,17 @@ function createGraphics(canvas) {
       const atmosphere = { dusk: [.68, .61, .72], night: [.40, .48, .66] }[map.lighting] ?? [.95, .97, .95];
       gl.uniform3fv(sky, atmosphere);
     },
-    setVisibility(grid, width, height) {
+    setVisibility(grid, width, height, travelLevels) {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, sight);
-      const data = grid ? Uint8Array.from(grid.flat(), level => Math.round(level * 255 / 4)) : Uint8Array.of(255);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, grid ? width : 1, grid ? height : 1, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, data);
+      const format = travelLevels ? gl.RGB : gl.LUMINANCE;
+      const data = travelLevels ?? (grid ? Uint8Array.from(grid.flat(), level => Math.round(level * 255 / 4)) : Uint8Array.of(255));
+      gl.texImage2D(gl.TEXTURE_2D, 0, format, grid ? width : 1, grid ? height : 1, 0, format, gl.UNSIGNED_BYTE, data);
     },
     setRoofs(mesh) {
       roofCount = upload(roof, mesh, gl.STATIC_DRAW);
     },
-    paint(camera, objects, visualEffects, grid, shift, traveling) {
+    paint(camera, objects, visualEffects, grid, shift, traveling, travelSight) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(matrix, false, camera.matrix);
@@ -299,6 +317,7 @@ function createGraphics(canvas) {
       gl.uniform1f(roofPass, 0);
       gl.uniform1f(travelShift, shift);
       gl.uniform1f(travelPadding, traveling ? TRAVEL_PADDING : 0);
+      gl.uniform2f(travelSightFade, travelSight?.reveal ?? 0, travelSight?.conceal ?? 0);
       gl.uniform1f(travelDraw, boardKey ? TRAVEL_DRAW.border : 0);
       draw(board, boardCount);
       if (traveling) {
@@ -353,7 +372,15 @@ const FALLBACK_COLORS = {
   lava: '#9e421f', grate: '#635a4f', unseen: '#11121b',
 };
 
-function fallbackTerrain(ctx, camera, map, width, height, grid, atlas, shift, boardHeight) {
+function fallbackShade(base, sample, sight) {
+  const gray = base[0] * .22 + base[1] * .70 + base[2] * .08;
+  if (sight === 0) return [5, 5, 7];
+  if (sight === 1) return [gray * .20, gray * .22, gray * .30];
+  if (sight === 2) return [gray * .57, gray * .57, gray * .57];
+  return base.map((channel, index) => Math.min(255, channel * (sample[index] ?? .6) * (sight === 3 ? .74 : 1)));
+}
+
+function fallbackTerrain(ctx, camera, map, width, height, grid, atlas, shift, boardHeight, travelSight) {
   const squares = [];
   const board = [[0, -.1, 0], [map.width, -.1, 0], [map.width, -.1, boardHeight], [0, -.1, boardHeight]]
     .map(point => project(camera, point, width, height));
@@ -386,9 +413,16 @@ function fallbackTerrain(ctx, camera, map, width, height, grid, atlas, shift, bo
     const sample = atlas.at(x, y);
     const sight = map.visibility?.[y]?.[x] ?? 4;
     const base = [1, 3, 5].map(offset => parseInt(ground.slice(offset, offset + 2), 16));
-    const gray = base[0] * .22 + base[1] * .70 + base[2] * .08;
-    const channels = sight === 0 ? [5, 5, 7] : sight === 1 ? [gray * .20, gray * .22, gray * .30]
-      : sight === 2 ? [gray * .57, gray * .57, gray * .57] : base.map((channel, index) => Math.min(255, channel * (sample[index] ?? .6) * (sight === 3 ? .74 : 1)));
+    let channels = fallbackShade(base, sample, sight);
+    if (travelSight?.reveal || travelSight?.conceal) {
+      const index = (y * map.width + x) * 3;
+      for (const [offset, weight] of [[1, travelSight.reveal], [2, travelSight.conceal]]) {
+        const nearby = Math.round(travelSight.levels[index + offset] * 4 / 255);
+        if (!weight || nearby >= sight) continue;
+        const other = fallbackShade(base, sample, nearby);
+        channels = channels.map((channel, i) => mix(channel, other[i], weight));
+      }
+    }
     ctx.fillStyle = `rgb(${channels.map(Math.round).join(',')})`;
     ctx.strokeStyle = grid ? '#21291c' : ctx.fillStyle;
     ctx.fill();
@@ -462,6 +496,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let routeWindow;
   let routeClock;
   let routePlayback;
+  let travelSight;
   let litTrailMap;
   let routeShift = 0;
   let traveling = false;
@@ -578,7 +613,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       return atlas.coverage[y * map.width + x] || Math.min(2, sight === 2 ? 2 : 1);
     })) : undefined;
     graphics?.setLighting(scene, atlas);
-    graphics?.setVisibility(frameVisibility ?? scene.visibility, scene.width, scene.height);
+    graphics?.setVisibility(frameVisibility ?? scene.visibility, scene.width, scene.height, travelSight?.levels);
     const props = frameVisibility ? sceneObjects.filter(object => visibilityAt(object.x, object.y) >= 2).map(object => object.id).join('|') : undefined;
     if (props !== visibleProps) {
       visibleProps = props;
@@ -663,6 +698,27 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       updateProps((scenery ?? map).objects ?? [], now, reset);
       updateArchitecture();
     }
+    syncTravelSight(route);
+  }
+
+  function syncTravelSight({ previous, next }) {
+    if (!scenery?.visibility || (!previous && !next)) {
+      travelSight = undefined;
+      return;
+    }
+    if (scenery !== travelSight?.scenery || previous !== travelSight.previous || next !== travelSight.next) {
+      const levels = travelSightLevels(scenery, previous, next);
+      travelSight = { scenery, previous, next, levels };
+      graphics?.setVisibility(scenery.visibility, scenery.width, scenery.height, levels);
+    }
+    // Keep the fade time comparable at different journey speeds and leave a fully visible middle.
+    const span = Math.min(.45, scenery.travel.pace * .18);
+    const fade = amount => {
+      const t = clamp(amount / span, 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    travelSight.reveal = previous && !reducedMotion.matches ? 1 - fade(routeShift) : 0;
+    travelSight.conceal = next && !reducedMotion.matches ? 1 - fade(1 - routeShift) : 0;
   }
 
   function update(state = {}) {
@@ -1073,14 +1129,14 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       drawCombatEffect(effects, clip, source, target, reducedMotion.matches);
     }
     if (graphics) {
-      graphics.paint(camera, mesh, effects, mode === 'overhead' && !traveling, routeShift, traveling);
+      graphics.paint(camera, mesh, effects, mode === 'overhead' && !traveling, routeShift, traveling, travelSight);
     } else if (context2d) {
       context2d.setTransform(ratio, 0, 0, ratio, 0, 0);
       context2d.clearRect(0, 0, width, height);
       const scene = scenery ?? map;
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
-        width, height, mode === 'overhead' && !traveling, atlas, shift, map.height);
+        width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
       for (const object of sceneObjects) {
         if (indoorsBlocked(object.x, object.y)) continue;
         const anchor = propAnchor(object, elevationAt(scene, object.x, object.y));
@@ -1088,12 +1144,18 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         if (z < 0 || z > map.height) continue;
         const point = project(camera, [anchor.x, anchor.height, z], width, height);
         if (!point) continue;
+        if (travelSight) {
+          const index = (object.y * scene.width + object.x) * 3;
+          context2d.globalAlpha = 1 - (travelSight.levels[index + 1] === 0 ? travelSight.reveal : 0)
+            - (travelSight.levels[index + 2] === 0 ? travelSight.conceal : 0);
+        }
         const color = propType(object.type)?.color ?? '#ad885c';
         context2d.fillStyle = color;
         context2d.fillRect(point.x - 5, point.y - 5, 10, 10);
         context2d.strokeStyle = '#1e2520';
         context2d.strokeRect(point.x - 5, point.y - 5, 10, 10);
       }
+      context2d.globalAlpha = 1;
       for (const entry of [...seen].reverse()) {
         if (visibilityAt(entry.actor.x, entry.actor.y) < 2) continue;
         context2d.beginPath();
@@ -1248,7 +1310,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const scene = scenery ?? map;
     graphics?.setTerrain(map, scenery);
     if (atlas) graphics?.setLighting(scene, atlas);
-    graphics?.setVisibility(frameVisibility ?? scene.visibility, scene.width, scene.height);
+    graphics?.setVisibility(frameVisibility ?? scene.visibility, scene.width, scene.height, travelSight?.levels);
     if (roofs) graphics?.setRoofs(roofs.mesh);
     renderStaticProps();
     schedule();

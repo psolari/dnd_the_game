@@ -124,10 +124,34 @@ export function travelScenery(map) {
     spawn: { ...map.spawn, y: map.spawn.y + padding }, travelRowOffset: map.travelRowOffset - padding };
 }
 
+export function travelSightLevels(scenery, previous, next) {
+  const { width, height, visibility, travelRowOffset } = scenery;
+  const levels = new Uint8Array(width * height * 3);
+  const rowAt = (view, worldRow) => {
+    if (!view) return undefined;
+    const row = worldRow - view.travelRowOffset;
+    return row === -1 ? view.travel.leadingRow?.visibility : view.visibility?.[row];
+  };
+  const channel = level => Math.round(level * 255 / 4);
+  for (let y = 0; y < height; y++) {
+    const before = rowAt(previous, y + travelRowOffset);
+    const after = rowAt(next, y + travelRowOffset);
+    for (let x = 0; x < width; x++) {
+      const current = visibility[y][x];
+      const index = (y * width + x) * 3;
+      levels[index] = channel(current);
+      levels[index + 1] = channel(before?.[x] ?? current);
+      levels[index + 2] = channel(after?.[x] ?? current);
+    }
+  }
+  return levels;
+}
+
 export function createTravelPlayback() {
   const slices = [];
   let distance;
   let lastFrame;
+  let previousView;
 
   return {
     receive(map, now) {
@@ -149,11 +173,12 @@ export function createTravelPlayback() {
       distance = Math.min(projectedAt + 1, distance + Math.max(0, now - lastFrame) / 1000 * pace);
       lastFrame = Math.max(lastFrame, now);
       while (slices.length > 1 && distance >= slices[0].travel.projectedAt + 1) {
-        slices.shift();
+        previousView = slices.shift();
         distance = Math.max(distance, slices[0].travel.projectedAt);
       }
       const map = slices[0];
-      return { map, moving: true, shift: Math.max(0, distance - map.travel.projectedAt) };
+      return { map, moving: true, shift: Math.max(0, distance - map.travel.projectedAt),
+        previous: previousView, next: slices[1] };
     },
   };
 }

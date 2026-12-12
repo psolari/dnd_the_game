@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTravelPlayback, materializeRoute, travelDistance, travelFrame, travelScenery } from '../public/travel-route.mjs';
+import { createTravelPlayback, materializeRoute, travelDistance, travelFrame, travelScenery, travelSightLevels } from '../public/travel-route.mjs';
 import { createMap, isWalkable } from '../src/maps.mjs';
 import { standardObject } from '../src/map-prefabs.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from '../src/travel.mjs';
@@ -124,6 +124,34 @@ test('restricted playback advances at an even pace across irregularly received s
   receive(3250, 7450);
   checkFrame(7450, 2, .05);
   checkFrame(7500, 2, .1);
+});
+
+test('travel sight transitions align past and upcoming views to the same terrain', () => {
+  const map = (row, visibility, leading) => ({
+    width: 1, height: 3, spawn: { x: 0, y: 1 }, visibility: visibility.map(sight => [sight]),
+    tiles: [['grass'], ['grass'], ['grass']], travelRowOffset: -row,
+    travel: { projected: true, projectedAt: row, startedAt: 1000, sampledAt: 1000 + row * 1000,
+      pace: 1, leadingRow: { tiles: ['grass'], visibility: [leading] } },
+  });
+  const first = map(0, [4, 3, 0], 2);
+  const second = map(1, [2, 0, 4], 0);
+  const third = map(2, [0, 0, 3], 4);
+  const playback = createTravelPlayback();
+  playback.receive(first, 0);
+  playback.receive(second, 1000);
+  assert.equal(playback.frame(1250).next, second);
+  playback.receive(third, 2010);
+  const frame = playback.frame(2250);
+  assert.equal(frame.map, second);
+  assert.equal(frame.previous, first);
+  assert.equal(frame.next, third);
+
+  const scenery = travelScenery(second);
+  const values = travelSightLevels(scenery, frame.previous, frame.next);
+  const row = y => [...values.slice((y + 2) * 3, (y + 3) * 3)];
+  assert.deepEqual(row(0), [128, 128, 0], 'the former leading row stays aligned after moving onto the board');
+  assert.deepEqual(row(1), [0, 255, 191], 'the current mask remains authoritative even if adjacent views see this tile');
+  assert.deepEqual(row(2), [255, 191, 255], 'the departing row keeps its current sight as it leaves the board');
 });
 
 test('the entering route row carries only scenery within the restricted viewer’s sight', () => {
