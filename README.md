@@ -220,6 +220,10 @@ The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 
 
 This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reaction spells beyond Shield, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
 
+## Backlog
+
+- In the DM overhead view, click and drag to rotate the camera angle like the character camera. Use WASD to pan and the mouse wheel to zoom in and out.
+
 ## Verification
 
 ```sh
