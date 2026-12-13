@@ -163,13 +163,17 @@ export function createCombatTimeline() {
         seen.add(event.id);
         if (seen.size > 240) seen.delete(seen.values().next().value);
         const clip = event.kind === 'drink' ? { duration: DRINK_DURATION } : clipFor(event);
-        pending.push({ ...clip, event, queued: now, start: null, launch: null, reveal: null, blade: [] });
+        pending.push({ ...clip, event, queued: now, start: null, launch: null, ready: !event.waitForRoll, blade: [] });
       }
     },
 
-    reveal(id, now) {
+    reveal(id) {
       const item = pending.find(entry => entry.event.id === id);
-      if (item) item.reveal = now;
+      if (item) item.ready = true;
+    },
+
+    clear() {
+      pending.length = 0;
     },
 
     frame(now, poses, reducedMotion = false) {
@@ -181,17 +185,12 @@ export function createCombatTimeline() {
       for (let index = 0; index < pending.length;) {
         const item = pending[index];
         const visual = poses.get(item.event.actorId);
-        if (item.start === null && (occupied.has(item.event.actorId) || walkingToOrigin(item, visual, now))) {
+        if (!item.ready || (item.start === null && (occupied.has(item.event.actorId) || walkingToOrigin(item, visual, now)))) {
           index++;
           continue;
         }
         item.start ??= now;
-        if (item.event.waitForRoll && item.reveal === null && now - item.queued > 7400) item.reveal = now;
-        const hold = item.releaseAt - 27;
-        const raw = now - item.start;
-        const elapsed = item.event.waitForRoll
-          ? item.reveal === null ? Math.min(raw, hold) : raw - Math.max(0, item.reveal - item.start - hold)
-          : raw;
+        const elapsed = now - item.start;
         if (elapsed >= item.duration) {
           pending.splice(index, 1);
           continue;
@@ -225,7 +224,7 @@ export function createCombatTimeline() {
         }
         frames.push(frame);
       }
-      return { frames, attacks, drinks, reactions, active: pending.length > 0 };
+      return { frames, attacks, drinks, reactions, active: pending.some(item => item.ready) };
     },
   };
 }

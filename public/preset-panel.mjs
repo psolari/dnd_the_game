@@ -1,4 +1,5 @@
 import { MAX_GROUP_MEMBERS, MAX_PIECE_SIZE, presetSize, rotatePresetPoint, selectionBounds } from './preset-geometry.mjs';
+import { confirmAction } from './action-confirmation.mjs';
 
 const tools = new Set(['preset-capture', 'preset-stamp', 'preset-spawn']);
 
@@ -213,7 +214,8 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
     }
     if (command === 'preset-delete-piece' || command === 'preset-delete-group') {
       const prefab = command === 'preset-delete-piece';
-      if (!confirm(prefab ? 'Remove this prefab from the library?' : 'Remove this enemy group from the library?')) return;
+      const kind = prefab ? 'prefab' : 'enemy group';
+      if (!await confirmAction(`Remove this ${kind} from the library?`, `Remove ${kind}`)) return;
       const type = prefab ? 'deleteDungeonPiece' : 'deleteEnemyGroup';
       if (await run(type, { presetId: value }) && placement?.id === value) {
         placement = null;

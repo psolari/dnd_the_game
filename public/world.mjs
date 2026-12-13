@@ -1441,7 +1441,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   return {
     update,
     revealCombat(id) {
-      combatTimeline.reveal(id, performance.now());
+      combatTimeline.reveal(id);
+      schedule();
+    },
+    clearCombatAnimations() {
+      combatTimeline.clear();
       schedule();
     },
     rotate(amount) {

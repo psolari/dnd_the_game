@@ -1,4 +1,5 @@
 import { createDiceTray } from './dice.mjs';
+import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { requestCampaign, storedToken, storeToken } from './campaign-api.mjs';
 import { createSoundPanel } from './sound-panel.mjs';
 import { characterWorkbench } from './character-workbench.mjs';
@@ -225,9 +226,12 @@ function acceptView(next) {
   const changedCharacter = view?.role === 'player'
     && (view.characterId !== next.characterId || view.characterOutOfPlay !== next.characterOutOfPlay);
   const changedPlayerScene = view && !isDM() && (changedCharacter || next.mapId !== view.mapId);
-  if (changedPlayerScene) {
+  const changedPerspective = changedPlayerScene || next.previewActorId !== view?.previewActorId;
+  if (changedPerspective) {
+    cancelConfirmation();
     pendingAttacks.clear();
     diceTray.reset();
+    world?.clearCombatAnimations();
   }
   if (changedCharacter) {
     selectedId = null;
@@ -238,7 +242,7 @@ function acceptView(next) {
     playerCamera = 'follow';
   }
   const previousEntries = new Set((view?.log ?? []).map(({ id }) => id));
-  const fresh = view && !changedPlayerScene && wasPreview === Boolean(next.previewActorId)
+  const fresh = view && !changedPerspective
     ? (next.log ?? []).filter(({ id }) => !previousEntries.has(id)) : [];
   const reading = fresh.findLast(entry => entry.reading);
   if (!$('#chronicle').open) unreadChat += fresh.filter(entry => entry.kind === 'chat').length;
@@ -1186,6 +1190,8 @@ function leave() {
   stream = null;
   diceTray.reset();
   pendingAttacks.clear();
+  cancelConfirmation();
+  world?.clearCombatAnimations();
   unreadChat = 0;
   $('#chronicle').open = false;
   if ($('#reading-dialog').open) $('#reading-dialog').close();
@@ -1316,11 +1322,11 @@ async function castAt(targetId) {
   const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId };
   const target = actorBy(targetId);
   const spell = data('spells', preparedSpell);
+  if (selectedSpellSlot) payload.slotLevel = selectedSpellSlot === 'pact' ? 'pact' : Number(selectedSpellSlot);
   if (!isDM() && isOffensiveSpell(spell) && needsAttackConfirmation(currentActor(), target)) {
-    if (!confirm(`Cast ${spell.name} at ${target.name}? They are friendly or neutral.`)) return;
+    if (!await confirmAction(`Cast ${spell.name} at ${target.name}?`, 'Cast spell', 'This target is friendly or neutral.')) return;
     payload.confirmNonHostile = true;
   }
-  if (selectedSpellSlot) payload.slotLevel = selectedSpellSlot === 'pact' ? 'pact' : Number(selectedSpellSlot);
   if (await run('cast', payload)) {
     preparedSpell = null;
     selectedSpellSlot = '';
@@ -1538,7 +1544,7 @@ async function clickTile(x, y) {
   finally { moving = false; }
 }
 
-function clickActor(id) {
+async function clickActor(id) {
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt) return;
   const target = actorBy(id);
   if (!target) return;
@@ -1554,7 +1560,7 @@ function clickActor(id) {
   const combat = viewedCombat();
   if (!inMapEditor() && !combat?.reaction && actor && actor.id !== id) {
     const confirmNonHostile = !isDM() && needsAttackConfirmation(actor, target);
-    if (confirmNonHostile && !confirm(`Attack ${target.name}? They are friendly or neutral.`)) return;
+    if (confirmNonHostile && !await confirmAction(`Attack ${target.name}?`, 'Attack', 'This target is friendly or neutral.')) return;
     selectedId = id;
     renderMapControls();
     const attackId = actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined;
@@ -1779,7 +1785,8 @@ document.addEventListener('click', async (event) => {
   }
   if (command === 'delete-map' && inMapEditor()) {
     const map = viewedMap();
-    if (!map || !confirm(`Delete ${map.name}? Its terrain, objects, and creatures will be removed. Player characters and journal entries are kept.`)) return;
+    if (!map || !await confirmAction(`Delete ${map.name}?`, 'Delete map',
+      'This removes the terrain, objects, and creatures on this map. Player characters and journal entries stay in the campaign.')) return;
     const fallback = map.storey?.rootId === map.id ? undefined : map.storey?.rootId;
     button.disabled = true;
     try {
@@ -1833,8 +1840,12 @@ document.addEventListener('click', async (event) => {
   if (command === 'prop-rotate-brush') { propRotation = (propRotation + 1) % 4; render(); }
   if (command === 'object-select') selectObject(value);
   if (command === 'object-clear') { selectedObjectId = null; render(); }
-  if (command === 'object-delete' && selectedObject() && confirm(`Remove ${selectedObject().name}?`)) {
-    await run('deleteObject', { mapId: viewedMap()?.id, objectId: selectedObjectId });
+  if (command === 'object-delete') {
+    const object = selectedObject();
+    const mapId = viewedMap()?.id;
+    if (object && await confirmAction(`Remove ${object.name}?`, 'Remove object')) {
+      await run('deleteObject', { mapId, objectId: object.id });
+    }
   }
   if (command === 'object-rotate' && selectedObject()) {
     await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, rotation: (selectedObject().rotation + 1) % 4 });
@@ -1896,7 +1907,9 @@ document.addEventListener('click', async (event) => {
     preparedSpell = null;
     render();
   }
-  if (command === 'delete-actor' && confirm(`Remove ${actorBy(value)?.name || 'this actor'} from the campaign?`)) run('deleteActor', { actorId: value });
+  if (command === 'delete-actor' && await confirmAction(`Remove ${actorBy(value)?.name || 'this actor'} from the campaign?`, 'Remove creature')) {
+    run('deleteActor', { actorId: value });
+  }
   if (isDM() && (command === 'take-character-out-of-play' || command === 'bring-back-character')) {
     const present = command === 'bring-back-character';
     button.disabled = true;

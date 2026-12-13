@@ -1,10 +1,11 @@
 const TAU = Math.PI * 2;
 const MAX_VISIBLE = 5;
-const MAX_PENDING = 3;
+const MAX_PENDING_NON_ATTACKS = 3;
 const TUMBLE_MS = 960;
 const ATTACK_TUMBLE_MS = 720;
 const DAMAGE_TUMBLE_MS = 610;
 const PAUSE_MS = 5400;
+const QUEUED_PAUSE_MS = 620;
 const hues = [[135, 79, 49], [69, 93, 136], [109, 72, 133], [53, 110, 91], [142, 61, 70]];
 const models = new Map();
 
@@ -247,12 +248,17 @@ function rollForEntry(entry) {
   const roll = entry.dice;
   if (!roll.attack) return normalize(roll);
   const checks = roll.groups.filter(group => group.label === 'Attack');
-  if (!checks.length) return normalize(roll);
+  if (!checks.length) {
+    const result = normalize(roll);
+    if (result) result.attackReveal = entry.id;
+    return result;
+  }
   const { verdict, checkTotal, hit, damage } = roll.attack;
   const attackMiss = hit === false;
   const checkStage = normalize({
     ...roll, label: `${roll.label} · To hit`, groups: checks, total: checkTotal, summary: verdict, outcome: hit ? 'success' : 'failure',
   }, 1);
+  if (!checkStage) return null;
   checkStage.attackReveal = entry.id;
   checkStage.stage = 'attack';
   checkStage.overflow = 0;
@@ -287,11 +293,12 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
   const narration = element.querySelector('[data-dice-narration]');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const seen = new Set();
-  const queue = [];
+  let queue = [];
   let primed = false;
   let active = null;
   let animation = 0;
   let timer = 0;
+  let settledAt = null;
   let progress = 1;
 
   function paint() {
@@ -319,6 +326,7 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
 
   function settle() {
     progress = 1;
+    settledAt = performance.now();
     paint();
     element.dataset.state = 'settled';
     readout.dataset.outcome = active.outcome ?? '';
@@ -344,22 +352,33 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
     }));
     summary.textContent = [active.summary, active.overflow ? `+${active.overflow} more ${active.overflow === 1 ? 'die' : 'dice'}` : ''].filter(Boolean).join(' · ');
     narration.textContent = [active.label, ...active.groups.map(groupText), active.total === null ? '' : `Total ${active.total}`, active.summary].filter(Boolean).join('. ');
-    if (active.attackReveal) {
-      onAttackReveal?.(active.attackReveal);
-      active.attackReveal = null;
-    }
     if (active.follow) {
       const follow = active.follow;
       timer = setTimeout(() => show(follow), motion.matches ? 850 : 1100);
     } else {
-      timer = setTimeout(next, PAUSE_MS);
+      scheduleNext();
     }
+    revealCheck(active);
+  }
+
+  function revealCheck(roll) {
+    const id = roll?.attackReveal;
+    if (!id) return;
+    roll.attackReveal = null;
+    onAttackReveal?.(id);
+  }
+
+  function scheduleNext() {
+    clearTimeout(timer);
+    const hold = queue.length ? QUEUED_PAUSE_MS : PAUSE_MS;
+    timer = setTimeout(next, Math.max(0, settledAt + hold - performance.now()));
   }
 
   function show(roll) {
     cancelAnimationFrame(animation);
     clearTimeout(timer);
     active = roll;
+    settledAt = null;
     if (!active) {
       element.hidden = true;
       readout.hidden = true;
@@ -403,10 +422,8 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
   }
 
   readout.querySelector('[data-dice-dismiss]').addEventListener('click', () => {
-    const dismissed = [active, ...queue];
-    queue.length = 0;
+    revealCheck(active);
     next();
-    for (const roll of dismissed) if (roll?.attackReveal) onAttackReveal?.(roll.attackReveal);
   });
   new ResizeObserver(paint).observe(canvas);
 
@@ -418,14 +435,17 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
         if (primed) {
           const roll = rollForEntry(entry);
           if (roll) queue.push(roll);
+          else if (entry.dice.attack) queueMicrotask(() => onAttackReveal?.(entry.id));
         }
       }
       // Keep seen roll IDs for the entire bounded server chronicle plus a buffer.
       while (seen.size > 512) seen.delete(seen.values().next().value);
       primed = true;
-      const removed = queue.length > MAX_PENDING ? queue.splice(0, queue.length - MAX_PENDING) : [];
-      for (const roll of removed) if (roll.attackReveal) queueMicrotask(() => onAttackReveal?.(roll.attackReveal));
-      if (queue.length && !active) next();
+      let excess = queue.filter(roll => !roll.attackReveal).length - MAX_PENDING_NON_ATTACKS;
+      if (excess > 0) queue = queue.filter(roll => roll.attackReveal || excess-- <= 0);
+      if (!queue.length) return;
+      if (!active) next();
+      else if (settledAt !== null && !active.follow) scheduleNext();
     },
     reset() {
       primed = false;

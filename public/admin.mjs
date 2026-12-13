@@ -1,4 +1,5 @@
 import { requestCampaign, sessionStorageKey, storedToken } from './campaign-api.mjs';
+import { confirmAction } from './action-confirmation.mjs';
 
 const $ = selector => document.querySelector(selector);
 const admin = $('#account-admin');
@@ -34,12 +35,13 @@ function accountRow(account) {
   return row;
 }
 
-function changeAccess(account) {
+async function changeAccess(account) {
   if (busy) return;
   if (account.removed) {
     return loadAccounts({ type: 'restorePlayerAccount', accountId: account.id }, `${account.name} can sign in again.`);
   }
-  if (confirm(`Remove ${account.name}? This signs the player out on all devices, blocks sign-in, and takes their character off the map. Their characters and journal stay in the campaign.`)) {
+  if (await confirmAction(`Remove ${account.name}?`, 'Remove account',
+    'This signs the player out on all devices, blocks sign-in, and takes their character off the map. Their characters and journal stay in the campaign.')) {
     return loadAccounts({ type: 'removePlayerAccount', accountId: account.id }, `${account.name} was signed out and removed.`);
   }
 }
