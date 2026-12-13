@@ -215,6 +215,8 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 - Make terrain and object edits to travel maps persist when travel starts and repeat with the route scenery.
 - Let the DM adjust the travel speed of an existing map.
 - Let the DM delete maps.
+- Support multi-storey buildings with playable floors stacked directly above one another on the same tiles.
+- Give the DM a dedicated map editor to keep editing controls off the live campaign screen. Include a library of ready-to-place buildings such as taverns, shops, houses, stables, and inns.
 
 ## Verification
 
