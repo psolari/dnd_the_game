@@ -227,8 +227,11 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 - Give the DM a toggle for roof visibility for all players at once. With roofs on, keep the current player roof behavior. With roofs off, hide all roofs for players. Keep the DM's own roof view on a separate toggle.
 - Let the DM resize an existing map from the map editor.
 - Rename **Pieces** to **Prefabs** to cover saved sets of objects, buildings, and other reusable layouts.
-
 - Add undo and redo controls for the DM while editing a map.
+
+- Overhaul player-character appearance with more options and visual previews for individual choices before selection, such as a thumbnail of the goatee. Give each playable species a recognizable body and silhouette, including elves, dragonborn, humans, and dwarves.
+- Give NPCs and enemies recognizable base models across the bestiary, including distinct forms for dragons, air elementals, and humanoid bandits. Let the DM choose a base model for a custom creature and adjust its colors and basic visual features.
+- Let the DM edit and save existing NPC and enemy character sheets, including their stats, abilities, and attacks.
 
 ## Verification
 
