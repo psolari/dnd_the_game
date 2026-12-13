@@ -228,6 +228,8 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 - Let the DM resize an existing map from the map editor.
 - Rename **Pieces** to **Prefabs** to cover saved sets of objects, buildings, and other reusable layouts.
 
+- Add undo and redo controls for the DM while editing a map.
+
 ## Verification
 
 ```sh
