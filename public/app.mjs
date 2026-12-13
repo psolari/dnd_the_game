@@ -1,4 +1,5 @@
 import { createDiceTray } from './dice.mjs';
+import { requestCampaign, storedToken, storeToken } from './campaign-api.mjs';
 import { characterWorkbench } from './character-workbench.mjs';
 import { propType } from './prop-catalog.mjs';
 import { describeRooms, SCENE_LIGHTS } from './world-lighting.mjs';
@@ -17,7 +18,6 @@ const detail = $('#detail-panel');
 const dialog = $('#session-dialog');
 const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack });
 const pendingAttacks = new Map();
-const sessionStorageKey = 'tablebound.session';
 const catalog = {};
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
@@ -52,8 +52,7 @@ const icons = {
   bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>',
 };
 
-let token = '';
-try { token = localStorage.getItem(sessionStorageKey) || ''; } catch {}
+let token = storedToken();
 let view = null;
 let stream = null;
 let world = null;
@@ -184,26 +183,13 @@ function notice(message, error = false) {
   if (message) noticeTimer = setTimeout(() => notice(''), error ? 5700 : 3200);
 }
 
-async function request(path, init = {}) {
-  const response = await fetch(path, {
-    ...init,
-    headers: { ...(init.body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}), ...init.headers },
-  });
-  const content = await response.json().catch(() => null);
-  if (!response.ok) {
-    const error = new Error(content?.error || `Request failed (${response.status}).`);
-    error.status = response.status;
-    throw error;
-  }
-  return content;
+function request(path, init) {
+  return requestCampaign(path, token, init);
 }
 
 function saveToken(nextToken) {
   token = nextToken || '';
-  try {
-    if (token) localStorage.setItem(sessionStorageKey, token);
-    else localStorage.removeItem(sessionStorageKey);
-  } catch {}
+  storeToken(token);
 }
 
 function acceptView(next) {
@@ -969,6 +955,7 @@ function render(combatAnimations = []) {
   $('#session-control').title = view?.role === 'player' ? 'Player account and characters' : 'Table session';
   if (dialog.open && view) renderSession();
   $('#open-journal').hidden = !view;
+  $('#open-accounts').hidden = !isDM() || preview;
   journalPanel.update(view, map);
   if ($('#reading-dialog').open) updateReadingActions();
   $('#chat-form').hidden = !view || preview;

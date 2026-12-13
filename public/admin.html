@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1a1917">
+  <title>Player accounts · Tablebound</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/admin.css">
+  <script type="module" src="/admin.mjs"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Tablebound home">TABLEBOUND</a>
+    <a class="button ghost" href="/">Back to table</a>
+  </header>
+  <main class="admin-page" aria-labelledby="admin-title">
+    <div class="admin-heading">
+      <div>
+        <p id="admin-campaign" class="eyebrow" hidden></p>
+        <h1 id="admin-title">Player accounts</h1>
+      </div>
+      <button id="refresh-accounts" type="button" class="button ghost" hidden>Refresh</button>
+    </div>
+    <p id="admin-feedback" role="status">Loading player accounts…</p>
+    <div id="account-admin" hidden>
+      <form id="add-player" class="admin-card admin-add">
+        <div>
+          <h2>Add a player</h2>
+          <p>They can sign in with this name and the player invite code.</p>
+        </div>
+        <label class="field"><span>Player name</span><input name="name" required maxlength="40" autocomplete="off"></label>
+        <button type="submit" class="button">Add account</button>
+      </form>
+      <section class="admin-card" aria-label="Campaign accounts">
+        <p id="no-accounts">No player accounts yet.</p>
+        <ul id="account-list" class="admin-roster" aria-label="Player accounts"></ul>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

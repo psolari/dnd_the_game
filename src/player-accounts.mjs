@@ -11,7 +11,31 @@ export function playerAccountForCharacter(state, characterId) {
 
 export function browserSession(state, digest) {
   const session = state.sessions[digest];
-  return session?.accountId ? state.playerAccounts?.[session.accountId] : session;
+  if (!session?.accountId) return session;
+  const account = state.playerAccounts?.[session.accountId];
+  return account?.removed ? undefined : account;
+}
+
+export function revokePlayerBrowsers(state, accountId) {
+  for (const [digest, session] of Object.entries(state.sessions)) {
+    if (session.accountId === accountId) delete state.sessions[digest];
+  }
+}
+
+export function playerAccountAdminView(state) {
+  const activeCharacters = new Map(state.actors.filter(actor => actor.kind === 'player').map(actor => [actor.id, actor]));
+  const accounts = Object.values(state.playerAccounts ?? {}).map(account => {
+    const active = activeCharacters.get(account.characterId);
+    return {
+      id: account.id, name: account.name, removed: Boolean(account.removed),
+      characters: [
+        ...(active ? [{ name: active.name, active: true }] : []),
+        ...account.inactiveCharacters.map(({ name }) => ({ name, active: false })),
+      ],
+    };
+  });
+  accounts.sort((left, right) => Number(left.removed) - Number(right.removed) || left.name.localeCompare(right.name));
+  return { campaignName: state.name, accounts };
 }
 
 export function migratePlayerAccounts(state) {

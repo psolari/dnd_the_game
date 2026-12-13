@@ -74,6 +74,12 @@ Click your player name in the header to open **Your characters**. Use **Create c
 
 Existing player seats keep their characters and journal entries. If older seats used the same player name, the extra accounts get numbered names such as `Rowan (2)`. The DM can see each character’s player name in **Actors**. Players signed in on their original browser can see the name in their account menu.
 
+### Manage player accounts
+
+Sign in as the Dungeon Master and click **Accounts** in the header to open `/admin`. The page lists player accounts and their characters. Enter a player name and choose **Add account** to create it before they join. They sign in with that name and the shared player invite code. New players can also create their own account at sign-in.
+
+**Remove** signs the player out on all devices and blocks sign-in under that name. The DM can still run their character on the map, and their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again.
+
 ## Running a session
 
 | DM workflow | What to do |

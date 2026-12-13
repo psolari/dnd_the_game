@@ -473,6 +473,88 @@ test('player name sign-in restores a private roster and the last active characte
   assert.equal(actorIn(backToHazel, hazel).hp, 5);
 });
 
+test('only the DM can list and pre-create player accounts', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-account-admin-'));
+  const server = await startServer(join(directory, 'campaign.json'));
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const path = '/api/admin/accounts';
+  const anon = api(server.base);
+  const dm = api(server.base, (await anon.join('dm', 'Guide', dmCode)).token);
+  assert.deepEqual((await dm.request(path)).accounts, []);
+  const joined = await anon.join('player', 'Rowan', playerCode);
+  const player = api(server.base, joined.token);
+  await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  await player.action('createCharacter', { name: 'Ash', classId: 'wizard' });
+
+  await anon.request(path, undefined, [401]);
+  await player.request(path, undefined, [403]);
+  await player.request(path, { type: 'createPlayerAccount', name: 'Wrong seat' }, [403]);
+  await player.action('createPlayerAccount', { name: 'Wrong seat' }, [403]);
+  await dm.request(path, { type: 'setCampaignName', name: 'Wrong page' }, [400]);
+  await dm.request(path, { type: 'createPlayerAccount', name: '   ' }, [400]);
+  const add = await dm.request(path, { type: 'createPlayerAccount', name: '  Juniper  ' });
+  assert.deepEqual(add.accounts.map(account => account.name), ['Juniper', 'Rowan']);
+  assert.deepEqual(add.accounts[0].characters, []);
+  assert.deepEqual(add.accounts[1].characters, [{ name: 'Hazel', active: true }, { name: 'Ash', active: false }]);
+  await dm.request(path, { type: 'createPlayerAccount', name: 'juniper' }, [409]);
+
+  const preCreated = await anon.join('player', 'JUNIPER', playerCode);
+  assert.equal(preCreated.view.name, 'Juniper');
+  assert.equal(preCreated.view.characterId, null);
+  assert.equal((await dm.request(path)).accounts.length, 2);
+});
+
+test('removing an account revokes its browsers and keeps its saved character and journal for restoration', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-account-removal-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const path = '/api/admin/accounts';
+  const anon = api(server.base);
+  const dmSeat = await anon.join('dm', 'Guide', dmCode);
+  const dm = api(server.base, dmSeat.token);
+  const joined = await anon.join('player', 'Rowan', playerCode);
+  const player = api(server.base, joined.token);
+  const started = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  await player.action('saveJournalEntry', { category: 'note', title: 'The sheltered trail' });
+  const second = await anon.join('player', 'ROWAN', playerCode);
+  const [account] = (await dm.request(path)).accounts;
+  await player.request(path, { type: 'removePlayerAccount', accountId: account.id }, [403]);
+  await player.action('removePlayerAccount', { accountId: account.id }, [403]);
+  const events = await openEvents(server.base, second.token);
+  t.after(() => events.close());
+  await events.next();
+
+  const removed = await dm.request(path, { type: 'removePlayerAccount', accountId: account.id });
+  assert.equal(removed.accounts[0].removed, true);
+  await assert.rejects(events.next(), /event stream closed/);
+  await events.close();
+  await player.request('/api/state', undefined, [401]);
+  await api(server.base, second.token).request('/api/state', undefined, [401]);
+  await anon.join('player', '  rowan  ', playerCode, [403]);
+  await dm.request(path, { type: 'createPlayerAccount', name: 'Rowan' }, [409]);
+  assert.ok(actorIn(await dm.state(), started.characterId), 'The DM can still run the character already on the map');
+
+  await server.stop();
+  server = await startServer(save);
+  const afterRestart = api(server.base);
+  const restoredDm = api(server.base, dmSeat.token);
+  assert.equal((await restoredDm.request(path)).accounts[0].removed, true);
+  await afterRestart.join('player', 'Rowan', playerCode, [403]);
+  const restored = await restoredDm.request(path, { type: 'restorePlayerAccount', accountId: account.id });
+  assert.equal(restored.accounts[0].removed, false);
+  await api(server.base, joined.token).request('/api/state', undefined, [401]);
+  const returning = await afterRestart.join('player', 'Rowan', playerCode);
+  assert.equal(returning.view.characterId, started.characterId);
+  assert.equal(returning.view.journal.find(entry => entry.title === 'The sheltered trail').canEdit, true);
+});
+
 test('legacy browser seats keep their characters and ownership when names collide', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tablebound-legacy-accounts-'));
   const save = join(directory, 'campaign.json');

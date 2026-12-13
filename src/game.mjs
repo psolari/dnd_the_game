@@ -11,7 +11,7 @@ import { presetActions, presetView } from './presets.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from './travel.mjs';
 import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
-import { playerAccountForCharacter, playerAccountNamed } from './player-accounts.mjs';
+import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import {
   TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight,
@@ -71,21 +71,40 @@ export function newCampaign() {
   };
 }
 
+function playerName(value) {
+  const name = text(value, 40, 'a player name');
+  requireGame(value.trim().length <= 40, 'Keep your player name to 40 characters or fewer.');
+  return name;
+}
+
+function requireAccountSpace(state) {
+  const dungeonMasters = Object.values(state.sessions).filter(seat => seat.role === 'dm').length;
+  const players = Object.values(state.playerAccounts ?? {}).filter(account => !account.removed).length;
+  requireGame(players + dungeonMasters < 128, 'This campaign has reached its account limit.', 409);
+}
+
+function newSeat(state, role, name) {
+  requireAccountSpace(state);
+  const seat = { id: randomUUID(), role, name, characterId: null };
+  if (role === 'player') {
+    seat.inactiveCharacters = [];
+    (state.playerAccounts ??= {})[seat.id] = seat;
+  }
+  return seat;
+}
+
+function findPlayerAccount(state, id) {
+  const accounts = state.playerAccounts ?? {};
+  requireGame(typeof id === 'string' && Object.hasOwn(accounts, id), 'That player account is unavailable.', 404);
+  return accounts[id];
+}
+
 export function register(state, role, name) {
   requireGame(role === 'dm' || role === 'player', 'Choose Dungeon Master or player.');
-  const displayName = text(name, 40, role === 'player' ? 'a player name' : 'a display name');
-  requireGame(role !== 'player' || name.trim().length <= 40, 'Keep your player name to 40 characters or fewer.');
-  const accounts = state.playerAccounts ??= {};
-  let session = role === 'player' ? playerAccountNamed(state, displayName) : undefined;
-  if (!session) {
-    const dungeonMasters = Object.values(state.sessions).filter(seat => seat.role === 'dm').length;
-    requireGame(Object.keys(accounts).length + dungeonMasters < 128, 'This campaign has reached its account limit.', 409);
-    session = { id: randomUUID(), role, name: displayName, characterId: null };
-    if (role === 'player') {
-      session.inactiveCharacters = [];
-      accounts[session.id] = session;
-    }
-  }
+  const displayName = role === 'player' ? playerName(name) : text(name, 40, 'a display name');
+  const account = role === 'player' ? playerAccountNamed(state, displayName) : undefined;
+  requireGame(!account?.removed, 'The Dungeon Master removed this player account.', 403);
+  const session = account ?? newSeat(state, role, displayName);
   const token = randomBytes(32).toString('base64url');
   if (role === 'player') {
     state.sessions[tokenDigest(token)] = { accountId: session.id };
@@ -1646,6 +1665,27 @@ const sharedActions = {
 };
 
 const dmActions = {
+  createPlayerAccount(state, _session, data) {
+    const name = playerName(data.name);
+    const existing = playerAccountNamed(state, name);
+    requireGame(!existing, existing?.removed ? 'Restore the removed account to reuse this name.' : 'A player account already uses that name.', 409);
+    newSeat(state, 'player', name);
+  },
+
+  removePlayerAccount(state, _session, data) {
+    const account = findPlayerAccount(state, data.accountId);
+    if (account.removed) return false;
+    account.removed = true;
+    revokePlayerBrowsers(state, account.id);
+  },
+
+  restorePlayerAccount(state, _session, data) {
+    const account = findPlayerAccount(state, data.accountId);
+    if (!account.removed) return false;
+    requireAccountSpace(state);
+    delete account.removed;
+  },
+
   ...presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, occupied, tell }),
 
   createTravelMap(state, _session, data) {

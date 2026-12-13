@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { GameError, mapIdForSeat, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
-import { browserSession, migratePlayerAccounts } from './player-accounts.mjs';
+import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
 import { travelDistance } from '../public/travel-route.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -99,6 +99,11 @@ function bearer(request) {
   return request.headers.authorization?.match(/^Bearer ([a-zA-Z0-9_-]+)$/i)?.[1];
 }
 
+function requireAccountAdmin(session) {
+  if (session.role !== 'dm') throw new GameError('Only the Dungeon Master can manage player accounts.', 403);
+  if (session.previewActorId) throw new GameError('Exit player preview at the campaign table to manage accounts.', 409);
+}
+
 function rateLimit(bucket, key, limit, windowMs) {
   const now = Date.now();
   const entry = bucket.get(key);
@@ -150,9 +155,11 @@ const fileTypes = {
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
   '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
 };
+const entryPages = { '/': '/index.html', '/admin': '/admin.html', '/admin/': '/admin.html' };
+const accountChanges = new Set(['createPlayerAccount', 'removePlayerAccount', 'restorePlayerAccount']);
 
 async function staticFile(pathname, request, response) {
-  const route = pathname === '/' ? '/index.html' : decodeURIComponent(pathname);
+  const route = entryPages[pathname] ?? decodeURIComponent(pathname);
   const file = resolve(publicDirectory, `.${route}`);
   const type = fileTypes[extname(file)];
   if (!file.startsWith(`${resolve(publicDirectory)}${sep}`) || !type) throw new GameError('Page not found.', 404);
@@ -174,6 +181,7 @@ const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, 'http://localhost');
     const { pathname } = url;
+    const accountsRoute = pathname === '/api/admin/accounts';
     if (request.method === 'GET' && pathname === '/health') {
       sendJson(response, 200, { status: 'ok' });
       return;
@@ -219,11 +227,18 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, viewFor(campaign, sessionFor(bearer(request))));
       return;
     }
-    if (request.method === 'POST' && pathname === '/api/action') {
+    if (request.method === 'GET' && accountsRoute) {
+      requireAccountAdmin(sessionFor(bearer(request)));
+      sendJson(response, 200, playerAccountAdminView(campaign));
+      return;
+    }
+    if (request.method === 'POST' && (pathname === '/api/action' || accountsRoute)) {
       const token = bearer(request);
       const session = sessionFor(token);
+      if (accountsRoute) requireAccountAdmin(session);
       rateLimit(commands, session.id, 180, 10_000);
       const data = await readJson(request);
+      if (accountsRoute && !accountChanges.has(data?.type)) throw new GameError('Choose a player account action.');
       const next = structuredClone(campaign);
       const nextSession = sessionFor(token, next);
       try {
@@ -236,7 +251,7 @@ const server = createServer(async (request, response) => {
         if (error instanceof Error && error.code === undefined) throw new GameError(error.message);
         throw error;
       }
-      sendJson(response, 200, viewFor(campaign, sessionFor(token)));
+      sendJson(response, 200, accountsRoute ? playerAccountAdminView(campaign) : viewFor(campaign, sessionFor(token)));
       return;
     }
     if (pathname.startsWith('/api/')) throw new GameError('Endpoint not found.', 404);
