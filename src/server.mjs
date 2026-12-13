@@ -38,7 +38,7 @@ function load() {
     throw new Error(`Unrecognized campaign save at ${saveFile}.`);
   }
   migratePlayerAccounts(saved);
-  for (const actor of saved.actors) migratePactMagic(actor);
+  for (const actor of [...saved.actors, ...(saved.outOfPlay ?? [])]) migratePactMagic(actor);
   for (const account of Object.values(saved.playerAccounts)) {
     for (const actor of account.inactiveCharacters) migratePactMagic(actor);
   }

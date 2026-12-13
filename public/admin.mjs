@@ -19,7 +19,8 @@ function accountRow(account) {
   const control = document.createElement('button');
 
   name.textContent = account.name;
-  characters.textContent = account.characters.map(character => character.name + (character.active ? ' (in play)' : ''))
+  characters.textContent = account.characters.map(character => character.name + (character.active ? ' (in play)'
+    : character.outOfPlay ? ' (out of play)' : ''))
     .join(', ') || 'No characters yet';
   identity.append(name, characters);
   access.className = account.removed ? 'admin-access removed' : 'admin-access';
@@ -38,7 +39,7 @@ function changeAccess(account) {
   if (account.removed) {
     return loadAccounts({ type: 'restorePlayerAccount', accountId: account.id }, `${account.name} can sign in again.`);
   }
-  if (confirm(`Remove ${account.name}? This signs the player out on all devices and blocks this name. Their characters and journal stay in the campaign.`)) {
+  if (confirm(`Remove ${account.name}? This signs the player out on all devices, blocks sign-in, and takes their character off the map. Their characters and journal stay in the campaign.`)) {
     return loadAccounts({ type: 'removePlayerAccount', accountId: account.id }, `${account.name} was signed out and removed.`);
   }
 }

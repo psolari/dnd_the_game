@@ -203,7 +203,8 @@ function acceptView(next) {
   }
   const wasPreview = isVisionPreview();
   const needsFirstCharacter = !view && next.role === 'player' && !next.characterId;
-  const changedCharacter = view?.role === 'player' && view.characterId !== next.characterId;
+  const changedCharacter = view?.role === 'player'
+    && (view.characterId !== next.characterId || view.characterOutOfPlay !== next.characterOutOfPlay);
   const changedPlayerScene = view && !isDM() && (changedCharacter || next.mapId !== view.mapId);
   if (changedPlayerScene) {
     pendingAttacks.clear();
@@ -548,6 +549,22 @@ function renderObjectTools() {
   }, objectUI);
 }
 
+function renderOutOfPlayCharacters() {
+  if (!view.outOfPlay?.length) return '';
+  return `<section aria-labelledby="out-of-play-title">
+    <div class="section-heading">${icon('users')}<h2 id="out-of-play-title">Out of play</h2></div>
+    <ul class="account-roster out-of-play-roster">${view.outOfPlay.map(character => {
+      const lastScene = view.maps.find(map => map.id === character.mapId)?.name;
+      const location = [character.playerName, lastScene].filter(Boolean).join(' · ');
+      return `<li>${actorIcon(character)}
+        <div><strong>${escape(character.name)}</strong>${location ? `<small>${escape(location)}</small>` : ''}</div>
+        <button type="button" class="button ghost compact" data-action="bring-back-character" data-value="${escape(character.id)}"
+          aria-label="Bring ${escape(character.name)} back here">Bring back here</button>
+      </li>`;
+    }).join('')}</ul>
+  </section>`;
+}
+
 function renderActors() {
   const map = viewedMap();
   const actors = view.actors.filter((actor) => actor.mapId === map?.id);
@@ -559,7 +576,10 @@ function renderActors() {
     ${panelHeader('Scene actors', 'users')}
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">Place an actor using Scene tools.</p>'}</div>
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
-    ${actorLoad(actor)}${actor.kind === 'player' ? action('Adjust exhaustion', 'edit-health', { value: actor.id }) : ''}<form data-form="update-actor" class="form-stack">
+    ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
+      ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
+      ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
+    </div>` : ''}<form data-form="update-actor" class="form-stack">
       ${field('Name', `<input name="name" maxlength="${actor.kind === 'player' ? 60 : 48}" required value="${escape(actor.name)}">`)}
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
       ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}</div>
@@ -581,6 +601,7 @@ function renderActors() {
     </div>
     ${actor.kind === 'player' ? `<form data-form="award-xp" class="form-stack">${field('Award XP', '<input name="amount" type="number" min="1" max="100000" required value="100">')}<button class="button ghost compact" type="submit">Award experience</button>${feedback()}</form>` : ''}
     <form data-form="give-item" class="form-stack">${field('Give item', `<select name="itemId">${items.map((item) => option(item.id, item.name)).join('')}</select>`)}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
+    ${renderOutOfPlayCharacters()}
   </div>`;
 }
 
@@ -766,10 +787,10 @@ function renderDetail() {
   const journey = map?.travel && [map.travel.startedAt, map.travel.distance];
   const partyAssignments = isDM() && view.actors.filter(actor => actor.kind === 'player').map(({ id, name, mapId }) => [id, name, mapId]);
   const encounter = viewedCombat();
-  const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
+  const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
     brushSize, roofBrush, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
-    panel === 'presets' ? presetPanel.snapshot() : null, objectDetail, Object.keys(catalog)]);
+    panel === 'presets' ? presetPanel.snapshot() : null, panel === 'actors' ? view?.outOfPlay : null, objectDetail, Object.keys(catalog)]);
   if (detailSnapshot === key) return;
   detailSnapshot = key;
 
@@ -807,6 +828,10 @@ function renderDetail() {
   else if (isDM()) {
     detail.innerHTML = `${tabBar([['scene', 'Scene'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['actors', 'Actors'], ['sheet', 'Sheet'], ['presets', 'Presets'], ['travel', 'Travel']], panel, 'dm-tab')}
       ${panel === 'scene' ? renderScene() : panel === 'terrain' ? renderTerrain() : panel === 'objects' ? renderObjectTools() : panel === 'actors' ? renderActors() : panel === 'presets' ? presetPanel.render(objectUI, list('monsters'), tool) : panel === 'travel' ? renderTravelPanel({ view, map }, objectUI) : actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}` : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>'}`;
+  } else if (view.characterOutOfPlay) {
+    const name = view.characters.find(character => character.id === view.characterId)?.name;
+    detail.innerHTML = `<div class="detail-content">${panelHeader('Character out of play', 'users')}
+      <p class="empty">Ask the Dungeon Master to bring ${escape(name ?? 'your character')} back when you’re ready to rejoin.</p></div>`;
   } else if (!actor) detail.innerHTML = renderCharacterCreation();
   else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells'], ['objects', 'Nearby']], sheetTab, 'sheet-tab')}
     ${sheetTab === 'objects' ? renderNearbyObjects(map?.objects?.filter(object => visibleInRoom(object)), currentActor(), selectedObjectId, objectUI, map) : renderSheet(actor)}`;
@@ -883,6 +908,7 @@ function renderMapControls(combatAnimations = []) {
   const travelling = Boolean(map?.travel?.startedAt);
   const help = $('#map-help');
   if (!view) help.innerHTML = '';
+  else if (view.characterOutOfPlay) help.textContent = '';
   else if (preview) help.textContent = 'Player vision preview · Drag to orbit';
   else if (travelling) help.textContent = 'Travelling · Pause to explore this part of the route';
   else if (preparedSpell) help.textContent = data('spells', preparedSpell)?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
@@ -904,6 +930,7 @@ function renderMapControls(combatAnimations = []) {
 
   const hud = $('#active-actor');
   if (preview) hud.innerHTML = `${icon('eye')}<span>Viewing as <strong>${escape(actor?.name)}</strong></span>`;
+  else if (view?.characterOutOfPlay) hud.innerHTML = `${icon('users')}<span>Out of play</span>`;
   else if (travelling) hud.innerHTML = `${icon('compass')}<span>Travelling</span>`;
   else if (combat?.reaction) hud.innerHTML = `${icon('shield')}<span><strong>Reaction pending</strong></span>`;
   else if (combat && ownTurn) hud.innerHTML = `${actorIcon(actor)}<span><strong>Your turn</strong> · ${escape(combat.movement ?? 0)} ft · ${combat.action ? 'Action ready' : combat.attacksRemaining > 0 ? `${combat.attacksRemaining} attacks left` : 'Action used'}</span>`;
@@ -1014,10 +1041,11 @@ function setJoinRole(role) {
 }
 
 function renderAccountCharacters() {
+  const current = view.characterOutOfPlay ? '<span class="account-away">Out of play</span>' : '<span class="account-playing">Playing</span>';
   const entries = (view.characters ?? []).map(character => {
-    const control = character.id === view.characterId ? '<span class="account-playing">Playing</span>'
+    const control = character.id === view.characterId ? current
       : `<button type="button" class="button ghost compact" data-action="select-character" data-value="${escape(character.id)}"
-          aria-label="Play ${escape(character.name)}">Play</button>`;
+          aria-label="Play ${escape(character.name)}"${view.characterOutOfPlay ? ' disabled' : ''}>Play</button>`;
     return `<li>${actorIcon(character)}
       <div><strong>${escape(character.name)}</strong><small>Level ${escape(character.level)} · ${escape(lookupName('classes', character.classId))}</small></div>
       ${control}</li>`;
@@ -1031,7 +1059,7 @@ function renderAccountCharacters() {
 }
 
 function renderSession() {
-  const key = view && JSON.stringify([view.role, view.name, view.characterId, view.characters, list('classes').length]);
+  const key = view && JSON.stringify([view.role, view.name, view.characterId, view.characterOutOfPlay, view.characters, list('classes').length]);
   if (key && accountSnapshot === key) return;
   accountSnapshot = key;
   const body = $('#session-dialog-body');
@@ -1654,6 +1682,15 @@ document.addEventListener('click', async (event) => {
     render();
   }
   if (command === 'delete-actor' && confirm(`Remove ${actorBy(value)?.name || 'this actor'} from the campaign?`)) run('deleteActor', { actorId: value });
+  if (isDM() && (command === 'take-character-out-of-play' || command === 'bring-back-character')) {
+    const present = command === 'bring-back-character';
+    button.disabled = true;
+    try {
+      if (await run('setCharacterPresence', { actorId: value, present, mapId: viewedMap()?.id }) && present) chooseActor(value);
+    } finally {
+      button.disabled = false;
+    }
+  }
   if (command === 'rest') run('rest', { actorId: value });
   if (command === 'end-turn') run('endTurn', { actorId: value, mapId: viewedMap()?.id });
   if (command === 'stand') run('stand', { actorId: currentActor()?.id });

@@ -75,6 +75,7 @@ export function pruneCarriedLights(actor) {
 
 function* timedLights(state) {
   for (const actor of state.actors) if (actor.light?.lit) yield actor;
+  for (const actor of state.outOfPlay ?? []) if (actor.light?.lit) yield actor;
   for (const account of Object.values(state.playerAccounts ?? {})) {
     for (const actor of account.inactiveCharacters) if (actor.light?.lit) yield actor;
   }

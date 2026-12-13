@@ -80,7 +80,13 @@ Existing player seats keep their characters and journal entries. If older seats 
 
 Sign in as the Dungeon Master and click **Accounts** in the header to open `/admin`. The page lists player accounts and their characters. Enter a player name and choose **Add account** to create it before they join. They sign in with that name and the shared player invite code. New players can also create their own account at sign-in.
 
-**Remove** signs the player out on all devices and blocks sign-in under that name. The DM can still run their character on the map, and their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again.
+**Remove** signs the player out on all devices, blocks sign-in under that name, and takes their current character out of play. Their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again, then **Bring back here** in **Actors** to return their character to the map.
+
+### Manage who is in play
+
+For a player who is missing a session, open **Actors**, select their character, and choose **Take out of play**. This removes their character from the map and initiative while preserving their sheet, HP, gear, and account. The same control works for characters left on the map by previously removed accounts.
+
+When they return, open the scene you want them in. Under **Actors → Out of play**, choose **Bring back here**. A character returning to their previous scene uses their old tile when it is available. If the scene has an encounter underway, the character rolls initiative and the current turn continues.
 
 ## Running a session
 

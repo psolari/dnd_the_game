@@ -473,6 +473,68 @@ test('player name sign-in restores a private roster and the last active characte
   assert.equal(actorIn(backToHazel, hazel).hp, 5);
 });
 
+test('the DM can take characters out of play and bring them back with their sheets', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-presence-'));
+  const save = join(directory, 'campaign.json');
+  const oldState = newCampaign();
+  const legacy = register(oldState, 'player', 'An earlier account');
+  perform(oldState, legacy.session, { type: 'createCharacter', name: 'Kestrel' });
+  legacy.session.removed = true;
+  delete oldState.sessions[tokenDigest(legacy.token)];
+  delete oldState.outOfPlay;
+  await writeFile(save, JSON.stringify(oldState));
+
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const anon = api(server.base);
+  const dmSeat = await anon.join('dm', 'Guide', dmCode);
+  const dm = api(server.base, dmSeat.token);
+  assert.ok(actorIn(dmSeat.view, legacy.session.characterId));
+  const legacyParked = await dm.action('setCharacterPresence', { actorId: legacy.session.characterId, present: false });
+  assert.equal(actorIn(legacyParked, legacy.session.characterId), undefined);
+  assert.ok(legacyParked.outOfPlay.some(character => character.name === 'Kestrel'));
+  await anon.join('player', legacy.session.name, playerCode, [403]);
+
+  const joined = await anon.join('player', 'Rowan', playerCode);
+  const player = api(server.base, joined.token);
+  const active = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  const id = active.characterId;
+  const roster = await player.action('createCharacter', { name: 'Ash', classId: 'wizard' });
+  const spare = roster.characters.find(character => character.name === 'Ash').id;
+  await dm.action('updateActor', { actorId: id, hp: 4 });
+  await player.action('setCharacterPresence', { actorId: id, present: false }, [403]);
+  const watcher = api(server.base, (await anon.join('dm', 'Preview', dmCode)).token);
+  await watcher.action('setVisionPreview', { actorId: id });
+  const parked = await dm.action('setCharacterPresence', { actorId: id, present: false });
+  assert.equal(actorIn(parked, id), undefined);
+  assert.ok(parked.outOfPlay.some(character => character.id === id));
+  assert.equal((await watcher.state()).previewActorId, undefined);
+  const absent = await player.state();
+  assert.equal(absent.characterId, id);
+  assert.equal(absent.characterOutOfPlay, true);
+  assert.ok(absent.characters.some(character => character.id === id));
+  assert.equal(absent.outOfPlay, undefined);
+  assert.equal(actorIn(absent, id), undefined);
+  await player.action('move', { actorId: id, x: 1, y: 1 }, [409]);
+  await player.action('selectCharacter', { characterId: spare }, [409]);
+
+  await server.stop();
+  server = await startServer(save);
+  const guide = api(server.base, dmSeat.token);
+  const resumedPlayer = api(server.base, joined.token);
+  assert.equal((await resumedPlayer.state()).characterOutOfPlay, true);
+  const mapId = parked.maps.find(map => map.id !== active.mapId).id;
+  await guide.action('setCharacterPresence', { actorId: id, mapId, present: true });
+  const returned = await resumedPlayer.state();
+  assert.equal(returned.characterOutOfPlay, false);
+  assert.equal(returned.mapId, mapId);
+  assert.equal(actorIn(returned, id).hp, 4);
+  assert.equal(actorIn(returned, id).classId, 'fighter');
+});
+
 test('only the DM can list and pre-create player accounts', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tablebound-account-admin-'));
   const server = await startServer(join(directory, 'campaign.json'));
@@ -539,7 +601,10 @@ test('removing an account revokes its browsers and keeps its saved character and
   await api(server.base, second.token).request('/api/state', undefined, [401]);
   await anon.join('player', '  rowan  ', playerCode, [403]);
   await dm.request(path, { type: 'createPlayerAccount', name: 'Rowan' }, [409]);
-  assert.ok(actorIn(await dm.state(), started.characterId), 'The DM can still run the character already on the map');
+  const dmView = await dm.state();
+  assert.equal(actorIn(dmView, started.characterId), undefined);
+  assert.ok(dmView.outOfPlay.some(character => character.id === started.characterId));
+  assert.deepEqual(removed.accounts[0].characters, [{ name: 'Hazel', active: false, outOfPlay: true }]);
 
   await server.stop();
   server = await startServer(save);
@@ -552,6 +617,7 @@ test('removing an account revokes its browsers and keeps its saved character and
   await api(server.base, joined.token).request('/api/state', undefined, [401]);
   const returning = await afterRestart.join('player', 'Rowan', playerCode);
   assert.equal(returning.view.characterId, started.characterId);
+  assert.equal(returning.view.characterOutOfPlay, true);
   assert.equal(returning.view.journal.find(entry => entry.title === 'The sheltered trail').canEdit, true);
 });
 

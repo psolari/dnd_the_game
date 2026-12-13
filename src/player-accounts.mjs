@@ -24,12 +24,15 @@ export function revokePlayerBrowsers(state, accountId) {
 
 export function playerAccountAdminView(state) {
   const activeCharacters = new Map(state.actors.filter(actor => actor.kind === 'player').map(actor => [actor.id, actor]));
+  const awayCharacters = new Map((state.outOfPlay ?? []).map(actor => [actor.id, actor]));
   const accounts = Object.values(state.playerAccounts ?? {}).map(account => {
     const active = activeCharacters.get(account.characterId);
+    const away = awayCharacters.get(account.characterId);
     return {
       id: account.id, name: account.name, removed: Boolean(account.removed),
       characters: [
         ...(active ? [{ name: active.name, active: true }] : []),
+        ...(away ? [{ name: away.name, active: false, outOfPlay: true }] : []),
         ...account.inactiveCharacters.map(({ name }) => ({ name, active: false })),
       ],
     };

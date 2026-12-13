@@ -257,6 +257,11 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 .account-roster strong { display: block; overflow-wrap: anywhere; }
 .account-roster small { color: var(--muted); }
 .account-playing { color: var(--green); font-size: 11px; }
+.account-away { color: var(--muted); font-size: 11px; }
+.out-of-play-roster li { grid-template-columns: auto minmax(0, 1fr); row-gap: 5px; }
+.out-of-play-roster .actor-icon { grid-row: 1 / span 2; align-self: start; }
+.out-of-play-roster small { display: block; overflow-wrap: anywhere; }
+.out-of-play-roster .button { grid-column: 2; justify-self: start; }
 
 @media (min-width: 1480px) {
   .table-layout { grid-template-columns: 190px minmax(470px, 1fr) 276px; }

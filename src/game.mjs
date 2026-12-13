@@ -64,6 +64,7 @@ export function newCampaign() {
     mapId: starter.mapId,
     maps: starter.maps,
     actors: starter.placements.map(makePlacement),
+    outOfPlay: [],
     playerAccounts: {},
     sessions: {},
     encounters: {},
@@ -123,6 +124,10 @@ function findActor(state, actorId) {
   return actor;
 }
 
+function outOfPlayCharacter(state, id) {
+  return state.outOfPlay?.find(character => character.id === id);
+}
+
 function canSee(actor, session) {
   return session.role === 'dm' || !actor.hidden || actor.id === session.characterId;
 }
@@ -166,6 +171,8 @@ export function mapIdForSeat(state, session) {
 
 export function viewFor(state, session, { now = Date.now() } = {}) {
   const viewer = characterForSeat(state, session);
+  const away = session.role === 'player' && outOfPlayCharacter(state, session.characterId);
+  const character = viewer || away;
   const mapId = viewer?.mapId ?? state.mapId;
   const active = state.maps.find(map => map.id === mapId);
   const preview = session.role === 'dm' && viewer;
@@ -220,12 +227,18 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   return {
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
     ...(session.role === 'player' ? {
-      characters: [...(viewer ? [viewer] : []), ...(session.inactiveCharacters ?? [])].map(({ id, name, classId, level, color }) => ({
+      characterOutOfPlay: Boolean(away),
+      characters: [...(character ? [character] : []), ...(session.inactiveCharacters ?? [])].map(({ id, name, classId, level, color }) => ({
         id, name, classId, level, color,
       })),
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
-    ...(full ? { ...presetView(state), encounters, musicLibrary: musicLibraryView(state) } : {}),
+    ...(full ? {
+      ...presetView(state), encounters, musicLibrary: musicLibraryView(state),
+      outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
+        id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
+      })),
+    } : {}),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map((actor) => {
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
@@ -284,6 +297,19 @@ function openSquare(state, map, origin = map.spawn, except, reserved) {
   return { x: candidates[0].x, y: candidates[0].y };
 }
 
+function returnSquare(state, map, character, except) {
+  const origin = character.mapId === map.id ? character : map.spawn;
+  const { x, y } = origin;
+  return isWalkable(map, x, y) && !occupied(state, map.id, x, y, except)
+    ? { x, y } : openSquare(state, map, origin, except);
+}
+
+function clearCharacterPreviews(state, actorId) {
+  for (const seat of Object.values(state.sessions)) {
+    if (seat.previewActorId === actorId) delete seat.previewActorId;
+  }
+}
+
 function transferCharacters(state, characters, map) {
   const travellers = characters.filter(actor => actor.mapId !== map.id);
   if (!travellers.length) return false;
@@ -310,6 +336,7 @@ function controlled(state, session, actorId) {
   if (session.role === 'player') {
     requireGame(session.characterId, 'Create your character first.', 409);
     requireGame(!actorId || actorId === session.characterId, 'You can only control your own character.', 403);
+    requireGame(!outOfPlayCharacter(state, session.characterId), 'The Dungeon Master can bring your character back into play.', 409);
     return findActor(state, session.characterId);
   }
   requireGame(actorId, 'Select a creature to control.');
@@ -1006,19 +1033,99 @@ function endCombat(state, mapId) {
   tell(state, 'The encounter ends. Free roam resumes.', 'combat').mapId = mapId;
 }
 
-function advanceTurn(state, combat, mapId) {
-  let index = combat.index;
+function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
   let round = combat.round;
-  for (let checked = 0; checked < combat.order.length; checked += 1) {
-    index = (index + 1) % combat.order.length;
-    if (index === 0) round += 1;
-    const actor = findActor(state, combat.order[index].id);
-    if (actor.hp > 0 || (actor.kind === 'player' && !actor.deathSaves?.dead && !actor.deathSaves?.stable)) {
-      startTurn(state, combat, index, round);
+  for (let checked = 0; checked < combat.order.length; checked += 1, nextIndex += 1) {
+    if (nextIndex === combat.order.length) {
+      nextIndex = 0;
+      round += 1;
+    }
+    if (canTakeTurn(findActor(state, combat.order[nextIndex].id))) {
+      startTurn(state, combat, nextIndex, round);
       return;
     }
   }
   endCombat(state, mapId);
+}
+
+function canTakeTurn(actor) {
+  return actor.hp > 0 || (actor.kind === 'player' && !actor.deathSaves?.dead && !actor.deathSaves?.stable);
+}
+
+function rollInitiative(actor) {
+  const roll = rules.initiativeRoll(actor);
+  return { actor, roll, turn: { id: actor.id, initiative: roll.total, dexterity: actor.abilities?.dex ?? 10 } };
+}
+
+function compareInitiative(left, right) {
+  return right.initiative - left.initiative || right.dexterity - left.dexterity;
+}
+
+function removeFromEncounter(state, mapId, id) {
+  const combat = encounterAt(state, mapId);
+  if (!combat) return;
+  const index = combat.order.findIndex(turn => turn.id === id);
+  const active = combat.activeId === id;
+  const strike = combat.reaction?.strike;
+  if (active || combat.interruptedMove?.actorId === id || combat.reaction?.responderId === id
+    || strike?.actorId === id || strike?.targetId === id) {
+    delete combat.reaction;
+    delete combat.interruptedMove;
+  } else {
+    if (combat.interruptedMove) {
+      combat.interruptedMove.requests = combat.interruptedMove.requests.filter(request => request.responderId !== id);
+    }
+    if (strike?.targetIds) strike.targetIds = strike.targetIds.filter(targetId => targetId !== id);
+  }
+  if (index >= 0) {
+    combat.order.splice(index, 1);
+    if (combat.order.length < 2) return endCombat(state, mapId);
+  }
+
+  combat.reactionsUsed = (combat.reactionsUsed ?? []).filter(actorId => actorId !== id);
+  combat.shields = (combat.shields ?? []).filter(actorId => actorId !== id);
+  const effects = masteryEffects(combat);
+  for (const key of ['sap', 'slow', 'vex']) {
+    effects[key] = effects[key].filter(effect => effect.source !== id && effect.target !== id);
+  }
+  if (active) advanceTurn(state, combat, mapId, index);
+  else if (index >= 0 && index < combat.index) combat.index -= 1;
+}
+
+function takeCharacterOutOfPlay(state, actor) {
+  requireGame(actor.kind === 'player', 'Choose a player character.');
+  state.actors.splice(state.actors.indexOf(actor), 1);
+  delete actor.lastMove;
+  delete actor.seatedAt;
+  delete actor.dodging;
+  delete actor.disengaging;
+  (state.outOfPlay ??= []).push(actor);
+  clearCharacterPreviews(state, actor.id);
+  removeFromEncounter(state, actor.mapId, actor.id);
+  if (!actor.hidden) tell(state, `${actor.name} steps out of play.`).mapId = actor.mapId;
+}
+
+function bringCharacterBack(state, actor, map) {
+  const spot = returnSquare(state, map, actor);
+  state.outOfPlay.splice(state.outOfPlay.indexOf(actor), 1);
+  Object.assign(actor, spot, { mapId: map.id });
+  state.actors.push(actor);
+
+  const combat = encounterAt(state, map.id);
+  let roll;
+  if (combat && canTakeTurn(actor)) {
+    const initiative = rollInitiative(actor);
+    roll = initiative.roll;
+    combat.order.push(initiative.turn);
+    combat.order.sort(compareInitiative);
+    combat.index = combat.order.findIndex(turn => turn.id === combat.activeId);
+  }
+  if (!actor.hidden) {
+    const dice = roll && diceEvent(`${actor.name} · Initiative`, roll);
+    const entry = tell(state, `${actor.name} returns to play.`, 'system', null, dice);
+    entry.mapId = map.id;
+    entry.sightActors = [actor.id];
+  }
 }
 
 function coordinates(map, x, y) {
@@ -1042,7 +1149,7 @@ const sharedActions = {
     const spot = session.characterId ? map.spawn : openSquare(state, map);
     const definition = { ...data, name: text(data.name, 60, 'a character name') };
     const sheet = data.buildSheet ? createBuiltCharacter(definition) : rules.makeCharacter(definition);
-    const activeCount = state.actors.filter(({ kind }) => kind === 'player').length;
+    const activeCount = state.actors.filter(({ kind }) => kind === 'player').length + (state.outOfPlay?.length ?? 0);
     const inactiveCount = Object.values(state.playerAccounts ?? {}).reduce((count, account) => count + account.inactiveCharacters.length, 0);
     const color = sheet.color ?? PLAYER_COLORS[(activeCount + inactiveCount) % PLAYER_COLORS.length];
     const actor = { ...sheet, ...spot, id: randomUUID(), kind: 'player', mapId: map.id, color, hidden: false };
@@ -1058,6 +1165,7 @@ const sharedActions = {
   selectCharacter(state, session, data) {
     requireGame(session.role === 'player', 'Only players can choose a character from their account.', 403);
     requireGame(typeof data.characterId === 'string', 'Choose a character.');
+    requireGame(!outOfPlayCharacter(state, session.characterId), 'The Dungeon Master can bring your character back into play.', 409);
     if (session.characterId === data.characterId) return false;
     const index = session.inactiveCharacters.findIndex(actor => actor.id === data.characterId);
     requireGame(index >= 0, 'That character is unavailable.', 404);
@@ -1071,8 +1179,7 @@ const sharedActions = {
     requireGame(!encounterAt(state, destination.id) && (!current
       || !encounterAt(state, origin.id)?.order?.some(turn => turn.id === current.id)),
       'Finish the encounter before switching characters.', 409);
-    const spot = isWalkable(destination, next.x, next.y) && !occupied(state, destination.id, next.x, next.y, current?.id)
-      ? { x: next.x, y: next.y } : openSquare(state, destination, next, current?.id);
+    const spot = returnSquare(state, destination, next, current?.id);
 
     session.inactiveCharacters.splice(index, 1);
     if (current) {
@@ -1080,9 +1187,7 @@ const sharedActions = {
       delete current.seatedAt;
       session.inactiveCharacters.push(current);
       state.actors.splice(currentIndex, 1, next);
-      for (const seat of Object.values(state.sessions)) {
-        if (seat.previewActorId === current.id) delete seat.previewActorId;
-      }
+      clearCharacterPreviews(state, current.id);
     } else {
       state.actors.push(next);
     }
@@ -1683,6 +1788,8 @@ const dmActions = {
     if (account.removed) return false;
     account.removed = true;
     revokePlayerBrowsers(state, account.id);
+    const actor = state.actors.find(({ id }) => id === account.characterId);
+    if (actor) takeCharacterOutOfPlay(state, actor);
   },
 
   restorePlayerAccount(state, _session, data) {
@@ -1978,10 +2085,23 @@ const dmActions = {
 
   deleteActor(state, _session, data) {
     const actor = findActor(state, data.actorId);
-    requireGame(actor.kind !== 'player', 'Player characters cannot be removed through the map editor.');
+    requireGame(actor.kind !== 'player', 'Use Take out of play for a player character.');
     requireGame(!encounterAt(state, actor.mapId)?.order?.some(({ id }) => id === actor.id), 'Remove encounter participants after combat.', 409);
     state.actors = state.actors.filter(({ id }) => id !== actor.id);
     clearTargetLinks(findMap(state, actor.mapId), actor.id);
+  },
+
+  setCharacterPresence(state, _session, data) {
+    requireGame(typeof data.present === 'boolean', 'Choose whether the character is in play.');
+    const away = outOfPlayCharacter(state, data.actorId);
+    if (away) {
+      if (!data.present) return false;
+      bringCharacterBack(state, away, findMap(state, data.mapId ?? away.mapId));
+      return;
+    }
+    const actor = findActor(state, data.actorId);
+    if (data.present) return false;
+    takeCharacterOutOfPlay(state, actor);
   },
 
   startCombat(state, session, data) {
@@ -1993,10 +2113,8 @@ const dmActions = {
       return data.actorIds ? data.actorIds.includes(actor.id) : !actor.hidden && actor.kind !== 'npc';
     });
     requireGame(participants.length >= 2, 'Place or reveal at least two participants on this map.', 409);
-    const rolls = participants.map((actor) => ({ actor, roll: rules.initiativeRoll(actor) }));
-    const order = rolls.map(({ actor, roll }) => ({
-      id: actor.id, initiative: roll.total, dexterity: actor.abilities?.dex ?? 10,
-    })).sort((a, b) => b.initiative - a.initiative || b.dexterity - a.dexterity);
+    const rolls = participants.map(rollInitiative);
+    const order = rolls.map(({ turn }) => turn).sort(compareInitiative);
     const combat = { order, index: 0 };
     setEncounter(state, map.id, combat);
     const publicRolls = rolls.filter(({ actor }) => !actor.hidden);
