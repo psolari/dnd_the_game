@@ -102,6 +102,21 @@ test('gear has real equip actions and carrying more than capacity stops movement
   assert.equal(actor.x, 4);
 });
 
+test('other players see worn armor and shields change with equipped gear', () => {
+  const { state, actor, player, act } = table();
+  const observer = register(state, 'player', 'Observer').session;
+  act(observer, 'createCharacter', { name: 'Watchful' });
+  const publicActor = () => viewFor(state, observer).actors.find(entry => entry.id === actor.id);
+  assert.deepEqual([publicActor().armorId, publicActor().shieldId], ['chain-mail', 'shield']);
+  assert.equal(publicActor().inventory, undefined);
+  act(player, 'equip', { itemId: 'shield', remove: true });
+  assert.equal(publicActor().shieldId, null);
+  act(player, 'equip', { itemId: 'chain-mail', remove: true });
+  assert.equal(publicActor().armorId, 'unarmored');
+  act(player, 'equip', { itemId: 'shield' });
+  assert.equal(publicActor().shieldId, 'shield');
+});
+
 test('spell slot adjustments use current counters and enforce their limits', () => {
   const { state, player, act, actor } = table();
   act(player, 'editCharacter', { sheet: { autoSlots: false, maxSlots: { 1: 2 } } });

@@ -108,7 +108,7 @@ When they return, open the scene you want them in. Under **Actors → Out of pla
 | Cast | Choose a prepared spell or cantrip from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
 | Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. The board shows the roll's purpose and result for several seconds. The attack die stays visible while damage rolls. |
 | Read and chat | Use a sign, noticeboard, or book to open its text. Reopen it later from **Journal**, or choose **Share with party**. Open **Chronicle** for table messages, or press **T** to start typing. |
-| Manage gear | Open **Items** to equip or unequip weapons, shields, and armor, or use an item with a game action such as **Drink**, **Light**, or **Stabilize**. Armor and shields update Armor Class through the character's gear rules. |
+| Manage gear | Open **Items** to equip or unequip weapons, shields, and armor, or use an item with a game action such as **Drink**, **Light**, or **Stabilize**. Worn armor and shields appear on the character model and update Armor Class through the character's gear rules. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
 
@@ -162,6 +162,8 @@ Open **Presets → Enemy groups → Build a group**. Name a group, pick a creatu
 ### Run a scrolling journey
 
 Open **Travel** and create a route from a forest road, mountain pass, desert track, underground passage, or a static map. For a custom blueprint, lay out a north–south route with a walkable path near the spawn, then select it as the source. During the journey, the board, grid, and party stay in place while terrain and roadside scenery flow through the grid.
+
+Characters walk in place by default while the route is moving. Players can toggle **Walk during travel** in the action bar when riding in a wagon or on a mount. The DM can set the same option for each character in **Travel**. Everyone sees the character’s current setting, and it is saved with their sheet.
 
 Use **Scene → Bring party here**, switch to **Travel**, then choose **Start or resume travel**. Choose **Pause travel** to stop at the current stretch. While paused, the party can explore and the DM can place objects, drop in an enemy group, or start an encounter. End combat before resuming. Stops you edit or populate are saved as separate maps when the journey continues.
 

@@ -1,3 +1,5 @@
+import { elevationAt, elevationLinkAt, surfaceAt } from './map-geometry.mjs';
+
 const tileCenter = coordinate => coordinate + 0.5;
 const distance = (first, second) => Math.hypot(second.x - first.x, second.z - first.z);
 const samePoint = (first, second) => first.x === second.x && first.z === second.z;
@@ -148,12 +150,18 @@ export function advancePose(pose, now) {
   }
   return pose.time !== null;
 }
-import { elevationAt, elevationLinkAt, surfaceAt } from './map-geometry.mjs';
-
-
-export function displayedPose(map, pose) {
+export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false } = {}) {
   const step = pose.path[0];
-  if (!step?.ladder) return { ...pose, floor: surfaceAt(map, pose.x, pose.z) };
+  if (!step?.ladder) {
+    const visual = { ...pose, floor: surfaceAt(map, pose.x, pose.z) };
+    if (map.travel?.startedAt == null || actor?.kind !== 'player') return visual;
+
+    // The road scrolls south. Animate the limbs while keeping the world position fixed.
+    const walking = actor.hp > 0 && actor.travelWalking !== false && !reducedMotion;
+    const pace = Math.max(1.1, Math.min(2.55, map.travel.pace));
+    const phase = (now / 1000 * pace * GAIT_PER_TILE + pose.x * .79 + pose.z * .63) % (2 * Math.PI);
+    return { ...visual, yaw: 0, moving: walking, gait: Number(walking), phase: walking ? phase : 0 };
+  }
   const { from, lower, upper } = step.ladder;
   const progress = Math.min(1, distance(pose, from));
   const ascend = upper > lower;

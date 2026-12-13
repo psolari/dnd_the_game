@@ -5,7 +5,7 @@ import { characterWorkbench } from './character-workbench.mjs';
 import { propType } from './prop-catalog.mjs';
 import { describeRooms, SCENE_LIGHTS } from './world-lighting.mjs';
 import { createPresetPanel } from './preset-panel.mjs';
-import { renderTravelPanel } from './travel-panel.mjs';
+import { renderTravelPanel, travelWalkButton } from './travel-panel.mjs';
 import { createJournalPanel } from './journal-panel.mjs';
 import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weather.mjs';
 import { createWeather } from './world-weather.mjs';
@@ -785,7 +785,8 @@ function renderDetail() {
     ? [viewedMap()?.objects, viewedMap()?.roofOverrides, currentActor()?.x, currentActor()?.y, selectedObjectId, propCategory, propQuery, propBrush, propRotation, propMoveId, propCopyId] : null;
   const map = viewedMap();
   const journey = map?.travel && [map.travel.startedAt, map.travel.distance];
-  const partyAssignments = isDM() && view.actors.filter(actor => actor.kind === 'player').map(({ id, name, mapId }) => [id, name, mapId]);
+  const partyAssignments = isDM() && view.actors.filter(actor => actor.kind === 'player')
+    .map(({ id, name, mapId, travelWalking }) => [id, name, mapId, travelWalking]);
   const encounter = viewedCombat();
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
@@ -949,7 +950,11 @@ function renderMapControls(combatAnimations = []) {
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
   if (combat && !combat.reaction && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
   if (isDM() && pilotId) buttons.push(action('Stop piloting', 'pilot-actor', { value: pilotId, icon: 'eye' }));
-  const markup = preview ? action('Exit preview', 'exit-player-preview') : travelling ? (isDM() ? action('Pause journey', 'travel-toggle', { value: 'pause', variant: 'primary' }) : '') : buttons.join('');
+  const walkingControl = actor?.kind === 'player' && map?.travel && !isDM() ? travelWalkButton(actor, escape) : '';
+  if (walkingControl && !combat) buttons.push(walkingControl);
+  const markup = preview ? action('Exit preview', 'exit-player-preview') : travelling
+    ? (isDM() ? action('Pause journey', 'travel-toggle', { value: 'pause', variant: 'primary' }) : walkingControl)
+    : buttons.join('');
   if (markup !== actionsSnapshot) {
     actionsSnapshot = markup;
     $('#action-buttons').innerHTML = markup;
@@ -1589,6 +1594,14 @@ document.addEventListener('click', async (event) => {
   }
   if (command.startsWith('preset-') && isDM()) return presetPanel.action(command, value, button);
   if (command === 'travel-toggle' && isDM()) return run('setTravelMotion', { mapId: viewedMap()?.id, moving: value === 'resume' });
+  if (command === 'travel-walking' && actorBy(value)?.kind === 'player') {
+    button.disabled = true;
+    try {
+      return await run('setTravelWalking', { actorId: value, enabled: button.getAttribute('aria-pressed') !== 'true' });
+    } finally {
+      button.disabled = false;
+    }
+  }
   if (command === 'clear-map-anchor') { mapAnchor = null; render(); }
   if (command === 'open-character' && !isDM()) {
     if (dialog.open) dialog.close();

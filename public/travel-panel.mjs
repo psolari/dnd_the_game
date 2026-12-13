@@ -1,9 +1,18 @@
 import { TRAVEL_BLUEPRINTS } from './travel-route.mjs';
 
+export function travelWalkButton(actor, escape, compact = false) {
+  const on = actor.travelWalking !== false;
+  const label = compact ? `Walk during travel for ${actor.name}` : 'Walk during travel';
+  const status = on ? 'On' : 'Off';
+  return `<button type="button" class="button ghost compact${on ? ' active' : ''}" data-action="travel-walking"
+    data-value="${escape(actor.id)}" aria-label="${escape(label)}" aria-pressed="${on}">${compact ? status : `${label} · ${status}`}</button>`;
+}
+
 export function renderTravelPanel({ view, map }, ui) {
   const { action, field, option, feedback, panelHeader, escape } = ui;
   const travel = map?.travel;
-  const active = map?.id === view.mapId || view.actors.some(actor => actor.kind === 'player' && actor.mapId === map?.id);
+  const travellers = view.actors.filter(actor => actor.kind === 'player' && actor.mapId === map?.id);
+  const active = map?.id === view.mapId || travellers.length > 0;
   const encounter = view.encounters?.[map?.id];
   const moving = travel?.startedAt != null;
   const sources = view.maps.filter(entry => !entry.travel);
@@ -16,6 +25,10 @@ export function renderTravelPanel({ view, map }, ui) {
         { value: moving ? 'pause' : 'resume', variant: 'primary', disabled: !active && !moving || Boolean(encounter) })}
       ${!active && !moving ? '<p class="empty">Send characters here from Scene tools to run this journey.</p>' : ''}
       ${encounter ? '<p class="empty">Finish the encounter before continuing the journey.</p>' : ''}
+    </section>` : ''}
+    ${travel && travellers.length ? `<section class="sheet-section">
+      <h3>Walk during travel</h3>
+      <ul class="travel-walkers">${travellers.map(actor => `<li><span>${escape(actor.name)}</span>${travelWalkButton(actor, escape, true)}</li>`).join('')}</ul>
     </section>` : ''}
     <form data-form="create-travel-map" class="form-stack sheet-section">
       ${field('Journey name', '<input name="name" required maxlength="64" autocomplete="off">')}

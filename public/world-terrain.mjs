@@ -1,5 +1,6 @@
 import { color, cross, Mesh, mix, normalize, shade } from './world-mesh.mjs';
 import { CARDINAL_DIRECTIONS, elevationAt, getElevationConnections } from './map-geometry.mjs';
+import { armorAppearance, armorDetails, shieldMesh } from './world-equipment.mjs';
 
 const PALETTE = {
   grass: [0.30, 0.37, 0.25],
@@ -504,50 +505,85 @@ export function actorMesh(mesh, actor, state, flags) {
   const leather = [0.24, 0.19, 0.17];
   const steel = [0.54, 0.57, 0.54];
   const brass = [0.77, 0.60, 0.34];
-  const armor = shade(accent, 0.92);
-  const shoulders = shade(accent, 1.15);
   const player = actor.kind === 'player';
+  const outfit = player || actor.armorId ? armorAppearance(actor.armorId, accent) : undefined;
+  const armor = outfit?.tint ?? shade(accent, 0.92);
+  const shoulders = outfit?.detail ? shade(armor, 1.23) : shade(accent, 1.15);
+  const leggings = outfit && !outfit.greaves ? shade(accent, .65) : shade(armor, .72);
   const scale = enemy && /goblin|kobold/.test(monster) ? 0.84 : 1;
   for (const side of [-1, 1]) {
     const footZ = climbing ? -.105 + side * Math.cos(phase) * .035 : stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
     const footY = climbing ? .09 + Math.sin(phase) * side * .09 : Math.max(0, lift * side) * 0.080 - bob;
     const knee = [side * 0.124, 0.32 * scale + footY * 0.27 + sit * .13, footZ * 0.57 - 0.042 - sit * .13];
     box(side * 0.127, 0.049 + footY, footZ - 0.032, 0.134, 0.121, 0.236, leather);
-    limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, shade(armor, 0.68));
-    limb(knee, [side * 0.127, 0.14 + footY, footZ], 0.069, shade(armor, 0.78));
-    box(knee[0], knee[1] - 0.097, knee[2] - 0.044, 0.113, 0.099, 0.093, shade(steel, 0.70));
+    limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, leggings);
+    limb(knee, [side * 0.127, 0.14 + footY, footZ], 0.069, shade(leggings, 1.15));
+    if (!outfit || outfit.greaves) {
+      box(knee[0], knee[1] - 0.097, knee[2] - 0.044, 0.113, 0.099, 0.093, shade(steel, outfit ? 1.12 : .70));
+    }
   }
   pillar(0, 0.46 * scale, 0, 0.21, 0.23, 0.13, shade(armor, 0.75), 6, 0.69);
-  pillar(0, 0.58 * scale, 0, 0.20, 0.27, 0.37 * scale, armor, 6, 0.74);
+  pillar(0, 0.58 * scale, 0, 0.20, outfit?.torso ?? .27, 0.37 * scale, armor, 6, 0.74);
+  if (outfit) armorDetails(mesh, (a, y, z) => point(a, y * scale, z), outfit);
   box(0, 0.60 * scale, 0, 0.42, 0.063, 0.29, leather);
   box(0, 0.605 * scale, -0.155, 0.070, 0.051, 0.025, brass);
   if (player) {
     const cape = shade(accent, 0.64);
     const foot = Math.sin(phase - 0.7) * gait * 0.077;
-    mesh.quad(point(-0.19, 0.93, 0.116), point(0.19, 0.93, 0.116), point(0.235, 0.27, 0.226 + foot), point(-0.235, 0.27, 0.226 + foot), cape);
-    mesh.quad(point(0.19, 0.93, 0.122), point(-0.19, 0.93, 0.122), point(-0.235, 0.27, 0.229 + foot), point(0.235, 0.27, 0.229 + foot), shade(cape, 0.90));
+    const width = outfit.detail ? .149 : .19;
+    const hem = width + .045;
+    mesh.quad(point(-width, 0.93, 0.116), point(width, 0.93, 0.116), point(hem, 0.27, 0.226 + foot), point(-hem, 0.27, 0.226 + foot), cape);
+    mesh.quad(point(width, 0.93, 0.122), point(-width, 0.93, 0.122), point(-hem, 0.27, 0.229 + foot), point(hem, 0.27, 0.229 + foot), shade(cape, 0.90));
     limb([-0.13, 0.83, 0.158], [0.13, 0.52, 0.205 + foot / 2], 0.023, brass);
   }
   const humanoidWeapon = String(action?.event.weaponId || actor.weaponId || (enemy ? 'shortsword' : 'unarmed-strike'));
   const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
   const hand = posture ? [posture[0], posture[1] * scale, posture[2]] : idleHand;
+  let offHand;
   for (const side of [-1, 1]) {
     const shoulder = [side * .27, .86 * scale, 0];
     const swing = -stride * side * .154;
     const emptyHand = [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
     const grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19] : side === 1 ? hand : emptyHand;
     const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
-    pillar(side * .255, .80 * scale, 0, .102, .127, .13, shoulders, 5, .93);
+    const shoulderWidth = outfit?.shoulder ?? .127;
+    pillar(side * .255, .80 * scale, 0, shoulderWidth * .82, shoulderWidth, .13, shoulders, 5, .93);
     limb(shoulder, elbow, .069, shade(armor, .74));
     limb(elbow, grip, .050, skin);
+    if (outfit?.greaves) {
+      const bracer = grip.map((part, index) => mix(elbow[index], part, .69));
+      limb(elbow, bracer, .063, shade(armor, 1.14));
+    }
     const [gx, gy, gz] = point(...grip);
     mesh.pillar(gx, gy - .034, gz, .054, .047, .070, skin, 5, yaw);
+    if (side === -1) offHand = grip;
   }
   pillar(0, 0.91 * scale, -0.018, 0.101, 0.142, 0.115, skin, 6, 0.90);
-  pillar(0, 1.02 * scale, -0.014, 0.151, 0.134, 0.15, steel, 7, 0.93);
-  pillar(0, 1.02 * scale + 0.15, -0.014, 0.134, 0.035, 0.087, shade(steel, 1.09), 7, 0.93);
-  box(0, 1.036 * scale, -0.159, 0.190, 0.045, 0.021, shade(leather, 0.66));
-  box(0, 1.005 * scale, -0.143, 0.060, 0.112, 0.028, brass);
+  if (outfit && !outfit.helmet) {
+    pillar(0, 1.006 * scale, -.022, .12, .133, .17 * scale, skin, 7, .93);
+    pillar(0, 1.125 * scale, -.016, .143, .086, .117 * scale, leather, 7, .96);
+    box(0, 1.036 * scale, .064, .209, .127 * scale, .105, shade(leather, 1.13));
+    for (const side of [-1, 1]) box(side * .047, 1.08 * scale, -.14, .027, .021, .016, shade(leather, .65));
+  } else {
+    const coif = outfit?.helmet === 'coif';
+    const helmet = outfit?.helmet ? shade(armor, 1.15) : steel;
+    pillar(0, 1.02 * scale, -0.014, coif ? .144 : .158, .134, .15, helmet, 7, .93);
+    pillar(0, 1.02 * scale + .15, -0.014, .134, .035, .087, shade(helmet, 1.09), 7, .93);
+    if (coif) {
+      box(0, 1.011 * scale, -.144, .143, .104, .04, skin);
+      box(0, 1.082 * scale, -.167, .112, .019, .014, shade(leather, .9));
+      pillar(0, .93 * scale, .012, .168, .141, .085, helmet, 7, .92);
+    } else {
+      box(0, 1.036 * scale, -.159, .195, .045, .021, shade(leather, .66));
+      box(0, 1.005 * scale, -.143, .060, .112, .028, brass);
+      if (outfit?.helmet === 'closed') box(0, 1.01 * scale, -.136, .218, .061, .074, shade(helmet, .87));
+    }
+  }
+
+  if (actor.shieldId) {
+    const center = climbing ? [-.075, .73 * scale, .28] : [offHand[0] - .11, offHand[1] + .115, offHand[2] - .090];
+    shieldMesh(mesh, point, center, climbing ? Math.PI : .49 + stride * .24, climbing ? -.27 : -.10 + stride * .11, accent);
+  }
 
   const idlePitch = /bow|staff/.test(humanoidWeapon) ? 1.43 : -.77;
   const pitch = posture ? posture[4] : idlePitch;

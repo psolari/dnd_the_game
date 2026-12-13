@@ -242,14 +242,16 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map((actor) => {
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
-        ...actor, load: rules.carryingLoad(actor),
+        ...actor, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
       } : actor;
-      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove, weaponId, seatedAt, light } = actor;
+      const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
+        weaponId, armorId, shieldId, seatedAt, light } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && field.at(point.x, point.y) >= SIGHT.darkvision));
       return {
-        id, name, mapId, x, y, kind, color, conditions, level, weaponId, seatedAt, light,
+        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light,
+        ...(kind === 'player' ? { travelWalking: actor.travelWalking !== false } : {}),
         ...(seenMove ? { lastMove } : {}),
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
@@ -1142,6 +1144,14 @@ const CONDITIONS = new Set([
 
 const sharedActions = {
   ...journalActions({ requireGame }),
+
+  setTravelWalking(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(actor.kind === 'player', 'Choose a player character.');
+    requireGame(typeof data.enabled === 'boolean', 'Choose whether to walk during travel.');
+    if ((actor.travelWalking !== false) === data.enabled) return false;
+    actor.travelWalking = data.enabled;
+  },
 
   createCharacter(state, session, data) {
     requireGame(session.role === 'player', 'Join as a player to create a character.', 403);

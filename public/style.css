@@ -258,6 +258,9 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 .account-roster small { color: var(--muted); }
 .account-playing { color: var(--green); font-size: 11px; }
 .account-away { color: var(--muted); font-size: 11px; }
+.travel-walkers { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.travel-walkers li { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.button[data-action="travel-walking"][aria-pressed="true"] { border-color: #9d8459; color: var(--gold-light); }
 .out-of-play-roster li { grid-template-columns: auto minmax(0, 1fr); row-gap: 5px; }
 .out-of-play-roster .actor-icon { grid-row: 1 / span 2; align-self: start; }
 .out-of-play-roster small { display: block; overflow-wrap: anywhere; }

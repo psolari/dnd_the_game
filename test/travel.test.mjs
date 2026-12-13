@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createTravelPlayback, materializeRoute, travelDistance, travelFrame, travelScenery, travelSightLevels } from '../public/travel-route.mjs';
+import { createPose, displayedPose } from '../public/world-motion.mjs';
+import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
 import { createMap, isWalkable } from '../src/maps.mjs';
 import { standardObject } from '../src/map-prefabs.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from '../src/travel.mjs';
@@ -42,6 +44,56 @@ test('travel scrolls past a stationary party and pauses on a playable route wind
   assert.equal(travelActionBlocked(state, { role: 'player', characterId: 'traveller' }, { type: 'move' }), false);
   assert.equal(travelFrame(paused, 9999).moving, false);
   assert.equal(setTravelMotion(state, { moving: false }), false);
+});
+
+test('travellers walk in place until paused or opted out', () => {
+  const { state, current } = setup();
+  setTravelMotion(state, { moving: true }, { now: 1000 });
+  const actor = { ...state.actors[0], hp: 10 };
+  const pose = createPose(actor, 0);
+  const frame = (now, fields = {}, reducedMotion = false) =>
+    displayedPose(current(), pose, { actor: { ...actor, ...fields }, now, reducedMotion });
+  const first = frame(1550);
+  const later = frame(1825);
+  assert.ok(first.gait > 0 && later.gait > 0);
+  assert.notEqual(later.phase, first.phase);
+  assert.deepEqual([later.x, later.z], [pose.x, pose.z]);
+  assert.equal(pose.gait, 0);
+  assert.equal(frame(1825, { travelWalking: false }).gait, 0);
+  assert.equal(frame(1825, {}, true).gait, 0);
+  assert.equal(frame(1825, { hp: 0 }).gait, 0);
+  assert.equal(frame(1825, { kind: 'npc' }).gait, 0);
+  setTravelMotion(state, { moving: false }, { now: 2000 });
+  assert.equal(frame(2100).gait, 0);
+});
+
+test('players can change their own travel walk animation while the route keeps moving', () => {
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'Director').session;
+  const walker = register(state, 'player', 'Walker').session;
+  const rider = register(state, 'player', 'Rider').session;
+  const act = (session, type, data = {}) => perform(state, session, { type, ...data });
+  act(walker, 'createCharacter', { name: 'Linden' });
+  act(rider, 'createCharacter', { name: 'Fern' });
+  act(dm, 'createTravelMap', { name: 'Old Road' });
+  const mapId = state.maps.at(-1).id;
+  act(dm, 'activateMap', { mapId });
+  act(dm, 'setTravelMotion', { mapId, moving: true });
+  const actorIn = (view, id) => view.actors.find(actor => actor.id === id);
+  const before = viewFor(state, walker);
+  const original = actorIn(before, rider.characterId);
+  assert.equal(original.travelWalking, true);
+  assert.throws(() => act(walker, 'setTravelWalking', { actorId: rider.characterId, enabled: false }), { status: 403 });
+  assert.throws(() => act(rider, 'setTravelWalking', { enabled: 'off' }), { status: 400 });
+  act(rider, 'setTravelWalking', { enabled: false });
+  const recovered = viewFor(structuredClone(state), walker);
+  const horse = actorIn(recovered, rider.characterId);
+  assert.equal(horse.travelWalking, false);
+  assert.equal(actorIn(recovered, walker.characterId).travelWalking, true);
+  assert.deepEqual([horse.x, horse.y], [original.x, original.y]);
+  assert.equal(recovered.maps[0].travel.startedAt, before.maps[0].travel.startedAt);
+  act(dm, 'setTravelWalking', { actorId: rider.characterId, enabled: true });
+  assert.equal(actorIn(viewFor(state, walker), rider.characterId).travelWalking, true);
 });
 
 test('a modified and occupied stop is preserved when the party resumes', () => {

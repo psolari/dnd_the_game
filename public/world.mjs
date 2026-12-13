@@ -1024,7 +1024,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const seen = [];
     for (const actor of actors) {
       const position = pose.get(actor.id);
-      const visual = displayedPose(map, position);
+      const visual = displayedPose(map, position, { actor, now, reducedMotion: reducedMotion.matches });
       const tileX = Math.floor(visual.x);
       const tileY = Math.floor(visual.z);
       if (indoorsBlocked(tileX, tileY) || (visibilityAt(tileX, tileY) < 2 && actor.id !== controlledId)) {
@@ -1083,7 +1083,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.fill.style.background = actor.kind === 'enemy' || health < 0.35 ? '#d48364' : '#98b886';
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
-        id: actor.id, actor, center, feet, modelTop, label,
+        id: actor.id, actor, center, feet, modelTop, label, gait: visual.gait, phase: visual.phase,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
         top: Math.min(modelTop.y - 18, feet.y - 12),
@@ -1158,12 +1158,36 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       context2d.globalAlpha = 1;
       for (const entry of [...seen].reverse()) {
         if (visibilityAt(entry.actor.x, entry.actor.y) < 2) continue;
+        const { x, y } = entry.feet;
+        const gait = traveling ? entry.gait : 0;
+        const step = Math.sin(entry.phase) * gait * 2.5;
+        const crest = y - 4 - Math.abs(step) * .48;
+        const armored = entry.actor.armorId && entry.actor.armorId !== 'unarmored';
+        context2d.save();
+        if (gait > 0) {
+          context2d.fillStyle = '#343028';
+          context2d.fillRect(x - 4, y + step, 2, 4);
+          context2d.fillRect(x + 2, y - step, 2, 4);
+        }
         context2d.beginPath();
-        context2d.arc(entry.feet.x, entry.feet.y - 4, 6, 0, 2 * Math.PI);
+        context2d.arc(x, crest, 6, 0, 2 * Math.PI);
         context2d.fillStyle = entry.actor.color || '#e0c187';
-        context2d.strokeStyle = '#1d231a';
+        context2d.strokeStyle = armored ? '#abb8b2' : '#1d231a';
+        context2d.lineWidth = armored ? 2 : 1;
         context2d.fill();
         context2d.stroke();
+        if (entry.actor.shieldId) {
+          context2d.beginPath();
+          context2d.moveTo(x - 10, crest - 3);
+          context2d.lineTo(x - 4, crest - 3);
+          context2d.lineTo(x - 4, crest + 2);
+          context2d.lineTo(x - 7, crest + 5);
+          context2d.lineTo(x - 10, crest + 2);
+          context2d.closePath();
+          context2d.fillStyle = '#b89659';
+          context2d.fill();
+        }
+        context2d.restore();
       }
       const projectedRoofs = roofs.faces.map(({ points, tint }) => ({
         corners: points.map(point => project(camera, point, width, height)), tint,
