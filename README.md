@@ -234,6 +234,8 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 - Let the DM edit and save existing NPC and enemy character sheets, including their stats, abilities, and attacks.
 - Add an ale easter egg. Drinking ale gives the character a **Drunk** effect for one minute of real time, with a wobbly screen and harder-to-control movement for that player.
 - Render upper storeys on building exteriors so the number and shape of above-ground floors are visible from outside. Keep the existing playable interiors and stair transitions.
+- Let player characters attack any character. Require confirmation before attacking a non-hostile target, including friendly or neutral NPCs and other player characters.
+- Let the DM attack with a piloted character during free play using the same targeting controls as players.
 
 ## Verification
 
