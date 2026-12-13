@@ -1,0 +1,33 @@
+[data-workspace="map-editor"] .table-layout {
+  grid-template-columns: minmax(0, 1fr) clamp(275px, 25vw, 360px);
+}
+[data-workspace="map-editor"] :is(.roster, .play-footer, .action-bar, .reaction-prompt, .dice-tray) {
+  display: none;
+}
+[data-workspace="map-editor"] .viewport {
+  height: clamp(416px, 76svh, 1050px);
+}
+.editor-map-picker { padding: 11px 11px 3px; }
+.building-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.building-card {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-height: 45px;
+  padding: 9px;
+  color: var(--text);
+  background: var(--input);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  text-align: left;
+}
+.building-card strong { font-size: 12px; }
+.building-card span { color: var(--muted); font-size: 10px; }
+.building-card:is(:hover, .active) { border-color: var(--edge-bright); }
+.building-card.active { background: #36301f; color: var(--gold-light); }
+@media (max-width: 760px) {
+  [data-workspace="map-editor"] .table-layout { display: flex; flex-direction: column; }
+  [data-workspace="map-editor"] .table-layout > * { width: 100%; }
+  [data-workspace="map-editor"] .viewport { height: clamp(325px, 56svh, 680px); }
+  [data-workspace="map-editor"] .detail-rail { order: 0; }
+}

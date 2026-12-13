@@ -8,7 +8,10 @@ import { propBlocks, propCovers, propTiles, propType } from '../public/prop-cata
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
-import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from './travel.mjs';
+import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, setTravelPace, travelActionBlocked } from './travel.mjs';
+import { makeCustomCreature } from './custom-creatures.mjs';
+import { deleteMap } from './map-deletion.mjs';
+import { clearStairLink, stairArrival, storeyActions } from './storey-maps.mjs';
 import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
 import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
@@ -180,7 +183,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const viewerId = viewer?.id;
   const viewerSessionId = preview ? playerAccountForCharacter(state, preview.id)?.id : session.id;
   const restricted = !full && sceneVision(active).enabled;
-  const scene = active && !full ? projectTravelMap(active, { restricted, now }) : null;
+  const scene = active && !full ? projectTravelMap(active, { restricted, now, player: true }) : null;
   const field = restricted ? visibleTo(state, scene, viewer) : null;
   const positionKnown = position => !restricted || field.canSee(position);
   const maps = full ? state.maps.map(map => ({
@@ -246,12 +249,12 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
       } : actor;
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
-        weaponId, armorId, shieldId, seatedAt, light } = actor;
+        weaponId, armorId, shieldId, seatedAt, light, miniature } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && field.at(point.x, point.y) >= SIGHT.darkvision));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light,
-        ...(kind === 'player' ? { travelWalking: actor.travelWalking !== false } : {}),
+        ...(kind === 'player' ? { miniature, travelWalking: actor.travelWalking !== false } : {}),
         ...(seenMove ? { lastMove } : {}),
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
@@ -312,7 +315,7 @@ function clearCharacterPreviews(state, actorId) {
   }
 }
 
-function transferCharacters(state, characters, map) {
+function transferCharacters(state, characters, map, arrival = map.spawn) {
   const travellers = characters.filter(actor => actor.mapId !== map.id);
   if (!travellers.length) return false;
   requireGame(!map.travel?.startedAt && travellers.every(actor => !findMap(state, actor.mapId).travel?.startedAt),
@@ -321,7 +324,7 @@ function transferCharacters(state, characters, map) {
     'Finish the encounter before moving its participants between maps.', 409);
   const reserved = new Set();
   const arrivals = travellers.map(actor => {
-    const spot = openSquare(state, map, map.spawn, actor.id, reserved);
+    const spot = openSquare(state, map, arrival, actor.id, reserved);
     reserved.add(`${spot.x},${spot.y}`);
     return { actor, spot };
   });
@@ -1159,6 +1162,7 @@ const sharedActions = {
     const spot = session.characterId ? map.spawn : openSquare(state, map);
     const definition = { ...data, name: text(data.name, 60, 'a character name') };
     const sheet = data.buildSheet ? createBuiltCharacter(definition) : rules.makeCharacter(definition);
+    if (!data.buildSheet && data.miniature !== undefined) applyCharacterSheet(sheet, { miniature: data.miniature });
     const activeCount = state.actors.filter(({ kind }) => kind === 'player').length + (state.outOfPlay?.length ?? 0);
     const inactiveCount = Object.values(state.playerAccounts ?? {}).reduce((count, account) => count + account.inactiveCharacters.length, 0);
     const color = sheet.color ?? PLAYER_COLORS[(activeCount + inactiveCount) % PLAYER_COLORS.length];
@@ -1665,7 +1669,7 @@ const sharedActions = {
       const destination = findMap(state, object.targetMapId);
       const characters = object.travelScope === 'actor' ? [actor]
         : state.actors.filter(candidate => candidate.kind === 'player' && candidate.mapId === map.id);
-      const moved = transferCharacters(state, characters, destination);
+      const moved = transferCharacters(state, characters, destination, stairArrival(destination, object));
       fireTrigger();
       if (moved) {
         if (object.travelScope !== 'actor' && map.id === state.mapId
@@ -1810,6 +1814,7 @@ const dmActions = {
   },
 
   ...presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, occupied, tell }),
+  ...storeyActions({ requireGame, findMap, coordinates, integer, text, validateObjectPosition }),
 
   createTravelMap(state, _session, data) {
     return createTravelMap(state, data);
@@ -1817,6 +1822,10 @@ const dmActions = {
 
   setTravelMotion(state, _session, data) {
     return setTravelMotion(state, data, { tell });
+  },
+
+  setTravelPace(state, _session, data) {
+    return setTravelPace(state, data);
   },
 
   carveDungeon(state, _session, data) {
@@ -1875,6 +1884,10 @@ const dmActions = {
 
   renameMap(state, _session, data) {
     findMap(state, data.mapId).name = text(data.name, 64, 'a map name');
+  },
+
+  deleteMap(state, _session, data) {
+    return deleteMap(state, data, { requireGame, openSquare });
   },
 
   activateMap(state, _session, data) {
@@ -1954,6 +1967,11 @@ const dmActions = {
     const id = randomUUID();
     const object = source ? { ...structuredClone(source), id, x, y, rotation }
       : standardObject(id, type, x, y, { rotation });
+    if (object.targetStairId) {
+      delete object.targetMapId;
+      delete object.targetPoint;
+      delete object.targetStairId;
+    }
     validateObjectPosition(state, map, object);
     objects.push(object);
   },
@@ -2008,6 +2026,11 @@ const dmActions = {
       requireGame(setPlacedLight(next, next.lit), 'This light needs fresh fuel before lighting it.', 409);
     }
     if (changesPosition || propBlocks(next) !== propBlocks(object)) validateObjectPosition(state, map, next);
+    if (next.targetMapId !== object.targetMapId) {
+      clearStairLink(state, object);
+      next.targetPoint = undefined;
+      next.targetStairId = undefined;
+    }
     Object.assign(object, next);
   },
 
@@ -2020,6 +2043,7 @@ const dmActions = {
         || (!occupied(state, map.id, x, y) && (map.spawn.x !== x || map.spawn.y !== y))),
         'Clear the bridge and the party spawn before removing it.', 409);
     }
+    clearStairLink(state, object);
     map.objects = map.objects.filter(candidate => candidate.id !== object.id);
     clearTargetLinks(map, object.id);
   },
@@ -2049,7 +2073,12 @@ const dmActions = {
     const monsterId = data.monsterId ?? (data.kind === 'enemy' ? 'wolf' : 'commoner');
     const name = data.name?.trim() ? text(data.name, 48, 'a creature name') : undefined;
     const color = /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : data.kind === 'enemy' ? '#ae6659' : '#84a779';
-    state.actors.push(makePlacement({ mapId: map.id, x, y, monsterId, name, kind: data.kind, hidden: Boolean(data.hidden), color }));
+    const placement = { mapId: map.id, x, y, kind: data.kind, hidden: Boolean(data.hidden), color };
+    if (data.statBlock === undefined) state.actors.push(makePlacement({ ...placement, monsterId, name }));
+    else {
+      const stats = makeCustomCreature(data.statBlock, { templateId: data.monsterId, name });
+      state.actors.push({ ...stats, ...placement, id: randomUUID() });
+    }
   },
 
   updateActor(state, _session, data) {

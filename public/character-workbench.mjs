@@ -1,9 +1,13 @@
+import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, normalizeMiniature } from './miniature.mjs';
+import { createMiniaturePreview } from './miniature-preview.mjs';
+import { armorHasHelmet } from './world-equipment.mjs';
+
 const abilityKeys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const standard = [15, 14, 13, 12, 10, 8];
 const pointCosts = [0, 1, 2, 3, 4, 5, 7, 9];
 const recommendedBuy = [15, 15, 13, 12, 8, 8];
 const stages = [
-  ['origins', 'Origins'], ['abilities', 'Abilities'], ['training', 'Training'],
+  ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Training'],
   ['equipment', 'Equipment'], ['magic', 'Magic'], ['record', 'Journal'], ['review', 'Review'],
 ];
 const backgroundsText = {
@@ -33,7 +37,7 @@ const recommendedSpells = {
   wizard: ['fire-bolt', 'mage-hand', 'ray-of-frost', 'magic-missile', 'mage-armor', 'shield', 'burning-hands', 'detect-magic', 'sleep'],
 };
 const sheetFields = [
-  'name', 'pronouns', 'ancestryId', 'lineageId', 'backgroundId', 'alignment', 'age', 'color', 'size',
+  'name', 'pronouns', 'ancestryId', 'lineageId', 'backgroundId', 'alignment', 'age', 'color', 'size', 'miniature',
   'classLevels', 'xp', 'speciesName', 'backgroundName', 'className', 'abilityMethod', 'abilities', 'abilityBonuses',
   'hp', 'maxHp', 'temporaryHp', 'hitDiceUsed', 'exhaustion', 'heroicInspiration', 'deathSaves', 'overrides',
   'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
@@ -43,7 +47,7 @@ const sheetFields = [
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
   'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'concentration', 'resources',
 ];
-const mergeFields = new Set(['abilities', 'overrides', 'currencies', 'slots']);
+const mergeFields = new Set(['abilities', 'overrides', 'currencies', 'slots', 'miniature']);
 const trainingLabel = id => id.replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase());
 const escape = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 const signed = value => value >= 0 ? `+${value}` : String(value).replace('-', '−');
@@ -56,6 +60,7 @@ const row = (value, label, current) => `<option value="${escape(value)}"${String
 const field = (label, html, hint = '') => `<label class="wb-field"><span>${escape(label)}</span>${html}${hint ? `<small>${escape(hint)}</small>` : ''}</label>`;
 const text = (key, value, max = 100, id = '', placeholder = '') => `<input data-bind="${key}" ${id ? `id="${id}" name="name"` : ''} value="${escape(value)}" maxlength="${max}" placeholder="${escape(placeholder)}">`;
 const number = (key, value, minimum, maximum, placeholder = '') => `<input type="number" data-bind="${key}" value="${escape(value)}" min="${minimum}" max="${maximum}" placeholder="${escape(placeholder)}" inputmode="numeric">`;
+const colorInput = (key, value) => `<input type="color" data-bind="${key}" value="${escape(value)}">`;
 const area = (key, value, max = 4000, placeholder = '') => `<textarea data-bind="${key}" maxlength="${max}" placeholder="${escape(placeholder)}">${escape(value)}</textarea>`;
 const choice = (key, data, value, blank) => `<select data-bind="${key}">${select(data, value, blank)}</select>`;
 const button = (label, command, value = '', extra = '') => `<button type="button" class="button ghost compact ${extra}" data-wb="${command}" data-id="${escape(value)}">${escape(label)}</button>`;
@@ -73,6 +78,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   let initial;
   let draft;
   let step;
+  let preview;
   let itemQuery = '';
   let spellQuery = '';
   let spellGroup = 'class';
@@ -98,7 +104,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function buildSpecs(actor) {
     const empty = {
       name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
-      color: '#c9a35c', abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
+      color: '#c9a35c', miniature: { ...DEFAULT_MINIATURE }, abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
       expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
       featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], customSpells: [], customFeats: [],
       customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
@@ -110,7 +116,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     };
     if (!actor) return empty;
     return {
-      ...empty, ...copy(actor), abilityMethod: 'manual', abilityBonuses: {},
+      ...empty, ...copy(actor), miniature: { ...normalizeMiniature(actor.miniature) }, abilityMethod: 'manual', abilityBonuses: {},
       classLevels: copy(actor.classLevels ?? [{ classId: actor.classId, level: actor.level, subclassName: actor.subclassName ?? '' }]),
       knownSpellIds: [...(actor.knownSpellIds ?? actor.spellIds ?? [])], spellIds: [...(actor.spellIds ?? [])],
       overrides: copy(actor.sheetOverrides ?? {}), autoSlots: !actor.slotMaximums,
@@ -204,9 +210,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     spellGroup = actor ? 'known' : 'class';
     spellLevel = '';
     busy = false;
+    preview?.resetView();
     render();
     if (!dialog.open) dialog.showModal();
-    (section === 'abilities' ? dialog.querySelector('[data-bind="hp"]') : dialog.querySelector('#wb-name'))?.focus();
+    (section === 'abilities' ? dialog.querySelector('[data-bind="hp"]')
+      : section === 'appearance' ? content : dialog.querySelector('#wb-name'))?.focus();
   }
 
   function origins() {
@@ -231,7 +239,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Background', choice('backgroundId', deck('backgrounds'), draft.backgroundId)),
         field('Alignment', choice('alignment', alignments.map(id => ({ id, name: id })), draft.alignment, 'Unspecified')),
         field('Age', text('age', draft.age, 60)),
-        field('Miniature color', `<input type="color" data-bind="color" value="${escape(draft.color)}">`),
         field('Size', text('size', draft.size, 30, '', species()?.size ?? 'Medium')),
       ].join('')) + `<p class="wb-note">${escape(backgroundsText[draft.backgroundId] || '')} ${escape(species()?.traits?.join(' · ') ?? '')}</p>`),
       group('Class and progression', `${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
@@ -241,6 +248,47 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Background name on sheet', text('backgroundName', draft.backgroundName, 60)) +
         field('Class name on sheet', text('className', draft.className, 60)))),
     ].join('');
+  }
+
+  function appearance() {
+    const miniature = draft.miniature;
+    const visualChoice = (label, key) => field(label, choice(`miniature.${key}`, MINIATURE_OPTIONS[key], miniature[key]));
+    const visualColor = (label, key) => field(label, colorInput(`miniature.${key}`, miniature[key]));
+    return `<div class="wb-miniature-layout">
+      <div class="wb-miniature-view">
+        <div class="wb-miniature-surface"></div>
+        <div class="wb-miniature-rotation" role="group" aria-label="Preview rotation">
+          ${button('Turn left', 'turn-miniature', -1)}
+          ${button('Turn right', 'turn-miniature', 1)}
+        </div>
+      </div>
+      <div class="wb-miniature-fields">
+        ${group('Body proportions', grid(
+          field('Height', `<input type="range" id="wb-miniature-height" data-bind="miniature.height" min="${MINIATURE_HEIGHT.min}" max="${MINIATURE_HEIGHT.max}" value="${miniature.height}">
+            <output for="wb-miniature-height" class="wb-miniature-height"></output>`) +
+          visualChoice('Frame size', 'frame') + visualChoice('Body type', 'build') + visualColor('Skin tone', 'skinTone')))}
+        ${group('Clothing', grid(visualChoice('Clothing style', 'outfit') + field('Miniature color', colorInput('color', draft.color))) +
+          toggle('miniature.showHelmet', miniature.showHelmet, 'Show equipped helmet'))}
+        ${group('Face and hair', `<p class="wb-note" data-wb-helmet-note hidden>Hide the equipped helmet to preview hair and facial details.</p>` +
+          grid(visualChoice('Hairstyle', 'hairStyle') + visualColor('Hair color', 'hairColor') +
+          visualChoice('Facial hair', 'facialHair') + visualColor('Eye color', 'eyeColor')))}
+        ${button('Restore defaults', 'reset-miniature')}
+      </div>
+    </div>`;
+  }
+
+  function refreshMiniature() {
+    const surface = content.querySelector('.wb-miniature-surface');
+    if (!surface) return;
+    preview ??= createMiniaturePreview();
+    if (preview.canvas.parentElement !== surface) surface.append(preview.canvas);
+    const height = formatMiniatureHeight(draft.miniature.height);
+    content.querySelector('.wb-miniature-height').textContent = height;
+    content.querySelector('#wb-miniature-height').setAttribute('aria-valuetext', height);
+    const { name, color, miniature, armorId, weaponId, shieldId } = draft;
+    content.querySelector('[data-wb-helmet-note]').hidden = !miniature.showHelmet || !armorHasHelmet(armorId);
+    const twoHanded = entry('weapons', weaponId)?.properties?.includes('two-handed');
+    preview.update({ kind: 'player', name, color, miniature, armorId, weaponId, shieldId: twoHanded ? null : shieldId });
   }
 
   function scores() {
@@ -432,7 +480,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       field('Ideals', area('ideals', draft.ideals, 1200)) +
       field('Bonds', area('bonds', draft.bonds, 1200)) +
       field('Flaws', area('flaws', draft.flaws, 1200)) +
-      field('Appearance', area('appearance', draft.appearance, 1500))) +
+      field('Appearance notes', area('appearance', draft.appearance, 1500))) +
       field('Backstory', area('backstory', draft.backstory, 6000)))
       + group('Traits and features', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
         ${toggle('overrideFeatures', draft.overrideFeatures, 'Edit the class feature list')}
@@ -447,9 +495,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const origin = [draft.speciesName || species()?.name, draft.backgroundName || background()?.name].filter(Boolean).join(' · ');
     const classSummary = draft.classLevels.map(category =>
       `${nameOf('classes', category.classId)} ${category.level}${category.subclassName ? ` (${category.subclassName})` : ''}`).join(' / ');
+    const outfit = MINIATURE_OPTIONS.outfit.find(option => option.id === draft.miniature.outfit)?.name;
     return group(draft.name || 'Unnamed character', `<div class="wb-review">
       <div><span>Classes</span><strong>${escape(classSummary)}</strong></div>
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
+      <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
       <div><span>Training</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
       <div><span>Equipment</span><strong>${draft.inventory.length} ${draft.inventory.length === 1 ? 'item' : 'items'} · ${draft.currencies.gp || 0} gp</strong></div>
@@ -464,8 +514,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     dialog.dataset.stage = step;
     steps.innerHTML = stages.map(([id, label], i) =>
       `<button type="button" data-wb="step" data-id="${id}" ${i === index ? 'aria-current="step"' : ''}>${label}</button>`).join('');
-    const panels = { origins, abilities: scores, training, equipment, magic, record, review };
+    const panels = { origins, appearance, abilities: scores, training, equipment, magic, record, review };
     content.innerHTML = panels[step]();
+    if (step === 'appearance') refreshMiniature();
     if (!restoreFocus) content.scrollTop = 0;
     const back = dialog.querySelector('[data-wb="previous"]');
     const next = dialog.querySelector('[data-wb="next"]');
@@ -541,7 +592,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     if (control.matches('select,[type="checkbox"]')) return;
-    setBinding(key, control.type === 'number' ? control.value === '' ? null : Number(control.value) : control.value);
+    const numeric = ['number', 'range'].includes(control.type);
+    setBinding(key, numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
     guidance();
   });
 
@@ -579,8 +632,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     if (key === 'customPact' && control.checked) draft.pactMagic ??= autoPact() ?? { level: 1, max: 1, current: 1 };
-    const numeric = ['number'].includes(control.type) || key.startsWith('abilityBonuses.');
+    const numeric = ['number', 'range'].includes(control.type) || key.startsWith('abilityBonuses.');
     setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
     if (key.startsWith('classLevels.') && key.endsWith('.classId')) {
       draft.classLevels[Number(key.split('.')[1])].subclassName = '';
       if (!isEdit()) {
@@ -634,6 +688,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (wb === 'step') navigate(id);
     if (wb === 'next' && index < stages.length - 1) navigate(stages[index + 1][0]);
     if (wb === 'previous' && index > 0) navigate(stages[index - 1][0]);
+    if (wb === 'turn-miniature') preview?.turn(Number(id) * Math.PI / 6);
+    if (wb === 'reset-miniature') {
+      draft.miniature = { ...DEFAULT_MINIATURE };
+      draft.color = initial?.color ?? '#c9a35c';
+      render();
+      content.querySelector('[data-wb="reset-miniature"]')?.focus({ preventScroll: true });
+    }
     if (wb === 'ability-default') {
       if (draft.abilityMethod === 'rolled') {
         draft.abilities = Object.fromEntries(abilityKeys.map(key => {

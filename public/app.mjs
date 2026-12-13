@@ -6,6 +6,10 @@ import { propType } from './prop-catalog.mjs';
 import { describeRooms, SCENE_LIGHTS } from './world-lighting.mjs';
 import { createPresetPanel } from './preset-panel.mjs';
 import { renderTravelPanel, travelWalkButton } from './travel-panel.mjs';
+import { createCreatureEditor, renderCreatureDetails } from './creature-editor.mjs';
+import { BUILDING_CATEGORIES, buildingType } from './building-catalog.mjs';
+import { buildingFootprint, renderBuildings, renderEditorMapPicker, renderFloors, renderMapTools } from './map-editor.mjs';
+import { storeyLabel, storeyOf } from './storeys.mjs';
 import { createJournalPanel } from './journal-panel.mjs';
 import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weather.mjs';
 import { createWeather } from './world-weather.mjs';
@@ -24,7 +28,7 @@ const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
 const terrains = {
   grass: '#697b49', stone: '#8b8780', wood: '#93714b', wall: '#74736a', water: '#426d77', tree: '#3e5c3c', road: '#8f7655', sand: '#b39965',
-  rubble: '#777063', 'shallow-water': '#55928e', ice: '#a0c8ca', pit: '#333140', lava: '#dc6733', grate: '#666e75',
+  rubble: '#777063', 'shallow-water': '#55928e', ice: '#a0c8ca', pit: '#333140', lava: '#dc6733', grate: '#666e75', void: '#22252b',
 };
 const dungeonTools = new Set(['room', 'corridor', 'cavern']);
 const brushTools = new Set(['paint', 'roof', 'elevation']);
@@ -61,6 +65,11 @@ let weatherLayer = null;
 let readingId;
 let roleChoice = 'player';
 let panel = 'scene';
+let mapEditing = false;
+let buildingCategory = BUILDING_CATEGORIES[0];
+let buildingId;
+let buildingRotation = 0;
+let storeyTargetId = '';
 let sheetTab = 'sheet';
 let selectedId = null;
 let pilotId = null;
@@ -107,6 +116,7 @@ const safeColor = (value) => /^#[0-9a-f]{3,8}$/i.test(value || '') ? value : '#b
 const icon = (name) => `<span data-icon="${name}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${icons[name] || ''}</svg></span>`;
 const isDM = () => view?.role === 'dm';
 const isVisionPreview = () => Boolean(view?.previewActorId);
+const inMapEditor = () => mapEditing && isDM() && !isVisionPreview();
 const list = (key) => Array.isArray(catalog[key]) ? catalog[key] : [];
 const data = (key, id) => list(key).find((entry) => entry.id === id);
 const lookupName = (key, id) => data(key, id)?.name || id;
@@ -141,12 +151,11 @@ function visibleInRoom(object, map = viewedMap(), actor = currentActor()) {
 
 const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
 const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, render, run, activate: next => tool === next ? render() : setTool(next), notice });
+const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: () => tool === 'place' ? render() : setTool('place') });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
 const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI });
-const mapLayouts = {
-  'Blank maps': [['grass', 'Open grass'], ['stone', 'Stone floor'], ['sand', 'Sand'], ['wood', 'Wood floor']],
-  'Templates': [['tavern', 'Furnished tavern'], ['crypt', 'Furnished crypt'], ['dungeon', 'Furnished dungeon'], ['forest-camp', 'Forest camp'], ['market', 'Market square']],
-};
+const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Pieces'], ['routes', 'Routes']];
+const tableTabs = [['scene', 'Scene'], ['actors', 'Actors'], ['sheet', 'Sheet'], ['groups', 'Groups'], ['travel', 'Travel']];
 
 function heldHealth(actor) {
   if (!actor) return actor;
@@ -202,6 +211,7 @@ function acceptView(next) {
     if (incoming?.startedAt != null && incoming.startedAt === current?.startedAt && incoming.sampledAt < current.sampledAt) return;
   }
   const wasPreview = isVisionPreview();
+  const previousPilotMapId = actorBy(pilotId)?.mapId;
   const needsFirstCharacter = !view && next.role === 'player' && !next.characterId;
   const changedCharacter = view?.role === 'player'
     && (view.characterId !== next.characterId || view.characterOutOfPlay !== next.characterOutOfPlay);
@@ -235,8 +245,16 @@ function acceptView(next) {
   });
   lastRevision = next.revision ?? lastRevision;
   view = next;
+  if (editorMapId && isDM() && !isVisionPreview() && !next.maps.some(map => map.id === editorMapId)) editorMapId = null;
+  const pilotMapId = actorBy(pilotId)?.mapId;
+  if (isDM() && !inMapEditor() && !isVisionPreview() && previousPilotMapId && pilotMapId && pilotMapId !== previousPilotMapId) {
+    editorMapId = pilotMapId === view.mapId ? null : pilotMapId;
+    selectedObjectId = null;
+    preparedSpell = null;
+  }
   if (isVisionPreview() !== wasPreview) {
     if (isVisionPreview()) {
+      creatureEditor.close();
       previousCamera = playerCamera;
       playerCamera = 'follow';
     } else playerCamera = previousCamera;
@@ -439,12 +457,10 @@ function renderScene() {
   const candidates = view.actors.filter(entry => entry.mapId === map?.id && entry.hp > 0);
   const missing = view.actors.filter(actor => actor.kind === 'player' && actor.mapId !== map?.id);
   const weather = normalizeWeather(map?.weather);
-  const editTools = [['select', 'Select', 'target'], ['spawn', 'Set spawn', 'pin'], ['place', 'Place NPC', 'plus']];
-  if (selectedActor()) editTools.push(['relocate', 'Move selected', 'compass']);
   return `<div class="detail-content">
     ${panelHeader('Scene tools', 'map')}
     <form data-form="activate-map" class="form-stack">
-      ${field('Map to edit', `<select name="mapId">${view.maps.map(entry => {
+      ${field('Scene to view', `<select name="mapId">${view.maps.map(entry => {
         const count = view.actors.filter(actor => actor.kind === 'player' && actor.mapId === entry.id).length;
         return option(entry.id, count ? `${entry.name} · ${count} ${count === 1 ? 'player' : 'players'}` : entry.name, map?.id);
       }).join('')}</select>`)}
@@ -462,31 +478,10 @@ function renderScene() {
       ${field('Intensity', `<select name="intensity">${WEATHER_INTENSITIES.map(([id, label]) => option(id, label, weather.intensity)).join('')}</select>`)}
       <button type="submit" class="button ghost compact">Apply weather</button>${feedback()}
     </form></details>` : ''}
-    <div class="pick-tools">${editTools.map(([id, label, glyph]) => action(label, 'map-tool', { value: id, active: tool === id, icon: glyph })).join('')}</div>
-    <div class="scene-build-links">${action('Paint terrain', 'dm-tab', { value: 'terrain', icon: 'map' })}${action('Place objects', 'dm-tab', { value: 'objects', icon: 'bag' })}</div>
-    ${tool === 'place' ? `<form class="form-stack" id="npc-placement">
-      ${field('Template', `<select name="monsterId">${option('', 'Custom NPC')}${optionsFor('monsters')}</select>`)}
-      ${field('Name override', '<input name="name" maxlength="40" placeholder="Optional">')}
-      ${field('Type', '<select name="kind"><option value="npc">NPC</option><option value="enemy">Enemy</option></select>')}
-      <label class="field check-field"><input type="checkbox" name="hidden"> Hidden from players</label>
-      <p class="empty">Click an open tile to place the actor.</p>
-    </form>` : ''}
-    ${selectedActor() ? `<p class="empty">Selected <strong>${escape(selectedActor().name)}</strong></p>` : ''}
+    ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
     ${!viewedCombat() && map?.travel?.startedAt == null && candidates.length > 1 ? `<details><summary>Choose encounter participants</summary><form data-form="start-encounter" class="form-stack">
       <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${entry.kind !== 'npc' && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
       <button class="button ghost compact" type="submit">Start encounter</button>
-      ${feedback()}
-    </form></details>` : ''}
-    <details><summary>Create map</summary><form data-form="create-map" class="form-stack">
-      ${field('Map name', '<input name="name" maxlength="50" required>')}
-      <div class="form-grid">${field('Width (tiles)', '<input name="width" type="number" min="6" max="48" value="20" required>')}${field('Height (tiles)', '<input name="height" type="number" min="6" max="48" value="16" required>')}</div>
-      ${field('Layout', `<select name="theme">${Object.entries(mapLayouts).map(([group, options]) => `<optgroup label="${group}">${options.map(([key, name]) => option(key, name)).join('')}</optgroup>`).join('')}</select>`)}
-      <button class="button compact" type="submit">Create map</button>
-      ${feedback()}
-    </form></details>
-    ${map ? `<details><summary>Rename map</summary><form data-form="rename-map" class="form-stack">
-      ${field('Map name', `<input name="name" maxlength="50" value="${escape(map.name)}" required>`)}
-      <button class="button ghost compact" type="submit">Rename map</button>
       ${feedback()}
     </form></details>` : ''}
     <details><summary>Campaign settings</summary><form data-form="campaign-name" class="form-stack">
@@ -527,7 +522,7 @@ function renderTerrain() {
     ${brush ? `<div class="terrain-brush-options" role="group" aria-label="Brush size">${[1, 3, 5, 7].map(size => action(`${size} × ${size}`, 'brush-size', { value: size, active: brushSize === size })).join('')}</div>` : ''}
     ${tool === 'roof' ? `<div class="prop-toolbar" role="group" aria-label="Roof brush">${[['cover', 'Cover'], ['open', 'Open'], ['auto', 'Auto']].map(([id, title]) => action(title, 'roof-brush', { value: id, active: roofBrush === id })).join('')}</div><p class="empty">Enclosed rooms are roofed automatically. Paint to cover, uncover, or restore automatic roofing on selected tiles.</p>` : ''}
     ${tool === 'paint' ? `<div class="terrain-picker studio-terrain" aria-label="Terrain">${Object.entries(terrains).map(([name, color]) =>
-      `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${title(name)}</button>`).join('')}</div>` : ''}
+      `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name === 'void' ? 'Open air' : title(name)}</button>`).join('')}</div>` : ''}
     ${tool === 'elevation' ? field('Height above scene base', `<select id="map-elevation">${Array.from({ length: 12 }, (_, index) => index - 3).map(level => option(level, `${level > 0 ? '+' : ''}${level * 5} ft`, elevation)).join('')}</select>`) : ''}
     ${tool === 'elevation-link' ? field('Connection type', `<select id="elevation-link">${[['stairs', 'Stairs'], ['ladder', 'Ladder'], ['slope', 'Slope'], ['remove', 'Remove connection']].map(([id, label]) => option(id, label, elevationLink)).join('')}</select>`) : ''}
     ${dungeon ? field('Dungeon floor', `<select id="dungeon-floor">${['stone', 'wood', 'sand', 'rubble', 'shallow-water', 'ice', 'grate'].map(id => option(id, title(id), dungeonFloor)).join('')}</select>`) : ''}
@@ -574,7 +569,13 @@ function renderActors() {
   const items = [...new Map(fullItems.map((entry) => [entry.id, entry])).values()].sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="detail-content">
     ${panelHeader('Scene actors', 'users')}
-    <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">Place an actor using Scene tools.</p>'}</div>
+    <div class="button-row">
+      ${action('Create creature', 'creature-new', { icon: 'plus', disabled: !catalog.monsters || map?.travel?.startedAt != null })}
+      ${tool === 'place' ? action('Stop placing', 'map-tool', { value: 'place' })
+        : creatureEditor.snapshot() ? action('Place again', 'map-tool', { value: 'place', disabled: map?.travel?.startedAt != null }) : ''}
+    </div>
+    ${tool === 'place' ? creatureEditor.renderPlacement() : ''}
+    <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">No creatures on this map yet.</p>'}</div>
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
@@ -753,7 +754,7 @@ function renderSheet(actor) {
   ];
   return `<div class="detail-content">
     <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
-    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${action('Adjust HP', 'edit-health', { value: actor.id })}</div>` : ''}
+    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>` : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${actorLoad(actor)}
@@ -767,7 +768,7 @@ function renderSheet(actor) {
       ${player ? sheetFacts([['Subclass', levelList.map(entry => entry.subclassName).filter(Boolean)],
         ['Lineage', data('ancestries', actor.ancestryId)?.subspecies?.find(entry => entry.id === actor.lineageId)?.name],
         ['Heroic inspiration', actor.heroicInspiration ? 'Available' : ''],
-        ['Senses', actor.senses], ['Movement', actor.movement]]) : ''}
+        ['Senses', actor.senses], ['Movement', actor.movement]]) : renderCreatureDetails(actor, objectUI)}
     </div>${renderChecks(actor)}${player ? renderProficiencies(actor) : ''}
     ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}</details>` : ''}
     ${actor.resources?.length ? `<section class="sheet-section"><h3>Resources</h3>${sheetFacts(actor.resources.map(resource => [resource.name, `${resource.current}/${resource.max}`]))}</section>` : ''}
@@ -776,22 +777,48 @@ function renderSheet(actor) {
   </div>`;
 }
 
+function renderDMDetail(map, actor, encounter) {
+  if (inMapEditor()) {
+    const tools = {
+      maps: () => renderMapTools({ map, maps: view.maps, encounter }, objectUI),
+      terrain: renderTerrain,
+      objects: renderObjectTools,
+      buildings: () => renderBuildings({ map, category: buildingCategory, buildingId, rotation: buildingRotation, tool }, objectUI),
+      floors: () => renderFloors({ maps: view.maps, map, targetId: storeyTargetId, tool }, objectUI),
+      presets: () => presetPanel.render(objectUI, list('monsters'), tool, 'pieces'),
+      routes: () => renderTravelPanel({ view, map, mode: 'create' }, objectUI),
+    };
+    return `${renderEditorMapPicker(view.maps, map, objectUI)}${tabBar(editorTabs, panel, 'dm-tab')}${(tools[panel] ?? tools.maps)()}`;
+  }
+  const tools = {
+    scene: renderScene,
+    actors: renderActors,
+    groups: () => presetPanel.render(objectUI, list('monsters'), tool, 'groups'),
+    travel: () => renderTravelPanel({ view, map, mode: 'play' }, objectUI),
+    sheet: () => actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}`
+      : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>',
+  };
+  return `${tabBar(tableTabs, panel, 'dm-tab')}${(tools[panel] ?? tools.scene)()}`;
+}
+
 function renderDetail() {
   const actor = displayActor();
   const actorDetails = actor && { ...actor, x: undefined, y: undefined, lastMove: undefined };
-  const mapList = (view?.maps || []).map(({ id, name }) => ({ id, name }));
+  const mapList = (view?.maps || []).map(({ id, name, storey }) => ({ id, name, storey }));
   const sceneActors = isDM() && panel !== 'sheet' ? view.actors.filter((entry) => entry.mapId === viewedMap()?.id).map(({ id, name, color, kind, hidden, hp, load, exhaustion }) => ({ id, name, color, kind, hidden, alive: hp > 0, overloaded: load?.overloaded, exhaustion })) : null;
-  const objectDetail = (panel === 'objects' && isDM() || sheetTab === 'objects' && !isDM())
+  const objectDetail = (['objects', 'scene'].includes(panel) && isDM() || sheetTab === 'objects' && !isDM())
     ? [viewedMap()?.objects, viewedMap()?.roofOverrides, currentActor()?.x, currentActor()?.y, selectedObjectId, propCategory, propQuery, propBrush, propRotation, propMoveId, propCopyId] : null;
   const map = viewedMap();
-  const journey = map?.travel && [map.travel.startedAt, map.travel.distance];
+  const journey = map?.travel && [map.travel.startedAt, map.travel.distance, map.travel.pace];
   const partyAssignments = isDM() && view.actors.filter(actor => actor.kind === 'player')
     .map(({ id, name, mapId, travelWalking }) => [id, name, mapId, travelWalking]);
   const encounter = viewedCombat();
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
-    editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
+    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
     brushSize, roofBrush, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
-    panel === 'presets' ? presetPanel.snapshot() : null, panel === 'actors' ? view?.outOfPlay : null, objectDetail, Object.keys(catalog)]);
+    ['presets', 'groups'].includes(panel) ? presetPanel.snapshot() : null,
+    panel === 'actors' ? [view?.outOfPlay, creatureEditor.snapshot()] : null,
+    buildingCategory, buildingId, buildingRotation, storeyTargetId, objectDetail, Object.keys(catalog)]);
   if (detailSnapshot === key) return;
   detailSnapshot = key;
 
@@ -802,6 +829,7 @@ function renderDetail() {
     for (const form of detail.querySelectorAll('form')) {
       const formKey = form.dataset.form || form.id;
       if (!formKey) continue;
+      if (form.dataset.mapId && form.dataset.mapId !== map?.id) continue;
       const fields = Array.from(form.elements);
       const entries = fields.flatMap((entry, index) => entry.name && entry.dataset.dirty === 'true' ? [{
         name: entry.name, value: entry.value, checked: entry.checked, type: entry.type,
@@ -826,10 +854,8 @@ function renderDetail() {
   detail.dataset.object = selectedObjectId || '';
   if (!view) detail.innerHTML = renderJoin();
   else if (isVisionPreview()) detail.innerHTML = `<div class="detail-content">${panelHeader('Player preview', 'eye')}<p class="empty">Viewing the scene as ${escape(currentActor()?.name ?? 'the selected character')}.</p>${action('Exit player preview', 'exit-player-preview', { variant: 'primary' })}</div>`;
-  else if (isDM()) {
-    detail.innerHTML = `${tabBar([['scene', 'Scene'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['actors', 'Actors'], ['sheet', 'Sheet'], ['presets', 'Presets'], ['travel', 'Travel']], panel, 'dm-tab')}
-      ${panel === 'scene' ? renderScene() : panel === 'terrain' ? renderTerrain() : panel === 'objects' ? renderObjectTools() : panel === 'actors' ? renderActors() : panel === 'presets' ? presetPanel.render(objectUI, list('monsters'), tool) : panel === 'travel' ? renderTravelPanel({ view, map }, objectUI) : actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}` : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>'}`;
-  } else if (view.characterOutOfPlay) {
+  else if (isDM()) detail.innerHTML = renderDMDetail(map, actor, encounter);
+  else if (view.characterOutOfPlay) {
     const name = view.characters.find(character => character.id === view.characterId)?.name;
     detail.innerHTML = `<div class="detail-content">${panelHeader('Character out of play', 'users')}
       <p class="empty">Ask the Dungeon Master to bring ${escape(name ?? 'your character')} back when you’re ready to rejoin.</p></div>`;
@@ -919,6 +945,8 @@ function renderMapControls(combatAnimations = []) {
     roof: `Roof · ${title(roofBrush)} · ${brushSize} × ${brushSize} · Click or drag`, spawn: 'Click a tile to set the party spawn.',
     place: 'Click a tile to place an actor.', relocate: 'Click a tile to move the selected actor.',
     prop: `${propMoveId ? 'Move' : propCopyId ? 'Duplicate' : 'Place'} ${propType(propBrush)?.name ?? 'object'} · R to rotate`,
+    building: `Place ${buildingType(buildingId)?.name ?? 'building'} · R to rotate`,
+    'storey-stairs': 'Click a shared floor tile to place linked stairs.',
     'erase-prop': 'Click an object to remove it.',
     elevation: `Elevation · ${elevation * 5} ft · Click or drag`,
     'elevation-link': mapAnchor ? 'Choose the adjacent tile to connect.' : 'Choose the first tile of the connection.',
@@ -926,8 +954,8 @@ function renderMapControls(combatAnimations = []) {
     cavern: mapAnchor ? 'Choose the opposite corner of the cavern.' : 'Choose the first corner of the cavern.',
     corridor: mapAnchor ? 'Choose the end of the corridor.' : 'Choose the start of the corridor.',
   })[tool] ?? '';
-  else if (actor) help.innerHTML = playerCamera === 'follow' ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Drag to orbit' : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Right drag to pan';
-  else help.textContent = isDM() ? 'Select an actor or a scene tool · Right drag to pan' : 'Create a character to move through the map.';
+  else if (actor && !inMapEditor()) help.innerHTML = playerCamera === 'follow' ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · Drag to orbit' : `<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or click to move · ${isDM() ? 'Drag' : 'Right drag'} to pan`;
+  else help.textContent = isDM() ? 'Drag to pan · Scroll to zoom' : 'Create a character to move through the map.';
 
   const hud = $('#active-actor');
   if (preview) hud.innerHTML = `${icon('eye')}<span>Viewing as <strong>${escape(actor?.name)}</strong></span>`;
@@ -960,20 +988,24 @@ function renderMapControls(combatAnimations = []) {
     $('#action-buttons').innerHTML = markup;
   }
 
-  renderObjectFocus(preview || travelling ? null : actor);
+  renderObjectFocus(preview || travelling || inMapEditor() ? null : actor);
   renderReactionPrompt(preview ? null : combat?.reaction);
   weatherLayer?.update(map?.weather);
   $('#roof-switch').hidden = !isDM() || preview || travelling;
   $('#roof-switch').setAttribute('aria-pressed', String(dmRoofs));
-  const canSeeInside = isDM() && !preview && !dmRoofs && (!actor || playerCamera !== 'follow' || tool !== 'select');
+  const editing = inMapEditor();
+  const director = isDM() && !preview;
+  const canSeeInside = director && !dmRoofs && (editing || !actor || playerCamera !== 'follow' || tool !== 'select');
+  const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
+    : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
   world?.update({
-    map, showInteriors: canSeeInside,
+    map, showInteriors: canSeeInside, director,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
-    controlledId: actor?.id,
+    controlledId: editing ? undefined : actor?.id,
     selectedId,
-    mode: actor ? playerCamera : 'overhead',
+    mode: actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, allowSelfTarget: Boolean(preparedSpell),
-    editor: isDM() && !preview && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId, anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset: panel === 'presets' ? presetPanel.editor(tool) : null } : null,
+    editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId, anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
   });
 }
@@ -982,16 +1014,21 @@ function render(combatAnimations = []) {
   const combat = viewedCombat();
   const map = viewedMap();
   const preview = isVisionPreview();
+  const editing = inMapEditor();
   const travelling = Boolean(map?.travel?.startedAt);
   const preparing = Boolean(isDM() && !combat && map?.id !== view.mapId && !view.actors.some(actor => actor.kind === 'player' && actor.mapId === map?.id));
   const campaignName = view?.campaignName || 'TABLETOP ADVENTURE';
   $('#campaign-name').textContent = campaignName;
   $('#scene-title').textContent = map?.name || 'Campaign map';
-  $('#map-label').textContent = map?.name || 'CAMPAIGN MAP';
+  $('#map-label').textContent = map?.storey ? `${map.name} · ${storeyLabel(map.storey.level)}` : map?.name || 'CAMPAIGN MAP';
+  $('.application').dataset.workspace = editing ? 'map-editor' : 'table';
+  $('.detail-rail').setAttribute('aria-label', editing ? 'Map editing tools' : 'Table controls');
+  $('#map-editor-switch').hidden = !isDM() || preview;
+  $('#map-editor-switch').innerHTML = `${icon(editing ? 'arrow' : 'map')}<span>${editing ? 'Back to table' : 'Map editor'}</span>`;
   $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
-  $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview'
+  $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : editing || preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview' : editing ? 'Map editor'
     : travelling ? 'Travelling' : preparing ? 'DM preparation' : combat?.reaction ? 'Reaction pending' : combat ? 'Turn based' : 'Free roam'}</span>`;
-  $('#mode-switch').hidden = !isDM() || !map || preview || travelling;
+  $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
   $('#session-label').textContent = view ? (isDM() ? 'Dungeon Master' : view.name || 'Adventurer') : 'Join table';
@@ -1006,7 +1043,7 @@ function render(combatAnimations = []) {
   $('#chronicle').hidden = !view;
   $('#dice-panel').hidden = !view || preview;
   $('#camera-tools').hidden = false;
-  $('#camera-switch').hidden = !currentActor();
+  $('#camera-switch').hidden = !currentActor() || editing;
   renderRoster();
   renderDetail();
   renderMapControls(combatAnimations);
@@ -1099,6 +1136,7 @@ function leave() {
   readingId = undefined;
   journalPanel.close();
   soundPanel.close();
+  creatureEditor.reset();
   if (workbenchDialog.open) workbenchDialog.close();
   selectedObjectId = null;
   propMoveId = null;
@@ -1114,6 +1152,8 @@ function leave() {
   pilotId = null;
   roleChoice = 'player';
   panel = 'scene';
+  mapEditing = false;
+  storeyTargetId = '';
   sheetTab = 'sheet';
   tool = 'select';
   mapAnchor = null;
@@ -1183,8 +1223,9 @@ function reviewMap(mapId) {
   editorMapId = mapId === view.mapId ? null : mapId;
   if (actorBy(selectedId)?.mapId !== mapId) selectedId = null;
   if (actorBy(pilotId)?.mapId !== mapId) pilotId = null;
-  tool = 'select';
+  tool = inMapEditor() && panel === 'terrain' ? 'paint' : 'select';
   mapAnchor = null;
+  storeyTargetId = '';
   preparedSpell = null;
   render();
 }
@@ -1210,7 +1251,7 @@ function chooseActor(id) {
   if (isDM() && actor && actor.mapId !== viewedMap()?.id) reviewMap(actor.mapId);
   selectedId = id;
   selectedObjectId = null;
-  if (isDM()) panel = 'actors';
+  if (isDM() && !inMapEditor()) panel = 'actors';
   render();
 }
 
@@ -1225,11 +1266,21 @@ async function castAt(targetId) {
   }
 }
 
+function switchMapEditor(open, target = 'maps') {
+  if (!isDM() || isVisionPreview()) return;
+  const object = target === 'objects' ? selectedObjectId : null;
+  mapEditing = open;
+  preparedSpell = null;
+  tool = 'select';
+  selectedObjectId = object;
+  changePanel(open ? target : 'scene');
+}
+
 function changePanel(next) {
   panel = next;
   mapAnchor = null;
   if (next === 'terrain') tool = 'paint';
-  else if (next !== 'scene' || !['place', 'spawn', 'relocate'].includes(tool)) tool = 'select';
+  else tool = 'select';
   if (next === 'terrain') playerCamera = 'overhead';
   if (next !== 'objects') {
     selectedObjectId = null;
@@ -1263,7 +1314,7 @@ function selectObject(id) {
   selectedObjectId = id;
   selectedId = null;
   if (isDM()) {
-    panel = 'objects';
+    panel = inMapEditor() ? 'objects' : 'scene';
     tool = 'select';
   }
   render();
@@ -1342,6 +1393,20 @@ async function clickTile(x, y) {
   if (isDM() && tool !== 'select') {
     const point = { mapId: viewedMap()?.id, x, y };
     if (presetPanel.ownsTool(tool)) return presetPanel.pickTile(tool, x, y);
+    if (tool === 'building' || tool === 'storey-stairs') {
+      if (mapBusy) return;
+      mapBusy = true;
+      try {
+        if (tool === 'building') {
+          if (await run('placeBuilding', { ...point, buildingId, rotation: buildingRotation })) {
+            notice(`${buildingType(buildingId).name} placed.`);
+          }
+        } else if (await run('linkStoreys', { ...point, targetMapId: storeyTargetId })) {
+          notice('Stairs linked across floors.');
+        }
+      } finally { mapBusy = false; }
+      return;
+    }
     if (brushTools.has(tool)) return paintTiles([point]);
     if (dungeonTools.has(tool) || tool === 'elevation-link') {
       const to = { x, y };
@@ -1394,17 +1459,17 @@ async function clickTile(x, y) {
       tool = 'select';
       render();
     }
-    if (tool === 'place') {
-      const placement = $('#npc-placement');
-      const fields = placement && new FormData(placement);
-      if (fields) {
-        await run('spawnActor', { ...point, monsterId: fields.get('monsterId') || undefined, name: fields.get('name') || undefined, kind: fields.get('kind'), hidden: fields.has('hidden') });
-      }
+    if (tool === 'place' && !mapBusy) {
+      const placement = creatureEditor.placement();
+      if (!placement) return;
+      mapBusy = true;
+      try { await run('spawnActor', { ...point, ...placement }); }
+      finally { mapBusy = false; }
     }
     return;
   }
   const actor = currentActor();
-  if (!actor || viewedCombat()?.reaction) return;
+  if (!actor || inMapEditor() || viewedCombat()?.reaction) return;
   moving = true;
   try { await run('move', { actorId: actor.id, x, y }); }
   finally { moving = false; }
@@ -1424,7 +1489,7 @@ function clickActor(id) {
     return;
   }
   const combat = viewedCombat();
-  if (!combat?.reaction && actor && actor.id !== id && (target.kind === 'enemy' && !isDM() || isDM() && combat)) {
+  if (!inMapEditor() && !combat?.reaction && actor && actor.id !== id && (target.kind === 'enemy' && !isDM() || isDM() && combat)) {
     selectedId = id;
     renderMapControls();
     run('attack', { actorId: actor.id, targetId: id, attackId: selectedAttack || undefined });
@@ -1436,7 +1501,7 @@ function clickActor(id) {
 async function step(dx, dy) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!actor || moving || isVisionPreview() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
+  if (!actor || moving || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
     || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('step', { actorId: actor.id, dx, dy }); }
@@ -1444,6 +1509,7 @@ async function step(dx, dy) {
 }
 
 $('#session-control').addEventListener('click', openSession);
+$('#map-editor-switch').addEventListener('click', () => switchMapEditor(!inMapEditor()));
 $('#open-journal').addEventListener('click', () => journalPanel.show());
 $('#close-session').addEventListener('click', () => dialog.close());
 $('#close-reading').addEventListener('click', () => $('#reading-dialog').close());
@@ -1496,7 +1562,7 @@ document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') run('setVisionPreview', { actorId: null });
     return;
   }
-  if (event.key.toLowerCase() === 't' && view) {
+  if (event.key.toLowerCase() === 't' && view && !inMapEditor()) {
     event.preventDefault();
     $('#chronicle').open = true;
     $('#chat-message').focus();
@@ -1505,6 +1571,11 @@ document.addEventListener('keydown', (event) => {
     propRotation = (propRotation + 1) % 4;
     render();
   }
+  if (event.key.toLowerCase() === 'r' && inMapEditor() && tool === 'building') {
+    buildingRotation = (buildingRotation + 1) % 4;
+    render();
+  }
+  if (event.key === 'Escape' && inMapEditor() && tool !== 'select') setTool('select');
   if (event.key.toLowerCase() === 'e' && selectedObject() && currentActor() && tool === 'select') {
     event.preventDefault();
     if (!event.repeat) {
@@ -1537,6 +1608,7 @@ detail.addEventListener('change', (event) => {
   setDirty(event);
   if (event.target.id === 'spell-slot') selectedSpellSlot = event.target.value;
   if (event.target.name === 'mapId' && isDM()) reviewMap(event.target.value);
+  if (event.target.id === 'editor-map' && inMapEditor()) reviewMap(event.target.value);
   if (event.target.id === 'scene-light' && isDM()) {
     run('setSceneLighting', { mapId: viewedMap()?.id, lighting: event.target.value });
   }
@@ -1545,6 +1617,17 @@ detail.addEventListener('change', (event) => {
   if (id === 'elevation-link') elevationLink = value;
   if (id === 'dungeon-floor') dungeonFloor = value;
   if (id === 'corridor-width') corridorWidth = Number(value);
+  if (id === 'building-category') {
+    buildingCategory = value;
+    buildingId = undefined;
+    if (tool === 'building') tool = 'select';
+    render();
+  }
+  if (id === 'storey-target') {
+    storeyTargetId = value;
+    if (!value && tool === 'storey-stairs') tool = 'select';
+    render();
+  }
   if (['map-elevation', 'elevation-link', 'dungeon-floor', 'corridor-width'].includes(id)) renderMapControls();
   if (event.target.id === 'object-category') {
     propCategory = event.target.value;
@@ -1593,6 +1676,29 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (command.startsWith('preset-') && isDM()) return presetPanel.action(command, value, button);
+  if (command === 'open-map-editor' && isDM()) return switchMapEditor(true, value);
+  if (command === 'select-floor' && inMapEditor()) return reviewMap(value);
+  if (command === 'select-building' && inMapEditor() && buildingType(value)) {
+    buildingId = value;
+    buildingRotation = 0;
+    render();
+  }
+  if (command === 'rotate-building' && inMapEditor()) {
+    buildingRotation = (buildingRotation + 1) % 4;
+    render();
+  }
+  if (command === 'delete-map' && inMapEditor()) {
+    const map = viewedMap();
+    if (!map || !confirm(`Delete ${map.name}? Its terrain, objects, and creatures will be removed. Player characters and journal entries are kept.`)) return;
+    const fallback = map.storey?.rootId === map.id ? undefined : map.storey?.rootId;
+    button.disabled = true;
+    try {
+      if (await run('deleteMap', { mapId: map.id })) reviewMap(view.maps.some(entry => entry.id === fallback) ? fallback : view.mapId);
+    } finally { button.disabled = false; }
+    return;
+  }
+  if (command === 'creature-new' && isDM()) return creatureEditor.show({ fresh: true });
+  if (command === 'creature-edit' && isDM()) return creatureEditor.show();
   if (command === 'travel-toggle' && isDM()) return run('setTravelMotion', { mapId: viewedMap()?.id, moving: value === 'resume' });
   if (command === 'travel-walking' && actorBy(value)?.kind === 'player') {
     button.disabled = true;
@@ -1615,9 +1721,10 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
-  if (command === 'edit-sheet' || command === 'edit-health') {
+  if (['edit-sheet', 'edit-health', 'edit-appearance'].includes(command)) {
     const actor = actorBy(value);
-    if (actor?.kind === 'player' && (isDM() || actor.id === view.characterId)) workbench.show(actor, command === 'edit-health' ? 'abilities' : 'origins');
+    const step = { 'edit-sheet': 'origins', 'edit-health': 'abilities', 'edit-appearance': 'appearance' }[command];
+    if (actor?.kind === 'player' && (isDM() || actor.id === view.characterId)) workbench.show(actor, step);
   }
   if (command === 'map-tool') setTool(value);
   if (command === 'terrain') {
@@ -1772,6 +1879,24 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (formName === 'vision-preview' && isDM()) return run('setVisionPreview', { actorId: get('actorId') }, form);
+  if (formName === 'set-travel-pace' && isDM()) {
+    const mapId = form.dataset.mapId;
+    if (await run('setTravelPace', { mapId, pace: number('pace') }, form) && viewedMap()?.id === mapId) {
+      clearDraft(formName);
+      const pace = $('[data-form="set-travel-pace"] [name="pace"]', detail);
+      if (pace) pace.value = viewedMap().travel.pace;
+    }
+    return;
+  }
+  if (formName === 'add-storey' && inMapEditor()) {
+    const existing = new Set(view.maps.map(map => map.id));
+    if (await run('addStorey', { mapId: form.dataset.mapId, direction: number('direction'), name: get('name') }, form)) {
+      clearDraft(formName);
+      const created = view.maps.find(map => !existing.has(map.id));
+      if (created) reviewMap(created.id);
+    }
+    return;
+  }
   if (formName === 'create-travel-map' && isDM()) {
     const existing = new Set(view.maps.map(map => map.id));
     if (await run('createTravelMap', { name: get('name'), blueprint: get('blueprint'), sourceMapId: get('sourceMapId') || undefined, pace: number('pace') }, form)) {
@@ -1795,7 +1920,7 @@ document.addEventListener('submit', async (event) => {
   if (formName === 'send-characters') {
     if (await run('sendCharacters', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds') }, form)) clearDraft(formName);
   }
-  if (formName === 'rename-map') run('renameMap', { mapId: viewedMap()?.id, name: get('name') }, form);
+  if (formName === 'rename-map' && await run('renameMap', { mapId: form.dataset.mapId, name: get('name') }, form)) clearDraft(formName);
   if (formName === 'campaign-name') run('setCampaignName', { name: get('name') }, form);
   if (formName === 'start-encounter') {
     const actorIds = fields.getAll('actorIds');

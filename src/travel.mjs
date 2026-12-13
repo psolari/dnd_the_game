@@ -44,8 +44,20 @@ function recipeFrom(source) {
 function playableWindow(map, distance) {
   const scene = materializeRoute(map, distance);
   scene.objects = scene.objects.map(object =>
-    standardObject(object.id, object.type, object.x, object.y, { rotation: object.rotation, lit: object.lit }));
+    standardObject(object.id, object.type, object.x, object.y, structuredClone(object)));
   return scene;
+}
+
+function validatePace(pace) {
+  if (!Number.isFinite(pace) || pace < 0.25 || pace > 4) {
+    throw new TravelError('Choose a travel pace from 0.25 to 4 tiles per second.');
+  }
+}
+
+function findTravelMap(state, mapId) {
+  const map = state.maps.find(entry => entry.id === (mapId ?? state.mapId));
+  if (!map?.travel) throw new TravelError('Choose a scrolling travel map.', 404);
+  return map;
 }
 
 export function createTravelMap(state, data) {
@@ -55,9 +67,7 @@ export function createTravelMap(state, data) {
   const blueprint = data.blueprint ?? 'forest-road';
   if (!TRAVEL_BLUEPRINTS.some(([id]) => id === blueprint)) throw new TravelError('Choose a travel blueprint.');
   const pace = data.pace ?? 1.25;
-  if (!Number.isFinite(pace) || pace < 0.25 || pace > 4) {
-    throw new TravelError('Choose a travel pace from 0.25 to 4 tiles per second.');
-  }
+  validatePace(pace);
 
   const source = blueprint === 'map' ? state.maps.find(map => map.id === data.sourceMapId && !map.travel) : null;
   if (blueprint === 'map' && !source) throw new TravelError('Choose a static map to repeat.');
@@ -80,15 +90,10 @@ export function createTravelMap(state, data) {
 
 function preserveStop(state, map) {
   const occupants = state.actors.filter(actor => actor.mapId === map.id && actor.kind !== 'player');
-  const base = playableWindow(map, map.travel.distance);
-  const modified = JSON.stringify(base.tiles) !== JSON.stringify(map.tiles)
-    || JSON.stringify(base.objects) !== JSON.stringify(map.objects)
-    || Object.keys(map.roofOverrides ?? {}).length
-    || JSON.stringify(base.spawn) !== JSON.stringify(map.spawn)
-    || Object.keys(map.elevationLinks ?? {}).length
-    || JSON.stringify(base.elevations ?? {}) !== JSON.stringify(map.elevations ?? {});
-  if (!modified && !occupants.length) return;
-  if (state.maps.length >= MAX_MAPS) throw new TravelError('There is no room to save another travel stop. Clear the stop before continuing.', 409);
+  if (!occupants.length && !(map.objects ?? []).some(object => object.light?.itemId)) return;
+  if (state.maps.length >= MAX_MAPS) {
+    throw new TravelError('There is no room to save another travel stop. Clear the stop before continuing.', 409);
+  }
   const { travel, travelRowOffset, ...stop } = structuredClone(map);
   const suffix = ` · Stop at ${travel.distance * 5} ft`;
   stop.id = randomUUID();
@@ -104,31 +109,55 @@ function preserveStop(state, map) {
   }
 }
 
-function setFormation(state, map, repairOnly = false) {
+function captureRouteEdits(map, travel) {
+  const base = playableWindow(map, map.travel.distance);
+  const { tiles, spawn, elevations = {}, roofOverrides = {}, elevationLinks = {} } = map;
+  // Dropped equipment stays at the stop so it can only be recovered once.
+  const objects = (map.objects ?? []).filter(object => !object.light?.itemId);
+  const edited = Object.entries({ tiles, objects, elevations, roofOverrides, elevationLinks })
+    .some(([field, value]) => JSON.stringify(value) !== JSON.stringify(base[field]));
+  if (edited) {
+    travel.recipe = structuredClone({ windowStart: -travel.distance, tiles, objects, elevations, roofOverrides, elevationLinks });
+  }
+  travel.spawn = { ...spawn };
+}
+
+function repairPartyPositions(state, map) {
   const players = state.actors.filter(actor => actor.mapId === map.id && actor.kind === 'player');
-  const party = repairOnly ? players.filter(actor => !isWalkable(map, actor.x, actor.y)) : players;
-  if (!party.length) return;
-  const occupied = new Set(players.filter(actor => !party.includes(actor)).map(actor => `${actor.x},${actor.y}`));
+  const displaced = players.filter(actor => !isWalkable(map, actor.x, actor.y));
+  if (!displaced.length) return;
+  const occupied = new Set(players.map(actor => `${actor.x},${actor.y}`));
   const candidates = [];
   for (let y = 0; y < map.height; y++) {
-    for (let x = map.travel.pathX - 1; x <= map.travel.pathX + 1; x++) {
+    for (let x = 0; x < map.width; x++) {
       if (isWalkable(map, x, y) && !occupied.has(`${x},${y}`)) candidates.push({ x, y });
     }
   }
-  candidates.sort((a, b) =>
-    Math.abs(a.x - map.spawn.x) + Math.abs(a.y - map.spawn.y)
-    - Math.abs(b.x - map.spawn.x) - Math.abs(b.y - map.spawn.y));
-  if (party.length > candidates.length) throw new TravelError('This route does not have enough room for the whole party.', 409);
-  for (const [index, actor] of party.entries()) {
-    Object.assign(actor, candidates[index]);
+  if (displaced.length > candidates.length) throw new TravelError('This route does not have enough room for the whole party.', 409);
+  for (const actor of displaced) {
+    const distance = point => Math.max(Math.abs(point.x - actor.x), Math.abs(point.y - actor.y));
+    const nearest = candidates.reduce((best, point, index) =>
+      distance(point) < distance(candidates[best]) ? index : best, 0);
+    Object.assign(actor, candidates.splice(nearest, 1)[0]);
     delete actor.lastMove;
     delete actor.seatedAt;
   }
 }
 
+export function setTravelPace(state, data, { now = Date.now() } = {}) {
+  const { travel } = findTravelMap(state, data.mapId);
+  validatePace(data.pace);
+  if (travel.pace === data.pace) return false;
+  if (travel.startedAt != null) {
+    const anchor = Math.max(now, travel.paceChangedAt ?? travel.startedAt);
+    travel.distance = travelDistance(travel, anchor);
+    travel.paceChangedAt = anchor;
+  }
+  travel.pace = data.pace;
+}
+
 export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
-  const map = state.maps.find(entry => entry.id === (data.mapId ?? state.mapId));
-  if (!map?.travel) throw new TravelError('Choose a scrolling travel map.', 404);
+  const map = findTravelMap(state, data.mapId);
   if (map.travel.startedAt == null && map.id !== state.mapId
     && !state.actors.some(actor => actor.kind === 'player' && actor.mapId === map.id)) {
     throw new TravelError('Send characters to the travel map first.', 409);
@@ -139,19 +168,22 @@ export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
   if ((travel.startedAt != null) === data.moving) return false;
   if (data.moving) {
     preserveStop(state, map);
+    captureRouteEdits(map, travel);
     travel.startedAt = now;
-    const clean = playableWindow({ ...map, travel }, travel.distance);
-    delete clean.roofOverrides;
-    delete clean.elevationLinks;
-    setFormation(state, clean);
-    state.maps[state.maps.indexOf(map)] = clean;
+    state.maps[state.maps.indexOf(map)] = playableWindow({ ...map, travel }, travel.distance);
+    for (const actor of state.actors) {
+      if (actor.mapId !== map.id || actor.kind !== 'player') continue;
+      delete actor.lastMove;
+      delete actor.seatedAt;
+    }
     const entry = tell?.(state, `The party sets out along ${map.name}.`);
     if (entry) entry.mapId = map.id;
   } else {
     travel.distance = Math.round(travelDistance(travel, now));
     travel.startedAt = null;
+    delete travel.paceChangedAt;
     const stopped = playableWindow({ ...map, travel }, travel.distance);
-    setFormation(state, stopped, true);
+    repairPartyPositions(state, stopped);
     state.maps[state.maps.indexOf(map)] = stopped;
     const entry = tell?.(state, `The party pauses at ${map.name}.`);
     if (entry) entry.mapId = map.id;
@@ -174,11 +206,22 @@ export function travelActionBlocked(state, session, data) {
   return moving(actorMap);
 }
 
-export function projectTravelMap(map, { restricted = false, now = Date.now() } = {}) {
+function sceneryObject(object) {
+  const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on } = object;
+  return { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on };
+}
+
+export function projectTravelMap(map, { restricted = false, player = false, now = Date.now() } = {}) {
   if (!map.travel) return map;
   const moving = map.travel.startedAt != null;
-  if (!restricted) return moving ? { ...map, travel: { ...map.travel, sampledAt: now } } : map;
   const { recipe, ...travel } = map.travel;
+  if (!restricted) {
+    if (!moving) return player ? { ...map, travel } : map;
+    const routeRecipe = player && recipe?.objects
+      ? { ...recipe, objects: recipe.objects.filter(object => !object.hidden).map(sceneryObject) }
+      : recipe;
+    return { ...map, travel: { ...travel, recipe: routeRecipe, sampledAt: now } };
+  }
   if (!moving) return { ...map, travel };
   const projectedAt = Math.floor(travelDistance(travel, now));
   const scene = materializeRoute(map, projectedAt);
@@ -196,11 +239,19 @@ export function addTravelLeadingRow(state, source, projected, viewer) {
   const visibility = scene.tiles[0].map((_, x) => field.at(x, 0));
   const tiles = scene.tiles[0].map((tile, x) => visibility[x] >= SIGHT.darkvision ? tile : 'unseen');
   const elevations = {};
+  const roofOverrides = {};
   for (const [x, sight] of visibility.entries()) {
+    if (sight < SIGHT.darkvision) continue;
     const height = scene.elevations[`${x},0`];
-    if (height && sight >= SIGHT.darkvision) elevations[x] = height;
+    const roof = scene.roofOverrides?.[`${x},0`];
+    if (height) elevations[x] = height;
+    if (roof) roofOverrides[x] = roof;
   }
-  const objects = scene.objects.filter(object => object.y === 0
-    && propTiles(object).every(({ x, y }) => field.at(x, y) >= SIGHT.darkvision));
-  return { ...projected, travel: { ...projected.travel, leadingRow: { tiles, visibility, elevations, objects } } };
+  const elevationLinks = Object.fromEntries(Object.entries(scene.elevationLinks ?? {}).filter(([key]) => {
+    const points = key.split(':').map(point => point.split(',').map(Number));
+    return points.some(([, y]) => y === 0) && points.every(([x, y]) => field.at(x, y) >= SIGHT.darkvision);
+  }));
+  const objects = scene.objects.filter(object => !object.hidden && object.y === 0
+    && propTiles(object).every(({ x, y }) => field.at(x, y) >= SIGHT.darkvision)).map(sceneryObject);
+  return { ...projected, travel: { ...projected.travel, leadingRow: { tiles, visibility, elevations, roofOverrides, elevationLinks, objects } } };
 }

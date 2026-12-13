@@ -63,7 +63,7 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
     return { shape, width, height };
   }
 
-  function renderPanel(ui, monsters, tool) {
+  function renderPanel(ui, monsters, tool, mode) {
     syncMap();
     const { escape, action, field, feedback, option, panelHeader } = ui;
     const { pieces, groups } = lists();
@@ -96,13 +96,12 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
     }).join('');
     if (!map) return '';
     return `<div class="detail-content">
-      ${panelHeader('Reusable presets', 'book')}
+      ${panelHeader(mode === 'groups' ? 'Enemy groups' : 'Dungeon pieces', 'book')}
       ${selected ? `<div class="sheet-item" role="status"><div><strong>${escape(selected.name)}</strong>
         <small>Click the top-left tile to place · ${placement.rotation * 90}°</small></div>
         <div class="button-row">${action('Rotate', 'preset-rotate')}${action('Cancel', 'preset-cancel')}</div>
       </div>` : ''}
-      <section class="sheet-section">
-        <h3>Dungeon pieces</h3>
+      ${mode !== 'groups' ? `<section class="sheet-section">
         <details>
           <summary>Save an area</summary>
           <form data-form="preset-save-piece" class="form-stack">
@@ -119,9 +118,8 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
           </form>
         </details>
         ${saved(pieces, preset => `${preset.width} × ${preset.height} tiles · ${preset.objectCount} objects`, 'preset-begin-piece', 'preset-delete-piece')}
-      </section>
-      <section class="sheet-section">
-        <h3>Enemy groups</h3>
+      </section>` : ''}
+      ${mode !== 'pieces' ? `<section class="sheet-section">
         <details>
           <summary>Build a group</summary>
           <form data-form="preset-save-group" class="form-stack">
@@ -137,7 +135,7 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
           </form>
         </details>
         ${saved(groups, preset => `${preset.members.length} creatures · ${preset.width} × ${preset.height} tiles`, 'preset-begin-group', 'preset-delete-group')}
-      </section>
+      </section>` : ''}
     </div>`;
   }
 

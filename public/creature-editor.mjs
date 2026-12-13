@@ -1,0 +1,320 @@
+import {
+  challengeLabel, creatureDefaults, CREATURE_CHALLENGES, CREATURE_NUMBERS, CREATURE_SIZES, CREATURE_TYPES,
+  DAMAGE_TYPES, MAX_ATTACK_DAMAGE_PARTS, MAX_CREATURE_ATTACKS, newCreatureAttack, readCreatureStatBlock,
+} from './creature-stat-block.mjs';
+
+const title = text => text.replace(/^[a-z]/, letter => letter.toUpperCase());
+const creatureRole = kind => kind === 'enemy' ? 'Enemy' : 'NPC';
+const splitLines = text => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+const splitChoices = text => text.toLowerCase().split(/[,\n]/).map(item => item.trim()).filter(Boolean);
+
+export function createCreatureEditor({ catalog, ui, onReady }) {
+  const { action, escape, field, icon, option } = ui;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dialog creature-editor-dialog';
+  dialog.setAttribute('aria-labelledby', 'creature-editor-title');
+  dialog.innerHTML = `<form class="creature-editor-form">
+    <header class="dialog-heading">
+      <h2 id="creature-editor-title">Create a creature</h2>
+      <button type="button" class="icon-button" data-creature-editor="cancel" aria-label="Close creature editor">${icon('x')}</button>
+    </header>
+    <div class="creature-editor-body"></div>
+    <footer class="creature-editor-footer">
+      <p class="form-feedback" role="status"></p>
+      <div class="button-row">
+        <button type="button" class="button ghost" data-creature-editor="cancel">Cancel</button>
+        <button type="submit" class="button">Choose map tile</button>
+      </div>
+    </footer>
+  </form>`;
+  document.body.append(dialog);
+
+  const form = dialog.querySelector('form');
+  const body = dialog.querySelector('.creature-editor-body');
+  const feedback = dialog.querySelector('.form-feedback');
+  const fieldNamed = (name, root = form) => root.querySelector(`[name="${name}"]`);
+  const templateFor = id => catalog.monsters?.find(template => template.id === id);
+  let draft = null;
+  let selectedTemplate;
+
+  function numberInput(name, input, [min, max], required = true) {
+    return `<input type="number" name="${name}" value="${escape(input ?? '')}" min="${min}" max="${max}" step="1"${required ? ' required' : ' placeholder="Auto"'}>`;
+  }
+
+  function numberField(label, name, input, bounds = CREATURE_NUMBERS[name], required = true) {
+    return field(label, numberInput(name, input, bounds, required));
+  }
+
+  function damageRow(part) {
+    return `<div class="creature-damage-part">
+      ${field('Damage dice', `<input name="damageDice" maxlength="100" value="${escape(part.dice)}" placeholder="2d6 + 3" required>`)}
+      ${field('Damage type', `<select name="damageType">${DAMAGE_TYPES.map(type => option(type, title(type), part.type)).join('')}</select>`)}
+      <button type="button" class="button ghost compact" data-creature-editor="remove-damage" aria-label="Remove damage part">Remove</button>
+    </div>`;
+  }
+
+  function attackRow(attack) {
+    const ranged = attack.mode === 'ranged';
+    return `<fieldset class="creature-attack">
+      <legend class="visually-hidden">Attack</legend>
+      <div class="creature-attack-title">
+        ${field('Attack name', `<input name="attackName" maxlength="60" value="${escape(attack.name)}" placeholder="Claw, shortbow, or another attack" required>`)}
+        <button type="button" class="button danger compact" data-creature-editor="remove-attack">Remove attack</button>
+      </div>
+      <div class="creature-attack-grid">
+        ${field('Mode', `<select name="attackMode">${option('melee', 'Melee', attack.mode)}${option('ranged', 'Ranged', attack.mode)}</select>`)}
+        ${numberField('Hit bonus', 'attackBonus', attack.bonus, CREATURE_NUMBERS.modifier)}
+        <label class="field"><span data-creature-range-label>${ranged ? 'Range (ft)' : 'Reach (ft)'}</span>${numberInput('attackRange', attack.range, CREATURE_NUMBERS.range)}</label>
+        <label class="field" data-creature-long-range${ranged ? '' : ' hidden'}><span>Long range (ft)</span>
+          <input type="number" name="attackLongRange" value="${escape(attack.longRange ?? '')}" min="${CREATURE_NUMBERS.range[0]}" max="${CREATURE_NUMBERS.range[1]}" placeholder="Optional"${ranged ? '' : ' disabled'}>
+        </label>
+      </div>
+      <div class="creature-damage-list">${attack.damage.map(damageRow).join('')}</div>
+      <button type="button" class="button ghost compact" data-creature-editor="add-damage">Add damage part</button>
+    </fieldset>`;
+  }
+
+  function modifiers(label, heading, entries, scores, prefix) {
+    return `<section aria-label="${label}">
+      <h4>${heading}</h4>
+      <div class="creature-fields creature-roll-grid">
+        ${entries.map(({ id, name }) => numberField(name, `${prefix}-${id}`, scores[id], CREATURE_NUMBERS.modifier, false)).join('')}
+      </div>
+    </section>`;
+  }
+
+  function renderFields({ monsterId, name, kind, hidden, statBlock } = {}) {
+    selectedTemplate = templateFor(monsterId);
+    const stats = statBlock ?? creatureDefaults(selectedTemplate);
+    const abilities = catalog.abilities ?? [];
+    const skills = catalog.skills ?? [];
+    const defenseInput = (label, key, placeholder) => field(label,
+      `<input name="${key}" value="${escape(stats[key].join(', '))}" maxlength="750" placeholder="${placeholder}">`);
+    const linesInput = (label, key) => field(label, `<textarea name="${key}" rows="3" maxlength="2500">${escape(stats[key].join('\n'))}</textarea>`);
+    body.innerHTML = `<div class="creature-fields creature-identity">
+      ${field('Starting stat block', `<select name="monsterId" autofocus>${option('', 'From scratch', monsterId ?? '')}
+        ${(catalog.monsters ?? []).map(template => option(template.id, template.name, monsterId)).join('')}
+      </select>`)}
+      ${field('Name', `<input name="name" maxlength="48" value="${escape(name ?? selectedTemplate?.name ?? '')}" required>`)}
+      ${field('Role', `<select name="kind">${option('npc', 'NPC', kind ?? 'npc')}${option('enemy', 'Enemy', kind)}</select>`)}
+      <label class="field check-field"><input name="hidden" type="checkbox"${hidden ? ' checked' : ''}> Hidden from players</label>
+    </div>
+    <section class="creature-section" aria-labelledby="creature-basics-heading">
+      <h3 id="creature-basics-heading">Creature stats</h3>
+      <div class="creature-fields creature-basics">
+        ${field('Creature type', `<select name="creatureType">${CREATURE_TYPES.map(type => option(type, title(type), stats.creatureType)).join('')}</select>`)}
+        ${field('Size', `<select name="size">${CREATURE_SIZES.map(size => option(size, size, stats.size)).join('')}</select>`)}
+        ${numberField('Hit points', 'hp', stats.hp)}
+        ${numberField('Armor class', 'ac', stats.ac)}
+        ${numberField('Speed (ft)', 'speed', stats.speed)}
+        ${numberField('Attacks per action', 'attacksPerAction', stats.attacksPerAction)}
+      </div>
+    </section>
+    <section class="creature-section" aria-labelledby="creature-abilities-heading">
+      <h3 id="creature-abilities-heading">Ability scores</h3>
+      <div class="creature-fields creature-abilities">
+        ${abilities.map(({ id, name: abilityName }) => field(id.toUpperCase(), `<input type="number" name="ability-${id}"
+          aria-label="${escape(abilityName)} score" value="${escape(stats.abilities[id])}" min="${CREATURE_NUMBERS.ability[0]}" max="${CREATURE_NUMBERS.ability[1]}" required>`)).join('')}
+      </div>
+    </section>
+    <section class="creature-section" aria-labelledby="creature-attacks-heading">
+      <div class="creature-section-heading">
+        <h3 id="creature-attacks-heading">Attacks</h3>
+        <button type="button" class="button ghost compact" data-creature-editor="add-attack">Add attack</button>
+      </div>
+      <p class="empty" data-creature-no-attacks>Uses an unarmed strike by default.</p>
+      <div class="creature-attack-list">${stats.attacks.map(attackRow).join('')}</div>
+    </section>
+    <details class="creature-section creature-extra">
+      <summary>Roll modifiers</summary>
+      <div class="creature-details-body">
+        <div class="creature-fields creature-basics">
+          ${numberField('Proficiency bonus', 'proficiency', stats.proficiency)}
+          ${numberField('Initiative modifier', 'initiative', stats.initiative, CREATURE_NUMBERS.initiative, false)}
+        </div>
+        ${modifiers('Saving throw modifiers', 'Saving throws', abilities, stats.saveBonuses, 'save')}
+        ${modifiers('Skill modifiers', 'Skills', skills, stats.skillBonuses, 'skill')}
+      </div>
+    </details>
+    <details class="creature-section creature-extra">
+      <summary>Defenses, senses, and traits</summary>
+      <div class="creature-details-body">
+        <div class="creature-fields creature-defenses">
+          ${defenseInput('Damage resistances', 'resistances', 'Cold, fire')}
+          ${defenseInput('Damage immunities', 'immunities', 'Poison')}
+          ${defenseInput('Damage vulnerabilities', 'vulnerabilities', 'Radiant')}
+          ${defenseInput('Condition immunities', 'conditionImmunities', 'Poisoned, prone')}
+        </div>
+        ${field('Senses', `<input name="senses" maxlength="250" value="${escape(stats.senses)}" placeholder="Darkvision 60 ft.">`)}
+        ${linesInput('Traits (one per line)', 'traits')}
+        ${linesInput('Special actions (one per line)', 'specialActions')}
+        <div class="creature-fields creature-basics">
+          ${field('Challenge rating', `<select name="challenge">${CREATURE_CHALLENGES.map(value => option(value, challengeLabel(value), stats.challenge)).join('')}</select>`)}
+          ${numberField('XP reward', 'xpReward', stats.xpReward)}
+          ${field('Hit Dice', `<input name="hitDice" maxlength="100" value="${escape(stats.hitDice)}" placeholder="3d8">`)}
+        </div>
+      </div>
+    </details>`;
+    updateAttackControls();
+  }
+
+  function updateAttackControls() {
+    const attacks = [...body.querySelectorAll('.creature-attack')];
+    body.querySelector('[data-creature-no-attacks]').hidden = attacks.length > 0;
+    body.querySelector('[data-creature-editor="add-attack"]').disabled = attacks.length >= MAX_CREATURE_ATTACKS;
+    for (const attack of attacks) {
+      const parts = [...attack.querySelectorAll('[data-creature-editor="remove-damage"]')];
+      attack.querySelector('[data-creature-editor="add-damage"]').disabled = parts.length >= MAX_ATTACK_DAMAGE_PARTS;
+      for (const remove of parts) remove.hidden = parts.length === 1;
+    }
+  }
+
+  function readAttacks() {
+    return [...body.querySelectorAll('.creature-attack')].map(row => {
+      const fieldValue = (name, root = row) => fieldNamed(name, root).value;
+      return {
+        name: fieldValue('attackName'), mode: fieldValue('attackMode'), bonus: Number(fieldValue('attackBonus')),
+        range: Number(fieldValue('attackRange')), longRange: fieldValue('attackLongRange') ? Number(fieldValue('attackLongRange')) : null,
+        damage: [...row.querySelectorAll('.creature-damage-part')].map(part => ({
+          dice: fieldValue('damageDice', part), type: fieldValue('damageType', part),
+        })),
+      };
+    });
+  }
+
+  function readFields(fields) {
+    const bonuses = (entries, prefix) => Object.fromEntries(entries.flatMap(({ id }) => {
+      const value = fields.get(`${prefix}-${id}`);
+      return value ? [[id, Number(value)]] : [];
+    }));
+    return {
+      ...Object.fromEntries(['hp', 'ac', 'speed', 'proficiency', 'attacksPerAction', 'challenge', 'xpReward'].map(key => [key, Number(fields.get(key))])),
+      ...Object.fromEntries(['creatureType', 'size', 'senses'].map(key => [key, fields.get(key)])),
+      ...Object.fromEntries(['resistances', 'immunities', 'vulnerabilities', 'conditionImmunities'].map(key => [key, splitChoices(fields.get(key))])),
+      initiative: fields.get('initiative') ? Number(fields.get('initiative')) : null,
+      hitDice: fields.get('hitDice').trim(),
+      abilities: Object.fromEntries(catalog.abilities.map(({ id }) => [id, Number(fields.get(`ability-${id}`))])),
+      saveBonuses: bonuses(catalog.abilities, 'save'), skillBonuses: bonuses(catalog.skills, 'skill'),
+      traits: splitLines(fields.get('traits')), specialActions: splitLines(fields.get('specialActions')),
+      attacks: readAttacks(),
+    };
+  }
+
+  form.addEventListener('change', event => {
+    feedback.textContent = '';
+    const input = event.target;
+    if (input.name === 'monsterId') {
+      const name = fieldNamed('name').value;
+      renderFields({ monsterId: input.value, name: name === selectedTemplate?.name ? undefined : name || undefined,
+        kind: fieldNamed('kind').value, hidden: fieldNamed('hidden').checked });
+      fieldNamed('monsterId').focus();
+    }
+    if (input.name === 'attackMode') {
+      const attack = input.closest('.creature-attack');
+      const ranged = input.value === 'ranged';
+      attack.querySelector('[data-creature-range-label]').textContent = ranged ? 'Range (ft)' : 'Reach (ft)';
+      attack.querySelector('[data-creature-long-range]').hidden = !ranged;
+      fieldNamed('attackLongRange', attack).disabled = !ranged;
+    }
+  });
+
+  form.addEventListener('invalid', event => {
+    const drawer = event.target.closest('details');
+    if (drawer) drawer.open = true;
+  }, true);
+
+  dialog.addEventListener('click', event => {
+    const button = event.target.closest('[data-creature-editor]');
+    if (!button || button.disabled) return;
+    const command = button.dataset.creatureEditor;
+    if (command === 'cancel') return dialog.close();
+    const attack = button.closest('.creature-attack');
+    const attackList = body.querySelector('.creature-attack-list');
+    if (command === 'add-attack') {
+      attackList.insertAdjacentHTML('beforeend', attackRow(newCreatureAttack()));
+      fieldNamed('attackName', attackList.lastElementChild).focus();
+    }
+    if (command === 'remove-attack') {
+      const next = attack.nextElementSibling ?? attack.previousElementSibling;
+      attack.remove();
+      updateAttackControls();
+      (next ? fieldNamed('attackName', next) : body.querySelector('[data-creature-editor="add-attack"]')).focus();
+      return;
+    }
+    if (command === 'add-damage') {
+      const parts = attack.querySelector('.creature-damage-list');
+      parts.insertAdjacentHTML('beforeend', damageRow({ dice: '', type: 'bludgeoning' }));
+      fieldNamed('damageDice', parts.lastElementChild).focus();
+    }
+    if (command === 'remove-damage') {
+      const part = button.closest('.creature-damage-part');
+      fieldNamed('damageDice', part.nextElementSibling ?? part.previousElementSibling).focus();
+      part.remove();
+    }
+    updateAttackControls();
+  });
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const fields = new FormData(form);
+    const name = fields.get('name').trim();
+    if (!name) {
+      feedback.textContent = 'Enter a creature name.';
+      fieldNamed('name').focus();
+      return;
+    }
+    try {
+      const statBlock = readCreatureStatBlock(readFields(fields), { template: selectedTemplate, catalog });
+      draft = { name, kind: fields.get('kind'), hidden: fields.has('hidden'), monsterId: selectedTemplate?.id, statBlock };
+    } catch (error) {
+      feedback.textContent = error.message;
+      return;
+    }
+    dialog.close();
+    onReady();
+  });
+
+  return {
+    show({ fresh = false } = {}) {
+      if (dialog.open) return;
+      feedback.textContent = '';
+      renderFields(fresh ? undefined : draft ?? undefined);
+      body.scrollTop = 0;
+      dialog.showModal();
+    },
+    close() {
+      if (dialog.open) dialog.close();
+    },
+    reset() {
+      draft = null;
+      if (dialog.open) dialog.close();
+    },
+    placement: () => draft && structuredClone(draft),
+    snapshot: () => draft,
+    renderPlacement() {
+      if (!draft) return action('Create creature', 'creature-edit');
+      const type = `${creatureRole(draft.kind)} · ${title(draft.statBlock.creatureType)}${draft.hidden ? ' · Hidden' : ''}`;
+      return `<div class="sheet-item creature-placement"><div><strong>${escape(draft.name)}</strong><small>${escape(type)}</small></div>
+        ${action('Edit creature', 'creature-edit')}</div>`;
+    },
+  };
+}
+
+export function renderCreatureDetails(actor, { escape }) {
+  const signed = value => value < 0 ? `−${Math.abs(value)}` : `+${value}`;
+  const stats = [
+    ['Creature type', actor.creatureType && title(actor.creatureType)], ['Size', actor.size],
+    ['Challenge', actor.challenge == null ? '' : challengeLabel(actor.challenge)], ['Hit Dice', actor.hitDice],
+    ['Senses', actor.senses], ['Initiative', actor.sheetOverrides?.initiative == null ? '' : signed(actor.sheetOverrides.initiative)],
+    ['Attacks per action', actor.attacksPerAction], ['Resistances', actor.resistances], ['Damage immunities', actor.immunities],
+    ['Vulnerabilities', actor.vulnerabilities], ['Condition immunities', actor.conditionImmunities],
+  ];
+  const rows = stats.filter(([, value]) => Array.isArray(value) ? value.length : value).map(([label, value]) =>
+    `<div><dt>${escape(label)}</dt><dd>${escape(Array.isArray(value) ? value.join(', ') : value)}</dd></div>`).join('');
+  return `${rows ? `<dl class="sheet-facts">${rows}</dl>` : ''}
+    ${actor.attacks?.length ? `<section class="sheet-section"><h3>Attacks</h3>${actor.attacks.map(attack => {
+      const range = attack.longRange ? `${attack.range}/${attack.longRange}` : attack.range;
+      const damage = attack.damage.map(part => `${part.dice} ${part.type}`).join(' + ');
+      return `<div class="sheet-item"><div><strong>${escape(attack.name)}</strong><small>${escape(`${signed(attack.bonus)} to hit · ${range} ft · ${title(attack.mode)}`)}<br>${escape(damage)}</small></div></div>`;
+    }).join('')}</section>` : ''}`;
+}

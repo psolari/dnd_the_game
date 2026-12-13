@@ -42,10 +42,13 @@ export class Mesh {
     this.triangle(a, c, d, tint);
   }
 
-  box(x, y, z, width, height, depth, tint, yaw = 0) {
+  box(x, y, z, width, height, depth, tint, yaw = 0, transform) {
     const cosine = Math.cos(yaw);
     const sine = Math.sin(yaw);
-    const point = (px, py, pz) => [x + px * cosine - pz * sine, y + py, z + px * sine + pz * cosine];
+    const point = (px, py, pz) => {
+      const vertex = [x + px * cosine - pz * sine, y + py, z + px * sine + pz * cosine];
+      return transform ? transform(...vertex) : vertex;
+    };
     const a = point(-width / 2, 0, -depth / 2);
     const b = point(width / 2, 0, -depth / 2);
     const c = point(width / 2, 0, depth / 2);
@@ -61,11 +64,13 @@ export class Mesh {
     this.quad(d, h, e, a, tint);
   }
 
-  pillar(x, y, z, lower, upper, height, tint, sides = 6, yaw = 0, ratio = 1) {
+  pillar(x, y, z, lower, upper, height, tint, sides = 6, yaw = 0, ratio = 1, transform) {
     const point = (index, radius, level) => {
       const angle = index * TAU / sides + yaw;
-      return [x + Math.cos(angle) * radius, y + level, z + Math.sin(angle) * radius * ratio];
+      const vertex = [x + Math.cos(angle) * radius, y + level, z + Math.sin(angle) * radius * ratio];
+      return transform ? transform(...vertex) : vertex;
     };
+    const top = transform ? transform(x, y + height, z) : [x, y + height, z];
     for (let index = 0; index < sides; index++) {
       const a = point(index, lower, 0);
       const b = point(index + 1, lower, 0);
@@ -73,7 +78,7 @@ export class Mesh {
       const d = point(index, upper, height);
       const facet = shade(tint, index % 2 ? 0.95 : 1.04);
       this.quad(a, d, c, b, facet);
-      if (upper > 0) this.triangle([x, y + height, z], c, d, facet);
+      if (upper > 0) this.triangle(top, c, d, facet);
     }
   }
 
@@ -90,14 +95,15 @@ export class Mesh {
     }
   }
 
-  beam(start, end, radius, tint, sides = 4) {
+  beam(start, end, radius, tint, sides = 4, transform) {
     const direction = normalize(end.map((value, index) => value - start[index]));
     const axis = Math.abs(direction[1]) < 0.97 ? [0, 1, 0] : [1, 0, 0];
     const right = normalize(cross(direction, axis));
     const up = cross(direction, right);
     const point = (base, index) => {
       const angle = index * TAU / sides;
-      return base.map((value, i) => value + radius * (right[i] * Math.cos(angle) + up[i] * Math.sin(angle)));
+      const vertex = base.map((value, i) => value + radius * (right[i] * Math.cos(angle) + up[i] * Math.sin(angle)));
+      return transform ? transform(...vertex) : vertex;
     };
     for (let index = 0; index < sides; index++) {
       const a = point(start, index);

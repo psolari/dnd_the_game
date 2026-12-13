@@ -26,7 +26,8 @@ function noise(seed, x, y) {
 }
 
 export function travelDistance(travel, now = Date.now()) {
-  const elapsed = travel.startedAt == null ? 0 : Math.max(0, now - travel.startedAt) / 1000;
+  const anchor = travel.paceChangedAt ?? travel.startedAt;
+  const elapsed = travel.startedAt == null ? 0 : Math.max(0, now - anchor) / 1000;
   return (travel.distance ?? 0) + elapsed * travel.pace;
 }
 
@@ -64,10 +65,78 @@ function roadsideProps(route, worldY) {
   return [{ x, type: choices[Math.floor(noise(route.seed, 48, worldY) * choices.length)], rotation: 0 }];
 }
 
+function shiftCells(target, cells, offset, height) {
+  for (const [key, value] of Object.entries(cells ?? {})) {
+    // Cell keys have one point. Elevation connections have two.
+    const points = key.split(':').map(point => {
+      const [x, y] = point.split(',').map(Number);
+      return { x, y: y + offset };
+    });
+    if (points.every(({ y }) => y >= 0 && y < height)) {
+      target[points.map(({ x, y }) => `${x},${y}`).join(':')] = value;
+    }
+  }
+  return target;
+}
+
+function repeatObjects(scene, recipe, cycle, offset) {
+  const ids = new Map();
+  const objects = recipe.objects.flatMap((template, index) => {
+    const id = cycle === 0 ? template.id : `${scene.id}-repeat-${recipe.windowStart}-${cycle}-${index}`;
+    const object = { ...template, id, y: template.y + offset };
+    if (!propTiles(object).every(({ y }) => y >= 0 && y < scene.height)) return [];
+    ids.set(template.id, id);
+    return [object];
+  });
+  for (const object of objects) {
+    if (object.linkId) {
+      const linkId = ids.get(object.linkId);
+      if (linkId) object.linkId = linkId;
+      else delete object.linkId;
+    }
+    if (object.trigger) {
+      const effects = object.trigger.effects.flatMap(effect => {
+        const targetId = ids.get(effect.targetId);
+        return targetId ? [{ ...effect, targetId }] : [];
+      });
+      if (effects.length) object.trigger = { ...object.trigger, effects };
+      else {
+        delete object.trigger;
+        delete object.triggerFired;
+      }
+    }
+  }
+  scene.objects.push(...objects);
+}
+
+function repeatEditedWindow(scene, recipe) {
+  const period = recipe.tiles.length;
+  const first = scene.travelRowOffset - recipe.windowStart;
+  const last = first + scene.height;
+  const { elevations, roofOverrides, elevationLinks } = recipe;
+  for (let cycle = Math.floor(first / period); cycle * period < last; cycle++) {
+    const offset = cycle * period - first;
+    for (const [y, row] of recipe.tiles.entries()) {
+      if (y + offset >= 0 && y + offset < scene.height) scene.tiles[y + offset] = [...row];
+    }
+    shiftCells(scene.elevations, elevations, offset, scene.height);
+    shiftCells(scene.roofOverrides, roofOverrides, offset, scene.height);
+    shiftCells(scene.elevationLinks, elevationLinks, offset, scene.height);
+    repeatObjects(scene, recipe, cycle, offset);
+  }
+  return scene;
+}
+
 export function materializeRoute(map, distance, padding = 0) {
   const route = map.travel;
   const height = map.height + padding * 2;
   const travelRowOffset = -distance - padding;
+  const spawn = { ...route.spawn, y: route.spawn.y + padding };
+  if (route.recipe?.windowStart != null) {
+    return repeatEditedWindow({ ...map, height, tiles: Array(height), objects: [], elevations: {},
+      roofOverrides: {}, elevationLinks: {}, spawn, travelRowOffset }, route.recipe);
+  }
+
   const tiles = Array.from({ length: height }, (_, y) =>
     Array.from({ length: map.width }, (_, x) => roadsideTile(route, x, y + travelRowOffset)));
   const objects = [];
@@ -100,8 +169,7 @@ export function materializeRoute(map, distance, padding = 0) {
     }
   }
 
-  return { ...map, height, tiles, objects, elevations,
-    spawn: { ...route.spawn, y: route.spawn.y + padding }, travelRowOffset };
+  return { ...map, height, tiles, objects, elevations, roofOverrides: {}, elevationLinks: {}, spawn, travelRowOffset };
 }
 
 export function travelScenery(map) {
@@ -112,13 +180,15 @@ export function travelScenery(map) {
   const height = map.height + padding * 2;
   const padRows = (rows, fill, first) => Array.from({ length: height }, (_, y) =>
     rows?.[y - padding] ?? (y === padding - 1 ? first : undefined) ?? Array(map.width).fill(fill));
-  const elevations = Object.fromEntries(Object.entries(map.elevations ?? {}).map(([key, value]) => {
-    const [x, y] = key.split(',').map(Number);
-    return [`${x},${y + padding}`, value];
-  }));
+  const elevations = shiftCells({}, map.elevations, padding, height);
+  const roofOverrides = shiftCells({}, map.roofOverrides, padding, height);
+  const elevationLinks = shiftCells({}, map.elevationLinks, padding, height);
   for (const [x, value] of Object.entries(leading?.elevations ?? {})) elevations[`${x},${padding - 1}`] = value;
+  for (const [x, value] of Object.entries(leading?.roofOverrides ?? {})) roofOverrides[`${x},${padding - 1}`] = value;
+  shiftCells(elevationLinks, leading?.elevationLinks, padding - 1, height);
   return { ...map, height,
-    tiles: padRows(map.tiles, 'unseen', leading?.tiles), visibility: padRows(map.visibility, 0, leading?.visibility), elevations,
+    tiles: padRows(map.tiles, 'unseen', leading?.tiles), visibility: padRows(map.visibility, 0, leading?.visibility),
+    elevations, roofOverrides, elevationLinks,
     objects: [...(map.objects ?? []).map(object => ({ ...object, y: object.y + padding })),
       ...(leading?.objects ?? []).map(object => ({ ...object, y: padding - 1 }))],
     spawn: { ...map.spawn, y: map.spawn.y + padding }, travelRowOffset: map.travelRowOffset - padding };
@@ -153,6 +223,13 @@ export function createTravelPlayback() {
   let lastFrame;
   let previousView;
 
+  function advance(now) {
+    const { projectedAt, pace } = slices.at(-1).travel;
+    // Keep the playhead continuous and cap it at authorized scenery.
+    distance = Math.min(projectedAt + 1, distance + Math.max(0, now - lastFrame) / 1000 * pace);
+    lastFrame = Math.max(lastFrame, now);
+  }
+
   return {
     receive(map, now) {
       const { projectedAt, sampledAt, pace } = map.travel;
@@ -162,16 +239,14 @@ export function createTravelPlayback() {
         lastFrame = now;
       } else {
         if (projectedAt < previous.projectedAt || sampledAt < previous.sampledAt) return;
+        if (pace !== previous.pace) advance(now);
         if (projectedAt === previous.projectedAt) slices.pop();
       }
       slices.push(map);
     },
 
     frame(now) {
-      const { projectedAt, pace } = slices.at(-1).travel;
-      // Keep the playhead continuous while new snapshots arrive and cap it at authorized scenery.
-      distance = Math.min(projectedAt + 1, distance + Math.max(0, now - lastFrame) / 1000 * pace);
-      lastFrame = Math.max(lastFrame, now);
+      advance(now);
       while (slices.length > 1 && distance >= slices[0].travel.projectedAt + 1) {
         previousView = slices.shift();
         distance = Math.max(distance, slices[0].travel.projectedAt);
@@ -190,7 +265,7 @@ export function travelFrame(map, now = Date.now(), cachedWindow) {
   const distance = travelDistance(route, now);
   // In restricted views, the server sends each visible slice as the party reaches it.
   const whole = route.projected ? route.projectedAt : Math.floor(distance);
-  const window = `${map.id}:${route.startedAt}:${whole}`;
+  const window = `${map.id}:${route.startedAt}:${route.pace}:${whole}`;
   const scene = window === cachedWindow ? null : route.projected ? map : materializeRoute(map, whole);
   return { map: scene, moving: true, shift: Math.max(0, Math.min(1, distance - whole)), window };
 }

@@ -21,7 +21,7 @@ export function linkSpansRise(type, rise) {
   return rise > 0 && (type === 'ladder' || (type === 'stairs' && rise <= 2) || (type === 'slope' && rise === 1));
 }
 
-const blockedConnectionTiles = new Set(['unseen', 'wall', 'tree', 'water', 'lava', 'pit']);
+const blockedConnectionTiles = new Set(['unseen', 'wall', 'tree', 'water', 'lava', 'pit', 'void']);
 
 export function getElevationConnections(map) {
   return Object.entries(map.elevationLinks ?? {}).flatMap(([key, type]) => {

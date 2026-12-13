@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
+import { parseDice } from '../public/dice-notation.mjs';
 
 export const standardArray = [15, 14, 13, 12, 10, 8];
 export const experience = [
@@ -128,37 +129,15 @@ export const abilityModifier = score => Math.floor(((Number.isFinite(score) ? sc
 const modifierFor = (actor, ability) => abilityModifier(actor?.abilities?.[ability]);
 
 export function rollDice(notation, { critical = false, label } = {}) {
-  if (typeof notation !== 'string' || notation.length > 100) throw new Error('Enter dice such as d20, 2d6 + 3, or 2d6 + 1d4.');
-  const expression = notation.toLowerCase().replaceAll(/\s/g, '');
-  if (!/^[+-]?(?:\d*d\d+|\d+)(?:[+-](?:\d*d\d+|\d+))*$/.test(expression)) {
-    throw new Error('Enter dice such as d20, 2d6 + 3, or 2d6 + 1d4.');
-  }
-
+  const { dice, modifier } = parseDice(notation, { critical });
   const rolls = [];
   const diceGroups = [];
-  let modifier = 0;
-  for (const term of expression.match(/[+-]?[^+-]+/g)) {
-    const multiplier = term[0] === '-' ? -1 : 1;
-    const unsigned = term.replace(/^[+-]/, '');
-    if (!unsigned.includes('d')) {
-      modifier += multiplier * Number(unsigned);
-      if (!Number.isSafeInteger(modifier) || Math.abs(modifier) > 10000) {
-        throw new Error('Dice modifiers must stay between −10,000 and +10,000.');
-      }
-      continue;
-    }
-
-    const [quantity, die] = unsigned.split('d');
-    const count = (quantity === '' ? 1 : Number(quantity)) * (critical ? 2 : 1);
-    const sides = Number(die);
-    if (count < 1 || count + rolls.length > 100 || sides < 2 || sides > 1000) {
-      throw new Error('Roll up to 100 dice with 2 to 1,000 sides.');
-    }
+  for (const { count, sides, sign } of dice) {
     const faces = Array.from({ length: count }, () => randomInt(1, sides + 1));
-    rolls.push(...faces.map(face => multiplier * face));
+    rolls.push(...faces.map(face => sign * face));
     const group = { sides, faces };
     if (label) group.label = label;
-    if (multiplier < 0) group.sign = -1;
+    if (sign < 0) group.sign = -1;
     diceGroups.push(group);
   }
 
@@ -509,7 +488,7 @@ function weaponProficiency(actor, weapon) {
 export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = false, unarmedOnly = false } = {}) {
   const attacks = unarmedOnly ? [] : actor.attacks ?? [];
   const monsterAttack = attacks.find(attack => attack.id === (attackId ?? actor.attackId)) ?? attacks[0];
-  if (monsterAttack && (actor.monsterId || attackId)) return monsterAttack;
+  if (monsterAttack) return monsterAttack;
   const weapon = unarmedOnly ? unarmed : byId.weapons.get(weaponAliases[actor.weaponId] ?? actor.weaponId) ?? unarmed;
   const dex = modifierFor(actor, 'dex');
   const str = modifierFor(actor, 'str');

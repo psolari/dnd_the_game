@@ -7,6 +7,8 @@ import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
+import { miniatureHeight } from './miniature.mjs';
+import { storeyOf } from './storeys.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
 const PREVIEW = {
@@ -512,6 +514,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let sceneObjects = [];
   let objectHits = [];
   let editor;
+  let director = false;
   let selectedObjectId;
   const propVisuals = new Map();
   const combatTimeline = createCombatTimeline();
@@ -725,6 +728,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const nextMap = state.map || PREVIEW;
     const nextMode = state.mode === 'follow' && state.controlledId ? 'follow' : 'overhead';
     const mapChanged = nextMap.id !== authoritativeMap.id;
+    const alignedFloors = state.director && storeyOf(nextMap).rootId === storeyOf(authoritativeMap).rootId;
     const travelChanged = nextMap.travel?.startedAt !== authoritativeMap.travel?.startedAt;
     const snapshotChanged = nextMap !== authoritativeMap;
     const projected = Boolean(nextMap.travel?.projected);
@@ -732,12 +736,14 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const visionChanged = nextMap.vision?.ambient !== authoritativeMap.vision?.ambient;
     const resetRoute = mapChanged || travelChanged || projectionChanged || state.resetMotion
       || (projected && (state.controlledId !== controlledId || visionChanged));
-    if (mapChanged || mode !== nextMode) {
+    if ((mapChanged && !alignedFloors) || mode !== nextMode) {
       panX = 0;
       panZ = 0;
       zoom = 1;
       pitch = 0.52;
       yaw = nextMode === 'follow' ? -0.34 : -0.49;
+    }
+    if (mapChanged || mode !== nextMode) {
       hover = undefined;
       keyState.clear();
     }
@@ -757,6 +763,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     mode = nextMode;
     combat = state.combat;
     editor = state.editor;
+    director = Boolean(state.director);
     selectedObjectId = state.selectedObjectId;
     showInteriors = Boolean(state.showInteriors);
     const liveIds = new Set(actors.map(actor => actor.id));
@@ -960,7 +967,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const adjacent = Math.abs(tile.x - anchor.x) + Math.abs(tile.y - anchor.y) === 1;
       markTile(effects, tile, adjacent ? [.65, .83, .51, .8] : [.98, .42, .31, .78]);
     } else if (editor?.preset?.shape) {
-      for (const point of editor.preset.shape) markTile(effects, { x: tile.x + point.x, y: tile.y + point.y }, [.65, .83, .51, .64]);
+      const fits = tile.x + editor.preset.width <= map.width && tile.y + editor.preset.height <= map.height;
+      for (const point of editor.preset.shape) {
+        markTile(effects, { x: tile.x + point.x, y: tile.y + point.y }, fits ? [.65, .83, .51, .64] : [.98, .42, .31, .7]);
+      }
     } else if (!hover.actor && !hover.object) {
       markTile(mesh, tile, tileBlocked(tile.x, tile.y) ? [.85, .40, .25] : [.91, .77, .49]);
     }
@@ -1049,20 +1059,22 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
       const reaction = activeCombat.reactions.get(actor.id);
       const floor = visual.floor;
+      const heightScale = miniatureHeight(actor.miniature);
       const model = graphics ? actorMesh(mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
         reducedMotion: reducedMotion.matches, action: attack, reaction,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
-      }) : { height: 1.1 };
+      }) : { height: 1.1 * heightScale };
       const modelHeight = model.height;
-      anchors.set(actor.id, { ...model, center: [visual.x, floor + .63, visual.z], ground: [visual.x, floor + .05, visual.z] });
+      anchors.set(actor.id, { ...model, center: [visual.x, floor + .63 * heightScale, visual.z], ground: [visual.x, floor + .05, visual.z] });
       const feet = project(camera, [visual.x, floor + .10, visual.z], width, height);
       const modelTop = project(camera, [visual.x, floor + modelHeight, visual.z], width, height);
+      const torsoHeight = floor + .60 * heightScale;
       const edge = project(camera, [
-        visual.x + 0.40 * camera.right[0], floor + .60, visual.z + 0.40 * camera.right[2],
+        visual.x + 0.40 * camera.right[0], torsoHeight, visual.z + 0.40 * camera.right[2],
       ], width, height);
-      const center = project(camera, [visual.x, floor + .60, visual.z], width, height);
+      const center = project(camera, [visual.x, torsoHeight, visual.z], width, height);
       const onScreen = feet && modelTop && center && edge && feet.x > -25 && feet.x < width + 25 && feet.y > -25 && modelTop.y < height + 20;
       const label = actorLabels.get(actor.id) ?? actorLabel(labels, actor);
       actorLabels.set(actor.id, label);
@@ -1241,7 +1253,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     if (![0, 1, 2].includes(event.button)) return;
     const painting = !traveling && ['paint', 'roof', 'elevation'].includes(editor?.tool) && event.button === 0 && !event.altKey;
     pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false, painting,
-      canDrag: event.button !== 0 || event.altKey || event.pointerType === 'touch' || mode === 'follow' };
+      canDrag: director || event.button !== 0 || event.altKey || event.pointerType === 'touch' || mode === 'follow' };
     if (painting) {
       pointer.cells = new Map();
       capturePaint(event);

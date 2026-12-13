@@ -17,9 +17,17 @@ const ARMOR = {
 
 const LEGACY_ARMOR = { leather: 'leather-armor', 'studded-leather': 'studded-leather-armor', chain: 'chain-mail', scale: 'scale-mail' };
 
-export function armorAppearance(id, accent) {
+function armorPattern(id) {
   const canonical = Object.hasOwn(LEGACY_ARMOR, id) ? LEGACY_ARMOR[id] : id;
-  return Object.hasOwn(ARMOR, canonical) ? ARMOR[canonical] : { tint: shade(accent, .92), torso: .246, shoulder: .090 };
+  return Object.hasOwn(ARMOR, canonical) ? ARMOR[canonical] : undefined;
+}
+
+export function armorAppearance(id, accent) {
+  return armorPattern(id) ?? { tint: shade(accent, .92), torso: .246, shoulder: .090 };
+}
+
+export function armorHasHelmet(id) {
+  return Boolean(armorPattern(id)?.helmet);
 }
 
 const brass = [.78, .61, .33];

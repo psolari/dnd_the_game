@@ -92,14 +92,18 @@ When they return, open the scene you want them in. Under **Actors → Out of pla
 
 | DM workflow | What to do |
 | --- | --- |
-| Prepare a scene | Open **Scene** and choose **Create map**. Start with blank terrain or a furnished tavern, crypt, forest camp, or market. Use **Terrain** to paint and set the party spawn. Use **Objects** to furnish it. You can prepare a map while another map stays active. |
-| Stage a surprise | Place a creature as hidden. It stays out of the player view until you reveal it. Add private encounter notes to the creature. |
-| Play an NPC | Select it, choose **Pilot**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Switch back to the director's view to inspect the map or relocate creatures. |
+| Prepare a scene | Open **Map editor** to create and furnish maps, place buildings, or add floors. Use **Back to table** to return to session controls. You can prepare a map while the party plays elsewhere. |
+| Stage a surprise | In **Actors**, create a creature and mark it **Hidden from players**. Reveal it when the party discovers it. Add private encounter notes from the scene’s actor list. |
+| Play an NPC | Select it, choose **Pilot actor**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop piloting** to return to the overhead view. Click and drag to pan the overhead map. |
 | Move the party | Choose **Bring party here** to regroup near a map’s spawn or **Split the party** to send selected characters. |
 | Run a fight | Reveal the participants and start combat on the map you are viewing. Visible players and enemies on that map enter initiative by default. |
 | Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, award XP, or grant a long rest. |
 
 **Try the starter adventure.** At Hollowwatch Crossing, Watchkeeper Iona wants help recovering a signal lantern from an old vault. Start with the visible Briar Scout and reveal the hidden hound or lookout as needed. Once the party is ready, activate **The Lantern Vault** and use its two hidden creatures and DM notes to run the next encounter.
+
+### Create NPCs and enemies
+
+Open **Actors → Create creature**. Start from a bestiary creature or a blank stat block, then set the creature's role, type, size, ability scores, defenses, movement, traits, and attacks. An attack can have its own reach or range, attack animation, hit bonus, and multiple damage types. Add traits as text for the DM to adjudicate. Select **Choose map tile** and click a tile. When piloting, pick an attack from the action bar and click its target. Use **Place again** to reuse the prepared creature.
 
 | Player workflow | What to do |
 | --- | --- |
@@ -115,11 +119,12 @@ When they return, open the scene you want them in. Under **Actors → Out of pla
 ### Create and edit a character
 
 1. Open **Create character** and choose a name, species, lineage, background, and class. Set levels, add another class if you are multiclassing, and pick a subclass or enter one used at your table. A custom background lets you choose which abilities receive the background bonuses.
-2. In **Abilities**, choose standard array, 27-point buy, rolled, or manual scores. Assign the background bonuses and set any campaign-specific starting HP, defenses, and combat values.
-3. In **Training**, select skills, Expertise, saving throws, armor and weapon training, masteries, tools, languages, and feats. The suggestions depend on your origin and class. The sheet lists your selections and uses them for supported rolls.
-4. In **Equipment**, load the suggested kit or start with an empty inventory. Search for items, set quantities, choose equipment to wear or wield, and edit coins or attunement. Enter campaign-specific items in the custom list.
-5. In **Magic**, choose known and prepared spells and cantrips. Review your class slot limits and change remaining uses or maximums as needed. You can also record custom spells and rituals for the table to resolve.
-6. In **Journal**, record character details, custom features, and named resource counters for things such as class features and item charges. Click **Review**, then **Create character** to enter the map.
+2. In **Appearance**, customize the 3D miniature's height, frame size, body type, skin, eyes, hair, facial hair, and clothes. Drag the preview or use its controls to turn it. Open **Customize miniature** on a saved sheet to revisit this screen.
+3. In **Abilities**, choose standard array, 27-point buy, rolled, or manual scores. Assign the background bonuses and set any campaign-specific starting HP, defenses, and combat values.
+4. In **Training**, select skills, Expertise, saving throws, armor and weapon training, masteries, tools, languages, and feats. The suggestions depend on your origin and class. The sheet lists your selections and uses them for supported rolls.
+5. In **Equipment**, load the suggested kit or start with an empty inventory. Search for items, set quantities, choose equipment to wear or wield, and edit coins or attunement. Enter campaign-specific items in the custom list.
+6. In **Magic**, choose known and prepared spells and cantrips. Review your class slot limits and change remaining uses or maximums as needed. You can also record custom spells and rituals for the table to resolve.
+7. In **Journal**, record character details, custom features, and named resource counters for things such as class features and item charges. Click **Review**, then **Create character** to enter the map.
 
 Open **Edit sheet** at any time to update these choices, including XP, level, abilities, gear, spells, and conditions. **Adjust HP** opens the current, maximum, and temporary HP fields directly. Blank combat overrides use the calculated values. The Dungeon Master can also open a player’s sheet and make adjustments.
 
@@ -127,7 +132,7 @@ The **Spells** tab shows remaining slots for each level and Pact Magic. Casting 
 
 ### Build an interactive map
 
-1. Open **Scene** and create or select a map. Furnished layouts work on maps at least 12 × 10 tiles. Choose **Bring party here** only when it is ready for the group.
+1. Open **Map editor → Maps** and create or select a map. Furnished layouts work on maps at least 12 × 10 tiles. When it is ready, return to the table and use **Scene → Bring party here**.
 2. In **Terrain**, choose a tile and brush size, then click or drag on the map. Right-drag pans the editing view and the wheel zooms. Brush strokes skip squares that would strand a creature, cover the party spawn, or bury a placed object.
 3. In **Objects**, browse the library or search for a prop. Click its thumbnail, press **R** or **Rotate** to turn it, then click an open tile to place it. Floors, built objects, and small details have separate layers. For example, put a rug below a table and a candle on top. Props with a large footprint show which tiles they occupy before placement.
 4. Use **Select** or the **On this map** list to inspect a placed object. You can move, rotate, copy, rename, hide, or remove it. The settings depend on the object. Add SRD equipment and gold to a chest, write a readable clue on a noticeboard, link a lever to a door, light, or trap, or link stairs and portals to another scene.
@@ -136,6 +141,8 @@ The **Spells** tab shows remaining slots for each level and Pact Magic. Casting 
 7. Enclosed rooms get roofs automatically. Each player sees a room's interior as their character walks in. In **Terrain → Roof**, paint **Cover** or **Open** for unusual layouts and courtyards, and use **Auto** to restore detection. The roof button in the DM's camera controls previews the covered map.
 
 A creature uses its first simple object interaction for free on its turn. Additional interactions use its action. Gold and taken items go into that character’s saved inventory. Object positions, door and container states, and remaining loot are saved with the campaign.
+
+To remove a map or floor, select it in **Map editor → Maps**, then choose **Delete this map**. Characters with sheets are kept and reassigned to a remaining map. Journal entries stay in the campaign and lose pins on the deleted map. Pause a moving journey or end the encounter on that map before deleting it. Delete linked upper floors and basements before deleting their ground-floor map.
 
 ### Set up vision and light
 
@@ -147,29 +154,37 @@ In **Items**, use **Light** to carry and light a torch or lantern with a tinderb
 
 ### Build a dungeon with elevation
 
-Start with **Scene → Create map → Furnished dungeon** or a blank map. In **Terrain**, choose **Room** or **Cavern** and click two opposite corners. Use **Corridor** to connect areas with an L-shaped passage. Paint individual tiles to add openings, rubble, shallow water, ice, grates, pits, and lava. Place doors, pressure plates, and traps from **Objects**. Inspect a trap to set its DC, discovery options, and armed state.
+Start with **Map editor → Maps → Furnished dungeon** or a blank map. In **Terrain**, choose **Room** or **Cavern** and click two opposite corners. Use **Corridor** to connect areas with an L-shaped passage. Paint individual tiles to add openings, rubble, shallow water, ice, grates, pits, and lava. Place doors, pressure plates, and traps from **Objects**. Inspect a trap to set its DC, discovery options, and armed state.
 
-Use **Terrain → Elevation** to paint heights in 5-foot increments. Choose **Connect heights** and click two adjacent tiles at different heights to add stairs, a ladder, or a slope. These connectors affect pathfinding and combat movement. The active board stores one surface height per tile, so use linked maps for separate floors that occupy the same footprint.
+Use **Terrain → Elevation** to paint heights in 5-foot increments. Choose **Connect heights** and click two adjacent tiles at different heights to add stairs, a ladder, or a slope. These connectors affect pathfinding and combat movement.
 
 In an object’s settings, use its **Trigger** controls to pick an event and effects. A pressure plate can open a door as a character enters its tile. A lever can reveal a creature. Choose automatic, one-time, or manual reset behavior. A manual trigger has its own reset control in the object editor.
 
+### Place buildings and stack floors
+
+In **Map editor → Buildings**, choose among 11 furnished taverns, inns, shops, houses, and stables. Select a template, rotate it if needed, and choose **Place building**. Hover to preview its footprint and click the top-left tile on clear, level ground. The Wayfarer Inn, Merchant Townhouse, and Coach House Stable also create upper floors and link their stairs.
+
+Use **Floors** to switch between aligned levels, or add a new floor above or below the one you are editing. A new floor begins with a walkable spawn tile surrounded by open air. Paint and furnish the rooms, then choose a stair destination and **Place linked stairs**. Click one tile with walkable ground on both floors. Each player who uses those stairs arrives on the corresponding tile and sees their own floor. Other players can keep exploring elsewhere.
+
 ### Save dungeon pieces and enemy groups
 
-Open **Presets → Dungeon pieces → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Pieces include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
+Open **Map editor → Pieces → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Pieces include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
 
-Open **Presets → Enemy groups → Build a group**. Name a group, pick a creature from the bestiary, and add a quantity. For example, add five Bandits and save **Five Bandits**. You can mix creatures, adjust their formation, and mark individual members as hidden. Select **Place** beside the saved group and click a tile to add its members as separate creatures.
+Open **Groups → Build a group** at the table. Name a group, pick a creature from the bestiary, and add a quantity. For example, add five Bandits and save **Five Bandits**. You can mix creatures, adjust their formation, and mark individual members as hidden. Select **Place** beside the saved group and click a tile to add its members as separate creatures.
 
 ### Run a scrolling journey
 
-Open **Travel** and create a route from a forest road, mountain pass, desert track, underground passage, or a static map. For a custom blueprint, lay out a north–south route with a walkable path near the spawn, then select it as the source. During the journey, the board, grid, and party stay in place while terrain and roadside scenery flow through the grid.
+Open **Map editor → Routes** and create a route from a forest road, mountain pass, desert track, underground passage, or a static map. For a custom blueprint, lay out a north–south route with a walkable path near the spawn, then select it as the source. During the journey, the board, grid, and party stay in place while terrain and roadside scenery flow through the grid.
 
 Characters walk in place by default while the route is moving. Players can toggle **Walk during travel** in the action bar when riding in a wagon or on a mount. The DM can set the same option for each character in **Travel**. Everyone sees the character’s current setting, and it is saved with their sheet.
 
-Use **Scene → Bring party here**, switch to **Travel**, then choose **Start or resume travel**. Choose **Pause travel** to stop at the current stretch. While paused, the party can explore and the DM can place objects, drop in an enemy group, or start an encounter. End combat before resuming. Stops you edit or populate are saved as separate maps when the journey continues.
+Use **Scene → Bring party here**, let players choose their formation, then choose **Travel → Start or resume travel**. Characters stay on their chosen tiles while the scenery moves. Change **Pace** in **Travel** while moving or paused. When you pause, any character whose tile became obstructed moves to an open square nearby.
+
+While paused, edit the route in **Map editor**, drop in an enemy group, or start an encounter. Terrain and placed scenery edits repeat when you resume. NPCs and dropped equipment stay on a separate saved stop. End combat before resuming.
 
 ### Split the party
 
-Choose a destination under **Scene → Map to edit**. Open **Split the party** and check the characters to send. Players follow their own characters and play in their own scenes. The DM can select a map from **Scene** or click a player in the grouped party list to switch views. Each map has its own exploration and initiative. Use **Bring party here** to regroup and set the arrival map for new characters.
+Choose a destination under **Scene → Scene to view**. Open **Split the party** and check the characters to send. Players follow their own characters and play in their own scenes. The DM can select a map from **Scene** or click a player in the grouped party list to switch views. Each map has its own exploration and initiative. Use **Bring party here** to regroup and set the arrival map for new characters.
 
 To let players split themselves, select a linked stairway or portal in **Objects**, set its **Destination**, then choose **Who travels → Only the character who uses it**. Existing group passages bring the characters on the same map. Pause journeys and finish any encounter involving the characters before transferring them.
 
@@ -204,19 +219,6 @@ Players click **Enable sound** once per browser tab, then can use **Overall**, *
 The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
 
 This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reaction spells beyond Shield, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
-
-## Backlog
-
-- Positional sound.
-- Expand the DM's custom NPC and enemy creation tools to let them edit attacks, creature type, abilities, and other stat block details during creation.
-- Add a dedicated appearance screen to player character creation for customising the 3D character's height, size, body type, clothing, and other visual details.
-- Keep characters on the tiles chosen before a journey starts, so the party can set its formation while paused and hold those positions during travel.
-- Restore click-and-drag camera controls in the main DM map view, where the DM directs the scene without piloting a character.
-- Make terrain and object edits to travel maps persist when travel starts and repeat with the route scenery.
-- Let the DM adjust the travel speed of an existing map.
-- Let the DM delete maps.
-- Support multi-storey buildings with playable floors stacked directly above one another on the same tiles.
-- Give the DM a dedicated map editor to keep editing controls off the live campaign screen. Include a library of ready-to-place buildings such as taverns, shops, houses, stables, and inns.
 
 ## Verification
 

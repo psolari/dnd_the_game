@@ -1,0 +1,58 @@
+.wb-miniature-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, .9fr) minmax(0, 1.15fr);
+  gap: clamp(10px, 2vw, 17px);
+  align-items: start;
+}
+
+.wb-miniature-view {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  overflow: hidden;
+  border: 1px solid #5c5039;
+  border-radius: 9px;
+  background: #25271e;
+}
+
+.wb-miniature-surface {
+  background: radial-gradient(ellipse at 50% 33%, #555843, #323b2d 58%, #22281f 95%);
+}
+
+.wb-miniature-surface canvas {
+  display: block;
+  width: 100%;
+  height: clamp(260px, 46dvh, 400px);
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.wb-miniature-surface canvas:active { cursor: grabbing; }
+
+.wb-miniature-rotation {
+  display: flex;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px;
+  border-top: 1px solid #514a38;
+}
+
+.wb-miniature-fields .wb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.wb-miniature-fields .wb-field input[type='range'] { padding: 0; accent-color: var(--gold); }
+.wb-field .wb-miniature-height { min-height: 0; font-size: 11px; }
+
+@media (max-width: 650px) {
+  .wb-miniature-layout { grid-template-columns: minmax(0, 1fr); }
+  .wb-miniature-surface canvas { height: clamp(145px, 29dvh, 235px); }
+  .wb-miniature-rotation { padding: 5px; }
+}
+
+@media (max-width: 650px) and (min-height: 541px) {
+  .workbench-dialog[data-stage='appearance'] #workbench-content {
+    scroll-padding-block-start: calc(clamp(145px, 29dvh, 235px) + 48px);
+  }
+}
+
+@media (max-height: 540px) {
+  .wb-miniature-view { position: static; }
+}

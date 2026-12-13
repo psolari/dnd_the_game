@@ -3,13 +3,13 @@ import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKe
 import { applyPreset, furnishStarter } from './map-prefabs.mjs';
 
 export { elevationAt } from '../public/map-geometry.mjs';
-export const TILE_TYPES = Object.freeze(['grass', 'stone', 'wood', 'wall', 'water', 'tree', 'road', 'sand', 'rubble', 'shallow-water', 'ice', 'pit', 'lava', 'grate']);
+export const TILE_TYPES = Object.freeze(['grass', 'stone', 'wood', 'wall', 'water', 'tree', 'road', 'sand', 'rubble', 'shallow-water', 'ice', 'pit', 'lava', 'grate', 'void']);
 
 const symbols = {
   '.': 'grass', s: 'stone', w: 'wood', '#': 'wall', '~': 'water', T: 'tree', '=': 'road', ':': 'sand',
 };
 
-const blockedTiles = new Set(['wall', 'water', 'tree', 'pit', 'lava']);
+const blockedTiles = new Set(['wall', 'water', 'tree', 'pit', 'lava', 'void']);
 const bridgeableTiles = new Set(['water', 'pit']);
 const difficultTiles = new Set(['sand', 'rubble', 'ice', 'shallow-water']);
 const tilesByTheme = {

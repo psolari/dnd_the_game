@@ -1,5 +1,6 @@
 import { abilityModifier, catalog, makeCharacter, refreshProgression, standardArray } from './rules.mjs';
 import { pruneCarriedLights } from './scene-objects.mjs';
+import { normalizeMiniature, validMiniatureField } from '../public/miniature.mjs';
 
 const lookups = Object.fromEntries(['abilities', 'skills', 'classes', 'ancestries', 'backgrounds', 'feats', 'items', 'weapons', 'armor', 'spells', 'conditions']
   .map(key => [key, new Map(catalog[key].map(entry => [entry.id, entry]))]));
@@ -163,6 +164,11 @@ function applyCasting(actor, input, recalculate) {
 
 export function applyCharacterSheet(actor, input = {}, creating = false) {
   ensure(plain(input), 'Enter valid character sheet changes.');
+  if (present(input.miniature)) {
+    ensure(plain(input.miniature) && Object.entries(input.miniature).every(([key, value]) => validMiniatureField(key, value)),
+      'Choose valid miniature appearance options.');
+    actor.miniature = { ...normalizeMiniature(actor.miniature), ...input.miniature };
+  }
   if (present(input.name)) {
     const name = fieldText(input.name, 60);
     ensure(name.length, 'Enter a character name.');

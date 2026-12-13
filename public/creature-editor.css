@@ -1,0 +1,82 @@
+.creature-editor-dialog {
+  width: min(710px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow: hidden;
+}
+
+.creature-editor-form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: calc(100dvh - 27px);
+}
+
+.creature-editor-form .dialog-heading { padding: 12px 16px; }
+.creature-editor-body {
+  display: grid;
+  align-content: start;
+  gap: 13px;
+  padding: 16px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #69583e transparent;
+}
+
+.creature-fields { display: grid; gap: 8px; }
+.creature-editor-body .field { font-size: 11px; }
+.creature-editor-body .field:not(.check-field) { align-content: start; }
+.creature-identity { grid-template-columns: 1fr 1.25fr minmax(82px, .45fr); }
+.creature-identity .check-field { grid-column: 1 / -1; }
+.creature-basics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.creature-abilities { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.creature-section { display: grid; gap: 8px; min-width: 0; }
+.creature-section h3 { color: var(--gold-light); font: 600 15px/1.25 var(--serif); }
+.creature-section h4 { margin: 0 0 6px; color: var(--text); font-size: 12px; }
+.creature-section-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.creature-attack-list, .creature-damage-list { display: grid; gap: 8px; }
+.creature-attack {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 10px;
+  min-width: 0;
+  border: 1px solid var(--edge-bright);
+  border-radius: 7px;
+  background: var(--raised);
+}
+.creature-attack-title, .creature-damage-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+.creature-attack-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.creature-damage-part { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; }
+.creature-attack > .button { justify-self: start; }
+.creature-extra { display: block; }
+.creature-extra summary { padding: 9px 10px; font-size: 12px; }
+.creature-details-body { display: grid; gap: 10px; padding: 2px 10px 10px; }
+.creature-roll-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.creature-defenses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.creature-editor-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px 14px;
+  padding: 10px 16px;
+  background: #25221c;
+  border-top: 1px solid var(--edge-bright);
+}
+.creature-editor-footer .form-feedback { flex: 1 1 145px; }
+.creature-editor-footer .form-feedback:empty { display: none; }
+.creature-editor-footer .button-row { margin-left: auto; }
+.creature-editor-footer .button-row .button { flex: 0 0 auto; }
+.creature-placement .button { flex: 0 0 auto; }
+
+@media (max-width: 560px) {
+  .creature-editor-body { padding: 12px; }
+  .creature-identity, .creature-basics, .creature-attack-grid, .creature-roll-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .creature-identity .field:first-child { grid-column: 1 / -1; }
+  .creature-identity .check-field { grid-column: auto; }
+  .creature-abilities { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
