@@ -66,6 +66,8 @@ node -e "console.log(require('node:crypto').randomBytes(18).toString('base64url'
 
 Use one server process per save file. The server saves the campaign automatically when it changes. It keeps prepared maps, creature states, player accounts, character sheets, combat, and dice history. Keep a separate copy of the save file for backups. To restore one, stop the server, replace the configured save file with your backup, and start the server again. To run a second campaign, start a separate process with a different `PORT` and `SAVE_FILE`.
 
+Uploaded music lives in a sibling folder named after the save file, with `.audio` appended. For the default save this is `data/campaign.json.audio/`. Back up and restore that folder together with the save file to keep uploaded music playable.
+
 ### Sign in and switch characters
 
 Enter your **Player name** and the shared **Player invite code**. A new player name opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
@@ -179,6 +181,16 @@ Written objects you read are saved privately in your journal. Choose **Share wit
 
 Choose **Scene → Weather** and select **Clear**, **Rain**, **Thunderstorm**, **Snow**, or **Fog** and an intensity. **Apply weather** updates the selected map for everyone there, including during travel. Thunderstorms briefly light up the map. Your browser's reduced-motion preference disables the flashes.
 
+### Mix scene ambience and music
+
+As DM, click **Sound** in the header. Pick sounds from **Ambience**, such as tavern chatter, dungeon echoes, a hearth, woodland birds, or a river. Each **Play** adds a looping layer to the scene you are viewing. Use **Level** and **Stop** to adjust one layer while the others keep playing. Split parties hear the mix for their own scene.
+
+In **Music**, choose a file and click **Upload music**. The library accepts MP3, Ogg, Opus, WAV, M4A, and FLAC files up to 64 MiB. Click **Play** beside an uploaded track to add it to the scene alongside ambience or other music. MP3 works across current desktop and mobile browsers.
+
+Rain plays rainfall automatically. Thunderstorms add occasional thunder cracks, and snow brings in wind. Weather intensity changes their level. The DM can switch **Weather audio** off for an individual scene.
+
+Players click **Enable sound** once per browser tab, then can use **Overall**, **Ambience**, **Music**, and **Mute** to adjust their own mix. These preferences are saved in their browser.
+
 ## Rules coverage
 
 The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
@@ -187,7 +199,7 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 
 ## Backlog
 
-- Positional sound and scene ambience, with per-player volume and mute controls.
+- Positional sound.
 
 ## Verification
 
@@ -202,3 +214,5 @@ The tests cover pathfinding and height, per-player vision and exploration, light
 This work includes material taken from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC and available at [D&D Beyond's SRD page](https://www.dndbeyond.com/srd). The SRD 5.2.1 is licensed under the [Creative Commons Attribution 4.0 International License](https://creativecommons.org/licenses/by/4.0/legalcode). The game represents that material as data and software and adapts it for a shared 3D table.
 
 Some SRD data was derived from the 2024 dataset maintained by 5e Bits. [Pinned 5e Database source](https://github.com/5e-bits/5e-database/tree/a6212beb4b278917c2cff41c2b04c4ef4f3e0d6f/src/2024/en) · [Upstream MIT license](src/srd-database-license.txt). The starter adventure, maps, interface, and 3D art were created for Tablebound.
+
+The bundled ambience and thunder recordings are credited with their licenses. [Audio sources](public/audio/SOURCES.md)

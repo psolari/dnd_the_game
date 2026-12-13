@@ -69,6 +69,7 @@ export function createTravelMap(state, data) {
     id, name, width, height, lighting: source?.lighting ?? (blueprint === 'underpass' ? 'dusk' : 'day'),
     ...(source?.vision ? { vision: structuredClone(source.vision) } : {}),
     ...(source?.weather ? { weather: { ...source.weather } } : {}),
+    ...(source?.soundscape ? { soundscape: structuredClone(source.soundscape) } : {}),
     travel: {
       blueprint, pace, seed: routeSeed(id), pathX, spawn: { x: pathX, y: height - 8 },
       distance: 0, startedAt: null, ...(source ? { recipe: recipeFrom(source) } : {}),

@@ -555,6 +555,98 @@ test('removing an account revokes its browsers and keeps its saved character and
   assert.equal(returning.view.journal.find(entry => entry.title === 'The sheltered trail').canEdit, true);
 });
 
+test('the DM can layer uploaded music and ambience in the intended scene', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-music-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const anon = api(server.base);
+  const dmSeat = await anon.join('dm', 'Sound director', dmCode);
+  const dm = api(server.base, dmSeat.token);
+  const playerSeat = await anon.join('player', 'Listener', playerCode);
+  const player = api(server.base, playerSeat.token);
+  const listener = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  const mapId = listener.mapId;
+  const otherMapId = dmSeat.view.maps.find(map => map.id !== mapId).id;
+  const upload = (token, body) => fetch(`${server.base}/api/music?filename=Evening%20theme.wav`, {
+    method: 'POST', body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
+  });
+
+  const wav = Buffer.alloc(44 + 2048);
+  wav.write('RIFF');
+  wav.writeUInt32LE(wav.length - 8, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(8000, 24);
+  wav.writeUInt32LE(16000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(wav.length - 44, 40);
+
+  const rejected = await upload(playerSeat.token, wav);
+  assert.equal(rejected.status, 403);
+  await rejected.json();
+  const invalid = await upload(dmSeat.token, 'this is not a wave file');
+  assert.equal(invalid.status, 415);
+  await invalid.json();
+  const uploaded = await upload(dmSeat.token, wav);
+  assert.equal(uploaded.status, 201);
+  const [music] = (await uploaded.json()).view.musicLibrary;
+  assert.equal(music.name, 'Evening theme');
+  assert.equal((await player.state()).musicLibrary, undefined);
+  const media = `/api/music/${music.id}`;
+  await player.request(media, undefined, [404]);
+  await player.action('setSceneSound', { mapId, trackId: 'tavern', playing: true }, [403]);
+  await player.action('setWeatherSound', { mapId, enabled: false }, [403]);
+
+  await dm.action('setSceneSound', { mapId, trackId: 'tavern', playing: true });
+  await dm.action('setSceneSound', { mapId, trackId: music.id, playing: true, volume: 40 });
+  const scene = mapIn(await player.state(), mapId);
+  assert.deepEqual(scene.soundscape.layers.map(layer => [layer.id, layer.kind]), [['tavern', 'ambience'], [music.id, 'music']]);
+  assert.equal(scene.soundscape.weatherEnabled, true);
+  const startedAt = scene.soundscape.layers[1].startedAt;
+  assert.ok(Number.isFinite(startedAt));
+  const adjusted = await dm.action('setSceneSound', { mapId, trackId: music.id, volume: 25 });
+  assert.equal(mapIn(adjusted, mapId).soundscape.layers[1].volume, 25);
+  assert.equal(mapIn(adjusted, mapId).soundscape.layers[1].startedAt, startedAt);
+  await dm.action('setSceneSound', { mapId, trackId: music.id, volume: 101 }, [400]);
+  await dm.action('setSceneSound', { mapId, trackId: 'missing', playing: true }, [404]);
+  await dm.action('setWeatherSound', { mapId, enabled: false });
+  await dm.action('setSceneWeather', { mapId, weather: 'thunderstorm' });
+  assert.equal(mapIn(await player.state(), mapId).soundscape.weatherEnabled, false);
+  assert.equal(mapIn(await player.state(), mapId).weather.type, 'thunderstorm');
+
+  const range = await fetch(`${server.base}${media}`, {
+    headers: { Authorization: `Bearer ${playerSeat.token}`, Range: 'bytes=0-15' },
+  });
+  assert.equal(range.status, 206);
+  assert.equal(range.headers.get('content-range'), `bytes 0-15/${wav.length}`);
+  assert.deepEqual(Buffer.from(await range.arrayBuffer()), wav.subarray(0, 16));
+
+  await dm.action('sendCharacters', { mapId: otherMapId, actorIds: [listener.characterId] });
+  assert.deepEqual(mapIn(await player.state(), otherMapId).soundscape.layers, []);
+  await player.request(media, undefined, [404]);
+  await dm.action('sendCharacters', { mapId, actorIds: [listener.characterId] });
+  await server.stop();
+  server = await startServer(save);
+  const resumedPlayer = api(server.base, playerSeat.token);
+  const savedScene = mapIn(await resumedPlayer.state(), mapId);
+  assert.equal(savedScene.soundscape.layers[1].startedAt, startedAt);
+  assert.equal(savedScene.soundscape.weatherEnabled, false);
+  const persisted = await fetch(`${server.base}${media}`, { headers: { Authorization: `Bearer ${playerSeat.token}` } });
+  assert.equal(persisted.headers.get('content-type'), 'audio/wav');
+  assert.deepEqual(Buffer.from(await persisted.arrayBuffer()), wav);
+  await api(server.base, dmSeat.token).action('setSceneSound', { mapId, trackId: music.id, playing: false });
+  assert.deepEqual(mapIn(await resumedPlayer.state(), mapId).soundscape.layers.map(layer => layer.id), ['tavern']);
+  await resumedPlayer.request(media, undefined, [404]);
+});
+
 test('legacy browser seats keep their characters and ownership when names collide', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tablebound-legacy-accounts-'));
   const save = join(directory, 'campaign.json');

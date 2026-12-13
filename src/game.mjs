@@ -12,6 +12,7 @@ import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion
 import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
 import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
+import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import {
   TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight,
@@ -175,8 +176,11 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const scene = active && !full ? projectTravelMap(active, { restricted, now }) : null;
   const field = restricted ? visibleTo(state, scene, viewer) : null;
   const positionKnown = position => !restricted || field.canSee(position);
-  const maps = full ? state.maps.map(map => ({ ...projectTravelMap(map, { now }), vision: sceneVision(map) })) : active ? [addTravelLeadingRow(state, active, {
+  const maps = full ? state.maps.map(map => ({
+    ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map),
+  })) : active ? [addTravelLeadingRow(state, active, {
     ...projectVision(state, scene, viewer, field),
+    soundscape: sceneSoundscapeView(state, active),
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
@@ -214,14 +218,14 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     return encounter ? [[map.id, visibleCombat(encounter, actors, viewerId, full)]] : [];
   })) : undefined;
   return {
-    revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
+    revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
     ...(session.role === 'player' ? {
       characters: [...(viewer ? [viewer] : []), ...(session.inactiveCharacters ?? [])].map(({ id, name, classId, level, color }) => ({
         id, name, classId, level, color,
       })),
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
-    ...(full ? { ...presetView(state), encounters } : {}),
+    ...(full ? { ...presetView(state), encounters, musicLibrary: musicLibraryView(state) } : {}),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map((actor) => {
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
@@ -1665,6 +1669,8 @@ const sharedActions = {
 };
 
 const dmActions = {
+  ...soundscapeActions({ requireGame, findMap, integer }),
+
   createPlayerAccount(state, _session, data) {
     const name = playerName(data.name);
     const existing = playerAccountNamed(state, name);

@@ -8,10 +8,13 @@ import { GameError, mapIdForSeat, newCampaign, perform, register, tokenDigest, v
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
+import { discardMusic, receiveMusic, streamMusic, streamSound } from './music-files.mjs';
+import { musicTrack } from './soundscape.mjs';
 import { travelDistance } from '../public/travel-route.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const saveFile = resolve(process.env.SAVE_FILE ?? fileURLToPath(new URL('../data/campaign.json', import.meta.url)));
+const musicDirectory = `${saveFile}.audio`;
 const host = process.env.HOST ?? '0.0.0.0';
 const port = Number(process.env.PORT ?? 3000);
 
@@ -104,6 +107,11 @@ function requireAccountAdmin(session) {
   if (session.previewActorId) throw new GameError('Exit player preview at the campaign table to manage accounts.', 409);
 }
 
+function requireMusicDirector(session) {
+  if (session.role !== 'dm') throw new GameError('Only the Dungeon Master can upload music.', 403);
+  if (session.previewActorId) throw new GameError('Exit player preview before uploading music.', 409);
+}
+
 function rateLimit(bucket, key, limit, windowMs) {
   const now = Date.now();
   const entry = bucket.get(key);
@@ -154,6 +162,7 @@ const fileTypes = {
   '.mjs': 'text/javascript; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8', '.png': 'image/png', '.webp': 'image/webp',
   '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
+  '.mp3': 'audio/mpeg',
 };
 const entryPages = { '/': '/index.html', '/admin': '/admin.html', '/admin/': '/admin.html' };
 const accountChanges = new Set(['createPlayerAccount', 'removePlayerAccount', 'restorePlayerAccount']);
@@ -168,6 +177,7 @@ async function staticFile(pathname, request, response) {
     throw error;
   });
   if (!info.isFile()) throw new GameError('Page not found.', 404);
+  if (type === 'audio/mpeg') return streamSound(request, response, file, info.size, type, 'public, max-age=3600');
   response.writeHead(200, {
     'Content-Type': type, 'Content-Length': info.size, 'Cache-Control': 'no-cache',
     'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'",
@@ -225,6 +235,36 @@ const server = createServer(async (request, response) => {
     }
     if (request.method === 'GET' && pathname === '/api/state') {
       sendJson(response, 200, viewFor(campaign, sessionFor(bearer(request))));
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/music') {
+      const token = bearer(request);
+      const session = sessionFor(token);
+      requireMusicDirector(session);
+      rateLimit(commands, session.id, 180, 10_000);
+      const track = await receiveMusic(request, musicDirectory, url.searchParams.get('filename'));
+      try {
+        requireMusicDirector(sessionFor(token));
+        const next = structuredClone(campaign);
+        (next.musicLibrary ??= []).push(track);
+        publish(next);
+      } catch (error) {
+        if (!musicTrack(campaign, track.id)) await discardMusic(musicDirectory, track);
+        throw error;
+      }
+      sendJson(response, 201, { view: viewFor(campaign, sessionFor(token)) });
+      return;
+    }
+    const trackId = /^\/api\/music\/([a-f\d-]{36})$/.exec(pathname)?.[1];
+    if (trackId && (request.method === 'GET' || request.method === 'HEAD')) {
+      const session = sessionFor(bearer(request) ?? url.searchParams.get('token'));
+      const track = musicTrack(campaign, trackId);
+      const map = campaign.maps.find(map => map.id === mapIdForSeat(campaign, session));
+      const fullDm = session.role === 'dm' && !session.previewActorId;
+      if (!track || (!fullDm && !map?.soundscape?.layers?.some(layer => layer.id === trackId))) {
+        throw new GameError('That music is unavailable in this scene.', 404);
+      }
+      await streamMusic(request, response, musicDirectory, track);
       return;
     }
     if (request.method === 'GET' && accountsRoute) {

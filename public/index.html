@@ -9,6 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%232a2821' stroke='%23c39f62' stroke-width='4' d='m32 3 28 16v26L32 61 4 45V19z'/%3E%3Cpath fill='none' stroke='%23e5c18b' stroke-width='3' d='m32 11 17 30H15zm0 0v42m0 0L15 41m17 12 17-12'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/journal.css">
+  <link rel="stylesheet" href="/sound.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
@@ -23,6 +24,7 @@
     <div class="mast-actions">
       <span class="connection"><span id="connection-light" class="connection-light"></span><span id="connection-label">Offline</span></span>
       <button type="button" id="open-journal" class="button ghost compact" aria-label="Campaign journal" hidden><span data-icon="book" aria-hidden="true"></span> Journal</button>
+      <button type="button" id="open-sound" class="button ghost compact" aria-haspopup="dialog" hidden>Sound</button>
       <a id="open-accounts" class="button ghost compact" href="/admin" hidden>Accounts</a>
       <button type="button" id="session-control" class="button ghost compact"><span data-icon="users" aria-hidden="true"></span> <span id="session-label">Join table</span></button>
     </div>
@@ -115,6 +117,7 @@
     </footer>
   </dialog>
   <dialog id="journal-dialog" class="dialog journal-dialog" aria-labelledby="journal-title"></dialog>
+  <dialog id="sound-dialog" class="dialog sound-dialog" aria-labelledby="sound-title"></dialog>
   <dialog id="character-workbench" class="workbench-dialog" aria-labelledby="workbench-title">
     <form class="workbench-form" novalidate>
       <header class="wb-header">

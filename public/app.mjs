@@ -1,5 +1,6 @@
 import { createDiceTray } from './dice.mjs';
 import { requestCampaign, storedToken, storeToken } from './campaign-api.mjs';
+import { createSoundPanel } from './sound-panel.mjs';
 import { characterWorkbench } from './character-workbench.mjs';
 import { propType } from './prop-catalog.mjs';
 import { describeRooms, SCENE_LIGHTS } from './world-lighting.mjs';
@@ -141,6 +142,7 @@ function visibleInRoom(object, map = viewedMap(), actor = currentActor()) {
 const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
 const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, render, run, activate: next => tool === next ? render() : setTool(next), notice });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
+const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI });
 const mapLayouts = {
   'Blank maps': [['grass', 'Open grass'], ['stone', 'Stone floor'], ['sand', 'Sand'], ['wood', 'Wood floor']],
   'Templates': [['tavern', 'Furnished tavern'], ['crypt', 'Furnished crypt'], ['dungeon', 'Furnished dungeon'], ['forest-camp', 'Forest camp'], ['market', 'Market square']],
@@ -323,6 +325,15 @@ async function saveCharacter(actor, sheet, form) {
     }, { once: true });
   }
   return saved;
+}
+
+async function uploadMusic(file) {
+  const currentToken = token;
+  const parameters = new URLSearchParams({ filename: file.name });
+  const result = await request(`/api/music?${parameters}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file,
+  });
+  if (token === currentToken) acceptView(result.view);
 }
 
 function renderJoin() {
@@ -957,6 +968,7 @@ function render(combatAnimations = []) {
   $('#open-journal').hidden = !view;
   $('#open-accounts').hidden = !isDM() || preview;
   journalPanel.update(view, map);
+  soundPanel.update(view, map);
   if ($('#reading-dialog').open) updateReadingActions();
   $('#chat-form').hidden = !view || preview;
   $('#chronicle').hidden = !view;
@@ -1053,6 +1065,7 @@ function leave() {
   if ($('#reading-dialog').open) $('#reading-dialog').close();
   readingId = undefined;
   journalPanel.close();
+  soundPanel.close();
   if (workbenchDialog.open) workbenchDialog.close();
   selectedObjectId = null;
   propMoveId = null;
