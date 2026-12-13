@@ -198,7 +198,7 @@ To let players split themselves, select a linked stairway or portal in **Objects
 
 ### Drink tavern ale
 
-Use **Drink ale** on a placed tankard or a mug in your inventory. The **Drunk** effect lasts one minute of real time and makes the drinker’s camera sway and movement stagger. Reduced-motion mode skips the camera sway.
+Use **Drink ale** on a placed tankard or a mug in your inventory. For one real-time minute, the drinker’s camera rocks and drifts in and out of focus, and their movement staggers. During the first 30 seconds, text across the drinker’s interface blurs and shows scrambled letters. Reduced-motion mode uses a steady map tint and a static text effect.
 
 ### Resolve combat reactions
 

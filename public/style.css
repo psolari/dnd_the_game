@@ -124,7 +124,46 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .play-column { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; min-width: 0; }
 .viewport { position: relative; isolation: isolate; overflow: hidden; height: clamp(416px, 68svh, 925px); background: #263028 radial-gradient(ellipse at 50% 30%, #454c34 5%, #26352d 51%, #171d17 100%); }
 #world { position: absolute; inset: 0; }
-#world[data-drunk] > canvas[aria-label] { filter: saturate(1.13) sepia(.12) blur(.6px); }
+#world[data-drunk] > canvas[aria-label] { filter: saturate(1.18) sepia(.14); }
+[data-drunk-text] [data-drunk-echo] { position: relative; filter: blur(.45px); }
+[data-drunk-text] [data-drunk-echo]::after {
+  content: attr(data-drunk-echo) / "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  opacity: .34;
+  transform: translate(1.5px, .6px);
+}
+[data-drunk-text] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"]), textarea, select, [contenteditable]:not([contenteditable="false"])) {
+  filter: blur(.75px);
+  text-shadow: -1px 0 1px #b2675e, 2px 0 1px #76989b;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #world[data-drunk] > canvas[aria-label] { animation: drunk-focus 3.1s ease-in-out infinite; }
+  [data-drunk-text] [data-drunk-echo] { animation: drunk-ink 2.9s ease-in-out infinite; }
+  [data-drunk-text] [data-drunk-echo]::after { animation: drunk-echo 2.9s ease-in-out infinite; }
+  [data-drunk-text] :nth-child(2n) > [data-drunk-echo],
+  [data-drunk-text] :nth-child(2n) > [data-drunk-echo]::after { animation-delay: -.92s; }
+}
+@keyframes drunk-focus {
+  0%, 100% { filter: saturate(1.18) sepia(.14) blur(.65px); }
+  23% { filter: saturate(1.29) sepia(.21) blur(3.1px); }
+  49% { filter: saturate(1.17) sepia(.12) blur(.45px); }
+  77% { filter: saturate(1.32) sepia(.19) blur(2.5px); }
+}
+@keyframes drunk-ink {
+  0%, 100% { left: 0; top: 0; filter: blur(.45px); }
+  26% { left: -1.5px; top: .5px; filter: blur(1.25px); }
+  54% { left: 1px; top: -.5px; filter: blur(.65px); }
+  79% { left: .5px; top: 1px; filter: blur(1.05px); }
+}
+@keyframes drunk-echo {
+  0%, 100% { opacity: .25; transform: translate(2px, -.5px); }
+  26% { opacity: .8; transform: translate(3px, 1.3px) rotate(1.4deg); }
+  54% { opacity: .4; transform: translate(-1.5px, -.9px); }
+  79% { opacity: .7; transform: translate(-2.5px, .8px) rotate(-1.1deg); }
+}
 .map-indicators { display: grid; justify-items: start; gap: 4px; }
 #drunk-status { color: var(--gold-light); }
 #world[data-lighting="dusk"] { background: radial-gradient(ellipse at 50% 18%, #514b45, #252836 69%, #191c2a); }

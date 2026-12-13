@@ -12,6 +12,8 @@ import { buildingFootprint, renderBuildings, renderEditorMapPicker, renderFloors
 import { storeyLabel, storeyOf } from './storeys.mjs';
 import { isOffensiveSpell, needsAttackConfirmation } from './targeting.mjs';
 import { flightHeight, flightSpeed, isAirborne, MAX_FLIGHT_LEVEL } from './flight.mjs';
+import { DRUNK_DURATION, DRUNK_TEXT_DURATION } from './drunkenness.mjs';
+import { createDrunkText } from './drunk-text.mjs';
 import { createJournalPanel } from './journal-panel.mjs';
 import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weather.mjs';
 import { createWeather } from './world-weather.mjs';
@@ -28,6 +30,7 @@ const pendingAttacks = new Map();
 const catalog = {};
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
+const showDrunkText = createDrunkText(document.body);
 const terrains = {
   grass: '#697b49', stone: '#8b8780', wood: '#93714b', wall: '#74736a', water: '#426d77', tree: '#3e5c3c', road: '#8f7655', sand: '#b39965',
   rubble: '#777063', 'shallow-water': '#55928e', ice: '#a0c8ca', pit: '#333140', lava: '#dc6733', grate: '#666e75', void: '#22252b',
@@ -110,6 +113,7 @@ let moving = false;
 let joining = false;
 let lastRevision = -1;
 let viewReceivedAt = 0;
+let drunkStatusTimer;
 let selectedSpellSlot = '';
 let spellQuery = '';
 const roomLayouts = new WeakMap();
@@ -953,10 +957,17 @@ function drunkEnd() {
 }
 
 function renderDrunkStatus(endsAt = drunkEnd()) {
+  clearTimeout(drunkStatusTimer);
+  const remaining = endsAt - performance.now();
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
   const badge = $('#drunk-status');
-  const seconds = Math.max(0, Math.ceil((endsAt - performance.now()) / 1000));
   badge.hidden = !seconds;
-  $('span', badge).textContent = seconds ? `· ${seconds}s` : '';
+  $('[data-drunk-countdown]', badge).textContent = seconds ? `· ${seconds}s` : '';
+  $('#world').toggleAttribute('data-drunk', seconds > 0);
+  showDrunkText(remaining > DRUNK_DURATION - DRUNK_TEXT_DURATION);
+  if (seconds) {
+    drunkStatusTimer = setTimeout(renderDrunkStatus, remaining - (seconds - 1) * 1000);
+  }
 }
 
 function renderMapControls(combatAnimations = []) {
@@ -2065,7 +2076,6 @@ let selectedAttack = '';
 
 setInterval(() => {
   const now = Date.now();
-  renderDrunkStatus();
   for (const clock of document.querySelectorAll('[data-fuel-until]')) {
     if (clock.dataset.fuelUntil) clock.textContent = fuelTimeLabel(Number(clock.dataset.fuelUntil) - now);
   }

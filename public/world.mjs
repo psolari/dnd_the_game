@@ -9,7 +9,7 @@ import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorC
 import { elevationAt, planDungeon } from './map-geometry.mjs';
 import { miniatureHeight } from './miniature.mjs';
 import { storeyOf } from './storeys.mjs';
-import { DRUNK_DURATION } from './drunkenness.mjs';
+import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
@@ -842,12 +842,12 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function cameraForFrame(animations, now) {
     const aspect = width / height;
-    const drunk = now < drunkEndsAt;
-    element.toggleAttribute('data-drunk', drunk);
-    const sway = drunk && !reducedMotion.matches ? clamp(Math.min(drunkEndsAt - now, now - drunkEndsAt + DRUNK_DURATION) / 750, 0, 1) : 0;
-    if (drunk) animations.active = true;
-    const heading = yaw + sway * (.075 * Math.sin(now / 370) + .028 * Math.sin(now / 192));
-    const inclination = pitch + sway * .043 * Math.sin(now / 440);
+    const sway = reducedMotion.matches ? null : drunkCameraSway(drunkEndsAt, now);
+    if (sway) animations.active = true;
+    const heading = yaw + (sway?.yaw ?? 0);
+    const inclination = Math.min(1.52, pitch + (sway?.pitch ?? 0));
+    const fluctuation = sway?.zoom ?? 1;
+    const roll = sway?.roll ?? 0;
     const position = pose.get(controlledId);
     const follow = position && displayedPose(map, position);
     if (mode === 'follow' && follow && graphics) {
@@ -857,7 +857,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const floor = follow.floor;
       followFloor = mix(followFloor ?? floor, floor, tracking);
       if (Math.hypot(followX - follow.x, followZ - follow.z, followFloor - floor) > 0.009) animations.active = true;
-      const distance = 5.7 * zoom;
+      const distance = 5.7 * zoom * fluctuation;
       const axisX = Math.sin(heading);
       const axisZ = Math.cos(heading);
       const eye = [
@@ -866,7 +866,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         followZ + axisZ * distance * Math.cos(inclination),
       ];
       const target = [followX - axisX * 1.07, followFloor + 0.67, followZ - axisZ * 1.07];
-      return cameraMatrix(eye, target, aspect);
+      return cameraMatrix(eye, target, aspect, { roll });
     }
     const mx = map.width / 2 + panX;
     const mz = map.height / 2 + panZ;
@@ -882,7 +882,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const shownHeight = Math.max(projectedHeight, projectedWidth / aspect) * 1.10 + 0.7;
     return cameraMatrix(
       [mx + Math.sin(heading) * span * Math.cos(elevation), floor + span * Math.sin(elevation), mz + Math.cos(heading) * span * Math.cos(elevation)],
-      focus, aspect, { perspective: false, height: shownHeight * zoom },
+      focus, aspect, { perspective: false, height: shownHeight * zoom * fluctuation, roll },
     );
   }
 

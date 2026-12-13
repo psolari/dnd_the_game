@@ -138,9 +138,13 @@ export function matrixProduct(a, b) {
   return result;
 }
 
-export function cameraMatrix(eye, target, aspect, { perspective = true, height = 14 } = {}) {
+export function cameraMatrix(eye, target, aspect, { perspective = true, height = 14, roll = 0 } = {}) {
   const forward = normalize(target.map((value, index) => value - eye[index]));
-  const right = normalize(cross(forward, [0, 1, 0]));
+  const horizontal = normalize(cross(forward, [0, 1, 0]));
+  const vertical = cross(horizontal, forward);
+  const cosine = Math.cos(roll);
+  const sine = Math.sin(roll);
+  const right = horizontal.map((value, axis) => value * cosine + vertical[axis] * sine);
   const up = cross(right, forward);
   const dot = axis => -axis.reduce((total, value, index) => total + value * eye[index], 0);
   const view = [
