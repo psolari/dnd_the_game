@@ -1,6 +1,8 @@
 import { inLightCone, lightSourcesForScene } from '../public/light-sources.mjs';
+import { actorLevel, isAirborne } from '../public/flight.mjs';
 import { elevationAt } from '../public/map-geometry.mjs';
 import { propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
+import { describeAirspace } from './airspace.mjs';
 import { hasLineOfSight } from './maps.mjs';
 import { catalog } from './rules.mjs';
 
@@ -41,7 +43,7 @@ export function characterVision(actor) {
 }
 
 function rangeBetween(map, from, to) {
-  const rise = elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y);
+  const rise = actorLevel(map, from) - actorLevel(map, to);
   return 5 * Math.hypot(from.x - to.x, from.y - to.y, rise);
 }
 
@@ -49,15 +51,14 @@ function within(map, x, y) {
   return Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < map.width && y < map.height;
 }
 
-function trace(map, obstacles, from, to) {
-  return hasLineOfSight(map, from, to, { fromSeat: true, allowOpaqueTarget: true, obstacles });
+function trace(map, obstacles, from, to, airspace) {
+  return hasLineOfSight(map, from, to, { fromSeat: true, allowOpaqueTarget: true, obstacles, airspace });
 }
 
-function lightField(map, actors, options, obstacles) {
-  const ambient = options.ambient === 'bright' ? SIGHT.bright : options.ambient === 'dim' ? SIGHT.dim : SIGHT.unseen;
+function lightField(map, sources, ambient, obstacles, airspace) {
   const light = new Uint8Array(map.width * map.height).fill(ambient);
   const revealing = new Uint8Array(light.length);
-  for (const source of lightSourcesForScene(map, actors)) {
+  for (const source of sources) {
     if (!within(map, source.x, source.y)) continue;
     if (ambient === SIGHT.bright && !source.revealsInvisible) continue;
     const radius = Math.ceil(source.dim / 5);
@@ -66,7 +67,7 @@ function lightField(map, actors, options, obstacles) {
         const at = index(map, x, y);
         if (light[at] === SIGHT.bright && (!source.revealsInvisible || revealing[at])) continue;
         const distance = rangeBetween(map, source, { x, y });
-        if (distance > source.dim || !inLightCone(source, x, y) || !trace(map, obstacles, source, { x, y })) continue;
+        if (distance > source.dim || !inLightCone(source, x, y) || !trace(map, obstacles, source, { x, y }, airspace)) continue;
         const bright = source.bright > 0 && distance <= source.bright;
         light[at] = Math.max(light[at], bright ? SIGHT.bright : SIGHT.dim);
         if (bright && source.revealsInvisible) revealing[at] = 1;
@@ -80,20 +81,25 @@ function prepareSight(map, actors) {
   const options = sceneVision(map);
   const obstacles = new Set((map.objects ?? []).filter(propOccludes).flatMap(propTiles)
     .map(({ x, y }) => index(map, x, y)));
-  return { options, obstacles, ...lightField(map, actors, options, obstacles) };
+  const sources = lightSourcesForScene(map, actors);
+  const ambient = options.ambient === 'bright' ? SIGHT.bright : options.ambient === 'dim' ? SIGHT.dim : SIGHT.unseen;
+  const airspace = actors.some(isAirborne) ? describeAirspace(map) : undefined;
+  return { options, obstacles, sources, ambient, airspace, ...lightField(map, sources, ambient, obstacles, airspace) };
 }
 
 export function computeVisibility(map, actor, actors = [], scene = prepareSight(map, actors)) {
-  const { options, obstacles, light, revealing } = scene;
+  const { options, obstacles, light, revealing, sources, ambient } = scene;
   const levels = new Uint8Array(map.width * map.height);
   const invisible = new Uint8Array(levels.length);
   const sight = actor && characterVision(actor);
+  let airspace = scene.airspace;
   if (!options.enabled) levels.fill(SIGHT.bright);
   else if (sight && !sight.unconscious && within(map, actor.x, actor.y)) {
+    if (isAirborne(actor)) airspace ??= describeAirspace(map);
     for (let y = 0; y < map.height; y++) {
       for (let x = 0; x < map.width; x++) {
         const distance = rangeBetween(map, actor, { x, y });
-        const clear = distance === 0 || trace(map, obstacles, actor, { x, y });
+        const clear = distance === 0 || trace(map, obstacles, actor, { x, y }, airspace);
         if (!clear) continue;
         const at = index(map, x, y);
         if (sight.blindsight > 0 && distance <= sight.blindsight) {
@@ -113,6 +119,25 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
       }
     }
   }
+
+  function canSeeAirborne(position) {
+    if (!sight || sight.unconscious || !within(map, actor.x, actor.y) || !within(map, position.x, position.y)) return false;
+    airspace ??= describeAirspace(map);
+    if (!trace(map, obstacles, actor, position, airspace)) return false;
+    const distance = rangeBetween(map, actor, position);
+    if (sight.blindsight > 0 && distance <= sight.blindsight) return true;
+    if (sight.blinded) return false;
+    if (sight.truesight > 0 && distance <= sight.truesight) return true;
+    const concealed = position.conditions?.includes('invisible');
+    if (!concealed && (ambient > SIGHT.unseen || (sight.darkvision > 0 && distance <= sight.darkvision))) return true;
+    return sources.some(source => {
+      if (concealed && !source.revealsInvisible) return false;
+      const reach = concealed ? source.bright : source.dim;
+      return reach > 0 && rangeBetween(map, source, position) <= reach
+        && inLightCone(source, position.x, position.y) && trace(map, obstacles, source, position, airspace);
+    });
+  }
+
   return {
     levels,
     sight,
@@ -121,6 +146,7 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
     },
     canSee(position) {
       if (!options.enabled) return true;
+      if (isAirborne(position)) return canSeeAirborne(position);
       const points = position.type && propType(position.type) ? propTiles(position) : [position];
       return points.some(({ x, y }) => within(map, x, y) && levels[index(map, x, y)] >= SIGHT.darkvision
         && (!position.conditions?.includes('invisible') || invisible[index(map, x, y)]));
@@ -188,7 +214,7 @@ export function refreshExploration(state, movedActor) {
         const roster = actors.slice();
         const actorIndex = roster.indexOf(actor);
         for (const point of traveled) {
-          const position = { ...actor, ...point };
+          const position = { ...actor, ...point, altitude: point.altitude };
           roster[actorIndex] = position;
           const waypoint = actor.light?.lit ? computeVisibility(map, position, roster) : computeVisibility(map, position, actors, scene);
           rememberCells(terrain, map, waypoint);

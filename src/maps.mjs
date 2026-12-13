@@ -1,5 +1,7 @@
 import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
 import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
+import { actorLevel, isAirborne } from '../public/flight.mjs';
+import { describeAirspace } from './airspace.mjs';
 import { applyPreset, furnishStarter } from './map-prefabs.mjs';
 
 export { elevationAt } from '../public/map-geometry.mjs';
@@ -263,24 +265,31 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
   return [];
 }
 
-export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight } = {}) {
+export function hasLineOfSight(map, from, to, {
+  ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight, airspace,
+} = {}) {
   const keyOf = (x, y) => y * map.width + x;
-  const fromEye = fromHeight ?? elevationAt(map, from.x, from.y) + .75;
-  const toEye = toHeight ?? elevationAt(map, to.x, to.y) + .75;
+  const fromAir = isAirborne(from);
+  const toAir = isAirborne(to);
+  const fromEye = fromHeight ?? actorLevel(map, from) + (fromAir ? .60 : .75);
+  const toEye = toHeight ?? actorLevel(map, to) + (toAir ? .60 : .75);
+  const architecturalAirspace = fromAir || toAir ? airspace ?? describeAirspace(map) : null;
+  const eyeAt = progress => fromEye + (toEye - fromEye) * progress;
+  const roofBlocks = (x, y, enter, exit) => architecturalAirspace?.crossesRoof(x, y, eyeAt(enter), eyeAt(exit));
   const props = obstacles ? [] : (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object));
   const opaque = (x, y, progress, endpoint = false) => {
     const tile = tileAt(map, x, y);
     if (tile === undefined) return true;
-    if (allowOpaqueTarget && x === to.x && y === to.y) return false;
+    if (allowOpaqueTarget && !toAir && x === to.x && y === to.y) return false;
     const terrainHeight = elevationAt(map, x, y);
-    const eye = fromEye + (toEye - fromEye) * progress;
+    const eye = eyeAt(progress);
     const wallHeight = tile === 'wall' ? 1.05 : tile === 'tree' ? 2.35 : 0;
     if (wallHeight && (endpoint || eye < terrainHeight + wallHeight)) return true;
     if (eye < terrainHeight) return true;
     return !(fromSeat && x === from.x && y === from.y) && (endpoint || eye < terrainHeight + 1.55)
       && (obstacles ? obstacles.has(keyOf(x, y)) : props.some(object => propCovers(object, x, y)));
   };
-  if (opaque(from.x, from.y, 0, true) || opaque(to.x, to.y, 1, true)) return false;
+  if (opaque(from.x, from.y, 0, !fromAir) || opaque(to.x, to.y, 1, !toAir)) return false;
 
   let { x, y } = from;
   const width = Math.abs(to.x - x);
@@ -289,11 +298,14 @@ export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat, allowO
   const dy = Math.sign(to.y - y);
   let crossedX = 0;
   let crossedY = 0;
+  let enter = 0;
 
   // Walk the cells crossed by a ray joining the centers of the two tiles.
   while (crossedX < width || crossedY < height) {
     const nextBoundary = (2 * crossedX + 1) * height - (2 * crossedY + 1) * width;
     const progress = nextBoundary <= 0 ? (crossedX + .5) / width : (crossedY + .5) / height;
+    if (roofBlocks(x, y, enter, progress)) return false;
+    enter = progress;
     if (nextBoundary === 0 && opaque(x + dx, y, progress) && opaque(x, y + dy, progress)) return false;
     if (nextBoundary <= 0) {
       x += dx;
@@ -307,5 +319,5 @@ export function hasLineOfSight(map, from, to, { ignoreObjectId, fromSeat, allowO
     if (opaque(x, y, toEye < fromEye ? exit : progress)) return false;
   }
 
-  return true;
+  return !roofBlocks(x, y, enter, 1);
 }

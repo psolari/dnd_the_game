@@ -69,6 +69,7 @@ const healingPotions = {
 };
 const items = [
   ...srd.items.filter(item => !['potion-of-healing', 'potions-of-healing'].includes(item.id)),
+  { id: 'ale', name: 'Mug of ale', category: 'food', weight: 1, description: 'A tankard of tavern ale.' },
   ...weapons.filter(item => item !== unarmed),
   ...srd.armor,
   ...Object.entries(healingPotions).map(([id, potion]) => ({ id, category: 'potion', magic: true, ...potion })),
@@ -394,7 +395,7 @@ export function makeMonster(monsterId, name) {
     name: cleanName(name, monster.name),
     monsterId: monster.id, creatureType: monster.creatureType, challenge: monster.challenge,
     abilities: { ...monster.abilities }, hp: monster.hp, maxHp: monster.hp, hitDice: monster.hitDice,
-    ac: monster.ac, speed: monster.speed, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
+    ac: monster.ac, speed: monster.speed, flySpeed: monster.speeds?.fly ?? 0, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
     resistances: monster.resistances?.slice() ?? [], immunities: monster.immunities?.slice() ?? [],
     vulnerabilities: monster.vulnerabilities?.slice() ?? [], conditionImmunities: monster.conditionImmunities?.slice() ?? [],
     inventory: [], weaponId: unarmed.id, armorId: null, shieldId: null, spellIds: [], slots: {}, maxSlots: {},

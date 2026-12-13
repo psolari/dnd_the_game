@@ -32,6 +32,7 @@ function chooseDestination(state, maps, requested, characters, { openSquare, req
 
 function relocate(actor, mapId, spot) {
   Object.assign(actor, { x: spot.x, y: spot.y, mapId });
+  delete actor.altitude;
   delete actor.lastMove;
   delete actor.seatedAt;
 }

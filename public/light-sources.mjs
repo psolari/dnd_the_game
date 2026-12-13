@@ -1,3 +1,5 @@
+import { actorPosition } from './flight.mjs';
+
 const minute = 60_000;
 const hours = hours => hours * 60 * minute;
 const flame = '#ffb45f';
@@ -78,7 +80,7 @@ export function lightSourcesForScene(map, actors = [], now = Date.now()) {
     if (actor.hidden || actor.mapId !== map.id || !actor.light) continue;
     if (Array.isArray(actor.inventory) && !actor.inventory.includes(actor.light.itemId)) continue;
     const source = sourceFor(itemLight(actor.light.itemId), { lit: actor.light.lit, light: actor.light },
-      { x: actor.x, y: actor.y, actorId: actor.id }, now);
+      { ...actorPosition(actor), actorId: actor.id }, now);
     if (source) sources.push(source);
   }
   return sources;

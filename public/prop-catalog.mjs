@@ -92,7 +92,7 @@ const definitions = [
   ['noticeboard', 'Noticeboard', 6, '#a5906b', clue],
   ['books', 'Stack of books', 6, '#a98e72', { layer: 'detail', ...clue }],
   ['scroll', 'Parchment scroll', 6, '#d5b787', { layer: 'detail', ...clue }],
-  ['mug', 'Tankard', 6, '#b69574', { layer: 'detail', interaction: 'consume', verb: 'Drink', consumes: 'drinks from' }],
+  ['mug', 'Tankard', 6, '#b69574', { layer: 'detail', interaction: 'consume', verb: 'Drink ale', consumes: 'drinks ale from' }],
   ['feast', 'Food platter', 6, '#c19762', { layer: 'detail', interaction: 'consume', verb: 'Eat', consumes: 'eats from' }],
   ['bones', 'Scattered bones', 6, '#c7be9e', { ...clue, layer: 'detail', verb: 'Inspect', description: 'A scattering of old bones.' }],
   ['pottery', 'Painted pottery', 6, '#bd7f68', { ...clue, layer: 'detail', verb: 'Inspect', description: 'Painted pottery, perhaps left by an earlier visitor.' }],

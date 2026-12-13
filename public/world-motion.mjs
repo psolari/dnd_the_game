@@ -1,10 +1,12 @@
 import { elevationAt, elevationLinkAt, surfaceAt } from './map-geometry.mjs';
+import { isAirborne } from './flight.mjs';
 
 const tileCenter = coordinate => coordinate + 0.5;
-const distance = (first, second) => Math.hypot(second.x - first.x, second.z - first.z);
-const samePoint = (first, second) => first.x === second.x && first.z === second.z;
-const worldPoint = tile => ({ x: tileCenter(tile.x), z: tileCenter(tile.y) });
+const horizontalDistance = (first, second) => Math.hypot(second.x - first.x, second.z - first.z);
+const samePoint = (first, second) => first.x === second.x && first.z === second.z && first.altitude === second.altitude;
+const worldPoint = tile => ({ x: tileCenter(tile.x), z: tileCenter(tile.y), altitude: isAirborne(tile) ? tile.altitude : null });
 const isTile = tile => Number.isInteger(tile?.x) && Number.isInteger(tile?.y);
+const pointHeight = (map, point) => point.altitude ?? (map ? surfaceAt(map, point.x, point.z) : 0);
 const WAYPOINT_EPSILON = 0.00001;
 const GAIT_PER_TILE = 2 * Math.PI / 1.9;
 
@@ -31,6 +33,7 @@ function reposition(pose, point) {
   const moved = !samePoint(pose, point);
   pose.x = point.x;
   pose.z = point.z;
+  pose.altitude = point.altitude;
   pose.path = [];
   pose.time = null;
   pose.phase = 0;
@@ -48,6 +51,8 @@ function readPath(movement, endpoint) {
     if (!isTile(tile)) return null;
     const point = worldPoint(tile);
     if (samePoint(point, previous) || Math.abs(point.x - previous.x) > 1 || Math.abs(point.z - previous.z) > 1) return null;
+    if (point.altitude !== previous.altitude && (point.x !== previous.x || point.z !== previous.z
+      || (point.altitude !== null && previous.altitude !== null && Math.abs(point.altitude - previous.altitude) > 1))) return null;
     path.push(point);
     previous = point;
   }
@@ -80,11 +85,19 @@ export function updatePose(pose, actor, now, map) {
 
   if (pose.time === null) pose.time = now;
   const singleStep = movement.path.length === 1;
+  const first = movement.path[0];
+  const firstRise = first.altitude !== null || movement.origin.altitude !== null
+    ? pointHeight(map, first) - pointHeight(map, movement.origin) : 0;
   const speed = singleStep
-    ? distance(movement.origin, movement.path[0]) * 6.25
+    ? Math.hypot(horizontalDistance(movement.origin, first), firstRise) * 6.25
     : 4.7 + Math.min(1.2, Math.max(0, movement.path.length - 8) * 0.06);
   let from = movement.origin;
   for (const point of movement.path) {
+    if (point.altitude !== null || from.altitude !== null) {
+      pose.path.push({ ...point, speed, flight: { from: pointHeight(map, from), to: pointHeight(map, point) } });
+      from = point;
+      continue;
+    }
     const a = { x: Math.floor(from.x), y: Math.floor(from.z) };
     const b = { x: Math.floor(point.x), y: Math.floor(point.z) };
     const lower = elevationAt(map, a.x, a.y), upper = elevationAt(map, b.x, b.y);
@@ -115,21 +128,28 @@ export function advancePose(pose, now) {
     const point = pose.path[0];
     const dx = point.x - pose.x;
     const dz = point.z - pose.z;
-    const span = Math.hypot(dx, dz);
+    const height = pose.altitude ?? point.flight?.from;
+    const rise = point.flight ? point.flight.to - height : 0;
+    const span = Math.hypot(dx, dz, rise);
     if (span < WAYPOINT_EPSILON) {
+      pose.x = point.x;
+      pose.z = point.z;
+      pose.altitude = point.altitude;
       pose.path.shift();
       continue;
     }
-    heading = Math.atan2(dx, -dz);
+    if (dx || dz) heading = Math.atan2(dx, -dz);
     const leg = Math.min(span, remaining * point.speed);
     const progress = leg / span;
     pose.x += dx * progress;
     pose.z += dz * progress;
-    walked += leg;
+    if (point.flight) pose.altitude = height + rise * progress;
+    else walked += leg;
     remaining -= leg / point.speed;
     if (span - leg < WAYPOINT_EPSILON) {
       pose.x = point.x;
       pose.z = point.z;
+      pose.altitude = point.altitude;
       pose.path.shift();
     }
   }
@@ -152,8 +172,11 @@ export function advancePose(pose, now) {
 }
 export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false } = {}) {
   const step = pose.path[0];
+  const groundFloor = surfaceAt(map, pose.x, pose.z);
+  const airborne = Number.isFinite(pose.altitude);
   if (!step?.ladder) {
-    const visual = { ...pose, floor: surfaceAt(map, pose.x, pose.z) };
+    const visual = { ...pose, groundFloor, airborne, floor: pose.altitude ?? groundFloor, now: reducedMotion ? 0 : now };
+    if (airborne) return { ...visual, gait: 0 };
     if (map.travel?.startedAt == null || actor?.kind !== 'player') return visual;
 
     // The road scrolls south. Animate the limbs while keeping the world position fixed.
@@ -163,7 +186,7 @@ export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false
     return { ...visual, yaw: 0, moving: walking, gait: Number(walking), phase: walking ? phase : 0 };
   }
   const { from, lower, upper } = step.ladder;
-  const progress = Math.min(1, distance(pose, from));
+  const progress = Math.min(1, horizontalDistance(pose, from));
   const ascend = upper > lower;
   const slide = ascend ? progress : 1 - progress;
   // Approach the ladder, stay on the rungs during the climb, and step onto the landing.
@@ -171,7 +194,7 @@ export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false
   const at = slide < .17 ? slide / .17 * .25 : slide < .84 ? .25 : .25 + (slide - .84) / .16 * .75;
   const fraction = ascend ? at : 1 - at;
   const dx = step.x - from.x, dz = step.z - from.z;
-  return { ...pose, x: from.x + dx * fraction, z: from.z + dz * fraction,
+  return { ...pose, groundFloor, airborne, now: reducedMotion ? 0 : now, x: from.x + dx * fraction, z: from.z + dz * fraction,
     floor: Math.min(lower, upper) + height * Math.abs(upper - lower),
     climb: height > 0 && height < 1, yaw: Math.atan2(ascend ? dx : -dx, ascend ? -dz : dz),
     phase: height * Math.abs(upper - lower) * Math.PI * 2.8 };

@@ -8,7 +8,7 @@ import { computeVisibility, SIGHT } from './vision.mjs';
 
 const MAX_MAPS = 24;
 const actorActions = new Set([
-  'move', 'step', 'attack', 'cast', 'combatAction', 'stand', 'deathSave',
+  'move', 'step', 'fly', 'attack', 'cast', 'combatAction', 'stand', 'deathSave',
   'approachObject', 'interactObject', 'searchObjects', 'standFromSeat', 'deleteActor',
 ]);
 const mapActions = new Set([
@@ -94,7 +94,7 @@ function preserveStop(state, map) {
   if (state.maps.length >= MAX_MAPS) {
     throw new TravelError('There is no room to save another travel stop. Clear the stop before continuing.', 409);
   }
-  const { travel, travelRowOffset, ...stop } = structuredClone(map);
+  const { travel, travelRowOffset, travelWindowSize, ...stop } = structuredClone(map);
   const suffix = ` · Stop at ${travel.distance * 5} ft`;
   stop.id = randomUUID();
   stop.name = `${map.name.slice(0, 64 - suffix.length)}${suffix}`;
@@ -110,11 +110,13 @@ function preserveStop(state, map) {
 }
 
 function captureRouteEdits(map, travel) {
-  const base = playableWindow(map, map.travel.distance);
+  const previousSize = map.travelWindowSize;
+  const resized = previousSize && (previousSize.width !== map.width || previousSize.height !== map.height);
+  const base = resized ? null : playableWindow(map, map.travel.distance);
   const { tiles, spawn, elevations = {}, roofOverrides = {}, elevationLinks = {} } = map;
   // Dropped equipment stays at the stop so it can only be recovered once.
   const objects = (map.objects ?? []).filter(object => !object.light?.itemId);
-  const edited = Object.entries({ tiles, objects, elevations, roofOverrides, elevationLinks })
+  const edited = resized || Object.entries({ tiles, objects, elevations, roofOverrides, elevationLinks })
     .some(([field, value]) => JSON.stringify(value) !== JSON.stringify(base[field]));
   if (edited) {
     travel.recipe = structuredClone({ windowStart: -travel.distance, tiles, objects, elevations, roofOverrides, elevationLinks });
@@ -139,6 +141,7 @@ function repairPartyPositions(state, map) {
     const nearest = candidates.reduce((best, point, index) =>
       distance(point) < distance(candidates[best]) ? index : best, 0);
     Object.assign(actor, candidates.splice(nearest, 1)[0]);
+    delete actor.altitude;
     delete actor.lastMove;
     delete actor.seatedAt;
   }
@@ -170,7 +173,9 @@ export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
     preserveStop(state, map);
     captureRouteEdits(map, travel);
     travel.startedAt = now;
-    state.maps[state.maps.indexOf(map)] = playableWindow({ ...map, travel }, travel.distance);
+    const next = playableWindow({ ...map, travel }, travel.distance);
+    delete next.travelWindowSize;
+    state.maps[state.maps.indexOf(map)] = next;
     for (const actor of state.actors) {
       if (actor.mapId !== map.id || actor.kind !== 'player') continue;
       delete actor.lastMove;

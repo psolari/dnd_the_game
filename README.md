@@ -94,7 +94,7 @@ When they return, open the scene you want them in. Under **Actors → Out of pla
 | --- | --- |
 | Prepare a scene | Open **Map editor** to create and furnish maps, place buildings, or add floors. Use **Back to table** to return to session controls. You can prepare a map while the party plays elsewhere. |
 | Stage a surprise | In **Actors**, create a creature and mark it **Hidden from players**. Reveal it when the party discovers it. Add private encounter notes from the scene’s actor list. |
-| Play an NPC | Select it, choose **Pilot actor**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop piloting** to return to the overhead view. Click and drag to pan the overhead map. |
+| Play an NPC | Select it, choose **Pilot actor**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop piloting** to return to the overhead view. Drag to orbit the overhead map, use WASD to pan, and scroll to zoom. |
 | Move the party | Choose **Bring party here** to regroup near a map’s spawn or **Split the party** to send selected characters. |
 | Run a fight | Reveal the participants and start combat on the map you are viewing. Visible players and enemies on that map enter initiative by default. |
 | Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, award XP, or grant a long rest. |
@@ -103,12 +103,14 @@ When they return, open the scene you want them in. Under **Actors → Out of pla
 
 ### Create NPCs and enemies
 
-Open **Actors → Create creature**. Start from a bestiary creature or a blank stat block, then set the creature's role, type, size, ability scores, defenses, movement, traits, and attacks. An attack can have its own reach or range, attack animation, hit bonus, and multiple damage types. Add traits as text for the DM to adjudicate. Select **Choose map tile** and click a tile. When piloting, pick an attack from the action bar and click its target. Use **Place again** to reuse the prepared creature.
+Open **Actors → Create creature**. Start from a bestiary creature or a blank stat block, then set the creature's role, type, size, ability scores, defenses, movement, traits, and attacks. An attack can have its own reach or range, attack animation, hit bonus, and multiple damage types. Add traits as text for the DM to adjudicate. Select **Choose map tile** and click a tile. When piloting, pick an attack from the action bar and click its target. Use **Place again** to reuse the prepared creature. The bestiary chooses a model, scale, and palette by default. The creature editor’s **Appearance** controls let you choose a different base model and adjust its colors, size, and details in a rotatable preview. To update a creature already on the map, select it in **Actors** and choose **Edit creature sheet** to save its appearance, stats, abilities, and attacks.
+
+While piloting, click a target to attack during free play or on the creature’s turn in an encounter. For creatures with a Fly Speed, use **Ascend 5 ft** and **Descend 5 ft** or <kbd>Page Up</kbd> and <kbd>Page Down</kbd>. Move horizontally at the chosen altitude with WASD in third person or by clicking a tile. Altitude counts toward range and movement, and obstacles and occupied landings can block flight. Use Shift-click on a tile to fly over a creature instead of targeting it. The DM resolves forced falls and falling damage at the table.
 
 | Player workflow | What to do |
 | --- | --- |
 | Explore | Use **WASD**, the arrow keys, or click a walkable square to watch your character walk there along a valid route. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |
-| Attack | In an encounter, wait for your turn, move into reach or range, and click an enemy. Your weapon winds up while a single d20 tumbles. The hit result comes first, then any damage dice. Advantage and disadvantage still use both server rolls and show the comparison when the check settles. |
+| Attack | Move into reach or range and click a creature. Confirm if the target is friendly or neutral. During an encounter, attack on your turn. Your weapon winds up while a single d20 tumbles. The hit result comes first, then any damage dice. Advantage and disadvantage still use both server rolls and show the comparison when the check settles. |
 | Cast | Choose a prepared spell or cantrip from the spell panel, choose a slot where applicable, then click a creature for targeted spells. Fire Bolt hurls a flame, Magic Missile sends a volley, and effects such as healing, frost, and lightning have distinct visuals. Spells that need a DM ruling still show a casting effect. |
 | Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. The board shows the roll's purpose and result for several seconds. The attack die stays visible while damage rolls. |
 | Read and chat | Use a sign, noticeboard, or book to open its text. Reopen it later from **Journal**, or choose **Share with party**. Open **Chronicle** for table messages, or press **T** to start typing. |
@@ -119,7 +121,7 @@ Open **Actors → Create creature**. Start from a bestiary creature or a blank s
 ### Create and edit a character
 
 1. Open **Create character** and choose a name, species, lineage, background, and class. Set levels, add another class if you are multiclassing, and pick a subclass or enter one used at your table. A custom background lets you choose which abilities receive the background bonuses.
-2. In **Appearance**, customize the 3D miniature's height, frame size, body type, skin, eyes, hair, facial hair, and clothes. Drag the preview or use its controls to turn it. Open **Customize miniature** on a saved sheet to revisit this screen.
+2. In **Appearance**, customize the species-specific miniature’s height, build, clothing, and facial features. Each appearance tile previews its effect before you choose it. Drag the full miniature or use the turn buttons to inspect it. Open **Customize miniature** on a saved sheet to revisit this screen.
 3. In **Abilities**, choose standard array, 27-point buy, rolled, or manual scores. Assign the background bonuses and set any campaign-specific starting HP, defenses, and combat values.
 4. In **Training**, select skills, Expertise, saving throws, armor and weapon training, masteries, tools, languages, and feats. The suggestions depend on your origin and class. The sheet lists your selections and uses them for supported rolls.
 5. In **Equipment**, load the suggested kit or start with an empty inventory. Search for items, set quantities, choose equipment to wear or wield, and edit coins or attunement. Enter campaign-specific items in the custom list.
@@ -133,20 +135,26 @@ The **Spells** tab shows remaining slots for each level and Pact Magic. Casting 
 ### Build an interactive map
 
 1. Open **Map editor → Maps** and create or select a map. Furnished layouts work on maps at least 12 × 10 tiles. When it is ready, return to the table and use **Scene → Bring party here**.
-2. In **Terrain**, choose a tile and brush size, then click or drag on the map. Right-drag pans the editing view and the wheel zooms. Brush strokes skip squares that would strand a creature, cover the party spawn, or bury a placed object.
+2. In **Terrain**, choose a tile and brush size, then click or drag on the map. Use WASD to pan, Alt-drag to orbit while a brush is active, and the wheel to zoom. Brush strokes skip squares that would strand a creature, cover the party spawn, or bury a placed object.
 3. In **Objects**, browse the library or search for a prop. Click its thumbnail, press **R** or **Rotate** to turn it, then click an open tile to place it. Floors, built objects, and small details have separate layers. For example, put a rug below a table and a candle on top. Props with a large footprint show which tiles they occupy before placement.
 4. Use **Select** or the **On this map** list to inspect a placed object. You can move, rotate, copy, rename, hide, or remove it. The settings depend on the object. Add SRD equipment and gold to a chest, write a readable clue on a noticeboard, link a lever to a door, light, or trap, or link stairs and portals to another scene.
 5. Set a door or chest to **Locked** and choose its check DC. For a concealed object, enable both **Hidden from players** and **Can be found by searching**. Players can search from **Nearby**. An armed trap can trigger when someone crosses its square. A closed door and substantial scenery affect pathfinding and may block line of sight.
 6. In **Terrain**, set **Scene light** to daylight, dusk, or night. Lit campfires, lanterns, candles, torches, and braziers illuminate the area around them. Walls and large props cast shadows. Players can toggle interactive light sources where the scene permits.
-7. Enclosed rooms get roofs automatically. Each player sees a room's interior as their character walks in. In **Terrain → Roof**, paint **Cover** or **Open** for unusual layouts and courtyards, and use **Auto** to restore detection. The roof button in the DM's camera controls previews the covered map.
+7. Enclosed rooms get roofs automatically. Each player sees a room's interior as their character walks in. In **Terrain → Roof**, paint **Cover** or **Open** for unusual layouts and courtyards, and use **Auto** to restore detection. The roof button in the DM’s camera controls previews the covered map in the DM’s own view.
 
 A creature uses its first simple object interaction for free on its turn. Additional interactions use its action. Gold and taken items go into that character’s saved inventory. Object positions, door and container states, and remaining loot are saved with the campaign.
+
+Use **Maps → Resize this map** to expand or crop the right and bottom edges of an existing map. Linked floors resize together. Pause a scrolling journey before resizing it. Cropping requires confirmation and checks that creatures, props, spawn, and map links stay inside the new bounds.
+
+Use **Undo** and **Redo** above the editor tabs to replay recent terrain, object, building, and floor edits for the current map. Use <kbd>Ctrl</kbd> or <kbd>Cmd</kbd> + <kbd>Z</kbd> to undo and add <kbd>Shift</kbd> to redo. The editor preserves changes made during play and rejects a replay that would conflict with them. Restarting a journey clears the current window’s edit history.
 
 To remove a map or floor, select it in **Map editor → Maps**, then choose **Delete this map**. Characters with sheets are kept and reassigned to a remaining map. Journal entries stay in the campaign and lose pins on the deleted map. Pause a moving journey or end the encounter on that map before deleting it. Delete linked upper floors and basements before deleting their ground-floor map.
 
 ### Set up vision and light
 
 In **Scene → Player vision**, set the default light to **Bright light**, **Dim light**, or **Darkness**. Enable **Limit vision to the character’s sight** to make walls, closed doors, lighting, and character senses control what each player can see. Existing maps start with that limit disabled. Enable **Remember explored terrain** to keep a shaded copy of terrain a character has seen. The remembered view contains terrain and elevation. The game reveals creatures and interactions through live sight.
+
+In **Player vision**, uncheck **Show roofs for all players** and choose **Apply player roofs** to hide roofs across the campaign. Turn it back on to restore the usual room cutaways. The DM has a separate roof button in the map toolbar.
 
 Select a player in **Preview as player** on the map you are viewing to inspect their view with the same sight limits. Choose **Exit player preview** to return to the DM view. For a custom sense range, use the sheet’s **Senses** field and enter a value such as `Darkvision 120 ft`, `Blindsight 10 ft`, or `Truesight 60 ft`.
 
@@ -164,11 +172,11 @@ In an object’s settings, use its **Trigger** controls to pick an event and eff
 
 In **Map editor → Buildings**, choose among 11 furnished taverns, inns, shops, houses, and stables. Select a template, rotate it if needed, and choose **Place building**. Hover to preview its footprint and click the top-left tile on clear, level ground. The Wayfarer Inn, Merchant Townhouse, and Coach House Stable also create upper floors and link their stairs.
 
-Use **Floors** to switch between aligned levels, or add a new floor above or below the one you are editing. A new floor begins with a walkable spawn tile surrounded by open air. Paint and furnish the rooms, then choose a stair destination and **Place linked stairs**. Click one tile with walkable ground on both floors. Each player who uses those stairs arrives on the corresponding tile and sees their own floor. Other players can keep exploring elsewhere.
+Use **Floors** to switch between aligned levels, or add a new floor above or below the one you are editing. A new floor begins with a walkable spawn tile surrounded by open air. Paint and furnish the rooms, then choose a stair destination and **Place linked stairs**. Click one tile with walkable ground on both floors. Each player who uses those stairs arrives on the corresponding tile and sees their own floor. Other players can keep exploring elsewhere. From outside, above-ground floors show stacked exterior walls and rooflines that follow their footprints.
 
-### Save dungeon pieces and enemy groups
+### Save prefabs and enemy groups
 
-Open **Map editor → Pieces → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Pieces include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
+Open **Map editor → Prefabs → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Prefabs include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
 
 Open **Groups → Build a group** at the table. Name a group, pick a creature from the bestiary, and add a quantity. For example, add five Bandits and save **Five Bandits**. You can mix creatures, adjust their formation, and mark individual members as hidden. Select **Place** beside the saved group and click a tile to add its members as separate creatures.
 
@@ -187,6 +195,10 @@ While paused, edit the route in **Map editor**, drop in an enemy group, or start
 Choose a destination under **Scene → Scene to view**. Open **Split the party** and check the characters to send. Players follow their own characters and play in their own scenes. The DM can select a map from **Scene** or click a player in the grouped party list to switch views. Each map has its own exploration and initiative. Use **Bring party here** to regroup and set the arrival map for new characters.
 
 To let players split themselves, select a linked stairway or portal in **Objects**, set its **Destination**, then choose **Who travels → Only the character who uses it**. Existing group passages bring the characters on the same map. Pause journeys and finish any encounter involving the characters before transferring them.
+
+### Drink tavern ale
+
+Use **Drink ale** on a placed tankard or a mug in your inventory. The **Drunk** effect lasts one minute of real time and makes the drinker’s camera sway and movement stagger. Reduced-motion mode skips the camera sway.
 
 ### Resolve combat reactions
 
@@ -219,24 +231,6 @@ Players click **Enable sound** once per browser tab, then can use **Overall**, *
 The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
 
 This release is a playable subset of the tabletop rules. Effects that need a DM ruling can be resolved with the dice roller and direct sheet or map changes. Class and subclass choices, feats, equipment interactions, environmental rules, reaction spells beyond Shield, and many spell effects still require manual adjudication. Automated area spells use a selected creature's square as the center. Official campaign books and material outside the SRD are outside the bundled content.
-
-## Backlog
-
-- In the DM overhead view, click and drag to rotate the camera angle like the character camera. Use WASD to pan and the mouse wheel to zoom in and out.
-
-- Give the DM a toggle for roof visibility for all players at once. With roofs on, keep the current player roof behavior. With roofs off, hide all roofs for players. Keep the DM's own roof view on a separate toggle.
-- Let the DM resize an existing map from the map editor.
-- Rename **Pieces** to **Prefabs** to cover saved sets of objects, buildings, and other reusable layouts.
-- Add undo and redo controls for the DM while editing a map.
-
-- Overhaul player-character appearance with more options and visual previews for individual choices before selection, such as a thumbnail of the goatee. Give each playable species a recognizable body and silhouette, including elves, dragonborn, humans, and dwarves.
-- Give NPCs and enemies recognizable base models across the bestiary, including distinct forms for dragons, air elementals, and humanoid bandits. Let the DM choose a base model for a custom creature and adjust its colors and basic visual features.
-- Let the DM edit and save existing NPC and enemy character sheets, including their stats, abilities, and attacks.
-- Add an ale easter egg. Drinking ale gives the character a **Drunk** effect for one minute of real time, with a wobbly screen and harder-to-control movement for that player.
-- Render upper storeys on building exteriors so the number and shape of above-ground floors are visible from outside. Keep the existing playable interiors and stair transitions.
-- Let player characters attack any character. Require confirmation before attacking a non-hostile target, including friendly or neutral NPCs and other player characters.
-- Let the DM attack with a piloted character during free play using the same targeting controls as players.
-- Let flying enemies move through the air and visibly fly above the map. Give the DM separate controls to raise or lower their altitude while piloting them.
 
 ## Verification
 

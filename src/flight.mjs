@@ -1,0 +1,81 @@
+import {
+  FLIGHT_STEP_FEET, MAX_FLIGHT_LEVEL, actorLevel, flightSpeed as listedFlightSpeed, isAirborne,
+} from '../public/flight.mjs';
+import { elevationAt } from '../public/map-geometry.mjs';
+import { describeAirspace } from './airspace.mjs';
+import { isWalkable } from './maps.mjs';
+import { catalog } from './rules.mjs';
+
+const bestiary = new Map(catalog.monsters.map(creature => [creature.id, creature]));
+const neighbors = [
+  [0, -1], [-1, 0], [1, 0], [0, 1],
+  [-1, -1], [1, -1], [-1, 1], [1, 1],
+];
+
+export function flightSpeed(actor) {
+  if (actor.flySpeed !== undefined || actor.speeds) return listedFlightSpeed(actor);
+  return listedFlightSpeed(bestiary.get(actor.monsterId));
+}
+
+export function flightDestination(map, from, dz) {
+  if (dz !== 1 && (dz !== -1 || !isAirborne(from))) return null;
+  const floor = elevationAt(map, from.x, from.y);
+  const level = actorLevel(map, from) + dz;
+  if (level < floor || level > MAX_FLIGHT_LEVEL) return null;
+  return { x: from.x, y: from.y, altitude: level === floor ? null : level };
+}
+
+export function sameLevelOccupied(state, map, point, except) {
+  const level = actorLevel(map, point);
+  return state.actors.some(actor => actor.mapId === map.id && actor.id !== except && actor.hp > 0
+    && actor.x === point.x && actor.y === point.y && actorLevel(map, actor) === level);
+}
+
+export function canFlyStep(map, from, to, { occupied, airspace = describeAirspace(map) } = {}) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  if (!Number.isInteger(to.x) || !Number.isInteger(to.y) || Math.abs(dx) > 1 || Math.abs(dy) > 1) return false;
+  if (occupied?.(to)) return false;
+
+  if (dx || dy) {
+    if (!isAirborne(from) || to.altitude !== from.altitude || !airspace.canHover(to)) return false;
+    return !dx || !dy || (airspace.canHover({ x: to.x, y: from.y, altitude: to.altitude })
+      && airspace.canHover({ x: from.x, y: to.y, altitude: to.altitude }));
+  }
+
+  const level = actorLevel(map, to);
+  const previous = actorLevel(map, from);
+  if (Math.abs(previous - level) !== 1 || airspace.crossesRoof(to.x, to.y, previous, level)) return false;
+  return isAirborne(to) ? airspace.canHover(to) : isAirborne(from) && isWalkable(map, to.x, to.y);
+}
+
+export function findFlightPath(map, from, to, { occupied, airspace = describeAirspace(map) } = {}) {
+  if (!isAirborne(from)) return [];
+  const goal = { x: to.x, y: to.y, altitude: from.altitude };
+  if (!airspace.canHover(goal) || occupied?.(goal) || (from.x === to.x && from.y === to.y)) return [];
+  const terrain = point => point.y * map.width + point.x;
+  const first = terrain(from);
+  const last = terrain(goal);
+  const previous = new Map([[first, null]]);
+  const frontier = [from];
+  for (let index = 0; index < frontier.length; index++) {
+    const point = frontier[index];
+    for (const [dx, dy] of neighbors) {
+      const neighbor = { x: point.x + dx, y: point.y + dy, altitude: goal.altitude };
+      const key = terrain(neighbor);
+      if (previous.has(key) || !canFlyStep(map, point, neighbor, { occupied, airspace })) continue;
+      previous.set(key, terrain(point));
+      if (key === last) {
+        const path = [];
+        for (let step = last; step !== first; step = previous.get(step)) {
+          path.push({ x: step % map.width, y: Math.floor(step / map.width), altitude: goal.altitude });
+        }
+        return path.reverse();
+      }
+      frontier.push(neighbor);
+    }
+  }
+  return [];
+}
+
+export const flightMovementCost = () => FLIGHT_STEP_FEET;

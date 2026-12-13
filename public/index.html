@@ -72,7 +72,7 @@
             <div class="camera-tools" id="camera-tools" hidden>
               <button class="icon-button" type="button" id="rotate-left" title="Rotate camera left" aria-label="Rotate camera left"><span data-icon="rotate-left" aria-hidden="true"></span></button>
               <button class="icon-button" type="button" id="rotate-right" title="Rotate camera right" aria-label="Rotate camera right"><span data-icon="rotate-right" aria-hidden="true"></span></button>
-              <button class="icon-button" type="button" id="roof-switch" title="Show roofs" aria-label="Show roofs" aria-pressed="false" hidden><span data-icon="roof" aria-hidden="true"></span></button>
+              <button class="icon-button" type="button" id="roof-switch" title="Show roofs in DM view" aria-label="Show roofs in DM view" aria-pressed="false" hidden><span data-icon="roof" aria-hidden="true"></span></button>
               <button class="icon-button" type="button" id="camera-switch" title="Switch camera" aria-label="Switch camera"><span data-icon="eye" aria-hidden="true"></span></button>
             </div>
           </div>
@@ -88,7 +88,10 @@
             <p class="visually-hidden" data-dice-narration role="status" aria-live="polite" aria-atomic="true"></p>
           </section>
           <div class="map-bottom">
-            <div id="map-help" class="map-help"></div>
+            <div class="map-indicators">
+              <div id="drunk-status" class="map-help" role="status" hidden>Drunk <span aria-hidden="true"></span></div>
+              <div id="map-help" class="map-help"></div>
+            </div>
             <div id="action-notice" class="action-notice" aria-live="polite" hidden></div>
           </div>
         </div>

@@ -9,14 +9,23 @@ import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, setTravelPace, travelActionBlocked } from './travel.mjs';
-import { makeCustomCreature } from './custom-creatures.mjs';
+import { editCreatureSheet, makeCustomCreature, readCreatureAppearance } from './custom-creatures.mjs';
 import { deleteMap } from './map-deletion.mjs';
+import { captureMapEdit, mapEditActions, mapEditHistoryView, recordMapEdit } from './map-editing.mjs';
 import { clearStairLink, stairArrival, storeyActions } from './storey-maps.mjs';
+import { projectStoreyExterior } from './storey-exteriors.mjs';
 import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
 import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
 import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
+import { isOffensiveSpell, needsAttackConfirmation } from '../public/targeting.mjs';
+import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
+import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
+import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
+import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
+import { canFlyStep, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
+import { describeAirspace } from './airspace.mjs';
 import {
   TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight,
   isWalkable, paintElevation, setElevationLink, stepCost,
@@ -140,8 +149,10 @@ function visibleCombat(combat, actors, viewerId, full) {
   const visibleIds = new Set(actors.map(({ id }) => id));
   const order = combat.order.filter(({ id }) => visibleIds.has(id));
   const activeId = visibleIds.has(combat.activeId) ? combat.activeId : null;
+  const active = activeId ? actors.find(actor => actor.id === activeId) : null;
   return {
-    round: combat.round, activeId, order, movement: activeId ? combat.movement : 0,
+    round: combat.round, activeId, order, movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
+    ...(full && active && flightSpeed(active) ? { flightMovement: remainingMovement(active, combat, true) } : {}),
     action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
     reaction: visibleReaction(combat, actors, viewerId, full),
@@ -188,9 +199,11 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const positionKnown = position => !restricted || field.canSee(position);
   const maps = full ? state.maps.map(map => ({
     ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map),
+    storeyExterior: projectStoreyExterior(state.maps, map),
   })) : active ? [addTravelLeadingRow(state, active, {
     ...projectVision(state, scene, viewer, field),
     soundscape: sceneSoundscapeView(state, active),
+    storeyExterior: projectStoreyExterior(state.maps, active, field),
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
@@ -229,6 +242,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   })) : undefined;
   return {
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
+    playerRoofs: state.playerRoofs !== false,
     ...(session.role === 'player' ? {
       characterOutOfPlay: Boolean(away),
       characters: [...(character ? [character] : []), ...(session.inactiveCharacters ?? [])].map(({ id, name, classId, level, color }) => ({
@@ -237,24 +251,27 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
-      ...presetView(state), encounters, musicLibrary: musicLibraryView(state),
+      ...presetView(state), encounters, musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
     } : {}),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map((actor) => {
+      const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
         ...actor, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
-      } : actor;
+      } : { ...actor, creatureVisual, flySpeed: flightSpeed(actor) };
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
-        weaponId, armorId, shieldId, seatedAt, light, miniature } = actor;
+        weaponId, armorId, shieldId, seatedAt, light, miniature, ancestryId, lineageId, altitude } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
-        .every(point => point && field.at(point.x, point.y) >= SIGHT.darkvision));
+        .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light,
-        ...(kind === 'player' ? { miniature, travelWalking: actor.travelWalking !== false } : {}),
+        ...(isAirborne(actor) ? { altitude } : {}),
+        ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
+          : { creatureVisual }),
         ...(seenMove ? { lastMove } : {}),
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
@@ -284,7 +301,7 @@ function findMap(state, mapId) {
 
 function occupied(state, mapId, x, y, except) {
   return state.actors.some((actor) => (
-    actor.mapId === mapId && actor.id !== except && actor.x === x && actor.y === y && actor.hp > 0
+    actor.mapId === mapId && actor.id !== except && actor.x === x && actor.y === y && actor.hp > 0 && !isAirborne(actor)
   ));
 }
 
@@ -333,6 +350,7 @@ function transferCharacters(state, characters, map, arrival = map.spawn) {
     Object.assign(actor, spot, { mapId: map.id });
     delete actor.lastMove;
     delete actor.seatedAt;
+    delete actor.altitude;
   }
   return true;
 }
@@ -386,7 +404,7 @@ function spend(combat, resource) {
 }
 
 function distance(map, actor, target) {
-  const height = Math.abs(elevationAt(map, actor.x, actor.y) - elevationAt(map, target.x, target.y));
+  const height = Math.abs(actorLevel(map, actor) - actorLevel(map, target));
   return Math.max(Math.abs(actor.x - target.x), Math.abs(actor.y - target.y), height) * 5;
 }
 
@@ -399,7 +417,7 @@ function checkRange(state, actor, target, range) {
 function animationLocation(kind, actor, target) {
   return {
     kind, mapId: actor.mapId, actorId: actor.id, targetId: target.id,
-    from: { x: actor.x, y: actor.y }, to: { x: target.x, y: target.y },
+    from: actorPosition(actor), to: actorPosition(target),
   };
 }
 
@@ -605,7 +623,7 @@ function useCarriedLight(state, actor, item, action, privateTo) {
 
 function triggerTraps(state, map, actor, previousPoint) {
   for (const object of map.objects ?? []) {
-    const inside = propCovers(object, actor.x, actor.y);
+    const inside = !isAirborne(actor) && propCovers(object, actor.x, actor.y);
     const previouslyInside = previousPoint && propCovers(object, previousPoint.x, previousPoint.y);
     if (inside === Boolean(previouslyInside)) continue;
     const event = inside ? 'enter' : 'leave';
@@ -718,6 +736,11 @@ function isAlly(actor, target) {
   return (actor.kind === 'enemy') === (target.kind === 'enemy');
 }
 
+function confirmAttack(session, actor, target, data) {
+  requireGame(session.role !== 'player' || !needsAttackConfirmation(actor, target) || data.confirmNonHostile === true,
+    'Confirm before attacking a non-hostile creature.', 409);
+}
+
 function updateHp(state, actor, value) {
   const previous = actor.hp;
   actor.hp = Math.max(0, Math.min(actor.maxHp, value));
@@ -767,11 +790,42 @@ function heal(state, target, amount) {
   updateHp(state, target, target.hp + amount);
 }
 
-function currentSpeed(actor, combat) {
+function currentSpeed(actor, combat, flying = isAirborne(actor)) {
   const slowed = combat?.mastery?.slow.some(({ target }) => target === actor.id);
   if (actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))
     || (actor.kind === 'player' && rules.carryingLoad(actor).overloaded)) return 0;
-  return Math.max(0, actor.speed - (slowed ? 10 : 0));
+  return Math.max(0, (flying ? flightSpeed(actor) : actor.speed) - (slowed ? 10 : 0));
+}
+
+function movementUsed(actor, combat) {
+  const speed = currentSpeed(actor, combat);
+  // Recover the available budget from a save made before the encounter tracked movement by mode.
+  const dashes = combat.movementDashes ?? Number(speed > 0 && combat.movement > speed);
+  const spent = combat.movementSpent ?? Math.max(0, speed * (1 + dashes) - combat.movement);
+  return { spent, dashes };
+}
+
+function remainingMovement(actor, combat, flying = isAirborne(actor)) {
+  const { spent, dashes } = movementUsed(actor, combat);
+  return Math.max(0, currentSpeed(actor, combat, flying) * (1 + dashes) - spent);
+}
+
+function groundStep(state, map, actor, from, to) {
+  return canTraverse(map, from, to, { fromSeat: Boolean(actor.seatedAt) }) && !occupied(state, map.id, to.x, to.y, actor.id);
+}
+
+function flightOptions(state, map, actor) {
+  return { airspace: describeAirspace(map), occupied: point => sameLevelOccupied(state, map, point, actor.id) };
+}
+
+function requireClearAirspace(state, map, edited) {
+  const flying = state.actors.filter(actor => actor.mapId === map.id && isAirborne(actor));
+  if (!flying.length) return;
+  const next = describeAirspace(edited);
+  const blocked = flying.filter(actor => !next.canHover(actor));
+  if (!blocked.length) return;
+  const previous = describeAirspace(map);
+  requireGame(!blocked.some(actor => previous.canHover(actor)), 'Move the airborne creature before blocking its space.', 409);
 }
 
 function masteryEffects(combat) {
@@ -868,7 +922,7 @@ function finishSpell(state, combat, strike) {
     hit: result.hit ?? (result.damage === undefined ? undefined : result.damage > 0),
     critical: result.critical, defeated: defeatedBy(target, result.damage),
     targets: affected?.map(({ creature, damage }) => ({
-      id: creature.id, x: creature.x, y: creature.y, hit: damage > 0, defeated: defeatedBy(creature, damage),
+      id: creature.id, ...actorPosition(creature), hit: damage > 0, defeated: defeatedBy(creature, damage),
     })),
   };
   const dice = diceEvent(`${actor.name} · ${spell.name}${result.save ? ' · Saving throw' : ''}`, result, {
@@ -958,7 +1012,8 @@ function continueInterruptedMove(state, combat, map) {
   const move = combat.interruptedMove;
   if (!move) return;
   const actor = findActor(state, move.actorId);
-  if (actor.hp > 0 && !incapacitated(actor) && currentSpeed(actor, combat) > 0) {
+  const flying = isAirborne(actor) || isAirborne(move.path[0]);
+  if (actor.hp > 0 && !incapacitated(actor) && currentSpeed(actor, combat, flying) > 0) {
     while (move.requests.length) {
       const request = move.requests.shift();
       if (!canReact(combat, findActor(state, request.responderId))) continue;
@@ -973,27 +1028,32 @@ function continueInterruptedMove(state, combat, map) {
 }
 
 function walkPath(state, combat, map, actor, path, skipFirstOpportunity = false) {
-  const from = { x: actor.x, y: actor.y };
+  const from = actorPosition(actor);
+  const flying = isAirborne(actor) || isAirborne(path[0]);
+  const air = flying ? flightOptions(state, map, actor) : null;
   const walked = [];
   for (const [index, point] of path.entries()) {
-    const previousPoint = { x: actor.x, y: actor.y };
-    if (!canTraverse(map, previousPoint, point, { fromSeat: Boolean(actor.seatedAt) })
-      || occupied(state, map.id, point.x, point.y, actor.id)) break;
+    const previousPoint = actorPosition(actor);
+    if (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point)) break;
     if (combat) {
-      const cost = stepCost(map, previousPoint, point, { prone: actor.conditions?.includes('prone') });
-      if (cost > combat.movement) break;
+      const cost = flying ? flightMovementCost() : stepCost(map, previousPoint, point, { prone: actor.conditions?.includes('prone') });
+      if (cost > remainingMovement(actor, combat, flying)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
       if (requests.length) {
         combat.interruptedMove = { actorId: actor.id, path: path.slice(index), requests };
         continueInterruptedMove(state, combat, map);
         break;
       }
-      combat.movement -= cost;
+      const { spent, dashes } = movementUsed(actor, combat);
+      combat.movementSpent = spent + cost;
+      combat.movementDashes = dashes;
     }
     delete actor.seatedAt;
     Object.assign(actor, point);
+    if (point.altitude === null) delete actor.altitude;
     walked.push(point);
-    triggerTraps(state, map, actor, previousPoint);
+    if (combat) combat.movement = remainingMovement(actor, combat);
+    if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
     if (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0) break;
   }
   if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked };
@@ -1014,6 +1074,8 @@ function startTurn(state, combat, index, round) {
   combat.index = index;
   combat.activeId = actor.id;
   combat.round = round;
+  combat.movementSpent = 0;
+  combat.movementDashes = 0;
   combat.movement = actor.hp > 0 ? currentSpeed(actor, combat) : 0;
   combat.action = actor.hp > 0;
   combat.bonus = actor.hp > 0;
@@ -1102,6 +1164,7 @@ function takeCharacterOutOfPlay(state, actor) {
   state.actors.splice(state.actors.indexOf(actor), 1);
   delete actor.lastMove;
   delete actor.seatedAt;
+  delete actor.altitude;
   delete actor.dodging;
   delete actor.disengaging;
   (state.outOfPlay ??= []).push(actor);
@@ -1240,16 +1303,25 @@ const sharedActions = {
     const destination = coordinates(map, data.x, data.y);
     if (actor.x === destination.x && actor.y === destination.y) return false;
     const combat = turnFor(state, actor);
+    const flying = isAirborne(actor);
     const overloaded = actor.kind === 'player' && rules.carryingLoad(actor).overloaded;
     requireGame(!overloaded && currentSpeed(actor, combat) > 0,
       overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
-    const path = directStep ? [destination] : findPath(map, actor, destination,
-      (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
+    const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
+      : flying ? findFlightPath(map, actor, destination, flightOptions(state, map, actor))
+        : findPath(map, actor, destination, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
     requireGame(path.length, 'There is no open path to that square.', 409);
     const prone = actor.conditions?.includes('prone');
-    const cost = path.reduce((sum, point, index) => sum + stepCost(map, path[index - 1] ?? actor, point, { prone }), 0);
-    requireGame(!combat || cost <= combat.movement,
-      `That path uses ${cost} ft, and ${combat?.movement ?? 0} ft remains this turn.`, 409);
+    const pathCost = steps => steps.reduce((sum, point, index) => sum + (flying ? flightMovementCost()
+      : stepCost(map, steps[index - 1] ?? actor, point, { prone })), 0);
+    const remaining = combat ? remainingMovement(actor, combat) : Infinity;
+    const cost = pathCost(path);
+    requireGame(cost <= remaining, `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
+    if (!directStep && !flying) {
+      const drift = staggerStep(actor, path[0], actor.drunkUntil);
+      if (drift !== path[0] && groundStep(state, map, actor, actor, drift)
+        && (!path[1] || groundStep(state, map, actor, drift, path[1])) && pathCost([drift, ...path.slice(1)]) <= remaining) path[0] = drift;
+    }
     return walkPath(state, combat, map, actor, path);
   },
 
@@ -1258,9 +1330,17 @@ const sharedActions = {
     const dx = integer(data.dx, -1, 1, 'Horizontal step');
     const dy = integer(data.dy, -1, 1, 'Vertical step');
     const map = findMap(state, actor.mapId);
-    if (!canTraverse(map, actor, { x: actor.x + dx, y: actor.y + dy }, { fromSeat: Boolean(actor.seatedAt) })) return false;
-    if (occupied(state, map.id, actor.x + dx, actor.y + dy, actor.id)) return false;
-    return sharedActions.move(state, session, { actorId: actor.id, x: actor.x + dx, y: actor.y + dy }, true);
+    if (!dx && !dy) return false;
+    let to = { x: actor.x + dx, y: actor.y + dy };
+    if (isAirborne(actor)) {
+      to.altitude = actor.altitude;
+      if (!canFlyStep(map, actor, to, flightOptions(state, map, actor))) return false;
+    } else {
+      const drift = staggerStep(actor, to, actor.drunkUntil);
+      if (drift !== to && groundStep(state, map, actor, actor, drift)) to = drift;
+      else if (!groundStep(state, map, actor, actor, to)) return false;
+    }
+    return sharedActions.move(state, session, { actorId: actor.id, ...to }, true);
   },
 
   attack(state, session, data) {
@@ -1269,6 +1349,7 @@ const sharedActions = {
     const target = targetFor(state, session, actor, data.targetId);
     requireGame(target.id !== actor.id && (!target.deathSaves?.dead && (target.hp > 0 || target.kind === 'player')),
       'Choose a creature that can be attacked.', 409);
+    confirmAttack(session, actor, target, data);
     const combat = turnFor(state, actor);
     requireGame(!combat || combat.action || combat.attacksRemaining > 0, combatResources.action, 409);
     const profile = rules.getAttackProfile(actor, { attackId: data.attackId });
@@ -1289,7 +1370,8 @@ const sharedActions = {
     requireGame(spell, 'Choose a spell from the catalog.', 404);
     const target = spell.target === 'self' || !data.targetId
       ? actor : targetFor(state, session, actor, data.targetId);
-    requireGame(spell.target !== 'enemy' || (actor.id !== target.id && !isAlly(actor, target)), 'Choose a hostile target.');
+    requireGame(spell.target !== 'enemy' || actor.id !== target.id, 'Choose another creature to target.');
+    if (isOffensiveSpell(spell)) confirmAttack(session, actor, target, data);
     requireGame(spell.target !== 'ally' || isAlly(actor, target), 'Choose yourself or an ally.');
     if (target.id !== actor.id) checkRange(state, actor, target, spell.range ?? 5);
     const resource = (spell.castingTime ?? '').toLowerCase().includes('bonus action') ? 'bonus' : 'action';
@@ -1299,7 +1381,7 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     const targets = spell.type === 'area-save' ? state.actors.filter((other) => (
       other.mapId === target.mapId && other.hp > 0 && canSee(other, session)
-        && Math.hypot(other.x - target.x, other.y - target.y, elevationAt(map, other.x, other.y) - elevationAt(map, target.x, target.y)) * 5 <= spell.area.size
+        && Math.hypot(other.x - target.x, other.y - target.y, actorLevel(map, other) - actorLevel(map, target)) * 5 <= spell.area.size
         && hasLineOfSight(map, target, other)
     )) : undefined;
     requireGame(!combat || spell.id !== 'shield', 'Shield is cast from its reaction prompt during an encounter.', 409);
@@ -1373,7 +1455,10 @@ const sharedActions = {
     requireGame(combat, 'This action is only used during an encounter.', 409);
     requireGame(['dash', 'disengage', 'dodge'].includes(data.action), 'Choose Dash, Disengage, or Dodge.');
     if (data.action === 'dash' && !actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))) {
-      combat.movement += currentSpeed(actor, combat);
+      const { spent, dashes } = movementUsed(actor, combat);
+      combat.movementSpent = spent;
+      combat.movementDashes = dashes + 1;
+      combat.movement = remainingMovement(actor, combat);
     }
     if (data.action === 'dodge') actor.dodging = true;
     if (data.action === 'disengage') actor.disengaging = true;
@@ -1389,8 +1474,13 @@ const sharedActions = {
       'You cannot stand while your Speed is 0.', 409);
     const combat = turnFor(state, actor);
     const cost = Math.floor(currentSpeed(actor, combat) / 2);
-    requireGame(!combat || combat.movement >= cost, 'You do not have enough movement to stand.', 409);
-    if (combat) combat.movement -= cost;
+    requireGame(!combat || remainingMovement(actor, combat) >= cost, 'You do not have enough movement to stand.', 409);
+    if (combat) {
+      const { spent, dashes } = movementUsed(actor, combat);
+      combat.movementSpent = spent + cost;
+      combat.movementDashes = dashes;
+      combat.movement = remainingMovement(actor, combat);
+    }
     actor.conditions = actor.conditions.filter((condition) => condition !== 'prone');
     tell(state, `${actor.name} stands up.`, 'combat', actor.hidden ? session.id : null);
   },
@@ -1453,6 +1543,7 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     const object = visibleObject(state, map, session, data.objectId);
     if (canReachObject(map, actor, object)) return false;
+    requireGame(!isAirborne(actor), 'Fly closer or land before approaching this object.', 409);
     const choices = adjacentTiles(map, state, actor, object).map(point => {
       const path = findPath(map, actor, point, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
       return { point, path, cost: path.reduce((sum, tile, index) => sum + stepCost(map, path[index - 1] ?? actor, tile), 0) };
@@ -1499,6 +1590,7 @@ const sharedActions = {
     const object = visibleObject(state, map, session, data.objectId);
     const type = propType(object.type)?.interaction;
     requireGame(type || object.trigger?.event === 'use', 'This object is scenery.', 409);
+    requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
     const action = data.action ?? 'use';
     const privateTo = object.hidden || actor.hidden ? session.id : null;
@@ -1629,6 +1721,7 @@ const sharedActions = {
     if (type === 'consume' && action === 'use') {
       requireGame(!object.spent, 'This object has already been used.', 409);
       object.spent = true;
+      if (object.type === 'mug') actor.drunkUntil = Date.now() + DRUNK_DURATION;
       tell(state, `${actor.name} ${propType(object.type).consumes ?? 'uses'} ${object.name}.`, 'system', privateTo);
       fireTrigger();
       return;
@@ -1759,6 +1852,13 @@ const sharedActions = {
       tell(state, `${actor.name} stabilizes ${target.name} with a healer’s kit.`, 'system', privateTo);
       return;
     }
+    if (item.id === 'ale') {
+      useObjectAction(state, actor);
+      actor.inventory.splice(index, 1);
+      actor.drunkUntil = Date.now() + DRUNK_DURATION;
+      tell(state, `${actor.name} drinks a mug of ale.`, 'system', privateTo);
+      return;
+    }
     if (item.id === 'rations' || item.id === 'bell') {
       useObjectAction(state, actor);
       if (item.id === 'rations') actor.inventory.splice(index, 1);
@@ -1788,6 +1888,21 @@ const sharedActions = {
 };
 
 const dmActions = {
+  fly(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(actor.kind !== 'player' && flightSpeed(actor) > 0, 'Choose a creature with a Fly Speed.', 409);
+    const dz = data.dz;
+    requireGame(dz === 1 || dz === -1, 'Choose to ascend or descend 5 ft.');
+    requireGame(dz < 0 || !actor.conditions?.includes('prone'), 'Stand up before taking flight.', 409);
+    const combat = turnFor(state, actor);
+    requireGame(currentSpeed(actor, combat, true) >= flightMovementCost(), 'This creature cannot fly under its current conditions.', 409);
+    const map = findMap(state, actor.mapId);
+    const to = flightDestination(map, actor, dz);
+    requireGame(to && canFlyStep(map, actor, to, flightOptions(state, map, actor)), 'There is no room to fly or land there.', 409);
+    requireGame(!combat || remainingMovement(actor, combat, true) >= flightMovementCost(), 'You do not have enough movement to change altitude.', 409);
+    return walkPath(state, combat, map, actor, [to]);
+  },
   ...soundscapeActions({ requireGame, findMap, integer }),
 
   createPlayerAccount(state, _session, data) {
@@ -1815,6 +1930,7 @@ const dmActions = {
 
   ...presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, occupied, tell }),
   ...storeyActions({ requireGame, findMap, coordinates, integer, text, validateObjectPosition }),
+  ...mapEditActions({ requireGame, findMap, integer }),
 
   createTravelMap(state, _session, data) {
     return createTravelMap(state, data);
@@ -1843,7 +1959,11 @@ const dmActions = {
     const map = findMap(state, data.mapId);
     requireGame(Array.isArray(data.tiles) && data.tiles.length > 0 && data.tiles.length <= 600, 'Paint up to 600 tiles at a time.');
     const tiles = data.tiles.map(point => coordinates(map, point?.x, point?.y));
-    return paintElevation(map, tiles, data.height);
+    const edited = { ...map, elevations: { ...map.elevations } };
+    if (!paintElevation(edited, tiles, data.height)) return false;
+    requireClearAirspace(state, map, edited);
+    map.elevations = edited.elevations;
+    return true;
   },
 
   setElevationLink(state, _session, data) {
@@ -1859,6 +1979,12 @@ const dmActions = {
       'Choose valid vision and light settings.');
     if (map.vision && previous.enabled === enabled && previous.remember === remember && previous.ambient === ambient) return false;
     map.vision = { enabled, remember, ambient };
+  },
+
+  setPlayerRoofs(state, _session, data) {
+    requireGame(typeof data.visible === 'boolean', 'Choose whether players see roofs.');
+    if ((state.playerRoofs !== false) === data.visible) return false;
+    state.playerRoofs = data.visible;
   },
 
   setVisionPreview(state, session, data) {
@@ -1932,7 +2058,7 @@ const dmActions = {
     requireGame(['cover', 'open', 'auto'].includes(data.roof), 'Choose a roof brush.');
     requireGame(Array.isArray(data.tiles) && data.tiles.length > 0 && data.tiles.length <= 600, 'Paint up to 600 tiles at a time.');
     const map = findMap(state, data.mapId);
-    const overrides = map.roofOverrides ??= {};
+    const overrides = { ...map.roofOverrides };
     let changed = false;
     for (const point of data.tiles) {
       const { x, y } = coordinates(map, point?.x, point?.y);
@@ -1947,7 +2073,10 @@ const dmActions = {
         changed = true;
       }
     }
-    return changed;
+    if (!changed) return false;
+    requireClearAirspace(state, map, { ...map, roofOverrides: overrides });
+    map.roofOverrides = overrides;
+    return true;
   },
 
   paintTiles(state, _session, data) {
@@ -2072,13 +2201,33 @@ const dmActions = {
     requireGame(data.kind === 'npc' || data.kind === 'enemy', 'Choose NPC or enemy.');
     const monsterId = data.monsterId ?? (data.kind === 'enemy' ? 'wolf' : 'commoner');
     const name = data.name?.trim() ? text(data.name, 48, 'a creature name') : undefined;
-    const color = /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : data.kind === 'enemy' ? '#ae6659' : '#84a779';
-    const placement = { mapId: map.id, x, y, kind: data.kind, hidden: Boolean(data.hidden), color };
+    const color = /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : creatureTokenColor(data.kind);
+    const creatureAppearance = data.creatureAppearance === undefined ? undefined : readCreatureAppearance(data.creatureAppearance);
+    const placement = { mapId: map.id, x, y, kind: data.kind, hidden: Boolean(data.hidden), color,
+      ...(creatureAppearance ? { creatureAppearance } : {}) };
     if (data.statBlock === undefined) state.actors.push(makePlacement({ ...placement, monsterId, name }));
     else {
       const stats = makeCustomCreature(data.statBlock, { templateId: data.monsterId, name });
       state.actors.push({ ...stats, ...placement, id: randomUUID() });
     }
+  },
+
+  editCreature(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(actor.kind !== 'player', 'Edit player characters through their character sheet.');
+    const identity = {};
+    if (data.name !== undefined) identity.name = text(data.name, 48, 'a creature name');
+    if (data.kind !== undefined) {
+      requireGame(['npc', 'enemy'].includes(data.kind), 'Choose NPC or enemy.');
+      identity.kind = data.kind;
+    }
+    if (data.hidden !== undefined) {
+      requireGame(typeof data.hidden === 'boolean', 'Choose whether the creature is hidden.');
+      identity.hidden = data.hidden;
+    }
+    const { hp, ...stats } = editCreatureSheet(actor, data.statBlock, data);
+    Object.assign(actor, stats, identity);
+    if (hp !== undefined) updateHp(state, actor, hp);
   },
 
   updateActor(state, _session, data) {
@@ -2117,6 +2266,7 @@ const dmActions = {
     if (relocated) {
       delete actor.lastMove;
       delete actor.seatedAt;
+      delete actor.altitude;
       if (actor.mapId !== previousMapId) clearTargetLinks(findMap(state, previousMapId), actor.id);
     }
     updateHp(state, actor, hp);
@@ -2224,8 +2374,10 @@ export function perform(state, session, data) {
   const moverId = encounter?.interruptedMove?.actorId ?? actorId;
   const previousMove = state.actors.find(actor => actor.id === moverId)?.lastMove?.id;
   const lastEvent = state.log.at(-1);
+  const beforeEdit = captureMapEdit(state, data, session);
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   if (changed === false) return false;
+  recordMapEdit(state, data, beforeEdit);
   const actor = state.actors.find(actor => actor.id === actorId);
   const moveId = state.actors.find(actor => actor.id === moverId)?.lastMove?.id;
   refreshExploration(state, moveId && moveId !== previousMove ? moverId : undefined);

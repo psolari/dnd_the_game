@@ -1,5 +1,5 @@
-import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, normalizeMiniature } from './miniature.mjs';
-import { createMiniaturePreview } from './miniature-preview.mjs';
+import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
+import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
 import { armorHasHelmet } from './world-equipment.mjs';
 
 const abilityKeys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -10,6 +10,18 @@ const stages = [
   ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Training'],
   ['equipment', 'Equipment'], ['magic', 'Magic'], ['record', 'Journal'], ['review', 'Review'],
 ];
+const appearanceTabs = [['body', 'Body'], ['clothing', 'Clothing'], ['hair', 'Hair'], ['face', 'Face']];
+const appearanceViews = [['equipped', 'Equipped'], ['outfit', 'Outfit'], ['face', 'Face']];
+const dragonbornOptionNames = {
+  hairStyle: {
+    bald: 'Smooth scales', short: 'Low crest', crop: 'Short spikes', mohawk: 'Tall ridge', swept: 'Backswept ridges',
+    bun: 'Crown horns', long: 'Long frill', tied: 'Backward horn', braided: 'Paired crests',
+  },
+  facialHair: {
+    none: 'Plain scales', stubble: 'Chin scales', mustache: 'Jaw fins', goatee: 'Chin spur',
+    beard: 'Throat frill', 'braided-beard': 'Throat spurs',
+  },
+};
 const backgroundsText = {
   acolyte: 'Study and service in a temple or other place of learning.',
   criminal: 'Survived by taking risks and moving unnoticed.',
@@ -60,7 +72,6 @@ const row = (value, label, current) => `<option value="${escape(value)}"${String
 const field = (label, html, hint = '') => `<label class="wb-field"><span>${escape(label)}</span>${html}${hint ? `<small>${escape(hint)}</small>` : ''}</label>`;
 const text = (key, value, max = 100, id = '', placeholder = '') => `<input data-bind="${key}" ${id ? `id="${id}" name="name"` : ''} value="${escape(value)}" maxlength="${max}" placeholder="${escape(placeholder)}">`;
 const number = (key, value, minimum, maximum, placeholder = '') => `<input type="number" data-bind="${key}" value="${escape(value)}" min="${minimum}" max="${maximum}" placeholder="${escape(placeholder)}" inputmode="numeric">`;
-const colorInput = (key, value) => `<input type="color" data-bind="${key}" value="${escape(value)}">`;
 const area = (key, value, max = 4000, placeholder = '') => `<textarea data-bind="${key}" maxlength="${max}" placeholder="${escape(placeholder)}">${escape(value)}</textarea>`;
 const choice = (key, data, value, blank) => `<select data-bind="${key}">${select(data, value, blank)}</select>`;
 const button = (label, command, value = '', extra = '') => `<button type="button" class="button ghost compact ${extra}" data-wb="${command}" data-id="${escape(value)}">${escape(label)}</button>`;
@@ -79,6 +90,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   let draft;
   let step;
   let preview;
+  let paintThumbnails;
+  let appearanceTab = 'body';
+  let appearanceView = 'equipped';
   let itemQuery = '';
   let spellQuery = '';
   let spellGroup = 'class';
@@ -116,7 +130,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     };
     if (!actor) return empty;
     return {
-      ...empty, ...copy(actor), miniature: { ...normalizeMiniature(actor.miniature) }, abilityMethod: 'manual', abilityBonuses: {},
+      ...empty, ...copy(actor), color: actor.color ?? empty.color, miniature: { ...normalizeMiniature(actor.miniature, actor) },
+      abilityMethod: 'manual', abilityBonuses: {},
       classLevels: copy(actor.classLevels ?? [{ classId: actor.classId, level: actor.level, subclassName: actor.subclassName ?? '' }]),
       knownSpellIds: [...(actor.knownSpellIds ?? actor.spellIds ?? [])], spellIds: [...(actor.spellIds ?? [])],
       overrides: copy(actor.sheetOverrides ?? {}), autoSlots: !actor.slotMaximums,
@@ -205,6 +220,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!actor) loadDefaults();
     initial = original ? payload() : null;
     step = section;
+    appearanceTab = 'body';
+    appearanceView = 'equipped';
     itemQuery = '';
     spellQuery = '';
     spellGroup = actor ? 'known' : 'class';
@@ -250,28 +267,73 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     ].join('');
   }
 
+  function miniatureChoices(label, key) {
+    const names = draft.ancestryId === 'dragonborn' ? dragonbornOptionNames[key] : undefined;
+    return `<fieldset class="wb-miniature-options" data-style-picker="${key}">
+      <legend>${label}</legend>
+      <div class="wb-miniature-tiles">${MINIATURE_OPTIONS[key].map(({ id, name }) => `<label class="wb-miniature-tile">
+        <input class="wb-miniature-radio" type="radio" name="wb-style-${key}" data-bind="miniature.${key}" value="${id}"${draft.miniature[key] === id ? ' checked' : ''}>
+        <canvas data-miniature-option="${key}" data-value="${id}" aria-hidden="true"></canvas>
+        <span>${names?.[id] ?? name}</span>
+      </label>`).join('')}</div>
+    </fieldset>`;
+  }
+
+  function miniaturePalette(label, key, palette = key) {
+    const binding = key === 'color' ? key : `miniature.${key}`;
+    const value = (key === 'color' ? draft.color : draft.miniature[key]).toLowerCase();
+    return `<fieldset class="wb-miniature-options">
+      <legend>${label}</legend>
+      <div class="wb-miniature-palette">
+        ${MINIATURE_PALETTES[palette].map(({ id, name }) => `<label class="wb-miniature-swatch" style="--swatch: ${id}" title="${name}">
+          <input class="wb-miniature-radio" type="radio" name="wb-palette-${key}" data-bind="${binding}" data-wb-swatch="${key}" value="${id}" aria-label="${name}"${value === id ? ' checked' : ''}>
+        </label>`).join('')}
+        <label class="wb-miniature-custom-color">
+          <input type="color" data-bind="${binding}" data-wb-custom-color="${key}" value="${escape(value)}" aria-label="Custom ${label.toLowerCase()}">
+          <span>Custom</span>
+        </label>
+      </div>
+    </fieldset>`;
+  }
+
   function appearance() {
-    const miniature = draft.miniature;
-    const visualChoice = (label, key) => field(label, choice(`miniature.${key}`, MINIATURE_OPTIONS[key], miniature[key]));
-    const visualColor = (label, key) => field(label, colorInput(`miniature.${key}`, miniature[key]));
+    const { miniature, ancestryId } = draft;
+    const dragonborn = ancestryId === 'dragonborn';
+    const panels = {
+      body: `<div class="wb-miniature-stature">
+        <label for="wb-miniature-height">Height</label><output for="wb-miniature-height" class="wb-miniature-height"></output>
+        <input type="range" id="wb-miniature-height" data-bind="miniature.height" min="${MINIATURE_HEIGHT.min}" max="${MINIATURE_HEIGHT.max}" value="${miniature.height}">
+      </div>
+      ${miniatureChoices('Frame size', 'frame')}
+      ${miniatureChoices('Body type', 'build')}
+      ${miniaturePalette(dragonborn ? 'Scale color' : 'Skin tone', 'skinTone', dragonborn ? 'scales' : 'skinTone')}`,
+      clothing: miniatureChoices('Clothing style', 'outfit') + miniaturePalette('Clothing color', 'color')
+        + toggle('miniature.showHelmet', miniature.showHelmet, 'Show equipped helmet'),
+      hair: miniatureChoices(dragonborn ? 'Crest style' : 'Hairstyle', 'hairStyle')
+        + miniaturePalette(dragonborn ? 'Crest color' : 'Hair color', 'hairColor'),
+      face: miniatureChoices(dragonborn ? 'Jaw details' : 'Facial hair', 'facialHair') + miniatureChoices('Face details', 'headDetail')
+        + miniaturePalette('Eye color', 'eyeColor'),
+    };
     return `<div class="wb-miniature-layout">
       <div class="wb-miniature-view">
+        <div class="wb-miniature-view-header">
+          <strong>${escape(species()?.name ?? 'Human')}</strong>
+          <div class="wb-miniature-modes" role="group" aria-label="Preview view">${appearanceViews.map(([id, name]) =>
+            `<button type="button" data-wb="miniature-view" data-id="${id}" aria-pressed="${id === appearanceView}">${name}</button>`).join('')}</div>
+        </div>
         <div class="wb-miniature-surface"></div>
         <div class="wb-miniature-rotation" role="group" aria-label="Preview rotation">
           ${button('Turn left', 'turn-miniature', -1)}
           ${button('Turn right', 'turn-miniature', 1)}
         </div>
+        <p class="wb-miniature-helmet-note" data-wb-helmet-note hidden>Helmet hidden for this view.</p>
       </div>
       <div class="wb-miniature-fields">
-        ${group('Body proportions', grid(
-          field('Height', `<input type="range" id="wb-miniature-height" data-bind="miniature.height" min="${MINIATURE_HEIGHT.min}" max="${MINIATURE_HEIGHT.max}" value="${miniature.height}">
-            <output for="wb-miniature-height" class="wb-miniature-height"></output>`) +
-          visualChoice('Frame size', 'frame') + visualChoice('Body type', 'build') + visualColor('Skin tone', 'skinTone')))}
-        ${group('Clothing', grid(visualChoice('Clothing style', 'outfit') + field('Miniature color', colorInput('color', draft.color))) +
-          toggle('miniature.showHelmet', miniature.showHelmet, 'Show equipped helmet'))}
-        ${group('Face and hair', `<p class="wb-note" data-wb-helmet-note hidden>Hide the equipped helmet to preview hair and facial details.</p>` +
-          grid(visualChoice('Hairstyle', 'hairStyle') + visualColor('Hair color', 'hairColor') +
-          visualChoice('Facial hair', 'facialHair') + visualColor('Eye color', 'eyeColor')))}
+        <div class="wb-miniature-tabs" role="tablist" aria-label="Miniature details">${appearanceTabs.map(([id, name]) =>
+          `<button type="button" role="tab" id="wb-miniature-tab-${id}" aria-controls="wb-miniature-panel-${id}" aria-selected="${id === appearanceTab}"
+            tabindex="${id === appearanceTab ? 0 : -1}" data-wb="miniature-tab" data-id="${id}">${id === 'hair' && dragonborn ? 'Crest' : name}</button>`).join('')}</div>
+        ${appearanceTabs.map(([id]) => `<div class="wb-miniature-panel" id="wb-miniature-panel-${id}" role="tabpanel"
+          aria-labelledby="wb-miniature-tab-${id}"${id === appearanceTab ? '' : ' hidden'}>${panels[id]}</div>`).join('')}
         ${button('Restore defaults', 'reset-miniature')}
       </div>
     </div>`;
@@ -280,15 +342,53 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function refreshMiniature() {
     const surface = content.querySelector('.wb-miniature-surface');
     if (!surface) return;
+    const { name, color, miniature, armorId, weaponId, shieldId, ancestryId, lineageId } = draft;
     preview ??= createMiniaturePreview();
     if (preview.canvas.parentElement !== surface) surface.append(preview.canvas);
-    const height = formatMiniatureHeight(draft.miniature.height);
+    const height = formatMiniatureHeight(miniature.height);
     content.querySelector('.wb-miniature-height').textContent = height;
     content.querySelector('#wb-miniature-height').setAttribute('aria-valuetext', height);
-    const { name, color, miniature, armorId, weaponId, shieldId } = draft;
-    content.querySelector('[data-wb-helmet-note]').hidden = !miniature.showHelmet || !armorHasHelmet(armorId);
+    content.querySelector('[data-wb-helmet-note]').hidden = appearanceView !== 'face' || !miniature.showHelmet || !armorHasHelmet(armorId);
     const twoHanded = entry('weapons', weaponId)?.properties?.includes('two-handed');
-    preview.update({ kind: 'player', name, color, miniature, armorId, weaponId, shieldId: twoHanded ? null : shieldId });
+    const actor = { kind: 'player', name, color, miniature, armorId, weaponId, ancestryId, lineageId, shieldId: twoHanded ? null : shieldId };
+    preview.setView(appearanceView);
+    preview.update(actor);
+
+    const panel = content.querySelector(`#wb-miniature-panel-${appearanceTab}`);
+    for (const swatch of panel.querySelectorAll('[data-wb-swatch]')) {
+      const key = swatch.dataset.wbSwatch;
+      swatch.checked = (key === 'color' ? color : miniature[key]).toLowerCase() === swatch.value;
+    }
+    for (const custom of panel.querySelectorAll('[data-wb-custom-color]')) {
+      const key = custom.dataset.wbCustomColor;
+      const value = (key === 'color' ? color : miniature[key]).toLowerCase();
+      if (custom.value !== value) custom.value = value;
+    }
+    paintThumbnails ??= createMiniatureThumbnails();
+    const tiles = [...panel.querySelectorAll('[data-miniature-option]')].map(canvas =>
+      ({ canvas, field: canvas.dataset.miniatureOption, value: canvas.dataset.value }));
+    paintThumbnails(actor, tiles);
+  }
+
+  function setMiniatureView(view) {
+    appearanceView = view;
+    for (const mode of content.querySelectorAll('[data-wb="miniature-view"]')) {
+      mode.setAttribute('aria-pressed', String(mode.dataset.id === appearanceView));
+    }
+    refreshMiniature();
+  }
+
+  function setMiniatureTab(tab) {
+    appearanceTab = tab;
+    for (const [id] of appearanceTabs) {
+      const active = id === tab;
+      const button = content.querySelector(`#wb-miniature-tab-${id}`);
+      button.setAttribute('aria-selected', String(active));
+      button.tabIndex = active ? 0 : -1;
+      content.querySelector(`#wb-miniature-panel-${id}`).hidden = !active;
+    }
+    content.scrollTop = 0;
+    setMiniatureView({ body: 'equipped', clothing: 'outfit', hair: 'face', face: 'face' }[tab]);
   }
 
   function scores() {
@@ -591,7 +691,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       }
       return;
     }
-    if (control.matches('select,[type="checkbox"]')) return;
+    if (control.matches('select,[type="checkbox"],[type="radio"]')) return;
     const numeric = ['number', 'range'].includes(control.type);
     setBinding(key, numeric ? control.value === '' ? null : Number(control.value) : control.value);
     if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
@@ -632,9 +732,18 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     if (key === 'customPact' && control.checked) draft.pactMagic ??= autoPact() ?? { level: 1, max: 1, current: 1 };
+    const previousDefaults = ['ancestryId', 'lineageId'].includes(key) ? normalizeMiniature(undefined, draft) : null;
     const numeric = ['number', 'range'].includes(control.type) || key.startsWith('abilityBonuses.');
     setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
-    if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
+    if (key === 'ancestryId') draft.lineageId = '';
+    if (previousDefaults) {
+      const defaults = normalizeMiniature(undefined, draft);
+      for (const field of ['height', 'skinTone']) {
+        if (draft.miniature[field] === previousDefaults[field]) draft.miniature[field] = defaults[field];
+      }
+    }
+    if (key === 'miniature.showHelmet') setMiniatureView('equipped');
+    else if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
     if (key.startsWith('classLevels.') && key.endsWith('.classId')) {
       draft.classLevels[Number(key.split('.')[1])].subclassName = '';
       if (!isEdit()) {
@@ -649,7 +758,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       }
       render(true);
     } else if (key === 'ancestryId') {
-      draft.lineageId = '';
       if (!isEdit()) {
         draft.heroicInspiration = draft.ancestryId === 'human';
         draft.resistances = draft.ancestryId === 'dwarf' ? ['poison'] : [];
@@ -679,6 +787,19 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     content.focus({ preventScroll: true });
   }
 
+  dialog.addEventListener('keydown', event => {
+    if (event.target.dataset.wb !== 'miniature-tab') return;
+    const current = appearanceTabs.findIndex(([id]) => id === appearanceTab);
+    const last = appearanceTabs.length - 1;
+    const destinations = { ArrowLeft: (current + last) % appearanceTabs.length, ArrowRight: (current + 1) % appearanceTabs.length, Home: 0, End: last };
+    const destination = destinations[event.key];
+    if (destination === undefined) return;
+    event.preventDefault();
+    const [id] = appearanceTabs[destination];
+    setMiniatureTab(id);
+    content.querySelector(`#wb-miniature-tab-${id}`).focus({ preventScroll: true });
+  });
+
   dialog.addEventListener('click', event => {
     const target = event.target.closest('[data-wb]');
     if (!target || !draft) return;
@@ -688,11 +809,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (wb === 'step') navigate(id);
     if (wb === 'next' && index < stages.length - 1) navigate(stages[index + 1][0]);
     if (wb === 'previous' && index > 0) navigate(stages[index - 1][0]);
+    if (wb === 'miniature-tab') setMiniatureTab(id);
+    if (wb === 'miniature-view') setMiniatureView(id);
     if (wb === 'turn-miniature') preview?.turn(Number(id) * Math.PI / 6);
     if (wb === 'reset-miniature') {
-      draft.miniature = { ...DEFAULT_MINIATURE };
+      draft.miniature = { ...normalizeMiniature(undefined, draft) };
       draft.color = initial?.color ?? '#c9a35c';
-      render();
+      render(true);
       content.querySelector('[data-wb="reset-miniature"]')?.focus({ preventScroll: true });
     }
     if (wb === 'ability-default') {

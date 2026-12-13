@@ -25,6 +25,7 @@
 .creature-editor-body .field { font-size: 11px; }
 .creature-editor-body .field:not(.check-field) { align-content: start; }
 .creature-identity { grid-template-columns: 1fr 1.25fr minmax(82px, .45fr); }
+.creature-identity-edit { grid-template-columns: 1fr minmax(82px, .45fr); }
 .creature-identity .check-field { grid-column: 1 / -1; }
 .creature-basics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .creature-abilities { grid-template-columns: repeat(6, minmax(0, 1fr)); }
@@ -55,6 +56,32 @@
 .creature-extra { display: block; }
 .creature-extra summary { padding: 9px 10px; font-size: 12px; }
 .creature-details-body { display: grid; gap: 10px; padding: 2px 10px 10px; }
+.creature-appearance-layout {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  align-items: start;
+  gap: 12px;
+}
+.creature-appearance-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.creature-appearance-fields .check-field { grid-column: 1 / -1; }
+.creature-color-field { display: grid; gap: 4px; align-content: start; }
+.creature-color-field input[type="color"] { padding: 4px; cursor: pointer; }
+.creature-color-field .button { justify-self: start; }
+.creature-preview {
+  overflow: hidden;
+  border: 1px solid var(--edge-bright);
+  border-radius: 7px;
+  background: var(--raised);
+}
+.creature-preview-surface { background: radial-gradient(ellipse at 50% 33%, #555843, #323b2d 58%, #22281f 95%); }
+.creature-preview-surface canvas {
+  display: block;
+  width: 100%;
+  height: clamp(150px, 28dvh, 240px);
+  cursor: grab;
+  touch-action: pan-y;
+}
+.creature-preview-surface canvas:active { cursor: grabbing; }
+.creature-preview-rotation { display: flex; justify-content: center; gap: 6px; padding: 5px; }
 .creature-roll-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .creature-defenses { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .creature-editor-footer {
@@ -76,7 +103,8 @@
 @media (max-width: 560px) {
   .creature-editor-body { padding: 12px; }
   .creature-identity, .creature-basics, .creature-attack-grid, .creature-roll-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .creature-identity .field:first-child { grid-column: 1 / -1; }
+  .creature-identity:not(.creature-identity-edit) .field:first-child { grid-column: 1 / -1; }
   .creature-identity .check-field { grid-column: auto; }
+  .creature-appearance-layout { grid-template-columns: minmax(0, 1fr); }
   .creature-abilities { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

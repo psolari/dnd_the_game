@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { makeCustomCreature } from '../src/custom-creatures.mjs';
+import { creatureStatBlockForActor, creatureTemplate } from '../public/creature-stat-block.mjs';
+import { editCreatureSheet, makeCustomCreature } from '../src/custom-creatures.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
-import { abilityCheck, catalog, getAttackProfile, resolveAttack } from '../src/rules.mjs';
+import { abilityCheck, catalog, getAttackProfile, makeMonster, resolveAttack } from '../src/rules.mjs';
 
 const melee = { name: 'Coil Lash', mode: 'melee', bonus: 8, range: 10, damage: [{ dice: '2d8+3', type: 'slashing' }] };
 const ranged = {
@@ -69,12 +70,15 @@ test('DM placements use authored attacks, range, movement, and initiative in enc
   const placement = {
     type: 'spawnActor', mapId: map.id, x: 2, y: 2, kind: 'enemy', name: 'Cindercoil',
     statBlock: { creatureType: 'construct', hp: 32, speed: 15, initiative: 60, attacksPerAction: 2, attacks: [melee, ranged] },
+    creatureAppearance: { model: 'construct', bodyColor: '#8f5a4c' },
   };
   assert.throws(() => perform(state, player, placement), /Dungeon Master/);
   perform(state, dm, placement);
   const actor = state.actors.at(-1);
   assert.equal(actor.creatureType, 'construct');
   assert.equal(actor.hp, 32);
+  assert.equal(actor.creatureAppearance.model, 'construct');
+  assert.equal(actor.creatureAppearance.bodyColor, '#8f5a4c');
   doAsDm('spawnActor', { mapId: map.id, x: 5, y: 2, kind: 'npc', monsterId: 'commoner' });
   const target = state.actors.at(-1);
   assert.equal(target.hp, 4);
@@ -97,4 +101,88 @@ test('DM placements use authored attacks, range, movement, and initiative in enc
 
   const restored = JSON.parse(JSON.stringify(state));
   assert.deepEqual(restored.actors.find(candidate => candidate.id === actor.id).attacks, actor.attacks);
+});
+
+test('a DM can edit a placed enemy during an encounter without replacing it', () => {
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'DM').session;
+  const player = register(state, 'player', 'Observer').session;
+  const doAsDm = (type, data) => perform(state, dm, { type, ...data });
+  const actor = state.actors.find(candidate => candidate.monsterId === 'goblin-warrior');
+  const target = state.actors.find(candidate => candidate.monsterId === 'commoner');
+  const [oldMelee, oldRanged] = actor.attacks;
+  Object.assign(actor, {
+    attackId: oldRanged.id, inventory: ['torch'], hp: 3, temporaryHp: 2, conditions: ['poisoned', 'frightened'],
+    sheetOverrides: { initiative: 10, spellSaveDc: 14 },
+    lastMove: { id: 'past-move', from: { x: actor.x - 1, y: actor.y }, path: [{ x: actor.x, y: actor.y }] },
+  });
+  const { id, mapId, x, y, notes, lastMove } = actor;
+  doAsDm('startCombat', { mapId, actorIds: [id, target.id] });
+  const encounter = structuredClone(state.encounters[mapId]);
+  const edit = {
+    type: 'editCreature', actorId: id, name: 'Ash Bow', kind: 'npc', hidden: true,
+    statBlock: {
+      hp: 24, ac: 17, speed: 25, flySpeed: 40, initiative: null, abilities: { dex: 18 },
+      conditionImmunities: ['poisoned'], attacks: [{ ...oldRanged, name: 'Ash Bolt', bonus: 8 }, { ...melee, name: oldMelee.name }],
+    },
+    creatureAppearance: { model: 'dragon', bodyColor: '#294562', accentColor: '#e8a105', scale: 'large', details: false },
+  };
+  assert.throws(() => perform(state, player, edit), { status: 403 });
+  perform(state, dm, edit);
+
+  assert.equal(state.actors.find(candidate => candidate.id === id), actor);
+  assert.deepEqual([actor.mapId, actor.x, actor.y, actor.notes, actor.lastMove], [mapId, x, y, notes, lastMove]);
+  assert.deepEqual([actor.name, actor.kind, actor.hp, actor.maxHp, actor.ac, actor.speed, actor.flySpeed], ['Ash Bow', 'npc', 3, 24, 17, 25, 40]);
+  assert.deepEqual([actor.inventory, actor.temporaryHp], [['torch'], 2]);
+  assert.deepEqual(actor.conditions, ['frightened']);
+  assert.deepEqual(actor.sheetOverrides, { spellSaveDc: 14 });
+  assert.equal(abilityCheck(actor, { ability: 'dex' }).modifier, 4);
+  assert.equal(getAttackProfile(actor).name, 'Ash Bolt');
+  assert.equal(getAttackProfile(actor).id, oldRanged.id);
+  assert.equal(getAttackProfile(actor).bonus, 8);
+  assert.notEqual(actor.attacks[1].id, oldMelee.id);
+  const editedAttacks = actor.attacks;
+  perform(state, dm, edit);
+  assert.deepEqual(actor.attacks, editedAttacks);
+  assert.deepEqual(state.encounters[mapId], encounter);
+  assert.ok(!viewFor(state, player).actors.some(candidate => candidate.id === id));
+
+  doAsDm('editCreature', { actorId: id, hidden: false, creatureAppearance: { details: true } });
+  const restored = JSON.parse(JSON.stringify(state));
+  const saved = restored.actors.find(candidate => candidate.id === id);
+  assert.deepEqual(saved.creatureAppearance, { ...edit.creatureAppearance, details: true });
+  const projection = viewFor(restored, player).actors.find(candidate => candidate.id === id);
+  assert.equal(projection.creatureVisual.model, 'dragon');
+  assert.equal(projection.creatureVisual.bodyColor, '#294562');
+  assert.equal(projection.attacks, undefined);
+  assert.equal(projection.creatureAppearance, undefined);
+
+  const originalName = actor.name;
+  assert.throws(() => doAsDm('editCreature', { actorId: id, name: 'Unapplied', creatureAppearance: { model: 'unknown' } }), /base model/);
+  assert.equal(actor.name, originalName);
+  perform(state, player, { type: 'createCharacter', name: 'Observer' });
+  assert.throws(() => doAsDm('editCreature', { actorId: player.characterId }), /player characters/);
+});
+
+test('legacy bestiary actors keep inherited flight, traits, and special actions when edited', () => {
+  const template = creatureTemplate(catalog, 'air-elemental');
+  const actor = makeMonster(template.id);
+  const sheet = creatureStatBlockForActor(actor, template);
+  assert.equal(sheet.flySpeed, 90);
+  assert.equal(sheet.size, template.size);
+  assert.deepEqual(sheet.traits, template.traits);
+  assert.deepEqual(sheet.specialActions, template.specialActions);
+  assert.equal(makeCustomCreature({}, { templateId: template.id }).flySpeed, 90);
+
+  const patch = editCreatureSheet(actor, { specialActions: ['Gale'] });
+  assert.deepEqual(patch, { featureNames: template.traits, specialActions: ['Gale'] });
+  assert.throws(() => editCreatureSheet({ ...actor, altitude: 1 }, { flySpeed: 0 }), /Land the creature/);
+  assert.deepEqual(editCreatureSheet(actor, { flySpeed: 0 }), { flySpeed: 0 });
+});
+
+test('editing maximum HP preserves downed creatures and caps current HP', () => {
+  const actor = makeCustomCreature({ hp: 10 });
+  assert.deepEqual(editCreatureSheet(actor, { hp: 16 }), { maxHp: 16, hp: 16 });
+  assert.deepEqual(editCreatureSheet({ ...actor, hp: 0 }, { hp: 16 }), { maxHp: 16, hp: 0 });
+  assert.deepEqual(editCreatureSheet({ ...actor, hp: 8 }, { hp: 4 }), { maxHp: 4, hp: 4 });
 });

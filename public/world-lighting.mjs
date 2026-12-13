@@ -2,11 +2,15 @@ import { color, Mesh } from './world-mesh.mjs';
 import { propOccludes, propTiles } from './prop-catalog.mjs';
 import { propAnchor } from './world-props.mjs';
 import { inLightCone, lightSourcesForScene } from './light-sources.mjs';
-import { elevationAt } from './map-geometry.mjs';
+import { elevationAt, elevationKey } from './map-geometry.mjs';
+import { describeExteriors, exteriorFaces, exteriorRoofSurfaces } from './world-exteriors.mjs';
 
 export const SCENE_LIGHTS = { day: 'Daylight', dusk: 'Dusk', night: 'Night' };
+export const ROOM_CEILING_HEIGHT = 1.65;
+export const MAX_ROOF_RISE = 1.17;
 const CARDINALS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 const ARCHITECTURE = new Set(['wood-door', 'stone-door', 'secret-door', 'iron-gate', 'arch']);
+const SHINGLES = [[.31, .22, .22], [.39, .27, .26], [.44, .31, .28], [.34, .24, .23], [.42, .28, .27]];
 const ambiance = {
   day: [.82, .87, .89],
   dusk: [.50, .45, .53],
@@ -105,48 +109,69 @@ export function describeRooms(map) {
     }
   }
   const roomAt = (x, y) => x >= 0 && y >= 0 && x < width && y < height ? membership[index(x, y)] : 0;
-  return { rooms, roomAt, boundaries };
+  const layout = { rooms, roomAt, boundaries };
+  return { ...layout, exteriors: describeExteriors(map, layout) };
 }
 
-function roofFaces(map, layout, rooms, addFace) {
-  const tint = [[.31, .22, .22], [.39, .27, .26], [.44, .31, .28], [.34, .24, .23], [.42, .28, .27]];
+function boundaryAt(map, layout, x, z) {
+  return x >= 0 && z >= 0 && x < map.width && z < map.height && layout.boundaries[z * map.width + x];
+}
+
+export function roomRoofBase(map, layout, room) {
+  let base = -Infinity;
+  for (const [x, z] of room.cells) {
+    base = Math.max(base, elevationAt(map, x, z));
+    for (const [dx, dz] of CARDINALS) {
+      if (boundaryAt(map, layout, x + dx, z + dz)) base = Math.max(base, elevationAt(map, x + dx, z + dz));
+    }
+  }
+  return base;
+}
+
+function pitchedRoof(minX, minY, maxX, maxY, eaves) {
+  const acrossX = maxX - minX < maxY - minY;
+  const middle = acrossX ? (maxX + minX) * .5 : (maxY + minY) * .5;
+  const half = acrossX ? (maxX - minX) * .5 : (maxY - minY) * .5;
+  const rise = Math.min(MAX_ROOF_RISE, .37 * half + .19);
+  const point = (x, z) => [x, eaves + rise * Math.max(0, 1 - Math.abs((acrossX ? x : z) - middle) / (half + .32)), z];
+  return { acrossX, middle, point };
+}
+
+function shingleTile({ acrossX, middle, point }, x, z, left, right, top, bottom, addFace) {
+  // Split along the ridge as well as shingle seams, including odd room widths.
+  const xs = acrossX && left < middle && middle < right ? [left, middle, right] : [left, right];
+  const zs = !acrossX && top < middle && middle < bottom ? [top, middle, bottom] : [top, bottom];
+  for (let i = 1; i < xs.length; i++) {
+    for (let j = 1; j < zs.length; j++) {
+      const x0 = xs[i - 1];
+      const x1 = xs[i];
+      const z0 = zs[j - 1];
+      const z1 = zs[j];
+      for (let row = 0; row < 3; row++) {
+        const near = z0 + row * (z1 - z0) / 3;
+        const far = z0 + (row + 1) * (z1 - z0) / 3;
+        const seam = x0 + (x1 - x0) * (row % 2 ? .41 : .63);
+        addFace([point(x0, near), point(x0, far), point(seam, far), point(seam, near)], SHINGLES[(x * 3 + z * 2 + row + i) % SHINGLES.length]);
+        addFace([point(seam, near), point(seam, far), point(x1, far), point(x1, near)], SHINGLES[(x * 3 + z * 2 + row + i + 2) % SHINGLES.length]);
+      }
+    }
+  }
+}
+
+function roomRoofFaces(map, layout, rooms, upperFootprint, addFace) {
+  const boundary = (x, z) => boundaryAt(map, layout, x, z);
   for (const room of rooms) {
     const { minX, minY, maxX, maxY, id } = room;
-    const acrossX = maxX - minX < maxY - minY;
-    const middle = acrossX ? (maxX + minX) * .5 : (maxY + minY) * .5;
-    const half = acrossX ? (maxX - minX) * .5 : (maxY - minY) * .5;
-    const rise = Math.min(1.17, .37 * half + .19);
-    const boundary = (x, z) => x >= 0 && z >= 0 && x < map.width && z < map.height && layout.boundaries[z * map.width + x];
-    let roofBase = -Infinity;
-    for (const [x, z] of room.cells) {
-      roofBase = Math.max(roofBase, elevationAt(map, x, z));
-      for (const [dx, dz] of CARDINALS) if (boundary(x + dx, z + dz)) roofBase = Math.max(roofBase, elevationAt(map, x + dx, z + dz));
-    }
-    const point = (x, z) => [x, roofBase + 1.65 + rise * Math.max(0, 1 - Math.abs((acrossX ? x : z) - middle) / (half + .32)), z];
+    const shape = pitchedRoof(minX, minY, maxX, maxY, roomRoofBase(map, layout, room) + ROOM_CEILING_HEIGHT);
+    const { point } = shape;
     const overhang = (x, z) => layout.roomAt(x, z) === id ? 0 : boundary(x, z) ? .59 : .13;
     for (const [x, z] of room.cells) {
+      if (upperFootprint.has(elevationKey(x, z))) continue;
       const left = x - overhang(x - 1, z);
       const right = x + 1 + overhang(x + 1, z);
       const top = z - overhang(x, z - 1);
       const bottom = z + 1 + overhang(x, z + 1);
-      // Split along the ridge as well as shingle seams, including odd room widths.
-      const xs = acrossX && left < middle && middle < right ? [left, middle, right] : [left, right];
-      const zs = !acrossX && top < middle && middle < bottom ? [top, middle, bottom] : [top, bottom];
-      for (let i = 1; i < xs.length; i++) {
-        for (let j = 1; j < zs.length; j++) {
-          const x0 = xs[i - 1];
-          const x1 = xs[i];
-          const z0 = zs[j - 1];
-          const z1 = zs[j];
-          for (let row = 0; row < 3; row++) {
-            const near = z0 + row * (z1 - z0) / 3;
-            const far = z0 + (row + 1) * (z1 - z0) / 3;
-            const seam = x0 + (x1 - x0) * (row % 2 ? .41 : .63);
-            addFace([point(x0, near), point(x0, far), point(seam, far), point(seam, near)], tint[(x * 3 + z * 2 + row + i) % tint.length]);
-            addFace([point(seam, near), point(seam, far), point(x1, far), point(x1, near)], tint[(x * 3 + z * 2 + row + i + 2) % tint.length]);
-          }
-        }
-      }
+      shingleTile(shape, x, z, left, right, top, bottom, addFace);
       for (const [dx, dz] of CARDINALS) {
         const neighborX = x + dx;
         const neighborZ = z + dz;
@@ -165,15 +190,72 @@ function roofFaces(map, layout, rooms, addFace) {
   }
 }
 
-export function makeRoofs(map, layout, uncover) {
+function exteriorRoofFaces(groups, addFace) {
+  for (const { eaves, cells, footprint, bounds } of exteriorRoofSurfaces(groups)) {
+    const shape = pitchedRoof(...bounds, eaves);
+    const { acrossX, middle, point } = shape;
+    const axis = acrossX ? 0 : 2;
+    const absent = (x, z) => !footprint.has(elevationKey(x, z));
+    for (const [x, z] of cells) {
+      const left = x - (absent(x - 1, z) ? .13 : 0);
+      const right = x + 1 + (absent(x + 1, z) ? .13 : 0);
+      const top = z - (absent(x, z - 1) ? .13 : 0);
+      const bottom = z + 1 + (absent(x, z + 1) ? .13 : 0);
+      shingleTile(shape, x, z, left, right, top, bottom, addFace);
+      for (const [dx, dz] of CARDINALS) {
+        if (!absent(x + dx, z + dz)) continue;
+        const a = point(dx === 1 ? right : left, dz === 1 ? bottom : top);
+        const b = point(dx === -1 ? left : right, dz === -1 ? top : bottom);
+        const inset = ([px, py, pz]) => [px - dx * .147, py - .055, pz - dz * .147];
+        const ridge = Math.min(a[axis], b[axis]) < middle && middle < Math.max(a[axis], b[axis]);
+        const edge = ridge ? [a, acrossX ? point(middle, a[2]) : point(a[0], middle), b] : [a, b];
+        for (let i = 1; i < edge.length; i++) {
+          const start = edge[i - 1];
+          const end = edge[i];
+          addFace([start, end, [end[0], end[1] - .10, end[2]], [start[0], start[1] - .10, start[2]]], [.19, .15, .15]);
+          const u = inset(start);
+          const v = inset(end);
+          addFace([u, v, [v[0], eaves - .02, v[2]], [u[0], eaves - .02, u[2]]], [.37, .30, .25]);
+        }
+      }
+    }
+  }
+}
+
+export function roofView(map, layout, { viewer, showInteriors = false, traveling = false, hideRoofs = false } = {}) {
+  const x = Math.floor(viewer?.x);
+  const z = Math.floor(viewer?.z);
+  const below = viewer ? layout.roomAt(x, z) : 0;
+  const aboveCeiling = viewer?.airborne && viewer.floor >= ROOM_CEILING_HEIGHT
+    + (below ? roomRoofBase(map, layout, layout.rooms[below - 1]) : viewer.groundFloor);
+  const room = aboveCeiling ? 0 : below;
+  const uncovered = showInteriors || map.visibility || traveling ? 'all' : room;
+  const drawRoofs = uncovered !== 'all' && !hideRoofs;
+  const tileKey = elevationKey(x, z);
+  const storeys = showInteriors || traveling ? []
+    : layout.exteriors.filter(group => aboveCeiling || !group.cells.has(tileKey) && !group.rooms.has(room));
+  return { uncovered, drawRoofs, storeys, key: `${uncovered}:${drawRoofs}:${storeys.map(group => group.id).join(',')}` };
+}
+
+export function makeRoofs(map, layout, view = 0) {
   const mesh = new Mesh();
   const faces = [];
-  const visible = uncover === 'all' ? [] : layout.rooms.filter(room => room.id !== uncover);
-  roofFaces(map, layout, visible, (points, tint) => {
+  const { uncovered, drawRoofs, storeys } = typeof view === 'object'
+    ? view
+    : { uncovered: view, drawRoofs: view !== 'all', storeys: [] };
+  const addFace = (roof, points, tint) => {
     mesh.quad(...points, tint);
-    faces.push({ points, tint });
-  });
-  return { mesh, faces };
+    faces.push({ points, tint, roof });
+  };
+  exteriorFaces(map, layout, storeys, (points, tint) => addFace(false, points, tint));
+  const visible = drawRoofs ? layout.rooms.filter(room => room.id !== uncovered) : [];
+  if (drawRoofs) {
+    const upperFootprint = new Set(storeys.flatMap(group => [...(group.levels.get(1) ?? [])]));
+    const addRoofFace = (points, tint) => addFace(true, points, tint);
+    roomRoofFaces(map, layout, visible, upperFootprint, addRoofFace);
+    exteriorRoofFaces(storeys, addRoofFace);
+  }
+  return { mesh, faces, coveredRooms: visible.length };
 }
 
 export function bakeLighting(map, layout, objects = map.objects ?? [], actors = [], base) {

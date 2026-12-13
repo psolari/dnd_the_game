@@ -1,14 +1,21 @@
 import {
-  challengeLabel, creatureDefaults, CREATURE_CHALLENGES, CREATURE_NUMBERS, CREATURE_SIZES, CREATURE_TYPES,
+  challengeLabel, creatureDefaults, creatureStatBlockForActor, creatureTemplate, creatureTokenColor,
+  CREATURE_CHALLENGES, CREATURE_NUMBERS, CREATURE_SIZES, CREATURE_TYPES,
   DAMAGE_TYPES, MAX_ATTACK_DAMAGE_PARTS, MAX_CREATURE_ATTACKS, newCreatureAttack, readCreatureStatBlock,
 } from './creature-stat-block.mjs';
+import { CREATURE_MODELS, CREATURE_SCALES, normalizeCreatureAppearance, resolveCreatureVisual } from './creature-appearance.mjs';
+import { flightSpeed } from './flight.mjs';
+import { createMiniaturePreview } from './miniature-preview.mjs';
 
 const title = text => text.replace(/^[a-z]/, letter => letter.toUpperCase());
 const creatureRole = kind => kind === 'enemy' ? 'Enemy' : 'NPC';
 const splitLines = text => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const splitChoices = text => text.toLowerCase().split(/[,\n]/).map(item => item.trim()).filter(Boolean);
+const colorFields = ['bodyColor', 'accentColor'];
+const changedFields = (previous, next) => Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+  JSON.stringify(previous[key]) !== JSON.stringify(value)));
 
-export function createCreatureEditor({ catalog, ui, onReady }) {
+export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
   const { action, escape, field, icon, option } = ui;
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog creature-editor-dialog';
@@ -20,7 +27,7 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
     </header>
     <div class="creature-editor-body"></div>
     <footer class="creature-editor-footer">
-      <p class="form-feedback" role="status"></p>
+      <p class="form-feedback" data-form-feedback role="status"></p>
       <div class="button-row">
         <button type="button" class="button ghost" data-creature-editor="cancel">Cancel</button>
         <button type="submit" class="button">Choose map tile</button>
@@ -32,9 +39,17 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
   const form = dialog.querySelector('form');
   const body = dialog.querySelector('.creature-editor-body');
   const feedback = dialog.querySelector('.form-feedback');
+  const heading = dialog.querySelector('#creature-editor-title');
+  const submit = form.querySelector('button[type="submit"]');
   const fieldNamed = (name, root = form) => root.querySelector(`[name="${name}"]`);
-  const templateFor = id => catalog.monsters?.find(template => template.id === id);
+  const appearanceDrawer = () => body.querySelector('.creature-appearance');
   let draft = null;
+  let editingActor;
+  let initialStats;
+  let initialFields;
+  let initialAppearance;
+  let preview;
+  let saving = false;
   let selectedTemplate;
 
   function numberInput(name, input, [min, max], required = true) {
@@ -55,7 +70,7 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
 
   function attackRow(attack) {
     const ranged = attack.mode === 'ranged';
-    return `<fieldset class="creature-attack">
+    return `<fieldset class="creature-attack"${attack.id ? ` data-attack-id="${escape(attack.id)}"` : ''}>
       <legend class="visually-hidden">Attack</legend>
       <div class="creature-attack-title">
         ${field('Attack name', `<input name="attackName" maxlength="60" value="${escape(attack.name)}" placeholder="Claw, shortbow, or another attack" required>`)}
@@ -83,30 +98,60 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
     </section>`;
   }
 
-  function renderFields({ monsterId, name, kind, hidden, statBlock } = {}) {
-    selectedTemplate = templateFor(monsterId);
+  function renderAppearance(appearance, open) {
+    const choice = (label, key, items) => field(label, `<select name="${key}">${items.map(({ id, name }) => option(id, name, appearance[key])).join('')}</select>`);
+    const color = (label, key) => `<div class="creature-color-field">
+      ${field(label, `<input name="${key}" type="color" value="${escape(appearance[key] || '#000000')}"${appearance[key] ? ' data-custom-color' : ''}>`)}
+      <button type="button" class="button ghost compact" data-creature-editor="default-color" data-color-field="${key}" aria-label="Use default ${label.toLowerCase()}"${appearance[key] ? '' : ' hidden'}>Use default</button>
+    </div>`;
+    const turn = (label, iconName, radians) => `<button type="button" class="icon-button" data-creature-editor="turn-preview" data-radians="${radians}" aria-label="${label}" title="${label}">${icon(iconName)}</button>`;
+    return `<details class="creature-section creature-extra creature-appearance"${open ? ' open' : ''}>
+      <summary>Miniature appearance</summary>
+      <div class="creature-details-body creature-appearance-layout">
+        <div class="creature-preview">
+          <div class="creature-preview-surface"></div>
+          <div class="creature-preview-rotation" role="group" aria-label="Miniature rotation">
+            ${turn('Turn miniature left', 'rotate-left', -Math.PI / 4)}
+            ${turn('Turn miniature right', 'rotate-right', Math.PI / 4)}
+          </div>
+        </div>
+        <div class="creature-fields creature-appearance-fields">
+          ${choice('Base model', 'model', CREATURE_MODELS)}
+          ${choice('Model scale', 'scale', CREATURE_SCALES)}
+          ${color('Body color', 'bodyColor')}
+          ${color('Accent color', 'accentColor')}
+          <label class="field check-field"><input name="details" type="checkbox"${appearance.details ? ' checked' : ''}> Show model details</label>
+        </div>
+      </div>
+    </details>`;
+  }
+
+  function renderFields({ monsterId, name, kind, hidden, statBlock, creatureAppearance } = {}, showAppearance = false) {
+    selectedTemplate = creatureTemplate(catalog, monsterId);
     const stats = statBlock ?? creatureDefaults(selectedTemplate);
     const abilities = catalog.abilities ?? [];
     const skills = catalog.skills ?? [];
     const defenseInput = (label, key, placeholder) => field(label,
       `<input name="${key}" value="${escape(stats[key].join(', '))}" maxlength="750" placeholder="${placeholder}">`);
     const linesInput = (label, key) => field(label, `<textarea name="${key}" rows="3" maxlength="2500">${escape(stats[key].join('\n'))}</textarea>`);
-    body.innerHTML = `<div class="creature-fields creature-identity">
-      ${field('Starting stat block', `<select name="monsterId" autofocus>${option('', 'From scratch', monsterId ?? '')}
-        ${(catalog.monsters ?? []).map(template => option(template.id, template.name, monsterId)).join('')}
+    body.innerHTML = `<div class="creature-fields creature-identity${editingActor ? ' creature-identity-edit' : ''}">
+      ${editingActor ? '' : field('Starting stat block', `<select name="monsterId" autofocus>${option('', 'From scratch', selectedTemplate?.id ?? '')}
+        ${(catalog.monsters ?? []).map(template => option(template.id, template.name, selectedTemplate?.id)).join('')}
       </select>`)}
-      ${field('Name', `<input name="name" maxlength="48" value="${escape(name ?? selectedTemplate?.name ?? '')}" required>`)}
+      ${field('Name', `<input name="name" maxlength="48" value="${escape(name ?? selectedTemplate?.name ?? '')}"${editingActor ? ' autofocus' : ''} required>`)}
       ${field('Role', `<select name="kind">${option('npc', 'NPC', kind ?? 'npc')}${option('enemy', 'Enemy', kind)}</select>`)}
       <label class="field check-field"><input name="hidden" type="checkbox"${hidden ? ' checked' : ''}> Hidden from players</label>
     </div>
+    ${renderAppearance(normalizeCreatureAppearance(creatureAppearance), showAppearance)}
     <section class="creature-section" aria-labelledby="creature-basics-heading">
       <h3 id="creature-basics-heading">Creature stats</h3>
       <div class="creature-fields creature-basics">
         ${field('Creature type', `<select name="creatureType">${CREATURE_TYPES.map(type => option(type, title(type), stats.creatureType)).join('')}</select>`)}
         ${field('Size', `<select name="size">${CREATURE_SIZES.map(size => option(size, size, stats.size)).join('')}</select>`)}
-        ${numberField('Hit points', 'hp', stats.hp)}
+        ${numberField(editingActor ? 'Maximum HP' : 'Hit points', 'hp', stats.hp)}
         ${numberField('Armor class', 'ac', stats.ac)}
-        ${numberField('Speed (ft)', 'speed', stats.speed)}
+        ${numberField('Walking speed (ft)', 'speed', stats.speed)}
+        ${numberField('Flying speed (ft)', 'flySpeed', stats.flySpeed)}
         ${numberField('Attacks per action', 'attacksPerAction', stats.attacksPerAction)}
       </div>
     </section>
@@ -122,7 +167,7 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
         <h3 id="creature-attacks-heading">Attacks</h3>
         <button type="button" class="button ghost compact" data-creature-editor="add-attack">Add attack</button>
       </div>
-      <p class="empty" data-creature-no-attacks>Uses an unarmed strike by default.</p>
+      <p class="empty" data-creature-no-attacks>Uses its equipped weapon or an unarmed strike.</p>
       <div class="creature-attack-list">${stats.attacks.map(attackRow).join('')}</div>
     </section>
     <details class="creature-section creature-extra">
@@ -156,6 +201,48 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
       </div>
     </details>`;
     updateAttackControls();
+    appearanceDrawer().addEventListener('toggle', refreshAppearance);
+    refreshAppearance();
+  }
+
+  function readAppearance() {
+    return {
+      model: fieldNamed('model').value,
+      bodyColor: fieldNamed('bodyColor').hasAttribute('data-custom-color') ? fieldNamed('bodyColor').value : '',
+      accentColor: fieldNamed('accentColor').hasAttribute('data-custom-color') ? fieldNamed('accentColor').value : '',
+      scale: fieldNamed('scale').value,
+      details: fieldNamed('details').checked,
+    };
+  }
+
+  function refreshAppearance() {
+    const drawer = appearanceDrawer();
+    if (!drawer?.open) return;
+    const kind = fieldNamed('kind').value;
+    const actor = {
+      ...editingActor,
+      kind,
+      name: fieldNamed('name').value || selectedTemplate?.name || 'Creature',
+      color: editingActor?.color ?? creatureTokenColor(kind),
+      monsterId: selectedTemplate?.id ?? editingActor?.monsterId,
+      attackId: editingActor?.attackId ?? selectedTemplate?.attacks[0]?.id,
+      creatureType: fieldNamed('creatureType').value,
+      size: fieldNamed('size').value,
+      hp: 1,
+      creatureAppearance: readAppearance(),
+      creatureVisual: undefined,
+    };
+    const visual = resolveCreatureVisual(actor, selectedTemplate);
+    for (const key of colorFields) {
+      const input = fieldNamed(key);
+      const custom = input.hasAttribute('data-custom-color');
+      if (!custom) input.value = visual[key];
+      drawer.querySelector(`[data-color-field="${key}"]`).hidden = !custom;
+    }
+    preview ??= createMiniaturePreview();
+    const surface = drawer.querySelector('.creature-preview-surface');
+    if (preview.canvas.parentElement !== surface) surface.append(preview.canvas);
+    preview.update({ ...actor, creatureVisual: visual });
   }
 
   function updateAttackControls() {
@@ -173,6 +260,7 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
     return [...body.querySelectorAll('.creature-attack')].map(row => {
       const fieldValue = (name, root = row) => fieldNamed(name, root).value;
       return {
+        id: row.dataset.attackId,
         name: fieldValue('attackName'), mode: fieldValue('attackMode'), bonus: Number(fieldValue('attackBonus')),
         range: Number(fieldValue('attackRange')), longRange: fieldValue('attackLongRange') ? Number(fieldValue('attackLongRange')) : null,
         damage: [...row.querySelectorAll('.creature-damage-part')].map(part => ({
@@ -188,7 +276,7 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
       return value ? [[id, Number(value)]] : [];
     }));
     return {
-      ...Object.fromEntries(['hp', 'ac', 'speed', 'proficiency', 'attacksPerAction', 'challenge', 'xpReward'].map(key => [key, Number(fields.get(key))])),
+      ...Object.fromEntries(['hp', 'ac', 'speed', 'flySpeed', 'proficiency', 'attacksPerAction', 'challenge', 'xpReward'].map(key => [key, Number(fields.get(key))])),
       ...Object.fromEntries(['creatureType', 'size', 'senses'].map(key => [key, fields.get(key)])),
       ...Object.fromEntries(['resistances', 'immunities', 'vulnerabilities', 'conditionImmunities'].map(key => [key, splitChoices(fields.get(key))])),
       initiative: fields.get('initiative') ? Number(fields.get('initiative')) : null,
@@ -206,8 +294,9 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
     if (input.name === 'monsterId') {
       const name = fieldNamed('name').value;
       renderFields({ monsterId: input.value, name: name === selectedTemplate?.name ? undefined : name || undefined,
-        kind: fieldNamed('kind').value, hidden: fieldNamed('hidden').checked });
+        kind: fieldNamed('kind').value, hidden: fieldNamed('hidden').checked, creatureAppearance: readAppearance() }, appearanceDrawer().open);
       fieldNamed('monsterId').focus();
+      return;
     }
     if (input.name === 'attackMode') {
       const attack = input.closest('.creature-attack');
@@ -216,6 +305,14 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
       attack.querySelector('[data-creature-long-range]').hidden = !ranged;
       fieldNamed('attackLongRange', attack).disabled = !ranged;
     }
+    if (colorFields.includes(input.name)) input.setAttribute('data-custom-color', '');
+    if (['model', 'scale', 'details', 'kind', 'creatureType', 'size', 'name', ...colorFields].includes(input.name)) refreshAppearance();
+  });
+
+  form.addEventListener('input', event => {
+    if (!colorFields.includes(event.target.name)) return;
+    event.target.setAttribute('data-custom-color', '');
+    refreshAppearance();
   });
 
   form.addEventListener('invalid', event => {
@@ -228,6 +325,14 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
     if (!button || button.disabled) return;
     const command = button.dataset.creatureEditor;
     if (command === 'cancel') return dialog.close();
+    if (command === 'turn-preview') return preview?.turn(Number(button.dataset.radians));
+    if (command === 'default-color') {
+      const input = fieldNamed(button.dataset.colorField);
+      input.removeAttribute('data-custom-color');
+      refreshAppearance();
+      input.focus();
+      return;
+    }
     const attack = button.closest('.creature-attack');
     const attackList = body.querySelector('.creature-attack-list');
     if (command === 'add-attack') {
@@ -254,8 +359,9 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
     updateAttackControls();
   });
 
-  form.addEventListener('submit', event => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
+    if (saving) return;
     const fields = new FormData(form);
     const name = fields.get('name').trim();
     if (!name) {
@@ -264,23 +370,50 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
       return;
     }
     try {
-      const statBlock = readCreatureStatBlock(readFields(fields), { template: selectedTemplate, catalog });
-      draft = { name, kind: fields.get('kind'), hidden: fields.has('hidden'), monsterId: selectedTemplate?.id, statBlock };
+      const identity = { name, kind: fields.get('kind'), hidden: fields.has('hidden') };
+      const input = readFields(fields);
+      const creatureAppearance = readAppearance();
+      if (editingActor) {
+        const identityChanges = changedFields({ ...editingActor, hidden: Boolean(editingActor.hidden) }, identity);
+        const appearanceChanges = changedFields(initialAppearance, creatureAppearance);
+        const statChanges = changedFields(initialFields, input);
+        if (statChanges.abilities) statChanges.abilities = changedFields(initialFields.abilities, input.abilities);
+        if (!Object.keys(identityChanges).length && !Object.keys(appearanceChanges).length && !Object.keys(statChanges).length) {
+          dialog.close();
+          return;
+        }
+        if (Object.keys(statChanges).length) readCreatureStatBlock(statChanges, { template: selectedTemplate, catalog, previous: initialStats });
+        const payload = { actorId: editingActor.id, ...identityChanges, statBlock: statChanges };
+        if (Object.keys(appearanceChanges).length) payload.creatureAppearance = appearanceChanges;
+        saving = true;
+        if (await onSave(payload, form)) dialog.close();
+        return;
+      }
+      const statBlock = readCreatureStatBlock(input, { template: selectedTemplate, catalog });
+      draft = { ...identity, monsterId: selectedTemplate?.id, creatureAppearance, statBlock };
     } catch (error) {
       feedback.textContent = error.message;
       return;
-    }
+    } finally { saving = false; }
     dialog.close();
     onReady();
   });
 
   return {
-    show({ fresh = false } = {}) {
-      if (dialog.open) return;
+    show({ fresh = false, actor, section } = {}) {
+      if (dialog.open || saving || actor?.kind === 'player') return;
+      editingActor = actor;
       feedback.textContent = '';
-      renderFields(fresh ? undefined : draft ?? undefined);
+      heading.textContent = actor ? `Edit ${actor.name}` : 'Create a creature';
+      submit.textContent = actor ? 'Save changes' : 'Choose map tile';
+      preview?.resetView();
+      initialStats = actor ? creatureStatBlockForActor(actor, creatureTemplate(catalog, actor.monsterId)) : undefined;
+      renderFields(actor ? { ...actor, statBlock: initialStats } : fresh ? undefined : draft ?? undefined, section === 'appearance');
+      initialFields = actor ? readFields(new FormData(form)) : undefined;
+      initialAppearance = actor ? readAppearance() : undefined;
       body.scrollTop = 0;
       dialog.showModal();
+      if (section === 'appearance') fieldNamed('model').focus();
     },
     close() {
       if (dialog.open) dialog.close();
@@ -302,10 +435,12 @@ export function createCreatureEditor({ catalog, ui, onReady }) {
 
 export function renderCreatureDetails(actor, { escape }) {
   const signed = value => value < 0 ? `−${Math.abs(value)}` : `+${value}`;
+  const flying = flightSpeed(actor);
   const stats = [
     ['Creature type', actor.creatureType && title(actor.creatureType)], ['Size', actor.size],
     ['Challenge', actor.challenge == null ? '' : challengeLabel(actor.challenge)], ['Hit Dice', actor.hitDice],
-    ['Senses', actor.senses], ['Initiative', actor.sheetOverrides?.initiative == null ? '' : signed(actor.sheetOverrides.initiative)],
+    ['Senses', actor.senses], ['Flying speed', flying ? `${flying} ft` : ''],
+    ['Initiative', actor.sheetOverrides?.initiative == null ? '' : signed(actor.sheetOverrides.initiative)],
     ['Attacks per action', actor.attacksPerAction], ['Resistances', actor.resistances], ['Damage immunities', actor.immunities],
     ['Vulnerabilities', actor.vulnerabilities], ['Condition immunities', actor.conditionImmunities],
   ];

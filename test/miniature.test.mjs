@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DEFAULT_MINIATURE, MINIATURE_OPTIONS } from '../public/miniature.mjs';
+import { DEFAULT_MINIATURE, MINIATURE_OPTIONS, normalizeMiniature } from '../public/miniature.mjs';
 import { Mesh } from '../public/world-mesh.mjs';
 import { actorMesh } from '../public/world-terrain.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
@@ -30,7 +30,7 @@ test('miniature height, frame, build, clothes and facial features change the sha
   assert.ok(upperBodyWidth(design({ frame: 'large' }).vertices) > upperBodyWidth(original.vertices));
   assert.ok(upperBodyWidth(design({ build: 'slender' }).vertices) < upperBodyWidth(original.vertices));
 
-  for (const key of ['outfit', 'hairStyle', 'facialHair']) {
+  for (const key of ['outfit', 'hairStyle', 'facialHair', 'headDetail']) {
     const variants = MINIATURE_OPTIONS[key].map(({ id }) => JSON.stringify(design({ [key]: id }).vertices));
     assert.equal(new Set(variants).size, variants.length, `Every ${key} option changes the model`);
   }
@@ -67,11 +67,12 @@ test('miniature edits survive saved campaign data and follow player visibility',
   assert.equal(viewFor(state, party).actors.find(actor => actor.id === party.characterId).miniature, undefined);
   const first = inView(state, owner);
   assert.deepEqual(first.miniature, { ...DEFAULT_MINIATURE, height: 63, build: 'stocky', outfit: 'robe', showHelmet: false });
-  perform(state, owner, { type: 'editCharacter', sheet: { miniature: { hairStyle: 'tied' } } });
+  const update = { hairStyle: 'swept', facialHair: 'mustache', headDetail: 'scar' };
+  perform(state, owner, { type: 'editCharacter', sheet: { miniature: update } });
   const loaded = JSON.parse(JSON.stringify(state));
   const teammate = inView(loaded, party);
   const edited = inView(loaded, owner);
-  assert.deepEqual(teammate.miniature, { ...first.miniature, hairStyle: 'tied' });
+  assert.deepEqual(teammate.miniature, { ...first.miniature, ...update });
   assert.equal(edited.appearance, 'A secret scar.');
   assert.equal(teammate.appearance, undefined);
   assert.equal(edited.ac, first.ac);
@@ -81,4 +82,20 @@ test('miniature edits survive saved campaign data and follow player visibility',
   for (const miniature of [{ height: 97 }, { eyeColor: 'blue' }, { build: 'giant' }, { showHelmet: 'yes' }, { unknown: true }]) {
     assert.throws(() => perform(state, owner, { type: 'editCharacter', sheet: { miniature } }), /valid miniature appearance/i);
   }
+});
+
+test('editing a legacy miniature fills in the selected species and lineage defaults', () => {
+  const state = newCampaign();
+  const owner = register(state, 'player', 'Keeper of dragons').session;
+  perform(state, owner, { type: 'createCharacter', name: 'Beryl', ancestryId: 'dragonborn' });
+  const actor = () => viewFor(state, owner).actors.find(entry => entry.id === owner.characterId);
+  assert.equal(actor().miniature, undefined);
+
+  const lineageId = 'draconic-ancestor-blue';
+  perform(state, owner, { type: 'editCharacter', sheet: { lineageId, miniature: { outfit: 'coat' } } });
+  assert.deepEqual(actor().miniature, { ...DEFAULT_MINIATURE, height: 77, skinTone: '#536da8', outfit: 'coat' });
+  assert.equal(actor().lineageId, lineageId);
+  const stored = normalizeMiniature({ height: 71, skinTone: '#ce9787' }, actor());
+  assert.equal(stored.height, 71);
+  assert.equal(stored.skinTone, '#ce9787');
 });

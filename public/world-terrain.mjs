@@ -2,7 +2,12 @@ import { color, cross, Mesh, mix, normalize, shade } from './world-mesh.mjs';
 import { CARDINAL_DIRECTIONS, elevationAt, getElevationConnections } from './map-geometry.mjs';
 import { armorAppearance, armorDetails, shieldMesh } from './world-equipment.mjs';
 import { miniatureHeight, normalizeMiniature } from './miniature.mjs';
-import { miniatureClothing, miniatureFace, miniatureWidths } from './world-avatar-style.mjs';
+import { miniatureClothing, miniatureFace, miniatureProportions, speciesDetails } from './world-avatar-style.mjs';
+import { resolveCreatureVisual } from './creature-appearance.mjs';
+import { creatureGeometry } from './world-creature-geometry.mjs';
+import { apeShape, beastShape, birdShape, dragonShape, reptileShape } from './world-creature-animals.mjs';
+import { aquaticShape, arthropodShape, elementalShape, serpentShape, tentacledShape } from './world-creature-forms.mjs';
+import { specialCreatureShape, humanoidDetails } from './world-creature-special.mjs';
 
 const PALETTE = {
   grass: [0.30, 0.37, 0.25],
@@ -429,8 +434,29 @@ function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
   return { hand: worldPoint(hand), grip: point(.11), tip };
 }
 
+const creatureShapes = {
+  dragon: dragonShape, wyvern: dragonShape, 'dragon-turtle': dragonShape, canine: beastShape, feline: beastShape,
+  bear: beastShape, hoofed: beastShape, 'winged-beast': beastShape, bird: birdShape, bat: birdShape, reptile: reptileShape,
+  dinosaur: reptileShape, ape: apeShape, spider: arthropodShape, insect: arthropodShape, crustacean: arthropodShape,
+  serpent: serpentShape, aquatic: aquaticShape, tentacled: tentacledShape, 'air-elemental': elementalShape,
+  'earth-elemental': elementalShape, 'fire-elemental': elementalShape, 'water-elemental': elementalShape,
+};
+const specialCreatureShapes = Object.fromEntries(
+  ['centaur', 'skeleton', 'specter', 'ooze', 'plant', 'fungus', 'swarm', 'animated-object', 'orb', 'mimic'].map(model => [model, specialCreatureShape]),
+);
+
+function creatureBounds(mesh, start, x, z, floor) {
+  let height = .28;
+  let radius = .32;
+  for (let i = start; i < mesh.values.length; i += 10) {
+    height = Math.max(height, mesh.values[i + 1] - floor);
+    radius = Math.max(radius, Math.hypot(mesh.values[i] - x, mesh.values[i + 2] - z));
+  }
+  return { height, radius };
+}
+
 export function actorMesh(mesh, actor, state, flags) {
-  const { moving, phase, gait } = state;
+  const { moving, phase, gait, airborne } = state;
   const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat } = flags;
@@ -442,10 +468,11 @@ export function actorMesh(mesh, actor, state, flags) {
   const amber = [0.93, 0.73, 0.40];
   const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
   const accent = color(actor.color, actor.kind === 'npc' ? [0.56, 0.43, 0.31] : faction);
+  const base = state.groundFloor ?? floorHeight;
   const shadow = [0.13, 0.15, 0.12, alive ? 0.42 : 0.26];
-  if (!climbing) mesh.ring(x + 0.07, floorHeight + 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
+  if (!climbing) mesh.ring(x + 0.07, base + 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
   if (!climbing && (hit || flags.active || flags.controlled)) {
-    mesh.ring(x, floorHeight + 0.061, z, 0.47, hit ? 0.052 : 0.031, flags.active ? amber : faction, 30);
+    mesh.ring(x, base + 0.061, z, 0.47, hit ? 0.052 : 0.031, flags.active ? amber : faction, 30);
   }
   if (!alive) {
     mesh.beam([x - 0.24, floorHeight + 0.09, z - 0.16], [x + 0.22, floorHeight + 0.09, z + 0.16], 0.105, shade(accent, 0.64), 5);
@@ -455,12 +482,18 @@ export function actorMesh(mesh, actor, state, flags) {
 
   const cosine = Math.cos(yaw);
   const sine = Math.sin(yaw);
-  const enemy = actor.kind === 'enemy';
   const player = actor.kind === 'player';
-  const design = player ? normalizeMiniature(actor.miniature) : null;
-  const heightScale = miniatureHeight(design);
-  const widthsAt = design ? miniatureWidths(design) : null;
-  const monster = String(actor.templateId ?? actor.monsterId ?? actor.name).toLowerCase();
+  const visual = player ? null : resolveCreatureVisual(actor);
+  const ancestry = player ? actor.ancestryId : ({ kobold: 'dragonborn', goblin: 'orc', giant: 'goliath', fiend: 'tiefling' })[visual.model];
+  const styles = { bandit: 'tunic', guard: 'mantle', caster: 'robe', pirate: 'coat', giant: 'tunic', undead: 'mantle' };
+  const design = player ? normalizeMiniature(actor.miniature, actor) : normalizeMiniature({
+    skinTone: visual.bodyColor, outfit: styles[visual.model] ?? 'cloak',
+    hairStyle: ['skeleton', 'construct', 'undead', 'kobold', 'fiend'].includes(visual.model) ? 'bald' : 'short',
+  });
+  const heightScale = player ? miniatureHeight(design) : visual.scale;
+  const proportions = miniatureProportions(design, ancestry);
+  const bodyColor = visual ? color(visual.bodyColor) : null;
+  const trimColor = visual ? color(visual.accentColor) : accent;
   const attack = action?.strength ?? 0;
   const stride = Math.sin(phase) * gait * (1 - attack);
   const lift = Math.cos(phase) * gait * (1 - attack);
@@ -471,14 +504,17 @@ export function actorMesh(mesh, actor, state, flags) {
   const crouch = (posture?.[7] ?? 0);
   const torsoTwist = posture?.[5] ?? 0;
   const seatDrop = (.55 * heightScale - (seat?.height ?? .36)) * sit;
-  const bob = flags.reducedMotion ? 0 : (1 - Math.cos(phase * 2)) * gait * 0.022;
+  const motion = flags.reducedMotion ? 0 : (state.now ?? 0) / 220;
+  const bob = flags.reducedMotion ? 0 : airborne ? Math.sin(motion) * .06 : (1 - Math.cos(phase * 2)) * gait * .022;
+  const shape = visual && (creatureShapes[visual.model] ?? specialCreatureShapes[visual.model]);
+  const origin = mesh.values.length;
   const point = (px, y, pz) => {
     const upper = Math.max(0, Math.min(1, (y - .22) / .54));
     const weight = upper * torsoTwist;
-    if (widthsAt) {
-      const [width, depth] = widthsAt(y);
-      px *= width;
-      pz *= depth;
+    if (!shape) [px, y, pz] = proportions(px, y, pz);
+    else {
+      pz -= attack * .12;
+      y += attack * .11;
     }
     const ox = px * Math.cos(weight) - pz * Math.sin(weight);
     const oz = pz * Math.cos(weight) + px * Math.sin(weight) - upper * lean + upper * (reaction?.shock ?? 0) * .085;
@@ -487,51 +523,31 @@ export function actorMesh(mesh, actor, state, flags) {
     const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));
     return [x + cosine * ox - sine * face, floorHeight + normalY, z + sine * ox + cosine * face];
   };
-  const pillar = (px, y, pz, start, end, height, tint, sides = 6, ratio = 1) => {
-    if (design) return mesh.pillar(px, y, pz, start, end, height, tint, sides, 0, ratio, point);
-    const [a, b, c] = point(px, y, pz);
-    mesh.pillar(a, b, c, start, end, height, tint, sides, yaw, ratio);
-  };
-  const box = (px, y, pz, width, height, depth, tint) => {
-    if (design) return mesh.box(px, y, pz, width, height, depth, tint, 0, point);
-    const [a, b, c] = point(px, y, pz);
-    mesh.box(a, b, c, width, height, depth, tint, yaw);
-  };
-  const limb = (start, end, width, tint) => {
-    if (design) mesh.beam(start, end, width, tint, 5, point);
-    else mesh.beam(point(...start), point(...end), width, tint, 5);
-  };
-  if (enemy && /wolf|hound|boar|rat|spider/.test(monster)) {
-    const fur = shade(accent, 0.85);
-    box(0, 0.27, 0.045, 0.31, 0.29, 0.60, fur);
-    const bite = action?.clip === 'bite' ? Math.max(0, posture[6]) : 0;
-    box(0, 0.43 + bite * .18, -0.33 - bite * .23, 0.21, 0.24, 0.26, shade(fur, 1.10));
-    box(0, 0.40 - bite * .20, -0.47 - bite * .28, 0.15, 0.10, 0.17, shade(fur, 0.70));
-    for (const side of [-1, 1]) {
-      pillar(side * 0.075, 0.62, -0.31, 0.055, 0, 0.16, shade(fur, 0.82), 4);
-      box(side * 0.101, 0.53, -0.42, 0.016, 0.028, 0.036, [0.98, 0.69, 0.25]);
-      for (const front of [-1, 1]) {
-        const swing = stride * side * front * 0.13;
-        const pawLift = Math.max(0, lift * side * front) * 0.076;
-        limb([side * 0.12, 0.32, front * 0.21], [side * 0.16, 0.07 + pawLift - bob, front * 0.25 + swing], 0.063, shade(fur, 0.80));
-      }
-    }
-    limb([0, 0.43, 0.31], [0.07, 0.56, 0.62], 0.047, fur);
-    return { height: .85 * (1 - fall * .76), hand: point(0, .54, -.40), tip: point(0, .54, -.51 - bite * .24) };
+  const geometry = creatureGeometry(mesh, point);
+  if (shape) {
+    const anchors = shape(geometry, { ...visual, body: bodyColor, trim: trimColor, stride, lift,
+      phase: airborne || !moving ? motion : phase, airborne, strike: attack });
+    return {
+      ...Object.fromEntries(Object.entries(anchors).map(([key, value]) => [key, point(...value)])),
+      ...creatureBounds(mesh, origin, x, z, floorHeight),
+      ground: [x, floorHeight + .05, z],
+    };
   }
-
-  const skin = design ? color(design.skinTone) : enemy ? [0.54, 0.48, 0.32] : [0.75, 0.56, 0.39];
+  const { box, pillar } = geometry;
+  const limb = (from, to, width, tint) => mesh.beam(from, to, width, tint, 5, point);
+  const skin = bodyColor ?? color(design.skinTone);
   const leather = [0.24, 0.19, 0.17];
   const steel = [0.54, 0.57, 0.54];
   const brass = [0.77, 0.60, 0.34];
-  const outfit = player || actor.armorId ? armorAppearance(actor.armorId, accent) : undefined;
-  const armor = outfit?.tint ?? shade(accent, 0.92);
+  const armorId = actor.armorId ?? (visual?.model === 'guard' ? 'chain-mail' : undefined);
+  const outfit = player || armorId ? armorAppearance(armorId, trimColor) : undefined;
+  const armor = outfit?.tint ?? shade(trimColor, .92);
   const shoulders = outfit?.detail ? shade(armor, 1.23) : shade(accent, 1.15);
   const leggings = outfit && !outfit.greaves ? shade(accent, .65) : shade(armor, .72);
-  const scale = enemy && /goblin|kobold/.test(monster) ? 0.84 : 1;
+  const scale = 1;
   for (const side of [-1, 1]) {
-    const footZ = climbing ? -.105 + side * Math.cos(phase) * .035 : stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
-    const footY = climbing ? .09 + Math.sin(phase) * side * .09 : Math.max(0, lift * side) * 0.080 - bob;
+    const footZ = airborne ? side * .09 + .07 : climbing ? -.105 + side * Math.cos(phase) * .035 : stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
+    const footY = airborne ? .18 : climbing ? .09 + Math.sin(phase) * side * .09 : Math.max(0, lift * side) * 0.080 - bob;
     const knee = [side * 0.124, 0.32 * scale + footY * 0.27 + sit * .13, footZ * 0.57 - 0.042 - sit * .13];
     box(side * 0.127, 0.049 + footY, footZ - 0.032, 0.134, 0.121, 0.236, leather);
     limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, leggings);
@@ -545,8 +561,8 @@ export function actorMesh(mesh, actor, state, flags) {
   if (outfit) armorDetails(mesh, (a, y, z) => point(a, y * scale, z), outfit);
   box(0, 0.60 * scale, 0, 0.42, 0.063, 0.29, leather);
   box(0, 0.605 * scale, -0.155, 0.070, 0.051, 0.025, brass);
-  if (design) miniatureClothing(mesh, point, design.outfit, accent, brass, { phase, gait, sit });
-  const humanoidWeapon = String(action?.event.weaponId || actor.weaponId || (enemy ? 'shortsword' : 'unarmed-strike'));
+  if (!['skeleton', 'construct'].includes(visual?.model)) miniatureClothing(mesh, point, design.outfit, trimColor, brass, { phase, gait, sit });
+  const humanoidWeapon = action?.event.weaponId || visual?.weaponId || actor.weaponId || 'unarmed-strike';
   const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
   const hand = posture ? [posture[0], posture[1] * scale, posture[2]] : idleHand;
   let offHand;
@@ -573,13 +589,8 @@ export function actorMesh(mesh, actor, state, flags) {
   }
   pillar(0, 0.91 * scale, -0.018, 0.101, 0.142, 0.115, skin, 6, 0.90);
   const headgear = design?.showHelmet === false ? undefined : outfit?.helmet;
-  if (design && !headgear) {
-    miniatureFace(mesh, point, { box, pillar, limb }, design, skin);
-  } else if (outfit && !headgear) {
-    pillar(0, 1.006 * scale, -.022, .12, .133, .17 * scale, skin, 7, .93);
-    pillar(0, 1.125 * scale, -.016, .143, .086, .117 * scale, leather, 7, .96);
-    box(0, 1.036 * scale, .064, .209, .127 * scale, .105, shade(leather, 1.13));
-    for (const side of [-1, 1]) box(side * .047, 1.08 * scale, -.14, .027, .021, .016, shade(leather, .65));
+  if (!headgear || ancestry === 'dragonborn') {
+    miniatureFace(mesh, point, { box, pillar, limb }, design, skin, ancestry, headgear);
   } else {
     const coif = headgear === 'coif';
     const helmet = headgear ? shade(armor, 1.15) : steel;
@@ -600,6 +611,9 @@ export function actorMesh(mesh, actor, state, flags) {
     }
   }
 
+  speciesDetails(mesh, point, { box, pillar, limb }, ancestry, skin, { phase, gait, sit, helmet: headgear });
+  if (visual) humanoidDetails(geometry, visual, skin, trimColor, motion, airborne);
+
   if (actor.shieldId) {
     const center = climbing ? [-.075, .73 * scale, .28] : [offHand[0] - .11, offHand[1] + .115, offHand[2] - .090];
     shieldMesh(mesh, point, center, climbing ? Math.PI : .49 + stride * .24, climbing ? -.27 : -.10 + stride * .11, accent);
@@ -613,9 +627,6 @@ export function actorMesh(mesh, actor, state, flags) {
   const weapon = climbing ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
-  if (enemy) {
-    limb([-0.105, 1.12 * scale, -0.01], [-0.19, 1.26 * scale, -0.04], 0.033, brass);
-    limb([0.105, 1.12 * scale, -0.01], [0.19, 1.26 * scale, -0.04], 0.033, brass);
-  }
-  return { ...weapon, height: ((1.31 * scale + bob - crouch) * heightScale - seatDrop) * (1 - fall * .76) };
+  return { ...weapon, ...creatureBounds(mesh, origin, x, z, floorHeight),
+    head: point(0, 1.10, -.10), center: point(0, .72, 0), ground: [x, floorHeight + .05, z] };
 }

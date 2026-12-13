@@ -8,6 +8,8 @@
   height: clamp(416px, 76svh, 1050px);
 }
 .editor-map-picker { padding: 11px 11px 3px; }
+.editor-history { padding: 4px 11px 8px; }
+.editor-history > .button { min-height: 32px; }
 .building-library { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .building-card {
   display: grid;

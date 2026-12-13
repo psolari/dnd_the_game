@@ -18,8 +18,17 @@ export function renderEditorMapPicker(maps, map, ui) {
   return `<div class="editor-map-picker">${field('Map to edit', `<select id="editor-map">${options.join('')}</select>`)}</div>`;
 }
 
+export function renderMapHistory(history, { action }) {
+  const { undo, redo } = history ?? {};
+  return `<div class="button-row editor-history" role="group" aria-label="Map edit history">
+    ${action(undo ? `Undo ${undo.label}` : 'Undo', 'undo-map-edit', { value: undo?.id, disabled: !undo })}
+    ${action(redo ? `Redo ${redo.label}` : 'Redo', 'redo-map-edit', { value: redo?.id, disabled: !redo })}
+  </div>`;
+}
+
 export function renderMapTools({ map, maps, encounter }, { action, escape, feedback, field, option, panelHeader }) {
-  const otherFloors = map && storeyOf(map).level === 0 && storeysOf(maps, map).length > 1;
+  const linkedFloors = map && storeysOf(maps, map).length > 1;
+  const otherFloors = linkedFloors && storeyOf(map).level === 0;
   const deleteBlocked = maps.length < 2 || otherFloors || encounter || map?.travel?.startedAt != null;
   const reason = otherFloors ? 'Delete this map’s other floors first.' : maps.length < 2 ? 'Keep at least one map in the campaign.'
     : encounter ? 'End the encounter before deleting this map.' : map?.travel?.startedAt != null ? 'Pause the journey before deleting this map.' : '';
@@ -35,6 +44,17 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
       ${field('Map name', `<input name="name" maxlength="64" value="${escape(map.name)}" required>`)}
       <button class="button ghost compact" type="submit">Rename map</button>${feedback()}
     </form></details>
+    <details><summary>Resize this map</summary>${map.travel?.startedAt != null ? '<p class="empty">Pause the journey to resize this map.</p>' : `
+      <form data-form="resize-map" data-map-id="${escape(map.id)}" class="form-stack">
+        <p class="empty">Change the right and bottom edges.${linkedFloors ? ' All linked floors resize together.' : ''}</p>
+        <div class="form-grid">
+          ${field('Width (tiles)', `<input name="width" type="number" min="6" max="48" value="${map.width}" required>`)}
+          ${field('Height (tiles)', `<input name="height" type="number" min="6" max="48" value="${map.height}" required>`)}
+        </div>
+        ${field(linkedFloors ? 'Fill new ground-floor tiles' : 'Fill new tiles', `<select name="fill">${mapLayouts['Blank maps'].map(([key, name]) => option(key, name)).join('')}</select>`)}
+        <label class="field check-field"><input type="checkbox" name="confirmCrop"> Allow terrain outside the new bounds to be cropped</label>
+        <button class="button ghost compact" type="submit">Resize map</button>${feedback()}
+      </form>`}</details>
     <details><summary>Delete this map</summary><div class="form-stack">
       <p class="empty">${reason || 'Creatures on this map are removed. Player characters and journal entries are kept.'}</p>
       ${action('Delete map', 'delete-map', { variant: 'danger', disabled: Boolean(deleteBlocked) })}

@@ -167,7 +167,6 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
   if (present(input.miniature)) {
     ensure(plain(input.miniature) && Object.entries(input.miniature).every(([key, value]) => validMiniatureField(key, value)),
       'Choose valid miniature appearance options.');
-    actor.miniature = { ...normalizeMiniature(actor.miniature), ...input.miniature };
   }
   if (present(input.name)) {
     const name = fieldText(input.name, 60);
@@ -196,6 +195,7 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
     ensure(input.lineageId === '' || species?.subspecies?.some(entry => entry.id === input.lineageId), 'Choose a lineage for this species.');
     actor.lineageId = input.lineageId;
   } else if (actor.lineageId && !species?.subspecies?.some(entry => entry.id === actor.lineageId)) delete actor.lineageId;
+  if (present(input.miniature)) actor.miniature = { ...normalizeMiniature(actor.miniature, actor), ...input.miniature };
   for (const [key, limit] of Object.entries(textLimits)) {
     if (present(input[key])) actor[key] = fieldText(input[key], limit);
   }

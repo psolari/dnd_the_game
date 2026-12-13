@@ -2,17 +2,18 @@ import { PROP_CATALOG, PROP_CATEGORIES, propSize, propTiles, propType } from './
 import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
+import { actorLevel } from './flight.mjs';
 
 export function propDistance(actor, object, map) {
   if (!actor) return Infinity;
-  const height = elevationAt(map, actor.x, actor.y);
+  const height = actorLevel(map, actor);
   return Math.min(...propTiles(object).map(tile => Math.max(Math.abs(tile.x - actor.x), Math.abs(tile.y - actor.y),
     Math.abs(elevationAt(map, tile.x, tile.y) - height)))) * 5;
 }
 
 export function itemUseLabel(item) {
   if (item?.healing) return 'Drink';
-  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', bell: 'Ring' })[item?.id];
+  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', bell: 'Ring', ale: 'Drink ale' })[item?.id];
 }
 
 export function objectUseLabel(object, actor) {

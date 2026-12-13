@@ -1,28 +1,92 @@
+.workbench-dialog[data-stage='appearance'] {
+  width: min(1040px, calc(100% - 28px));
+}
+
+.workbench-dialog[data-stage='appearance'] #workbench-content { scroll-padding-block-start: 52px; }
+
 .wb-miniature-layout {
+  --preview-height: clamp(280px, 53dvh, 466px);
   display: grid;
-  grid-template-columns: minmax(200px, .9fr) minmax(0, 1.15fr);
-  gap: clamp(10px, 2vw, 17px);
+  grid-template-columns: minmax(0, .82fr) minmax(0, 1.18fr);
+  gap: clamp(12px, 2vw, 22px);
   align-items: start;
 }
 
 .wb-miniature-view {
   position: sticky;
   top: 0;
-  z-index: 1;
+  z-index: 2;
   overflow: hidden;
   border: 1px solid #5c5039;
-  border-radius: 9px;
-  background: #25271e;
+  border-radius: 10px;
+  background: #25251d;
+}
+
+.wb-miniature-view-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  height: 44px;
+  padding-inline: 11px 8px;
+  border-bottom: 1px solid #514a38;
+}
+
+.wb-miniature-view-header strong {
+  color: var(--gold-light);
+  font: 700 clamp(16px, 1.8vw, 22px)/1 var(--serif);
+}
+
+.wb-miniature-modes, .wb-miniature-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--edge-bright);
+  border-radius: 7px;
+  background: #1d1c17;
+}
+
+.wb-miniature-modes button, .wb-miniature-tabs button {
+  min-height: 27px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.wb-miniature-modes button:hover, .wb-miniature-tabs button:hover { color: var(--text); }
+.wb-miniature-modes button[aria-pressed='true'], .wb-miniature-tabs button[aria-selected='true'] {
+  border-color: #7b6748;
+  background: #3d3325;
+  color: var(--gold-light);
 }
 
 .wb-miniature-surface {
-  background: radial-gradient(ellipse at 50% 33%, #555843, #323b2d 58%, #22281f 95%);
+  position: relative;
+  background: radial-gradient(ellipse at 50% 34%, #646951, #404938 56%, #262c24 100%);
+}
+
+.wb-miniature-surface::before {
+  position: absolute;
+  inset: 0;
+  background-image: linear-gradient(#e9d7a81a 1px, transparent 1px), linear-gradient(90deg, #e9d7a81a 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: center;
+  mask-image: radial-gradient(ellipse, #000, transparent 79%);
+  content: '';
+  pointer-events: none;
 }
 
 .wb-miniature-surface canvas {
+  position: relative;
   display: block;
   width: 100%;
-  height: clamp(260px, 46dvh, 400px);
+  height: var(--preview-height);
   cursor: grab;
   touch-action: pan-y;
 }
@@ -31,28 +95,231 @@
 
 .wb-miniature-rotation {
   display: flex;
+  align-items: center;
   justify-content: center;
-  gap: 7px;
-  padding: 8px;
+  gap: 8px;
+  height: 43px;
   border-top: 1px solid #514a38;
 }
 
-.wb-miniature-fields .wb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.wb-miniature-fields .wb-field input[type='range'] { padding: 0; accent-color: var(--gold); }
-.wb-field .wb-miniature-height { min-height: 0; font-size: 11px; }
+.wb-miniature-rotation .button { min-width: 90px; }
 
-@media (max-width: 650px) {
-  .wb-miniature-layout { grid-template-columns: minmax(0, 1fr); }
-  .wb-miniature-surface canvas { height: clamp(145px, 29dvh, 235px); }
-  .wb-miniature-rotation { padding: 5px; }
+.wb-miniature-helmet-note {
+  position: absolute;
+  inset: auto 0 44px;
+  margin: 0;
+  padding: 5px 8px;
+  background: #26271fe0;
+  color: #e2d7c2;
+  font-size: 11px;
+  text-align: center;
+  pointer-events: none;
 }
 
-@media (max-width: 650px) and (min-height: 541px) {
+.wb-miniature-fields {
+  display: grid;
+  gap: 11px;
+  min-width: 0;
+}
+
+.wb-miniature-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  box-shadow: 0 5px 10px #17151157;
+}
+
+.wb-miniature-tabs button { flex: 1; min-height: 37px; }
+
+.wb-miniature-panel {
+  display: grid;
+  gap: 16px;
+  padding: clamp(10px, 1.6vw, 17px);
+  border: 1px solid var(--edge-bright);
+  border-radius: 9px;
+  background: #28251e;
+}
+
+.wb-miniature-fields > .button { justify-self: start; }
+
+.wb-miniature-stature {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 4px 10px;
+}
+
+.wb-miniature-stature label, .wb-miniature-options legend {
+  color: #e6d9c2;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.wb-miniature-stature input {
+  grid-column: 1 / -1;
+  min-height: 26px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  accent-color: var(--gold);
+}
+
+.wb-miniature-height { color: var(--gold-light); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+.wb-miniature-options {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.wb-miniature-options legend { margin-bottom: 7px; padding: 0; }
+
+.wb-miniature-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.wb-miniature-options:is([data-style-picker='outfit'], [data-style-picker='build'], [data-style-picker='headDetail']) .wb-miniature-tiles {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.wb-miniature-tile {
+  position: relative;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  border: 1px solid #56503e;
+  border-radius: 7px;
+  background: #201f19;
+  color: #dcd2bf;
+  cursor: pointer;
+}
+
+.wb-miniature-tile canvas {
+  display: block;
+  width: 100%;
+  height: clamp(58px, 9.2dvh, 94px);
+  border-radius: 6px 6px 0 0;
+  background: radial-gradient(ellipse at 50% 42%, #585b45, #363a2d 78%);
+  object-fit: contain;
+}
+
+.wb-miniature-tile span {
+  display: grid;
+  min-height: 31px;
+  place-content: center;
+  padding: 5px 3px;
+  border-top: 1px solid #56503e;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 620;
+  line-height: 1.17;
+  text-align: center;
+}
+
+.wb-miniature-radio[type='radio'] {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.wb-miniature-tile:hover, .wb-miniature-swatch:hover { border-color: #a79367; }
+
+.wb-miniature-tile:has(input:checked) {
+  border-color: #d6ad6d;
+  background: #423422;
+  color: #f4dba9;
+}
+
+.wb-miniature-tile:has(input:checked)::after {
+  position: absolute;
+  inset: 5px 5px auto auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #eac78b;
+  box-shadow: 0 0 0 2px #26251dc4;
+  content: '';
+  pointer-events: none;
+}
+
+.wb-miniature-palette { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+
+.wb-miniature-swatch {
+  position: relative;
+  width: 29px;
+  height: 29px;
+  border: 1px solid #7b6e55;
+  border-radius: 6px;
+  background: var(--swatch);
+  cursor: pointer;
+}
+
+.wb-miniature-swatch:has(input:checked) {
+  border-color: #f2d092;
+  box-shadow: inset 0 0 0 2px #2c281d;
+}
+
+.wb-miniature-custom-color {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 31px;
+  padding: 1px 7px 1px 3px;
+  border: 1px solid var(--edge-bright);
+  border-radius: 6px;
+  background: #201f19;
+  cursor: pointer;
+  color: #ded2bc;
+  font-size: 11px;
+}
+
+.wb-miniature-custom-color input {
+  width: 25px;
+  height: 25px;
+  min-height: 0;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.wb-miniature-tile:has(input:focus-visible), .wb-miniature-swatch:has(input:focus-visible),
+.wb-miniature-custom-color:has(input:focus-visible), .wb-miniature-modes button:focus-visible, .wb-miniature-tabs button:focus-visible {
+  outline: 2px solid #f0ca80;
+  outline-offset: 2px;
+}
+
+@media (max-width: 690px) {
+  .workbench-dialog[data-stage='appearance'] { width: calc(100% - 14px); }
   .workbench-dialog[data-stage='appearance'] #workbench-content {
-    scroll-padding-block-start: calc(clamp(145px, 29dvh, 235px) + 48px);
+    scroll-padding-block-start: calc(clamp(122px, 25dvh, 205px) + 143px);
   }
+  .wb-miniature-layout {
+    --preview-height: clamp(122px, 25dvh, 205px);
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .wb-miniature-rotation .button { min-height: 32px; }
+  .wb-miniature-tabs { top: calc(var(--preview-height) + 89px); }
+  .wb-miniature-tile canvas { height: clamp(56px, 9dvh, 84px); }
+}
+
+@media (max-width: 370px) {
+  .wb-miniature-view-header { padding-inline: 7px; }
+  .wb-miniature-modes button { padding-inline: 5px; }
+  .wb-miniature-swatch { width: 26px; height: 26px; }
 }
 
 @media (max-height: 540px) {
-  .wb-miniature-view { position: static; }
+  .workbench-dialog[data-stage='appearance'] #workbench-content { scroll-padding-block-start: 0; }
+  .wb-miniature-view, .wb-miniature-tabs { position: static; }
 }
