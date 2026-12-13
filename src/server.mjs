@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { GameError, mapIdForSeat, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
+import { browserSession, migratePlayerAccounts } from './player-accounts.mjs';
 import { travelDistance } from '../public/travel-route.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -33,7 +34,11 @@ function load() {
   if (saved.version !== 1 || !Array.isArray(saved.maps) || !Array.isArray(saved.actors) || !saved.sessions) {
     throw new Error(`Unrecognized campaign save at ${saveFile}.`);
   }
+  migratePlayerAccounts(saved);
   for (const actor of saved.actors) migratePactMagic(actor);
+  for (const account of Object.values(saved.playerAccounts)) {
+    for (const actor of account.inactiveCharacters) migratePactMagic(actor);
+  }
   return saved;
 }
 
@@ -85,7 +90,7 @@ function sessionFor(token, state = campaign) {
   if (typeof token !== 'string' || !/^[a-zA-Z0-9_-]{43}$/.test(token)) {
     throw new GameError('Sign in to continue.', 401);
   }
-  const session = state.sessions[tokenDigest(token)];
+  const session = browserSession(state, tokenDigest(token));
   if (!session) throw new GameError('This browser session has expired. Sign in again.', 401);
   return session;
 }
@@ -106,7 +111,7 @@ function rateLimit(bucket, key, limit, windowMs) {
 }
 
 function sendView(stream, now = Date.now()) {
-  const session = campaign.sessions[stream.key];
+  const session = browserSession(campaign, stream.key);
   if (!session || stream.response.writableLength > 1024 * 1024) {
     stream.response.end();
     return;
@@ -272,7 +277,7 @@ const travelTicker = setInterval(() => {
     .map(map => [map.id, travelSlice(map, Math.floor(travelDistance(map.travel, now)))]));
   if (!routes.size) return;
   for (const stream of streams) {
-    const seat = campaign.sessions[stream.key];
+    const seat = browserSession(campaign, stream.key);
     if (!seat?.previewActorId && seat?.role !== 'player') continue;
     const slice = routes.get(mapIdForSeat(campaign, seat));
     if (slice && slice !== stream.travelSlice) sendView(stream, now);

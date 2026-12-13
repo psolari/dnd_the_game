@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { newCampaign, perform, register, tokenDigest } from '../src/game.mjs';
 
 const dmCode = 'test-hollowwatch-dm';
 const playerCode = 'test-hollowwatch-player';
@@ -416,6 +417,95 @@ test('players and the DM can prepare, explore, fight and resume a shared campaig
 
   const changedScene = await api(server.base, dmSession.token).action('activateMap', { mapId: dmSession.view.mapId });
   assert.equal(actorIn(changedScene, playerId).lastMove, undefined);
+});
+
+test('player name sign-in restores a private roster and the last active character', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-accounts-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const anon = api(server.base);
+  const first = await anon.join('player', '  Rowan  ', playerCode);
+  assert.equal(first.view.characterId, null);
+  const firstBrowser = api(server.base, first.token);
+  const started = await firstBrowser.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  const hazel = started.characterId;
+  const returned = await anon.join('player', 'rowan', playerCode);
+  assert.equal(returned.view.name, 'Rowan');
+  assert.equal(returned.view.characterId, hazel);
+  await anon.join('player', 'Rowan', 'wrong-code', [401]);
+  const otherBrowser = api(server.base, returned.token);
+
+  await otherBrowser.action('createCharacter', { name: 'Ash', classId: 'wizard' });
+  const withThree = await otherBrowser.action('createCharacter', { name: 'Elm', classId: 'cleric' });
+  assert.deepEqual(withThree.characters.map(character => character.name).sort(), ['Ash', 'Elm', 'Hazel']);
+  assert.equal(withThree.characterId, hazel);
+  const elm = withThree.characters.find(character => character.name === 'Elm').id;
+  assert.ok(!withThree.actors.some(actor => actor.id === elm));
+
+  const guest = await anon.join('player', 'Guest account', playerCode);
+  assert.deepEqual(guest.view.characters, []);
+  await api(server.base, guest.token).action('selectCharacter', { characterId: elm }, [404]);
+  const dm = api(server.base, (await anon.join('dm', 'Guide', dmCode)).token);
+  await dm.action('updateActor', { actorId: hazel, hp: 5 });
+  const guideView = await dm.state();
+  const foe = guideView.actors.find(actor => actor.mapId === guideView.mapId && actor.kind === 'enemy');
+  await dm.action('startCombat', { actorIds: [hazel, foe.id] });
+  await otherBrowser.action('selectCharacter', { characterId: elm }, [409]);
+  await dm.action('endCombat');
+  await dm.action('setVisionPreview', { actorId: hazel });
+  await otherBrowser.action('selectCharacter', { characterId: elm });
+  assert.equal((await firstBrowser.state()).characterId, elm);
+  assert.equal((await dm.state()).previewActorId, undefined);
+  await firstBrowser.action('move', { actorId: hazel, x: 1, y: 1 }, [403]);
+  assert.ok(!(await otherBrowser.state()).actors.some(actor => actor.id === hazel));
+
+  await server.stop();
+  server = await startServer(save);
+  const afterRestart = await api(server.base).join('player', 'Rowan', playerCode);
+  assert.equal(afterRestart.view.characterId, elm);
+  assert.equal(afterRestart.view.characters.length, 3);
+  const backToHazel = await api(server.base, afterRestart.token).action('selectCharacter', { characterId: hazel });
+  assert.equal(backToHazel.characterId, hazel);
+  assert.equal(actorIn(backToHazel, hazel).hp, 5);
+});
+
+test('legacy browser seats keep their characters and ownership when names collide', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-legacy-accounts-'));
+  const save = join(directory, 'campaign.json');
+  const state = newCampaign();
+  const first = register(state, 'player', 'Explorer');
+  const second = register(state, 'player', 'Duplicate placeholder');
+  perform(state, first.session, { type: 'createCharacter', name: 'Tern' });
+  perform(state, second.session, { type: 'createCharacter', name: 'Kestrel' });
+  perform(state, second.session, { type: 'saveJournalEntry', category: 'note', title: 'The old road' });
+  for (const { token, session } of [first, second]) {
+    const { id, role, characterId } = session;
+    state.sessions[tokenDigest(token)] = { id, role, characterId, name: 'Explorer' };
+  }
+  delete state.playerAccounts;
+  await writeFile(save, JSON.stringify(state));
+  const server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const anon = api(server.base);
+  const returning = await anon.join('player', 'EXPLORER', playerCode);
+  assert.deepEqual(returning.view.characters.map(actor => actor.name), ['Tern']);
+  const oldBrowser = await api(server.base, second.token).state();
+  assert.equal(oldBrowser.name, 'Explorer (2)');
+  assert.deepEqual(oldBrowser.characters.map(actor => actor.name), ['Kestrel']);
+  const duplicate = await anon.join('player', oldBrowser.name, playerCode);
+  assert.equal(duplicate.view.characterId, second.session.characterId);
+  assert.equal(duplicate.view.journal.find(entry => entry.title === 'The old road').canEdit, true);
+  assert.equal(returning.view.journal.find(entry => entry.title === 'The old road').canEdit, false);
+  const dm = await anon.join('dm', 'Guide', dmCode);
+  assert.equal(actorIn(dm.view, second.session.characterId).playerName, oldBrowser.name);
 });
 
 test('map objects support editing, discovery, looting, seats, doors, traps and linked scenes', { timeout: 15000 }, async t => {

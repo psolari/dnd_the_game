@@ -27,7 +27,7 @@ const FOG_BANKS = [
   { x: .18, y: .87, width: 1.46, height: .54, phase: 3.0, alpha: .26 },
 ];
 const FRAME_INTERVAL = 1000 / 30 - .25;
-const LIGHTNING_DURATION = .72;
+const LIGHTNING_DURATION = .5;
 const TAU = Math.PI * 2;
 
 function makeParticles() {
@@ -116,11 +116,19 @@ function drawFog(context, sprite, width, height, seconds, strength) {
 }
 
 function drawLightning(context, width, height, progress, origin, strength) {
-  const glow = context.createRadialGradient(width * origin, 0, 0, width * origin, 0, Math.max(width, height) * .75);
-  glow.addColorStop(0, 'rgb(182 207 255 / .85)');
-  glow.addColorStop(1, 'rgb(182 207 255 / 0)');
+  const flash = Math.min(progress / .1, 1) * (1 - progress) ** 2;
+  context.globalAlpha = flash * (.6 + .4 * strength);
+  context.fillStyle = 'rgb(201 221 255 / .56)';
+  context.fillRect(0, 0, width, height);
+
+  const skyX = width * origin;
+  const skyY = height * .06;
+  const radius = Math.max(width * .64, height * .8);
+  const glow = context.createRadialGradient(skyX, skyY, 0, skyX, skyY, radius);
+  glow.addColorStop(0, 'rgb(245 249 255 / .77)');
+  glow.addColorStop(.45, 'rgb(216 230 255 / .32)');
+  glow.addColorStop(1, 'rgb(190 213 255 / 0)');
   context.fillStyle = glow;
-  context.globalAlpha = Math.sin(Math.PI * progress) ** 2 * .24 * strength;
   context.fillRect(0, 0, width, height);
   context.globalAlpha = 1;
 }
@@ -151,8 +159,8 @@ export function createWeather(viewport, worldElement) {
   let lightningAt = 0;
   let lightningOrigin = 0;
 
-  function scheduleLightning(seconds) {
-    lightningAt = seconds + 7 + Math.random() * 7;
+  function scheduleLightning(seconds, first = false) {
+    lightningAt = seconds + (first ? 1.2 + Math.random() * .6 : 7 + Math.random() * 7);
     lightningOrigin = .2 + Math.random() * .6;
   }
 
@@ -167,7 +175,7 @@ export function createWeather(viewport, worldElement) {
       drawSnow(context, particles, width, height, seconds, strength);
     } else {
       const storm = weather.type === 'thunderstorm';
-      if (storm && seconds >= lightningAt) {
+      if (storm && !reducedMotion.matches && seconds >= lightningAt) {
         const progress = (seconds - lightningAt) / LIGHTNING_DURATION;
         if (progress < 1) drawLightning(context, width, height, progress, lightningOrigin, strength);
         else scheduleLightning(seconds);
@@ -226,7 +234,7 @@ export function createWeather(viewport, worldElement) {
     if (next.type === weather.type && next.intensity === weather.intensity) return;
     if (next.type !== weather.type) {
       elapsed = 0;
-      if (next.type === 'thunderstorm') scheduleLightning(0);
+      if (next.type === 'thunderstorm') scheduleLightning(0, true);
     }
     weather = next;
     canvas.hidden = weather.type === 'clear';

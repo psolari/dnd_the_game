@@ -55,7 +55,7 @@ Copy `.env.example` to `.env` and uncomment values as needed. On PowerShell use 
 | `HOST` | `0.0.0.0` | IP address the HTTP server listens on |
 | `PORT` | `3000` | HTTP port |
 | `DM_CODE` | Generated each launch | Code to enter the DM seat |
-| `PLAYER_CODE` | Generated each launch | Shared invitation code for new players |
+| `PLAYER_CODE` | Generated each launch | Shared code for player sign-in |
 | `SAVE_FILE` | `data/campaign.json` | Path to the campaign file |
 
 Set distinct, hard-to-guess access codes to reuse the same invites after restarting. Run the following once per code if you need random values.
@@ -64,9 +64,15 @@ Set distinct, hard-to-guess access codes to reuse the same invites after restart
 node -e "console.log(require('node:crypto').randomBytes(18).toString('base64url'))"
 ```
 
-Use one server process per save file. The server saves the campaign automatically when it changes. It keeps prepared maps, creature states, character sheets, combat, dice history, and existing browser seats. Keep a separate copy of the save file for backups. To restore one, stop the server, replace the configured save file with your backup, and start the server again. To run a second campaign, start a separate process with a different `PORT` and `SAVE_FILE`.
+Use one server process per save file. The server saves the campaign automatically when it changes. It keeps prepared maps, creature states, player accounts, character sheets, combat, and dice history. Keep a separate copy of the save file for backups. To restore one, stop the server, replace the configured save file with your backup, and start the server again. To run a second campaign, start a separate process with a different `PORT` and `SAVE_FILE`.
 
-A player's browser seat and character travel together. Return to the same server address and keep that browser's site data to resume automatically. To move to another profile or device, open the session menu and save the private seat recovery key, then choose **Recover seat** in the new browser. A recovery key grants access to that seat, so share only the player invite code with new players.
+### Sign in and switch characters
+
+Enter your **Player name** and the shared **Player invite code**. A new player name opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
+
+Click your player name in the header to open **Your characters**. Use **Create character** to add another character, then choose **Play** beside the character you want on the map. Your account plays one character at a time. Finish the encounter and pause travel before switching active characters.
+
+Existing player seats keep their characters and journal entries. If older seats used the same player name, the extra accounts get numbered names such as `Rowan (2)`. The DM can see each character’s player name in **Actors**. Players signed in on their original browser can see the name in their account menu.
 
 ## Running a session
 
@@ -165,7 +171,7 @@ Written objects you read are saved privately in your journal. Choose **Share wit
 
 ### Set the weather
 
-Choose **Scene → Weather** and select **Clear**, **Rain**, **Thunderstorm**, **Snow**, or **Fog** and an intensity. **Apply weather** updates the selected map for everyone there, including during travel. Weather is a visual effect.
+Choose **Scene → Weather** and select **Clear**, **Rain**, **Thunderstorm**, **Snow**, or **Fog** and an intensity. **Apply weather** updates the selected map for everyone there, including during travel. Thunderstorms briefly light up the map. Your browser's reduced-motion preference disables the flashes.
 
 ## Rules coverage
 

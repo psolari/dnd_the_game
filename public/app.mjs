@@ -20,12 +20,7 @@ const pendingAttacks = new Map();
 const sessionStorageKey = 'tablebound.session';
 const catalog = {};
 const workbenchDialog = $('#character-workbench');
-const workbench = characterWorkbench(workbenchDialog, {
-  catalog,
-  onSave: (actor, sheet, form) => actor
-    ? run('editCharacter', { actorId: actor.id, sheet }, form)
-    : run('createCharacter', { ...sheet, buildSheet: true }, form),
-});
+const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
 const terrains = {
   grass: '#697b49', stone: '#8b8780', wood: '#93714b', wall: '#74736a', water: '#426d77', tree: '#3e5c3c', road: '#8f7655', sand: '#b39965',
   rubble: '#777063', 'shallow-water': '#55928e', ice: '#a0c8ca', pit: '#333140', lava: '#dc6733', grate: '#666e75',
@@ -98,6 +93,7 @@ let detailSnapshot = '';
 let logSnapshot = '';
 let rosterSnapshot = '';
 let actionsSnapshot = '';
+let accountSnapshot;
 let noticeTimer;
 let moving = false;
 let joining = false;
@@ -218,10 +214,20 @@ function acceptView(next) {
     if (incoming?.startedAt != null && incoming.startedAt === current?.startedAt && incoming.sampledAt < current.sampledAt) return;
   }
   const wasPreview = isVisionPreview();
-  const changedPlayerScene = view && !isDM() && next.mapId !== view.mapId;
+  const needsFirstCharacter = !view && next.role === 'player' && !next.characterId;
+  const changedCharacter = view?.role === 'player' && view.characterId !== next.characterId;
+  const changedPlayerScene = view && !isDM() && (changedCharacter || next.mapId !== view.mapId);
   if (changedPlayerScene) {
     pendingAttacks.clear();
     diceTray.reset();
+  }
+  if (changedCharacter) {
+    selectedId = null;
+    selectedObjectId = null;
+    preparedSpell = null;
+    selectedSpellSlot = '';
+    sheetTab = 'sheet';
+    playerCamera = 'follow';
   }
   const previousEntries = new Set((view?.log ?? []).map(({ id }) => id));
   const fresh = view && !changedPlayerScene && wasPreview === Boolean(next.previewActorId)
@@ -258,6 +264,7 @@ function acceptView(next) {
   if (selectedObjectId && (!selectedObject() || !visibleInRoom(selectedObject()))) selectedObjectId = null;
   render(combatAnimations);
   if (reading) openReading(reading.reading, reading.journalEntryId);
+  if (needsFirstCharacter) workbench.show();
 }
 
 function openReading(reading, entryId) {
@@ -320,20 +327,33 @@ async function run(type, payload = {}, form) {
   }
 }
 
+async function saveCharacter(actor, sheet, form) {
+  if (actor) return run('editCharacter', { actorId: actor.id, sheet }, form);
+  const alreadyPlaying = Boolean(view?.characterId);
+  const saved = await run('createCharacter', { ...sheet, buildSheet: true }, form);
+  if (saved && alreadyPlaying && workbenchDialog.open) {
+    workbenchDialog.addEventListener('close', () => {
+      if (view?.role === 'player') openSession();
+    }, { once: true });
+  }
+  return saved;
+}
+
 function renderJoin() {
+  const dm = roleChoice === 'dm';
   return `<div class="detail-content">
-    <div class="detail-hero"><h2>Join the table</h2><p>Choose a role and enter the code from your host.</p></div>
+    <div class="detail-hero"><h2>Join the table</h2><p data-join-hint>${dm ? 'Enter the code for your DM seat.' : 'Use the same player name to return to your characters.'}</p></div>
     <div class="role-options" role="group" aria-label="Role">
       <button type="button" data-action="join-role" data-value="player" class="${roleChoice === 'player' ? 'active' : ''}" aria-pressed="${roleChoice === 'player'}">Adventurer</button>
       <button type="button" data-action="join-role" data-value="dm" class="${roleChoice === 'dm' ? 'active' : ''}" aria-pressed="${roleChoice === 'dm'}">Dungeon Master</button>
     </div>
     <form data-form="join" class="form-stack">
-      ${field('Display name', '<input name="name" required maxlength="32" autocomplete="nickname" placeholder="Your name">')}
-      <label class="field"><span data-join-code-label>${roleChoice === 'dm' ? 'DM code' : 'Player code'}</span><input name="code" type="password" maxlength="200" autocomplete="current-password" placeholder="Table code"></label>
+      <label class="field"><span data-join-name-label>${dm ? 'Display name' : 'Player name'}</span><input name="name" required maxlength="40" autocomplete="username" placeholder="Your name"></label>
+      <label class="field"><span data-join-code-label>${dm ? 'DM code' : 'Player invite code'}</span><input name="code" type="password" required maxlength="200" autocomplete="current-password" placeholder="Table code"></label>
       <button type="submit" class="button">${icon('arrow')} Enter campaign</button>
       ${feedback()}
     </form>
-    <details><summary>Recover an existing seat</summary>
+    <details data-dm-recovery${dm ? '' : ' hidden'}><summary>Recover a DM seat</summary>
       <form data-form="recover" class="form-stack">
         ${field('Seat recovery key', '<input name="key" type="password" maxlength="200" required autocomplete="off" spellcheck="false">')}
         <button type="submit" class="button ghost compact">Recover seat</button>
@@ -541,7 +561,8 @@ function renderActors() {
   return `<div class="detail-content">
     ${panelHeader('Scene actors', 'users')}
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">Place an actor using Scene tools.</p>'}</div>
-    ${selected ? `${actorLoad(actor)}${actor.kind === 'player' ? action('Adjust exhaustion', 'edit-health', { value: actor.id }) : ''}<form data-form="update-actor" class="form-stack">
+    ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
+    ${actorLoad(actor)}${actor.kind === 'player' ? action('Adjust exhaustion', 'edit-health', { value: actor.id }) : ''}<form data-form="update-actor" class="form-stack">
       ${field('Name', `<input name="name" maxlength="${actor.kind === 'player' ? 60 : 48}" required value="${escape(actor.name)}">`)}
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
       ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}</div>
@@ -945,6 +966,8 @@ function render(combatAnimations = []) {
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
   $('#session-label').textContent = view ? (isDM() ? 'Dungeon Master' : view.name || 'Adventurer') : 'Join table';
+  $('#session-control').title = view?.role === 'player' ? 'Player account and characters' : 'Table session';
+  if (dialog.open && view) renderSession();
   $('#open-journal').hidden = !view;
   journalPanel.update(view, map);
   if ($('#reading-dialog').open) updateReadingActions();
@@ -982,22 +1005,54 @@ function setJoinRole(role) {
     button.classList.toggle('active', chosen);
     button.setAttribute('aria-pressed', String(chosen));
   }
-  for (const label of document.querySelectorAll('[data-join-code-label]')) label.textContent = role === 'dm' ? 'DM code' : 'Player code';
+  const dm = role === 'dm';
+  for (const label of document.querySelectorAll('[data-join-name-label]')) label.textContent = dm ? 'Display name' : 'Player name';
+  for (const label of document.querySelectorAll('[data-join-code-label]')) label.textContent = dm ? 'DM code' : 'Player invite code';
+  for (const hint of document.querySelectorAll('[data-join-hint]')) {
+    hint.textContent = dm ? 'Enter the code for your DM seat.' : 'Use the same player name to return to your characters.';
+  }
+  for (const details of document.querySelectorAll('[data-dm-recovery]')) details.hidden = !dm;
 }
 
-function openSession() {
+function renderAccountCharacters() {
+  const entries = (view.characters ?? []).map(character => {
+    const control = character.id === view.characterId ? '<span class="account-playing">Playing</span>'
+      : `<button type="button" class="button ghost compact" data-action="select-character" data-value="${escape(character.id)}"
+          aria-label="Play ${escape(character.name)}">Play</button>`;
+    return `<li>${actorIcon(character)}
+      <div><strong>${escape(character.name)}</strong><small>Level ${escape(character.level)} · ${escape(lookupName('classes', character.classId))}</small></div>
+      ${control}</li>`;
+  }).join('');
+  return `<section class="account-characters" aria-labelledby="account-characters-title">
+    <h3 id="account-characters-title">Your characters</h3>
+    ${entries ? `<ul class="account-roster">${entries}</ul>` : '<p>Create a character to join the table.</p>'}
+    ${action('Create character', 'open-character', { icon: 'plus', disabled: !list('classes').length })}
+    ${feedback()}
+  </section>`;
+}
+
+function renderSession() {
+  const key = view && JSON.stringify([view.role, view.name, view.characterId, view.characters, list('classes').length]);
+  if (key && accountSnapshot === key) return;
+  accountSnapshot = key;
   const body = $('#session-dialog-body');
+  $('#dialog-title').textContent = !view ? 'Join the table' : isDM() ? 'Table session' : 'Player account';
   body.innerHTML = view ? `<div class="session-detail">
-    <p>Connected as <strong>${escape(view.name)}</strong> · ${isDM() ? 'Dungeon Master' : 'Adventurer'}</p>
+    <p>Signed in as <strong>${escape(view.name)}</strong></p>
+    ${isDM() ? '' : renderAccountCharacters()}
     ${field('Campaign address', `<input id="invite-url" readonly value="${escape(location.origin + location.pathname)}">`)}
-    <div class="button-row">${action('Copy address', 'copy-invite')}${action('Leave table', 'leave', { variant: 'danger' })}</div>
-    <details><summary>Seat recovery key</summary><div class="form-stack">
+    <div class="button-row">${action('Copy address', 'copy-invite')}${action('Sign out', 'leave', { variant: 'danger' })}</div>
+    ${isDM() ? `<details><summary>DM seat recovery key</summary><div class="form-stack">
       <p>Save this private key to resume your seat from another browser or after leaving the table.</p>
       ${field('Private key', `<input id="recovery-key" type="password" readonly value="${escape(token)}">`)}
       ${action('Copy recovery key', 'copy-key')}
-    </div></details>
+    </div></details>` : ''}
     <p class="form-feedback" id="copy-feedback" role="status"></p>
   </div>` : renderJoin();
+}
+
+function openSession() {
+  renderSession();
   if (!dialog.open) dialog.showModal();
 }
 
@@ -1018,6 +1073,7 @@ function leave() {
   dmRoofs = false;
   saveToken('');
   view = null;
+  accountSnapshot = undefined;
   activeMapId = null;
   editorMapId = null;
   lastRevision = -1;
@@ -1073,6 +1129,7 @@ async function recover(form, fields) {
   feedbackNode.textContent = '';
   try {
     const result = await request('/api/state', { headers: { Authorization: `Bearer ${key}` } });
+    if (result.role !== 'dm') throw new Error('Use your player name and invite code to sign in.');
     saveToken(key);
     dialog.close();
     lastRevision = -1;
@@ -1505,7 +1562,18 @@ document.addEventListener('click', async (event) => {
   if (command.startsWith('preset-') && isDM()) return presetPanel.action(command, value, button);
   if (command === 'travel-toggle' && isDM()) return run('setTravelMotion', { mapId: viewedMap()?.id, moving: value === 'resume' });
   if (command === 'clear-map-anchor') { mapAnchor = null; render(); }
-  if (command === 'open-character' && !isDM() && !view.characterId) workbench.show();
+  if (command === 'open-character' && !isDM()) {
+    if (dialog.open) dialog.close();
+    workbench.show();
+  }
+  if (command === 'select-character' && !isDM()) {
+    button.disabled = true;
+    try {
+      if (await run('selectCharacter', { characterId: value }, $('#session-dialog-body'))) dialog.close();
+    } finally {
+      button.disabled = false;
+    }
+  }
   if (command === 'edit-sheet' || command === 'edit-health') {
     const actor = actorBy(value);
     if (actor?.kind === 'player' && (isDM() || actor.id === view.characterId)) workbench.show(actor, command === 'edit-health' ? 'abilities' : 'origins');
@@ -1746,6 +1814,7 @@ async function start() {
   const catalogRequest = request('/api/catalog').then((data) => {
     Object.assign(catalog, data);
     render();
+    if (view?.role === 'player' && !view.characterId && !dialog.open) workbench.show();
     if (!token) connection('Ready to join', 'live');
   }).catch((error) => { if (!token) { connection('Server unavailable'); notice(error.message, true); } });
   if (token) {

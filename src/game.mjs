@@ -11,6 +11,7 @@ import { presetActions, presetView } from './presets.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, travelActionBlocked } from './travel.mjs';
 import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
+import { playerAccountForCharacter, playerAccountNamed } from './player-accounts.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import {
   TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight,
@@ -62,6 +63,7 @@ export function newCampaign() {
     mapId: starter.mapId,
     maps: starter.maps,
     actors: starter.placements.map(makePlacement),
+    playerAccounts: {},
     sessions: {},
     encounters: {},
     log: [],
@@ -71,11 +73,27 @@ export function newCampaign() {
 
 export function register(state, role, name) {
   requireGame(role === 'dm' || role === 'player', 'Choose Dungeon Master or player.');
-  requireGame(Object.keys(state.sessions).length < 128,
-    'This campaign has reached its limit of saved browser seats.', 409);
+  const displayName = text(name, 40, role === 'player' ? 'a player name' : 'a display name');
+  requireGame(role !== 'player' || name.trim().length <= 40, 'Keep your player name to 40 characters or fewer.');
+  const accounts = state.playerAccounts ??= {};
+  let session = role === 'player' ? playerAccountNamed(state, displayName) : undefined;
+  if (!session) {
+    const dungeonMasters = Object.values(state.sessions).filter(seat => seat.role === 'dm').length;
+    requireGame(Object.keys(accounts).length + dungeonMasters < 128, 'This campaign has reached its account limit.', 409);
+    session = { id: randomUUID(), role, name: displayName, characterId: null };
+    if (role === 'player') {
+      session.inactiveCharacters = [];
+      accounts[session.id] = session;
+    }
+  }
   const token = randomBytes(32).toString('base64url');
-  const session = { id: randomUUID(), role, name: text(name, 40, 'a display name'), characterId: null };
-  state.sessions[tokenDigest(token)] = session;
+  if (role === 'player') {
+    state.sessions[tokenDigest(token)] = { accountId: session.id };
+    const browsers = Object.keys(state.sessions).filter(digest => state.sessions[digest].accountId === session.id);
+    for (const digest of browsers.slice(0, Math.max(0, browsers.length - 16))) delete state.sessions[digest];
+  } else {
+    state.sessions[tokenDigest(token)] = session;
+  }
   return { token, session };
 }
 
@@ -133,7 +151,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const preview = session.role === 'dm' && viewer;
   const full = session.role === 'dm' && !preview;
   const viewerId = viewer?.id;
-  const viewerSessionId = preview ? Object.values(state.sessions).find(seat => seat.characterId === preview.id)?.id : session.id;
+  const viewerSessionId = preview ? playerAccountForCharacter(state, preview.id)?.id : session.id;
   const restricted = !full && sceneVision(active).enabled;
   const scene = active && !full ? projectTravelMap(active, { restricted, now }) : null;
   const field = restricted ? visibleTo(state, scene, viewer) : null;
@@ -178,11 +196,19 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   })) : undefined;
   return {
     revision: state.revision, role: session.role, name: session.name, characterId: session.characterId,
+    ...(session.role === 'player' ? {
+      characters: [...(viewer ? [viewer] : []), ...(session.inactiveCharacters ?? [])].map(({ id, name, classId, level, color }) => ({
+        id, name, classId, level, color,
+      })),
+    } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? { ...presetView(state), encounters } : {}),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map((actor) => {
-      if (full || actor.id === viewerId) return actor.kind === 'player' ? { ...actor, load: rules.carryingLoad(actor) } : actor;
+      if (full || actor.id === viewerId) return actor.kind === 'player' ? {
+        ...actor, load: rules.carryingLoad(actor),
+        ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
+      } : actor;
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove, weaponId, seatedAt, light } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && field.at(point.x, point.y) >= SIGHT.darkvision));
@@ -989,16 +1015,57 @@ const sharedActions = {
 
   createCharacter(state, session, data) {
     requireGame(session.role === 'player', 'Join as a player to create a character.', 403);
-    requireGame(!session.characterId, 'You already have a character in this campaign.', 409);
     const map = findMap(state);
-    const spot = openSquare(state, map);
+    const spot = session.characterId ? map.spawn : openSquare(state, map);
     const definition = { ...data, name: text(data.name, 60, 'a character name') };
     const sheet = data.buildSheet ? createBuiltCharacter(definition) : rules.makeCharacter(definition);
-    const color = sheet.color ?? PLAYER_COLORS[state.actors.filter(({ kind }) => kind === 'player').length % PLAYER_COLORS.length];
+    const activeCount = state.actors.filter(({ kind }) => kind === 'player').length;
+    const inactiveCount = Object.values(state.playerAccounts ?? {}).reduce((count, account) => count + account.inactiveCharacters.length, 0);
+    const color = sheet.color ?? PLAYER_COLORS[(activeCount + inactiveCount) % PLAYER_COLORS.length];
     const actor = { ...sheet, ...spot, id: randomUUID(), kind: 'player', mapId: map.id, color, hidden: false };
+    if (session.characterId) {
+      session.inactiveCharacters.push(actor);
+      return;
+    }
     state.actors.push(actor);
     session.characterId = actor.id;
-    tell(state, `${actor.name} joins the party.`);
+    tell(state, `${actor.name} joins the party.`).mapId = map.id;
+  },
+
+  selectCharacter(state, session, data) {
+    requireGame(session.role === 'player', 'Only players can choose a character from their account.', 403);
+    requireGame(typeof data.characterId === 'string', 'Choose a character.');
+    if (session.characterId === data.characterId) return false;
+    const index = session.inactiveCharacters.findIndex(actor => actor.id === data.characterId);
+    requireGame(index >= 0, 'That character is unavailable.', 404);
+    const next = session.inactiveCharacters[index];
+    const currentIndex = state.actors.findIndex(actor => actor.id === session.characterId);
+    const current = state.actors[currentIndex];
+    const origin = current && findMap(state, current.mapId);
+    const destination = findMap(state, next.mapId);
+    requireGame(origin?.travel?.startedAt == null && destination.travel?.startedAt == null,
+      'Pause the journey before switching characters.', 409);
+    requireGame(!encounterAt(state, destination.id) && (!current
+      || !encounterAt(state, origin.id)?.order?.some(turn => turn.id === current.id)),
+      'Finish the encounter before switching characters.', 409);
+    const spot = isWalkable(destination, next.x, next.y) && !occupied(state, destination.id, next.x, next.y, current?.id)
+      ? { x: next.x, y: next.y } : openSquare(state, destination, next, current?.id);
+
+    session.inactiveCharacters.splice(index, 1);
+    if (current) {
+      delete current.lastMove;
+      delete current.seatedAt;
+      session.inactiveCharacters.push(current);
+      state.actors.splice(currentIndex, 1, next);
+      for (const seat of Object.values(state.sessions)) {
+        if (seat.previewActorId === current.id) delete seat.previewActorId;
+      }
+    } else {
+      state.actors.push(next);
+    }
+    Object.assign(next, spot);
+    session.characterId = next.id;
+    tell(state, `${next.name} is now in play.`).mapId = destination.id;
   },
 
   editCharacter(state, session, data) {
