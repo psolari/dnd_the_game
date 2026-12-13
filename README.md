@@ -208,6 +208,13 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 ## Backlog
 
 - Positional sound.
+- Expand the DM's custom NPC and enemy creation tools to let them edit attacks, creature type, abilities, and other stat block details during creation.
+- Add a dedicated appearance screen to player character creation for customising the 3D character's height, size, body type, clothing, and other visual details.
+- Keep characters on the tiles chosen before a journey starts, so the party can set its formation while paused and hold those positions during travel.
+- Restore click-and-drag camera controls in the main DM map view, where the DM directs the scene without piloting a character.
+- Make terrain and object edits to travel maps persist when travel starts and repeat with the route scenery.
+- Let the DM adjust the travel speed of an existing map.
+- Let the DM delete maps.
 
 ## Verification
 
