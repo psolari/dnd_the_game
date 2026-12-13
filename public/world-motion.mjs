@@ -1,5 +1,6 @@
 import { elevationAt, elevationLinkAt, surfaceAt } from './map-geometry.mjs';
 import { isAirborne } from './flight.mjs';
+import { gridWidth } from './creature-size.mjs';
 
 const tileCenter = coordinate => coordinate + 0.5;
 const horizontalDistance = (first, second) => Math.hypot(second.x - first.x, second.z - first.z);
@@ -172,10 +173,12 @@ export function advancePose(pose, now) {
 }
 export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false } = {}) {
   const step = pose.path[0];
+  const offset = (gridWidth(actor) - 1) / 2;
   const groundFloor = surfaceAt(map, pose.x, pose.z);
   const airborne = Number.isFinite(pose.altitude);
   if (!step?.ladder) {
-    const visual = { ...pose, groundFloor, airborne, floor: pose.altitude ?? groundFloor, now: reducedMotion ? 0 : now };
+    const visual = { ...pose, x: pose.x + offset, z: pose.z + offset, groundFloor, airborne,
+      floor: pose.altitude ?? groundFloor, now: reducedMotion ? 0 : now };
     if (airborne) return { ...visual, gait: 0 };
     if (map.travel?.startedAt == null || actor?.kind !== 'player') return visual;
 
@@ -194,7 +197,7 @@ export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false
   const at = slide < .17 ? slide / .17 * .25 : slide < .84 ? .25 : .25 + (slide - .84) / .16 * .75;
   const fraction = ascend ? at : 1 - at;
   const dx = step.x - from.x, dz = step.z - from.z;
-  return { ...pose, groundFloor, airborne, now: reducedMotion ? 0 : now, x: from.x + dx * fraction, z: from.z + dz * fraction,
+  return { ...pose, groundFloor, airborne, now: reducedMotion ? 0 : now, x: from.x + dx * fraction + offset, z: from.z + dz * fraction + offset,
     floor: Math.min(lower, upper) + height * Math.abs(upper - lower),
     climb: height > 0 && height < 1, yaw: Math.atan2(ascend ? dx : -dx, ascend ? -dz : dz),
     phase: height * Math.abs(upper - lower) * Math.PI * 2.8 };

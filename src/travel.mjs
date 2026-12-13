@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { materializeRoute, travelDistance, TRAVEL_BLUEPRINTS } from '../public/travel-route.mjs';
 import { propTiles, propType } from '../public/prop-catalog.mjs';
 import { standardObject } from './map-prefabs.mjs';
-import { isWalkable } from './maps.mjs';
+import { groundSpaceOpen, nearestGroundSpace } from './creature-space.mjs';
 import { encounterAt } from './encounters.mjs';
 import { computeVisibility, SIGHT } from './vision.mjs';
 
@@ -126,21 +126,18 @@ function captureRouteEdits(map, travel) {
 
 function repairPartyPositions(state, map) {
   const players = state.actors.filter(actor => actor.mapId === map.id && actor.kind === 'player');
-  const displaced = players.filter(actor => !isWalkable(map, actor.x, actor.y));
+  const displaced = players.filter(actor => !groundSpaceOpen(state, map, actor));
   if (!displaced.length) return;
-  const occupied = new Set(players.map(actor => `${actor.x},${actor.y}`));
-  const candidates = [];
-  for (let y = 0; y < map.height; y++) {
-    for (let x = 0; x < map.width; x++) {
-      if (isWalkable(map, x, y) && !occupied.has(`${x},${y}`)) candidates.push({ x, y });
-    }
-  }
-  if (displaced.length > candidates.length) throw new TravelError('This route does not have enough room for the whole party.', 409);
+  const reserved = [];
+  const placements = [];
   for (const actor of displaced) {
-    const distance = point => Math.max(Math.abs(point.x - actor.x), Math.abs(point.y - actor.y));
-    const nearest = candidates.reduce((best, point, index) =>
-      distance(point) < distance(candidates[best]) ? index : best, 0);
-    Object.assign(actor, candidates.splice(nearest, 1)[0]);
+    const spot = nearestGroundSpace(state, map, actor, { reserved });
+    if (!spot) throw new TravelError('This route does not have enough room for the whole party.', 409);
+    reserved.push({ ...spot, size: actor.size });
+    placements.push({ actor, spot });
+  }
+  for (const { actor, spot } of placements) {
+    Object.assign(actor, spot);
     delete actor.altitude;
     delete actor.lastMove;
     delete actor.seatedAt;

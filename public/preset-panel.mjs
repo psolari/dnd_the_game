@@ -1,9 +1,10 @@
-import { MAX_GROUP_MEMBERS, MAX_PIECE_SIZE, presetSize, rotatePresetPoint, selectionBounds } from './preset-geometry.mjs';
+import { MAX_GROUP_MEMBERS, MAX_PIECE_SIZE, presetSize, rotatePresetCreature, selectionBounds } from './preset-geometry.mjs';
 import { confirmAction } from './action-confirmation.mjs';
+import { gridWidth, spacesOverlap, spaceTiles } from './creature-size.mjs';
 
 const tools = new Set(['preset-capture', 'preset-stamp', 'preset-spawn']);
 
-export function createPresetPanel({ getView, getMap, render, run, activate, notice }) {
+export function createPresetPanel({ getView, getMap, getCreatureSize, render, run, activate, notice }) {
   let mapScope;
   let selection = [];
   let placement = null;
@@ -62,7 +63,8 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
     const preset = selectedPreset();
     if (!preset) return null;
     const { width, height } = presetSize(preset.width, preset.height, placement.rotation);
-    const shape = preset.members?.map(member => rotatePresetPoint(member, preset.width, preset.height, placement.rotation))
+    const shape = preset.members?.flatMap(member => spaceTiles({ ...member,
+      ...rotatePresetCreature(member, preset.width, preset.height, placement.rotation) }))
       ?? Array.from({ length: width * height }, (_, index) => ({ x: index % width, y: Math.floor(index / width) }));
     return { shape, width, height };
   }
@@ -167,16 +169,15 @@ export function createPresetPanel({ getView, getMap, render, run, activate, noti
       notice(`Choose a creature and add up to ${MAX_GROUP_MEMBERS - group.length} more to this group.`, true);
       return;
     }
-    const occupied = new Set(group.map(member => `${member.x},${member.y}`));
+    const size = getCreatureSize(monsterId);
+    const columns = [ { size }, ...group ].some(member => gridWidth(member) > 1) ? 13 : 4;
     const next = [];
-    for (let index = 0; next.length < count; index++) {
-      const x = index % 4;
-      const y = Math.floor(index / 4);
-      if (!occupied.has(`${x},${y}`)) {
-        next.push({ key: ++memberKey, monsterId, x, y, hidden: false, name: '' });
-      }
+    for (let index = 0; index < columns * 13 && next.length < count; index++) {
+      const point = { x: index % columns, y: Math.floor(index / columns), size };
+      if (![...group, ...next].some(member => spacesOverlap(member, point))) next.push(point);
     }
-    group = [...group, ...next];
+    if (next.length < count) return notice('Adjust the formation offsets to make room for these creatures.', true);
+    group = [...group, ...next.map(point => ({ ...point, key: ++memberKey, monsterId, hidden: false, name: '' }))];
     render();
   }
 

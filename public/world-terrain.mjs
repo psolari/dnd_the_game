@@ -9,6 +9,7 @@ import { apeShape, beastShape, birdShape, dragonShape, reptileShape } from './wo
 import { aquaticShape, arthropodShape, elementalShape, serpentShape, tentacledShape } from './world-creature-forms.mjs';
 import { specialCreatureShape, humanoidDetails } from './world-creature-special.mjs';
 import { drinkingGrip, heldTankard } from './world-tankard.mjs';
+import { sizeModelScale, spaceWidth } from './creature-size.mjs';
 
 const PALETTE = {
   grass: [0.30, 0.37, 0.25],
@@ -471,15 +472,31 @@ export function actorMesh(mesh, actor, state, flags) {
   const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
   const accent = color(actor.color, actor.kind === 'npc' ? [0.56, 0.43, 0.31] : faction);
   const base = state.groundFloor ?? floorHeight;
+  const space = spaceWidth(actor);
+  const widthScale = sizeModelScale(actor.size);
   const shadow = [0.13, 0.15, 0.12, alive ? 0.42 : 0.26];
-  if (!climbing) mesh.ring(x + 0.07, base + 0.053, z + 0.08, alive ? 0.44 : 0.56, alive ? 0.44 : 0.56, shadow, 18, 0.69);
-  if (!climbing && (hit || flags.active || flags.controlled)) {
-    mesh.ring(x, base + 0.061, z, 0.47, hit ? 0.052 : 0.031, flags.active ? amber : faction, 30);
+  if (!climbing) mesh.ring(x + 0.07, base + 0.053, z + 0.08, space * (alive ? .44 : .56), space * (alive ? .44 : .56), shadow, 18, .69);
+  if (!climbing && (space !== 1 || hit || flags.active || flags.controlled)) {
+    const tint = flags.active ? amber : faction;
+    const radius = space / 2 - .031;
+    const rim = hit || flags.active || flags.controlled ? .033 : .018;
+    if (space === 1) mesh.ring(x, base + .061, z, radius, rim, tint, 30);
+    else {
+      const height = base + .062;
+      const edge = hit || flags.active || flags.controlled ? tint : [...tint, .69];
+      mesh.box(x, height, z - radius, space - .062, .002, rim, edge);
+      mesh.box(x, height, z + radius, space - .062, .002, rim, edge);
+      mesh.box(x - radius, height, z, rim, .002, space - .062, edge);
+      mesh.box(x + radius, height, z, rim, .002, space - .062, edge);
+    }
   }
   if (!alive) {
-    mesh.beam([x - 0.24, floorHeight + 0.09, z - 0.16], [x + 0.22, floorHeight + 0.09, z + 0.16], 0.105, shade(accent, 0.64), 5);
-    mesh.pillar(x + 0.27, floorHeight + 0.032, z + 0.20, 0.09, 0.065, 0.115, [0.36, 0.34, 0.30], 5, yaw);
-    return { height: .28 };
+    const fallenScale = sizeModelScale(actor.size);
+    mesh.beam([x - .24 * fallenScale, floorHeight + .09 * fallenScale, z - .16 * fallenScale],
+      [x + .22 * fallenScale, floorHeight + .09 * fallenScale, z + .16 * fallenScale], .105 * fallenScale, shade(accent, .64), 5);
+    mesh.pillar(x + .27 * fallenScale, floorHeight + .032, z + .20 * fallenScale, .09 * fallenScale, .065 * fallenScale,
+      .115 * fallenScale, [.36, .34, .30], 5, yaw);
+    return { height: .28 * fallenScale };
   }
 
   const cosine = Math.cos(yaw);
@@ -492,7 +509,7 @@ export function actorMesh(mesh, actor, state, flags) {
     skinTone: visual.bodyColor, outfit: styles[visual.model] ?? 'cloak',
     hairStyle: ['skeleton', 'construct', 'undead', 'kobold', 'fiend'].includes(visual.model) ? 'bald' : 'short',
   });
-  const heightScale = player ? miniatureHeight(design) : visual.scale;
+  const heightScale = player ? miniatureHeight(design) * sizeModelScale(actor.size) : visual.scale;
   const proportions = miniatureProportions(design, ancestry);
   const bodyColor = visual ? color(visual.bodyColor) : null;
   const trimColor = visual ? color(visual.accentColor) : accent;
@@ -518,8 +535,8 @@ export function actorMesh(mesh, actor, state, flags) {
       pz -= attack * .12;
       y += attack * .11;
     }
-    const ox = px * Math.cos(weight) - pz * Math.sin(weight);
-    const oz = pz * Math.cos(weight) + px * Math.sin(weight) - upper * lean + upper * (reaction?.shock ?? 0) * .085;
+    const ox = (px * Math.cos(weight) - pz * Math.sin(weight)) * widthScale;
+    const oz = (pz * Math.cos(weight) + px * Math.sin(weight) - upper * lean + upper * (reaction?.shock ?? 0) * .085) * widthScale;
     const altitude = Math.max(.035, (y + bob - upper * crouch) * heightScale - upper * seatDrop);
     const face = oz * Math.cos(fall * 1.48) + altitude * Math.sin(fall * 1.48);
     const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));

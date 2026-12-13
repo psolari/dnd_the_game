@@ -1,5 +1,6 @@
 import { createDiceTray } from './dice.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
+import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
 import { requestCampaign, storedToken, storeToken } from './campaign-api.mjs';
 import { createSoundPanel } from './sound-panel.mjs';
 import { characterWorkbench } from './character-workbench.mjs';
@@ -158,7 +159,8 @@ function visibleInRoom(object, map = viewedMap(), actor = currentActor()) {
 }
 
 const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
-const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, render, run, activate: next => tool === next ? render() : setTool(next), notice });
+const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, getCreatureSize: id => data('monsters', id)?.size,
+  render, run, activate: next => tool === next ? render() : setTool(next), notice });
 const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: () => tool === 'place' ? render() : setTool('place'),
   onSave: (payload, form) => run('editCreature', payload, form) });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
@@ -610,7 +612,8 @@ function renderActors() {
     </div>` : `<div class="button-row">${action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' })}</div>`}<form data-form="update-actor" class="form-stack">
       ${field('Name', `<input name="name" maxlength="${actor.kind === 'player' ? 60 : 48}" required value="${escape(actor.name)}">`)}
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
-      ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}</div>
+      ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}
+      ${field('Size', `<select name="size">${SIZE_CATEGORIES.map(size => option(size, sizeLabel(size), actor.size ?? 'Medium')).join('')}</select>`)}</div>
       ${actor.kind !== 'player' ? `<label class="field check-field"><input name="hidden" type="checkbox"${actor.hidden ? ' checked' : ''}> Hidden from players</label>` : ''}
       <details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ` (${actor.conditions.length})` : ''}</summary>
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
@@ -772,7 +775,7 @@ function renderSheet(actor) {
     : lookupName('classes', actor.classId));
   const species = actor.speciesName || lookupName('ancestries', actor.ancestryId);
   const background = actor.backgroundName || lookupName('backgrounds', actor.backgroundId);
-  const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind)].filter(Boolean).join(' · ');
+  const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind), player && actor.size].filter(Boolean).join(' · ');
   const features = [...(actor.featureOverrides ?? actor.featureNames ?? []), ...(actor.customFeatures ?? [])];
   const feats = [...new Set([actor.originFeatName, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
   const journal = [
@@ -1065,7 +1068,10 @@ function renderMapControls(combatAnimations = []) {
     selectedId,
     mode: actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, allowSelfTarget: Boolean(preparedSpell),
-    editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId, anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset } : null,
+    editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
+      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
+      creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
+      movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
   });
 }
@@ -2049,7 +2055,7 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'update-actor') {
     const conditions = fields.getAll('conditions');
-    const payload = { actorId: selectedId, name: get('name'), hp: number('hp'), maxHp: number('maxHp'), ac: number('ac'), notes: get('notes'), conditions };
+    const payload = { actorId: selectedId, name: get('name'), hp: number('hp'), maxHp: number('maxHp'), ac: number('ac'), size: get('size'), notes: get('notes'), conditions };
     if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
     if (await run('updateActor', payload, form)) clearDraft(formName);
   }

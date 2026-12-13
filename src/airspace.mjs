@@ -3,6 +3,7 @@ import { CARDINAL_DIRECTIONS, elevationAt, surfaceAt } from '../public/map-geome
 import { propBlocks, propTiles } from '../public/prop-catalog.mjs';
 import { describeRooms, roomRoofBase, MAX_ROOF_RISE, ROOM_CEILING_HEIGHT } from '../public/world-lighting.mjs';
 import { propAnchor } from '../public/world-props.mjs';
+import { spaceTiles } from '../public/creature-size.mjs';
 
 // Round visual heights up to leave room for the edges of walls and canopies.
 const terrainClearance = { wall: 1.25, tree: 2.85 };
@@ -49,7 +50,7 @@ export function describeAirspace(map) {
     return Boolean(range?.some(({ bottom, top }) => Math.min(a, b) < top && Math.max(a, b) > bottom));
   }
 
-  function canHover(point) {
+  function clearTile(point) {
     const { x, y, altitude } = point;
     if (!isAirborne(point) || altitude > MAX_FLIGHT_LEVEL || !inBounds(x, y)) return false;
     const tile = map.tiles[y]?.[x];
@@ -58,6 +59,10 @@ export function describeAirspace(map) {
     const floor = surfaceAt(map, x + .5, y + .5);
     const obstruction = props.get(keyAt(x, y)) ?? -Infinity;
     return altitude > Math.max(terrain, floor, obstruction) && !crossesRoof(x, y, altitude, altitude);
+  }
+
+  function canHover(point) {
+    return spaceTiles(point).every(tile => clearTile({ ...tile, altitude: point.altitude }));
   }
 
   return { canHover, crossesRoof };

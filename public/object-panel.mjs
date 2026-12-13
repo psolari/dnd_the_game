@@ -3,11 +3,12 @@ import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
 import { actorLevel } from './flight.mjs';
+import { spaceGap } from './creature-size.mjs';
 
 export function propDistance(actor, object, map) {
   if (!actor) return Infinity;
   const height = actorLevel(map, actor);
-  return Math.min(...propTiles(object).map(tile => Math.max(Math.abs(tile.x - actor.x), Math.abs(tile.y - actor.y),
+  return Math.min(...propTiles(object).map(tile => Math.max(...spaceGap(actor, tile),
     Math.abs(elevationAt(map, tile.x, tile.y) - height)))) * 5;
 }
 

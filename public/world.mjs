@@ -11,6 +11,7 @@ import { miniatureHeight } from './miniature.mjs';
 import { storeyOf } from './storeys.mjs';
 import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
+import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
 const PREVIEW = {
@@ -618,7 +619,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const lightOffset = scenery ? TRAVEL_PADDING - routeShift : 0;
     const carriers = actors.filter(actor => actor.light?.lit && !actor.hidden).map(actor => {
       const position = pose.get(actor.id);
-      const visual = position && displayedPose(map, position);
+      const visual = position && displayedPose(map, position, { actor });
       const sample = coordinate => Math.round(coordinate * 8) / 8;
       return { ...actor, y: actor.y + (scenery ? TRAVEL_PADDING : 0), visualX: sample(visual?.x ?? actor.x + .5),
         visualZ: sample((visual?.z ?? actor.y + .5) + lightOffset),
@@ -645,7 +646,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function syncRoofs() {
     const position = pose.get(controlledId);
-    const viewer = position && displayedPose(map, position);
+    const viewer = position && displayedPose(map, position, { actor: actors.find(actor => actor.id === controlledId) });
     const view = roofView(map, rooms, { viewer, showInteriors, traveling, hideRoofs });
     if (roofs && roofKey === view.key) return;
     roofKey = view.key;
@@ -849,7 +850,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const fluctuation = sway?.zoom ?? 1;
     const roll = sway?.roll ?? 0;
     const position = pose.get(controlledId);
-    const follow = position && displayedPose(map, position);
+    const followed = actors.find(actor => actor.id === controlledId);
+    const follow = position && displayedPose(map, position, { actor: followed });
     if (mode === 'follow' && follow && graphics) {
       const tracking = reducedMotion.matches ? 1 : 0.26;
       followX = mix(followX ?? follow.x, follow.x, tracking);
@@ -857,7 +859,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const floor = follow.floor;
       followFloor = mix(followFloor ?? floor, floor, tracking);
       if (Math.hypot(followX - follow.x, followZ - follow.z, followFloor - floor) > 0.009) animations.active = true;
-      const distance = 5.7 * zoom * fluctuation;
+      const distance = (5.7 + (gridWidth(followed) - 1) * 1.8) * zoom * fluctuation;
       const axisX = Math.sin(heading);
       const axisZ = Math.cos(heading);
       const eye = [
@@ -923,11 +925,12 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const dy = Math.round(Math.cos(sector));
     const nextX = controlled.x + dx;
     const nextY = controlled.y + dy;
-    if (nextX < 0 || nextY < 0 || nextX >= map.width || nextY >= map.height) return;
+    if (nextX < 0 || nextY < 0 || nextX + gridWidth(controlled) > map.width || nextY + gridWidth(controlled) > map.height) return;
     if (isAirborne(controlled) || now < drunkEndsAt) return onStep?.(dx, dy);
+    if (gridWidth(controlled) > 1) return onStep?.(dx, dy);
     if (tileBlocked(nextX, nextY)) return;
     if (dx && dy && (tileBlocked(nextX, controlled.y) || tileBlocked(controlled.x, nextY))) return;
-    if (actors.some(actor => !actor.hidden && actor.id !== controlledId && !isAirborne(actor) && actor.x === nextX && actor.y === nextY && actor.hp !== 0)) return;
+    if (actors.some(actor => !actor.hidden && actor.id !== controlledId && !isAirborne(actor) && spaceContains(actor, nextX, nextY) && actor.hp !== 0)) return;
     onStep?.(dx, dy);
   }
 
@@ -999,6 +1002,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         && !sceneObjects.some(entry => entry.id !== editor.movingId && propType(entry.type).layer === propType(object.type).layer && propCovers(entry, x, y)));
       propMesh(effects, object, { elevation: elevationAt(map, tile.x, tile.y) + propElevation(object, sceneObjects), alpha: canPlace ? .52 : .23 });
       for (const cell of cells) markTile(effects, cell, canPlace ? [.67, .86, .55, .86] : [.99, .38, .25, .86]);
+    } else if (tool === 'place' || tool === 'relocate') {
+      const cells = spaceTiles({ ...tile, size: editor.creatureSize });
+      const clear = cells.every(({ x, y }) => x < map.width && y < map.height && !tileBlocked(x, y) && !actors.some(actor => actor.id !== editor.movingActorId
+        && !isAirborne(actor) && actor.hp > 0 && spaceContains(actor, x, y)));
+      for (const cell of cells) markTile(effects, cell, clear ? [.65, .83, .51, .85] : [.99, .38, .31, .85]);
     } else if (['paint', 'roof', 'elevation'].includes(tool)) {
       const radius = Math.floor((editor.brushSize ?? 1) / 2);
       const tint = tool === 'roof' ? [.65, .68, 1, .72] : tool === 'elevation' ? [.74, .70, 1, .86] : [.98, .73, .45, .6];
@@ -1085,12 +1093,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     for (const actor of actors) {
       const position = pose.get(actor.id);
       const visual = displayedPose(map, position, { actor, now, reducedMotion: reducedMotion.matches });
-      const tileX = Math.floor(visual.x);
-      const tileY = Math.floor(visual.z);
+      const anchorOffset = (gridWidth(actor) - 1) / 2;
+      const cells = spaceTiles({ ...actor, x: Math.floor(visual.x - anchorOffset), y: Math.floor(visual.z - anchorOffset) });
       const airborne = visual.airborne;
       if (airborne && actor.hp !== 0 && !reducedMotion.matches) animations.active = true;
       const aboveRoom = airborne && visual.floor >= visual.groundFloor + ROOM_CEILING_HEIGHT;
-      if ((!aboveRoom && indoorsBlocked(tileX, tileY)) || (!airborne && visibilityAt(tileX, tileY) < 2 && actor.id !== controlledId)) {
+      if (!cells.some(({ x, y }) => (aboveRoom || !indoorsBlocked(x, y))
+        && (airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId))) {
         const label = actorLabels.get(actor.id);
         if (label) {
           label.wrapper.hidden = true;
@@ -1113,13 +1122,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
       const reaction = activeCombat.reactions.get(actor.id);
       const floor = visual.floor;
-      const heightScale = miniatureHeight(actor.miniature);
+      const heightScale = miniatureHeight(actor.miniature) * sizeModelScale(actor.size);
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
         reducedMotion: reducedMotion.matches, action: attack, drink, reaction,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
-      }) : { height: 1.1 * heightScale };
+      }) : { height: 1.1 * heightScale, radius: gridWidth(actor) * .37 };
       const modelCenter = model.center ?? [visual.x, floor + .63 * heightScale, visual.z];
       anchors.set(actor.id, { ...model, center: modelCenter, ground: model.ground ?? [visual.x, floor + .05, visual.z] });
       const feet = project(camera, [visual.x, floor + .10, visual.z], width, height);
@@ -1149,7 +1158,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.fill.style.background = actor.kind === 'enemy' || health < 0.35 ? '#d48364' : '#98b886';
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
-        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink,
+        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink, visual,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
         top: Math.min(modelTop.y - 18, feet.y - 12),
@@ -1181,7 +1190,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     };
     for (const clip of activeCombat.frames) {
       const { event, elapsed, releaseAt, impactAt, blade } = clip;
-      const obscured = point => point && !isAirborne(point) && (indoorsBlocked(point.x, point.y) || visibilityAt(point.x, point.y) < 2);
+      const obscured = point => point && !isAirborne(point)
+        && spaceTiles(point).every(({ x, y }) => indoorsBlocked(x, y) || visibilityAt(x, y) < 2);
       if (obscured(event.from) || obscured(event.to)) continue;
       const source = anchors.get(event.actorId) ?? atTile(event.from);
       const target = anchors.get(event.targetId) ?? atTile(event.to);
@@ -1223,20 +1233,35 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       context2d.globalAlpha = 1;
       for (const entry of [...seen].reverse()) {
-        if (!entry.airborne && visibilityAt(entry.actor.x, entry.actor.y) < 2) continue;
+        if (!entry.airborne && !spaceTiles(entry.actor).some(({ x, y }) => visibilityAt(x, y) >= 2)) continue;
         const { x, y } = entry.feet;
         const gait = traveling ? entry.gait : 0;
         const step = Math.sin(entry.phase) * gait * 2.5;
         const crest = y - 4 - Math.abs(step) * .48;
         const armored = entry.actor.armorId && entry.actor.armorId !== 'unarmored';
         context2d.save();
+        const space = spaceWidth(entry.actor);
+        if (space !== 1) {
+          const inset = space / 2 - .035;
+          const { x: cx, z, groundFloor } = entry.visual;
+          const outline = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([dx, dz]) =>
+            project(camera, [cx + dx * inset, groundFloor + .062, z + dz * inset], width, height));
+          if (outline.every(Boolean)) {
+            context2d.beginPath();
+            context2d.moveTo(outline[0].x, outline[0].y);
+            for (const point of outline.slice(1)) context2d.lineTo(point.x, point.y);
+            context2d.closePath();
+            context2d.strokeStyle = entry.actor.color ?? '#bcaa80';
+            context2d.stroke();
+          }
+        }
         if (gait > 0) {
           context2d.fillStyle = '#343028';
           context2d.fillRect(x - 4, y + step, 2, 4);
           context2d.fillRect(x + 2, y - step, 2, 4);
         }
         context2d.beginPath();
-        context2d.arc(x, crest, 6, 0, 2 * Math.PI);
+        context2d.arc(x, crest, 6 * Math.sqrt(space), 0, 2 * Math.PI);
         context2d.fillStyle = entry.actor.color || '#e0c187';
         context2d.strokeStyle = armored ? '#abb8b2' : '#1d231a';
         context2d.lineWidth = armored ? 2 : 1;
@@ -1294,7 +1319,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const bounds = actorLabels.get(entry.id)?.wrapper.getBoundingClientRect();
       return bounds && clientX >= bounds.left && clientX <= bounds.right && clientY >= bounds.top && clientY <= bounds.bottom;
     });
-    const hitBox = labelHit ?? eligibleActors.find(entry => actorLabels.has(entry.id) && x >= entry.left && x <= entry.right && y >= entry.top && y <= entry.bottom);
+    const bodyHit = eligibleActors.find(entry => actorLabels.has(entry.id) && x >= entry.left && x <= entry.right && y >= entry.top && y <= entry.bottom);
     const object = objectHits.find(entry => x >= entry.left && x <= entry.right && y >= entry.topEdge && y <= entry.bottom);
     let tile;
     for (const level of levels) {
@@ -1304,7 +1329,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       tile = candidate;
       break;
     }
-    const prioritizeActor = labelHit || (hitBox && (!object || hitBox.depth <= object.depth));
+    const footprintHit = tile && eligibleActors.find(entry => !entry.airborne && gridWidth(entry.actor) > 1
+      && spaceContains(entry.actor, tile.x, tile.y));
+    const hitBox = labelHit ?? footprintHit ?? bodyHit;
+    const prioritizeActor = labelHit || footprintHit || (hitBox && (!object || hitBox.depth <= object.depth));
     return { actor: prioritizeActor ? hitBox?.id : undefined, object: prioritizeActor ? undefined : object?.id, tile };
   }
 

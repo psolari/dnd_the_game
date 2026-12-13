@@ -1,4 +1,5 @@
 import { inLightCone, lightSourcesForScene } from '../public/light-sources.mjs';
+import { spaceTiles } from '../public/creature-size.mjs';
 import { actorLevel, isAirborne } from '../public/flight.mjs';
 import { elevationAt } from '../public/map-geometry.mjs';
 import { propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
@@ -92,15 +93,23 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
   const levels = new Uint8Array(map.width * map.height);
   const invisible = new Uint8Array(levels.length);
   const sight = actor && characterVision(actor);
+  const origins = actor ? spaceTiles(actor).filter(({ x, y }) => within(map, x, y)).map(tile => ({ ...tile, altitude: actor.altitude })) : [];
   let airspace = scene.airspace;
+  function visibleRange(position) {
+    let nearest = Infinity;
+    for (const origin of origins) {
+      const distance = rangeBetween(map, origin, position);
+      if (distance < nearest && (distance === 0 || trace(map, obstacles, origin, position, airspace))) nearest = distance;
+    }
+    return nearest;
+  }
   if (!options.enabled) levels.fill(SIGHT.bright);
   else if (sight && !sight.unconscious && within(map, actor.x, actor.y)) {
     if (isAirborne(actor)) airspace ??= describeAirspace(map);
     for (let y = 0; y < map.height; y++) {
       for (let x = 0; x < map.width; x++) {
-        const distance = rangeBetween(map, actor, { x, y });
-        const clear = distance === 0 || trace(map, obstacles, actor, { x, y }, airspace);
-        if (!clear) continue;
+        const distance = visibleRange({ x, y });
+        if (!Number.isFinite(distance)) continue;
         const at = index(map, x, y);
         if (sight.blindsight > 0 && distance <= sight.blindsight) {
           levels[at] = SIGHT.darkvision;
@@ -123,8 +132,8 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
   function canSeeAirborne(position) {
     if (!sight || sight.unconscious || !within(map, actor.x, actor.y) || !within(map, position.x, position.y)) return false;
     airspace ??= describeAirspace(map);
-    if (!trace(map, obstacles, actor, position, airspace)) return false;
-    const distance = rangeBetween(map, actor, position);
+    const distance = visibleRange(position);
+    if (!Number.isFinite(distance)) return false;
     if (sight.blindsight > 0 && distance <= sight.blindsight) return true;
     if (sight.blinded) return false;
     if (sight.truesight > 0 && distance <= sight.truesight) return true;
@@ -146,8 +155,8 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
     },
     canSee(position) {
       if (!options.enabled) return true;
-      if (isAirborne(position)) return canSeeAirborne(position);
-      const points = position.type && propType(position.type) ? propTiles(position) : [position];
+      if (isAirborne(position)) return spaceTiles(position).some(tile => canSeeAirborne({ ...position, ...tile }));
+      const points = position.type && propType(position.type) ? propTiles(position) : spaceTiles(position);
       return points.some(({ x, y }) => within(map, x, y) && levels[index(map, x, y)] >= SIGHT.darkvision
         && (!position.conditions?.includes('invisible') || invisible[index(map, x, y)]));
     },

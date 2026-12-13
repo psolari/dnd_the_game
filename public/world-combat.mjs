@@ -1,4 +1,5 @@
 import { mix } from './world-mesh.mjs';
+import { gridWidth } from './creature-size.mjs';
 
 const HOLD = [0.36, 0.55, -0.06, 0.62, -0.79, 0, 0, 0];
 const READY_BOW = [0.36, 0.62, -0.17, 0, 1.48, 0, 0, 0];
@@ -71,7 +72,17 @@ function drinkPose(elapsed) {
 }
 
 export const isTile = tile => Number.isFinite(tile?.x) && Number.isFinite(tile?.y);
-export const tileCenter = (tile, height = 0.67) => [tile.x + 0.5, height, tile.y + 0.5];
+export const tileCenter = (tile, height = 0.67) => [tile.x + gridWidth(tile) / 2, height, tile.y + gridWidth(tile) / 2];
+
+function visualCenter(pose, tile) {
+  if (pose) {
+    const offset = (gridWidth(tile) - 1) / 2;
+    return { x: pose.x + offset, z: pose.z + offset };
+  }
+  if (!isTile(tile)) return null;
+  const [x, , z] = tileCenter(tile);
+  return { x, z };
+}
 
 function distance(event) {
   return isTile(event.from) && isTile(event.to)
@@ -127,8 +138,8 @@ function targetReaction(frame, target, nowPose, attackerPose) {
   const hit = target.hit ?? event.hit;
   const age = elapsed - impactAt;
   if (age > (target.defeated || event.defeated ? 460 : 325)) return null;
-  const source = attackerPose ?? (isTile(event.from) ? { x: event.from.x + 0.5, z: event.from.y + 0.5 } : null);
-  const destination = nowPose ?? (isTile(target) ? { x: target.x + 0.5, z: target.y + 0.5 } : null);
+  const source = visualCenter(attackerPose, event.from);
+  const destination = visualCenter(nowPose, target);
   const dx = source && destination ? destination.x - source.x : 0;
   const dz = source && destination ? destination.z - source.z : 0;
   const span = Math.hypot(dx, dz) || 1;
@@ -146,7 +157,7 @@ function targetReaction(frame, target, nowPose, attackerPose) {
 
 function walkingToOrigin(item, visual, now) {
   if (!visual?.moving || !isTile(item.event.from) || now - item.queued > 2350) return false;
-  const [x, , z] = tileCenter(item.event.from);
+  const x = item.event.from.x + .5, z = item.event.from.y + .5;
   if (Math.hypot(visual.x - x, visual.z - z) < 0.22) return false;
   return visual.path.some(point => point.x === x && point.z === z);
 }
@@ -207,9 +218,10 @@ export function createCombatTimeline() {
         };
         const action = attackPose(frame);
         const target = frame.targetTiles[0];
-        const destination = poses.get(target?.id) ?? (isTile(item.event.to) ? { x: item.event.to.x + 0.5, z: item.event.to.y + 0.5 } : null);
-        if (visual && destination && Math.hypot(visual.x - destination.x, visual.z - destination.z) > 0.13) {
-          const bearing = Math.atan2(destination.x - visual.x, visual.z - destination.z);
+        const destination = visualCenter(poses.get(target?.id), target ?? item.event.to);
+        const source = visualCenter(visual, item.event.from);
+        if (visual && destination && Math.hypot(source.x - destination.x, source.z - destination.z) > .13) {
+          const bearing = Math.atan2(destination.x - source.x, source.z - destination.z);
           const turn = bearing - visual.yaw;
           action.yaw = visual.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * smooth(elapsed / 125);
         }

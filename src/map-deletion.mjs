@@ -1,10 +1,10 @@
 import { encounterAt, setEncounter } from './encounters.mjs';
 
 function planArrivals(state, map, characters, openSquare) {
-  const reserved = new Set();
+  const reserved = [];
   return characters.map(actor => {
-    const spot = openSquare(state, map, map.spawn, actor.id, reserved);
-    reserved.add(`${spot.x},${spot.y}`);
+    const spot = openSquare(state, map, actor, { origin: map.spawn, reserved });
+    reserved.push({ ...spot, size: actor.size });
     return { actor, spot };
   });
 }

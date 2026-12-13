@@ -1,4 +1,5 @@
 import { isAirborne } from '../public/flight.mjs';
+import { spaceTiles } from '../public/creature-size.mjs';
 import { propTiles } from '../public/prop-catalog.mjs';
 import { storeyOf, storeysOf } from '../public/storeys.mjs';
 import { describeAirspace } from './airspace.mjs';
@@ -29,7 +30,7 @@ export function* passagesTo(state, maps, mapId) {
 export function validateCrop(state, maps, map, requireGame) {
   const within = point => containsTile(map, point);
   requireGame(within(map.spawn), `Move the party spawn on ${map.name} inside the new bounds.`, 409);
-  const creature = mapOccupants(state, map.id).find(actor => !within(actor));
+  const creature = mapOccupants(state, map.id).find(actor => !spaceTiles(actor).every(within));
   requireGame(!creature, `Move ${creature?.name} on ${map.name} inside the new bounds.`, 409);
   const object = (map.objects ?? []).find(entry => propTiles(entry).some(point => !within(point)));
   requireGame(!object, `Move or remove ${object?.name} on ${map.name} before cropping its footprint.`, 409);

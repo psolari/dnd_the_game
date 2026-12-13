@@ -1,4 +1,5 @@
 import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
+import { gridWidth, spaceTiles } from '../public/creature-size.mjs';
 import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
 import { actorLevel, isAirborne } from '../public/flight.mjs';
 import { describeAirspace } from './airspace.mjs';
@@ -144,6 +145,21 @@ export function isWalkable(map, x, y) {
   return acceptsProp(map, x, y, bridge) && !at.some(propBlocks);
 }
 
+function walkableSpace(map, point, walkable) {
+  const width = gridWidth(point);
+  const east = point.x + width - 1, south = point.y + width - 1;
+  for (const tile of spaceTiles(point)) {
+    if (!walkable(tile.x, tile.y)) return false;
+    if (tile.x < east && !supportsSpace(map, tile, { x: tile.x + 1, y: tile.y })) return false;
+    if (tile.y < south && !supportsSpace(map, tile, { x: tile.x, y: tile.y + 1 })) return false;
+  }
+  return true;
+}
+
+export function isWalkableSpace(map, point) {
+  return walkableSpace(map, point, (x, y) => isWalkable(map, x, y));
+}
+
 export function movementCost(map, x, y) {
   return difficultTiles.has(tileAt(map, x, y)) ? 10 : 5;
 }
@@ -152,6 +168,11 @@ function permittedElevation(map, from, to) {
   const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
   if (!rise) return true;
   return linkSpansRise(elevationLinkAt(map, from, to), rise);
+}
+
+function supportsSpace(map, from, to) {
+  return elevationAt(map, from.x, from.y) === elevationAt(map, to.x, to.y)
+    || (elevationLinkAt(map, from, to) !== 'ladder' && permittedElevation(map, from, to));
 }
 
 function traversable(map, from, to, walkable, allowBlockedStart) {
@@ -165,15 +186,29 @@ function traversable(map, from, to, walkable, allowBlockedStart) {
     && sameElevation(to.x, to.y) && sameElevation(from.x + dx, from.y) && sameElevation(from.x, from.y + dy);
 }
 
-export function canTraverse(map, from, to, { fromSeat = false } = {}) {
-  return traversable(map, from, to, (x, y) => isWalkable(map, x, y), fromSeat);
+function traverseSpace(map, from, to, size, walkable, allowBlockedStart) {
+  const destination = { ...to, size };
+  const origin = { ...from, size };
+  if (gridWidth(origin) === 1) return traversable(map, from, to, walkable, allowBlockedStart);
+  if (!walkableSpace(map, destination, walkable) || (!allowBlockedStart && !walkableSpace(map, origin, walkable))) return false;
+  return spaceTiles(origin).every(tile => traversable(map, tile,
+    { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y }, walkable, allowBlockedStart));
 }
 
-export function stepCost(map, from, to, { prone = false } = {}) {
+export function canTraverse(map, from, to, { fromSeat = false, size = from.size } = {}) {
+  return traverseSpace(map, from, to, size, (x, y) => isWalkable(map, x, y), fromSeat);
+}
+
+function cellStepCost(map, from, to) {
   const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
   const climbing = rise && elevationLinkAt(map, from, to) === 'ladder';
-  const distance = movementCost(map, to.x, to.y) + (climbing ? rise * 10 : Math.max(0, rise - 1) * 5);
-  return distance + (prone ? 5 : 0);
+  return movementCost(map, to.x, to.y) + (climbing ? rise * 10 : Math.max(0, rise - 1) * 5);
+}
+
+export function stepCost(map, from, to, { prone = false, size = from.size } = {}) {
+  const cost = Math.max(...spaceTiles({ ...from, size }).map(tile => cellStepCost(map, tile,
+    { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y })));
+  return cost + (prone ? 5 : 0);
 }
 
 export function paintElevation(map, tiles, height) {
@@ -222,7 +257,8 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
   const blocked = covers(propBlocks);
   const bridges = covers(object => propType(object.type).bridge);
   const walkable = (x, y) => acceptsProp(map, x, y, bridges.has(keyOf(x, y))) && !blocked.has(keyOf(x, y));
-  if ((!allowBlockedStart && !walkable(from.x, from.y)) || !walkable(to.x, to.y)) return [];
+  const { size } = from;
+  if ((!allowBlockedStart && !walkableSpace(map, from, walkable)) || !walkableSpace(map, { ...to, size }, walkable)) return [];
   if ((from.x === to.x && from.y === to.y) || isOccupied(to.x, to.y)) return [];
 
   const estimatedRemainingCost = (x, y) => 5 * Math.max(Math.abs(to.x - x), Math.abs(to.y - y));
@@ -251,10 +287,11 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
     for (const [dx, dy] of neighborOffsets) {
       const x = current.x + dx;
       const y = current.y + dy;
-      if (!traversable(map, current, { x, y }, walkable, allowBlockedStart && current.key === start) || isOccupied(x, y)) continue;
+      if (isOccupied(x, y) || (gridWidth(from) > 1 && dx && dy && (isOccupied(x, current.y) || isOccupied(current.x, y)))) continue;
+      if (!traverseSpace(map, current, { x, y }, size, walkable, allowBlockedStart && current.key === start)) continue;
 
       const key = keyOf(x, y);
-      const cost = current.cost + stepCost(map, current, { x, y });
+      const cost = current.cost + stepCost(map, current, { x, y }, { size });
       if (cost >= (costs.get(key) ?? Infinity)) continue;
       costs.set(key, cost);
       previous.set(key, current.key);
@@ -320,4 +357,12 @@ export function hasLineOfSight(map, from, to, {
   }
 
   return !roofBlocks(x, y, enter, 1);
+}
+export function hasSpaceLineOfSight(map, from, to, { reach = Infinity, ...options } = {}) {
+  const height = Math.abs(actorLevel(map, from) - actorLevel(map, to));
+  if (height * 5 > reach) return false;
+  const targets = spaceTiles(to);
+  return spaceTiles(from).some(source => targets.some(target =>
+    Math.max(Math.abs(source.x - target.x), Math.abs(source.y - target.y)) * 5 <= reach
+      && hasLineOfSight(map, { ...source, altitude: from.altitude }, { ...target, altitude: to.altitude }, options)));
 }

@@ -426,7 +426,7 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
     snapshot: () => draft,
     renderPlacement() {
       if (!draft) return action('Create creature', 'creature-edit');
-      const type = `${creatureRole(draft.kind)} · ${title(draft.statBlock.creatureType)}${draft.hidden ? ' · Hidden' : ''}`;
+      const type = `${creatureRole(draft.kind)} · ${draft.statBlock.size} · ${title(draft.statBlock.creatureType)}${draft.hidden ? ' · Hidden' : ''}`;
       return `<div class="sheet-item creature-placement"><div><strong>${escape(draft.name)}</strong><small>${escape(type)}</small></div>
         ${action('Edit creature', 'creature-edit')}</div>`;
     },

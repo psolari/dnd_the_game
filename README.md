@@ -107,6 +107,10 @@ Open **Actors → Create creature**. Start from a bestiary creature or a blank s
 
 While piloting, click a target to attack during free play or on the creature’s turn in an encounter. For creatures with a Fly Speed, use **Ascend 5 ft** and **Descend 5 ft** or <kbd>Page Up</kbd> and <kbd>Page Down</kbd>. Move horizontally at the chosen altitude with WASD in third person or by clicking a tile. Altitude counts toward range and movement, and obstacles and occupied landings can block flight. Use Shift-click on a tile to fly over a creature instead of targeting it. The DM resolves forced falls and falling damage at the table.
 
+Bestiary creatures start at their listed size. Small and Medium creatures use one square, Large creatures use 2 × 2, Huge creatures use 3 × 3, and Gargantuan creatures use 4 × 4. Tiny creatures show a 2½-foot outline centered in a 5-foot tile. Click the top-left square when placing or relocating a creature. The full footprint must fit, and attack range is measured from the nearest occupied squares.
+
+To change size during play, open **Actors**, select any creature or player character, choose **Size**, and click **Save actor**. To restore the original size after an effect like Enlarge/Reduce, select it again. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
+
 | Player workflow | What to do |
 | --- | --- |
 | Explore | Use **WASD**, the arrow keys, or click a walkable square to watch your character walk there along a valid route. Drag to orbit or use the on-screen camera controls, and scroll to zoom. Each square represents 5 feet. |

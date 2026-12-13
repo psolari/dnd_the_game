@@ -1,3 +1,5 @@
+import { sizeCategory, sizeModelScale } from './creature-size.mjs';
+
 const choices = entries => entries.map(([id, name]) => ({ id, name }));
 
 export const CREATURE_MODELS = choices([
@@ -115,7 +117,6 @@ const byType = {
   monstrosity: ['reptile', 'lizard'], ooze: ['ooze', 'blob'], plant: ['plant', 'mound'], undead: ['undead', 'zombie'],
 };
 
-const sizeScale = { tiny: .53, small: .78, medium: 1, large: 1.27, huge: 1.61, gargantuan: 1.94 };
 const customScale = { small: .78, standard: 1, large: 1.26 };
 const nameCache = new Map();
 function namedFamily(id) {
@@ -196,8 +197,8 @@ export function resolveCreatureVisual(actor, template) {
   if (dragonKind) variant = dragonKind[1];
   const [body, accent] = (matches && namedColors[id]) || (dragonKind && dragonColors[variant])
     || variantColors[`${model}:${variant}`] || palettes[model];
-  const size = slug(actor.size ?? template?.size).split('-')[0];
-  const scale = (sizeScale[size] ?? sizeScale[inferredSize(id, model, variant)]) * customScale[appearance.scale];
+  const size = sizeCategory(actor.size ?? template?.size) ?? sizeCategory(inferredSize(id, model, variant));
+  const scale = sizeModelScale(size) * customScale[appearance.scale];
   const attack = actor.attackId ?? actor.attacks?.[0]?.id ?? template?.attacks?.[0]?.id;
   const weaponId = [actor.weaponId, attack].find(isVisualWeapon);
   return {

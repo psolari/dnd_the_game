@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GameError, mapIdForSeat, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
+import { GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -38,6 +38,7 @@ function load() {
     throw new Error(`Unrecognized campaign save at ${saveFile}.`);
   }
   migratePlayerAccounts(saved);
+  migrateCreatureSizes(saved);
   for (const actor of [...saved.actors, ...(saved.outOfPlay ?? [])]) migratePactMagic(actor);
   for (const account of Object.values(saved.playerAccounts)) {
     for (const actor of account.inactiveCharacters) migratePactMagic(actor);

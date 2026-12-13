@@ -11,7 +11,7 @@ const training = new Set([...armorTraining, 'simple-weapons', 'martial-weapons',
   ...catalog.classes.flatMap(entry => entry.proficiencies)]);
 const pointCosts = [0, 1, 2, 3, 4, 5, 7, 9];
 const textLimits = {
-  pronouns: 40, age: 60, alignment: 60, size: 30, backgroundName: 60, speciesName: 60,
+  pronouns: 40, age: 60, alignment: 60, backgroundName: 60, speciesName: 60,
   className: 60, appearance: 1500, backstory: 6000, personality: 1200, ideals: 1200,
   bonds: 1200, flaws: 1200, characterNotes: 5000, senses: 250, movement: 250, concentration: 100,
 };

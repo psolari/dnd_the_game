@@ -24,11 +24,13 @@ import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
 import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
+import { gridWidth, sizeCategory, spaceGap } from '../public/creature-size.mjs';
 import { canFlyStep, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
 import { describeAirspace } from './airspace.mjs';
+import { groundObstructed, groundSpaceOpen, nearestGroundSpace, occupied, standsOn } from './creature-space.mjs';
 import {
-  TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight,
-  isWalkable, paintElevation, setElevationLink, stepCost,
+  TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasSpaceLineOfSight,
+  isWalkable, isWalkableSpace, paintElevation, setElevationLink, stepCost,
 } from './maps.mjs';
 
 export class GameError extends Error {
@@ -67,10 +69,39 @@ function makePlacement(placement) {
   return { ...sheet, ...placement, name: name ?? sheet.name, id: randomUUID() };
 }
 
+export function migrateCreatureSizes(state) {
+  if (state.creatureSpaceVersion === 1) return;
+  for (const actor of state.actors) {
+    const previous = actor.size;
+    actor.size = sizeCategory(previous) ?? rules.canonicalSize(actor);
+    if (gridWidth(actor) <= 1) continue;
+    const map = state.maps.find(({ id }) => id === actor.mapId);
+    if (!map || map.travel?.startedAt != null) continue;
+    if (isAirborne(actor) && describeAirspace(map).canHover(actor) && !sameLevelOccupied(state, map, actor, actor.id)) continue;
+    if (!isAirborne(actor) && groundSpaceOpen(state, map, actor)) continue;
+    const spot = nearestGroundSpace(state, map, actor);
+    if (!spot) continue;
+    Object.assign(actor, spot);
+    delete actor.lastMove;
+    delete actor.altitude;
+    delete actor.seatedAt;
+    const encounter = encounterAt(state, map.id);
+    const reaction = encounter?.reaction;
+    if (encounter && [encounter.interruptedMove?.actorId, reaction?.responderId, reaction?.strike?.actorId, reaction?.strike?.targetId].includes(actor.id)) {
+      delete encounter.reaction;
+      delete encounter.interruptedMove;
+    }
+  }
+  const stored = [...(state.outOfPlay ?? []), ...Object.values(state.playerAccounts ?? {}).flatMap(account => account.inactiveCharacters ?? [])];
+  for (const actor of stored) actor.size = sizeCategory(actor.size) ?? rules.canonicalSize(actor);
+  state.creatureSpaceVersion = 1;
+}
+
 export function newCampaign() {
   const starter = createStarterCampaign();
   return {
     version: 1,
+    creatureSpaceVersion: 1,
     revision: 0,
     name: starter.name,
     mapId: starter.mapId,
@@ -264,11 +295,11 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
       } : { ...actor, creatureVisual, flySpeed: flightSpeed(actor) };
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
-        weaponId, armorId, shieldId, seatedAt, light, miniature, ancestryId, lineageId, altitude } = actor;
+        weaponId, armorId, shieldId, seatedAt, light, miniature, ancestryId, lineageId, altitude, size } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)));
       return {
-        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light,
+        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light, size,
         ...(isAirborne(actor) ? { altitude } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
@@ -299,31 +330,17 @@ function findMap(state, mapId) {
   return map;
 }
 
-function occupied(state, mapId, x, y, except) {
-  return state.actors.some((actor) => (
-    actor.mapId === mapId && actor.id !== except && actor.x === x && actor.y === y && actor.hp > 0 && !isAirborne(actor)
-  ));
-}
-
-function openSquare(state, map, origin = map.spawn, except, reserved) {
-  const candidates = [];
-  for (let y = 0; y < map.height; y += 1) {
-    for (let x = 0; x < map.width; x += 1) {
-      if (isWalkable(map, x, y) && !occupied(state, map.id, x, y, except) && !reserved?.has(`${x},${y}`)) {
-        candidates.push({ x, y, distance: Math.max(Math.abs(x - origin.x), Math.abs(y - origin.y)) });
-      }
-    }
-  }
-  candidates.sort((left, right) => left.distance - right.distance);
-  requireGame(candidates.length, 'This map has no open space for that creature.', 409);
-  return { x: candidates[0].x, y: candidates[0].y };
+function openSquare(state, map, actor, options) {
+  const spot = nearestGroundSpace(state, map, actor, options);
+  requireGame(spot, 'This map has no open space for that creature.', 409);
+  return spot;
 }
 
 function returnSquare(state, map, character, except) {
   const origin = character.mapId === map.id ? character : map.spawn;
   const { x, y } = origin;
-  return isWalkable(map, x, y) && !occupied(state, map.id, x, y, except)
-    ? { x, y } : openSquare(state, map, origin, except);
+  return groundSpaceOpen(state, map, { x, y, size: character.size }, except ?? character.id)
+    ? { x, y } : openSquare(state, map, character, { origin, except });
 }
 
 function clearCharacterPreviews(state, actorId) {
@@ -339,10 +356,10 @@ function transferCharacters(state, characters, map, arrival = map.spawn) {
     'Pause the journey before moving characters between maps.', 409);
   requireGame(!encounterAt(state, map.id) && travellers.every(actor => !encounterAt(state, actor.mapId)?.order?.some(turn => turn.id === actor.id)),
     'Finish the encounter before moving its participants between maps.', 409);
-  const reserved = new Set();
+  const reserved = [];
   const arrivals = travellers.map(actor => {
-    const spot = openSquare(state, map, arrival, actor.id, reserved);
-    reserved.add(`${spot.x},${spot.y}`);
+    const spot = openSquare(state, map, actor, { origin: arrival, reserved });
+    reserved.push({ ...spot, size: actor.size });
     return { actor, spot };
   });
   for (const { actor, spot } of arrivals) {
@@ -405,19 +422,20 @@ function spend(combat, resource) {
 
 function distance(map, actor, target) {
   const height = Math.abs(actorLevel(map, actor) - actorLevel(map, target));
-  return Math.max(Math.abs(actor.x - target.x), Math.abs(actor.y - target.y), height) * 5;
+  return Math.max(...spaceGap(actor, target), height) * 5;
 }
 
 function checkRange(state, actor, target, range) {
   const map = findMap(state, actor.mapId);
   requireGame(distance(map, actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
-  requireGame(hasLineOfSight(map, actor, target), 'Terrain blocks line of sight.', 409);
+  requireGame(hasSpaceLineOfSight(map, actor, target, { reach: range }), 'Terrain blocks line of sight.', 409);
 }
 
 function animationLocation(kind, actor, target) {
+  const position = creature => ({ ...actorPosition(creature), ...(gridWidth(creature) > 1 ? { size: creature.size } : {}) });
   return {
     kind, mapId: actor.mapId, actorId: actor.id, targetId: target.id,
-    from: actorPosition(actor), to: actorPosition(target),
+    from: position(actor), to: position(target),
   };
 }
 
@@ -450,19 +468,20 @@ function visibleObject(state, map, session, id) {
 
 function canReachObject(map, actor, object, reach = 5) {
   return propTiles(object).some(tile => distance(map, actor, tile) <= reach
-    && hasLineOfSight(map, actor, tile, { ignoreObjectId: object.id, fromSeat: Boolean(actor.seatedAt) }));
+    && hasSpaceLineOfSight(map, actor, tile, { reach, ignoreObjectId: object.id, fromSeat: Boolean(actor.seatedAt) }));
 }
 
 function adjacentTiles(map, state, actor, object) {
   const points = new Map();
   for (const tile of propTiles(object)) {
-    for (let dy = -1; dy <= 1; dy += 1) {
-      for (let dx = -1; dx <= 1; dx += 1) {
+    for (let dy = -gridWidth(actor); dy <= 1; dy += 1) {
+      for (let dx = -gridWidth(actor); dx <= 1; dx += 1) {
         const x = tile.x + dx;
         const y = tile.y + dy;
-        if (propCovers(object, x, y) || !isWalkable(map, x, y) || occupied(state, map.id, x, y, actor.id)) continue;
         const point = { x, y };
-        if (canReachObject(map, point, object)) points.set(`${x},${y}`, point);
+        const space = { ...point, size: actor.size };
+        if (standsOn(space, object) || !groundSpaceOpen(state, map, space, actor.id)) continue;
+        if (canReachObject(map, space, object)) points.set(`${x},${y}`, point);
       }
     }
   }
@@ -628,8 +647,8 @@ function useCarriedLight(state, actor, item, action, privateTo) {
 
 function triggerTraps(state, map, actor, previousPoint) {
   for (const object of map.objects ?? []) {
-    const inside = !isAirborne(actor) && propCovers(object, actor.x, actor.y);
-    const previouslyInside = previousPoint && propCovers(object, previousPoint.x, previousPoint.y);
+    const inside = standsOn(actor, object);
+    const previouslyInside = previousPoint && standsOn({ ...previousPoint, size: actor.size }, object);
     if (inside === Boolean(previouslyInside)) continue;
     const event = inside ? 'enter' : 'leave';
     if (object.trigger) {
@@ -815,12 +834,35 @@ function remainingMovement(actor, combat, flying = isAirborne(actor)) {
   return Math.max(0, currentSpeed(actor, combat, flying) * (1 + dashes) - spent);
 }
 
+function groundMovementBlocked(state, map, actor, x, y) {
+  return groundObstructed(state, map, { x, y, size: actor.size }, actor.id);
+}
+
 function groundStep(state, map, actor, from, to) {
-  return canTraverse(map, from, to, { fromSeat: Boolean(actor.seatedAt) }) && !occupied(state, map.id, to.x, to.y, actor.id);
+  const blocked = (x, y) => groundMovementBlocked(state, map, actor, x, y);
+  if (blocked(to.x, to.y)) return false;
+  if (gridWidth(actor) > 1 && from.x !== to.x && from.y !== to.y && (blocked(to.x, from.y) || blocked(from.x, to.y))) return false;
+  return canTraverse(map, from, to, { fromSeat: Boolean(actor.seatedAt), size: actor.size });
 }
 
 function flightOptions(state, map, actor) {
-  return { airspace: describeAirspace(map), occupied: point => sameLevelOccupied(state, map, point, actor.id) };
+  return { size: actor.size, airspace: describeAirspace(map), occupied: point => sameLevelOccupied(state, map, point, actor.id) };
+}
+
+function validateSizeChange(state, map, actor, size) {
+  if (gridWidth(actor) === gridWidth({ size })) return;
+  const next = { ...actor, size };
+  const fits = isAirborne(next)
+    ? describeAirspace(map).canHover(next) && !sameLevelOccupied(state, map, next, actor.id)
+    : groundSpaceOpen(state, map, next);
+  requireGame(fits, `There is no room for ${actor.name} to be ${size} here. Relocate them to clear space first.`, 409);
+}
+
+function applySizeChange(actor, size) {
+  if (actor.size === size) return;
+  actor.size = size;
+  delete actor.lastMove;
+  if (gridWidth(actor) > 1) delete actor.seatedAt;
 }
 
 function requireClearAirspace(state, map, edited) {
@@ -831,6 +873,11 @@ function requireClearAirspace(state, map, edited) {
   if (!blocked.length) return;
   const previous = describeAirspace(map);
   requireGame(!blocked.some(actor => previous.canHover(actor)), 'Move the airborne creature before blocking its space.', 409);
+}
+
+function requireSupportedFootprints(state, map, edited) {
+  requireGame(!state.actors.some(actor => actor.mapId === map.id && !isAirborne(actor) && gridWidth(actor) > 1
+    && isWalkableSpace(map, actor) && !isWalkableSpace(edited, actor)), 'Keep the terrain connected under the creature’s space.', 409);
 }
 
 function masteryEffects(combat) {
@@ -927,7 +974,7 @@ function finishSpell(state, combat, strike) {
     hit: result.hit ?? (result.damage === undefined ? undefined : result.damage > 0),
     critical: result.critical, defeated: defeatedBy(target, result.damage),
     targets: affected?.map(({ creature, damage }) => ({
-      id: creature.id, ...actorPosition(creature), hit: damage > 0, defeated: defeatedBy(creature, damage),
+      id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
     })),
   };
   const dice = diceEvent(`${actor.name} · ${spell.name}${result.save ? ' · Saving throw' : ''}`, result, {
@@ -1003,11 +1050,11 @@ function opportunityRequests(state, combat, map, mover, destination) {
   if (mover.disengaging) return [];
   return state.actors.flatMap(actor => {
     if (actor.mapId !== map.id || isAlly(actor, mover) || !canReact(combat, actor)
-      || actor.conditions?.includes('blinded') || (mover.hidden && actor.kind === 'player')
-      || !hasLineOfSight(map, actor, mover)) return [];
+      || actor.conditions?.includes('blinded') || (mover.hidden && actor.kind === 'player')) return [];
     const profile = opportunityProfile(actor);
     const reach = profile.reach ?? profile.range ?? 5;
-    if (distance(map, actor, mover) > reach || distance(map, actor, destination) <= reach) return [];
+    if (distance(map, actor, { ...destination, size: mover.size }) <= reach
+      || !hasSpaceLineOfSight(map, actor, mover, { reach })) return [];
     const visible = sceneVision(map).enabled ? visibleTo(state, map, actor).canSee(mover) : !mover.conditions?.includes('invisible');
     return visible ? [{ responderId: actor.id, profile }] : [];
   });
@@ -1041,7 +1088,8 @@ function walkPath(state, combat, map, actor, path, skipFirstOpportunity = false)
     const previousPoint = actorPosition(actor);
     if (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point)) break;
     if (combat) {
-      const cost = flying ? flightMovementCost() : stepCost(map, previousPoint, point, { prone: actor.conditions?.includes('prone') });
+      const cost = flying ? flightMovementCost() : stepCost(map, previousPoint, point,
+        { size: actor.size, prone: actor.conditions?.includes('prone') });
       if (cost > remainingMovement(actor, combat, flying)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
       if (requests.length) {
@@ -1227,9 +1275,9 @@ const sharedActions = {
   createCharacter(state, session, data) {
     requireGame(session.role === 'player', 'Join as a player to create a character.', 403);
     const map = findMap(state);
-    const spot = session.characterId ? map.spawn : openSquare(state, map);
     const definition = { ...data, name: text(data.name, 60, 'a character name') };
     const sheet = data.buildSheet ? createBuiltCharacter(definition) : rules.makeCharacter(definition);
+    const spot = session.characterId ? map.spawn : openSquare(state, map, sheet, { origin: map.spawn });
     if (!data.buildSheet && data.miniature !== undefined) applyCharacterSheet(sheet, { miniature: data.miniature });
     const activeCount = state.actors.filter(({ kind }) => kind === 'player').length + (state.outOfPlay?.length ?? 0);
     const inactiveCount = Object.values(state.playerAccounts ?? {}).reduce((count, account) => count + account.inactiveCharacters.length, 0);
@@ -1314,11 +1362,11 @@ const sharedActions = {
       overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
     const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
       : flying ? findFlightPath(map, actor, destination, flightOptions(state, map, actor))
-        : findPath(map, actor, destination, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
+        : findPath(map, actor, destination, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt));
     requireGame(path.length, 'There is no open path to that square.', 409);
     const prone = actor.conditions?.includes('prone');
     const pathCost = steps => steps.reduce((sum, point, index) => sum + (flying ? flightMovementCost()
-      : stepCost(map, steps[index - 1] ?? actor, point, { prone })), 0);
+      : stepCost(map, steps[index - 1] ?? actor, point, { size: actor.size, prone })), 0);
     const remaining = combat ? remainingMovement(actor, combat) : Infinity;
     const cost = pathCost(path);
     requireGame(cost <= remaining, `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
@@ -1386,8 +1434,8 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     const targets = spell.type === 'area-save' ? state.actors.filter((other) => (
       other.mapId === target.mapId && other.hp > 0 && canSee(other, session)
-        && Math.hypot(other.x - target.x, other.y - target.y, actorLevel(map, other) - actorLevel(map, target)) * 5 <= spell.area.size
-        && hasLineOfSight(map, target, other)
+        && Math.hypot(...spaceGap(target, other), actorLevel(map, other) - actorLevel(map, target)) * 5 <= spell.area.size
+        && hasSpaceLineOfSight(map, target, other)
     )) : undefined;
     requireGame(!combat || spell.id !== 'shield', 'Shield is cast from its reaction prompt during an encounter.', 409);
     const prepared = rules.prepareSpell(actor, defenseFor(target, combat), spell.id, {
@@ -1425,8 +1473,8 @@ const sharedActions = {
           responder.hidden ? session.id : null, undefined, animation);
       } else {
         const mover = findActor(state, combat.interruptedMove.actorId);
-        requireGame(mover.hp > 0 && distance(map, responder, mover) <= (reaction.profile.reach ?? reaction.profile.range ?? 5)
-          && hasLineOfSight(map, responder, mover), 'The creature is out of reach. Choose Pass to continue.', 409);
+        requireGame(mover.hp > 0 && hasSpaceLineOfSight(map, responder, mover, { reach: reaction.profile.reach ?? reaction.profile.range ?? 5 }),
+          'The creature is out of reach. Choose Pass to continue.', 409);
       }
       (combat.reactionsUsed ??= []).push(responder.id);
     }
@@ -1550,8 +1598,8 @@ const sharedActions = {
     if (canReachObject(map, actor, object)) return false;
     requireGame(!isAirborne(actor), 'Fly closer or land before approaching this object.', 409);
     const choices = adjacentTiles(map, state, actor, object).map(point => {
-      const path = findPath(map, actor, point, (x, y) => occupied(state, map.id, x, y, actor.id), Boolean(actor.seatedAt));
-      return { point, path, cost: path.reduce((sum, tile, index) => sum + stepCost(map, path[index - 1] ?? actor, tile), 0) };
+      const path = findPath(map, actor, point, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt));
+      return { point, path, cost: path.reduce((sum, tile, index) => sum + stepCost(map, path[index - 1] ?? actor, tile, { size: actor.size }), 0) };
     }).filter(choice => choice.path.length).sort((a, b) => a.cost - b.cost);
     requireGame(choices.length, 'There is no open path to that object.', 409);
     return sharedActions.move(state, session, { ...choices[0].point, actorId: actor.id });
@@ -1710,6 +1758,7 @@ const sharedActions = {
       return;
     }
     if (type === 'seat' && action === 'use') {
+      requireGame(gridWidth(actor) === 1, 'This creature is too large for that seat.', 409);
       requireGame(!actor.seatedAt, 'Stand up before choosing another seat.', 409);
       requireGame(!state.actors.some(creature => creature.seatedAt === object.id)
         && !occupied(state, map.id, object.x, object.y, actor.id), 'That seat is occupied.', 409);
@@ -1933,7 +1982,7 @@ const dmActions = {
     delete account.removed;
   },
 
-  ...presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, occupied, tell }),
+  ...presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, tell }),
   ...storeyActions({ requireGame, findMap, coordinates, integer, text, validateObjectPosition }),
   ...mapEditActions({ requireGame, findMap, integer }),
 
@@ -1967,13 +2016,18 @@ const dmActions = {
     const edited = { ...map, elevations: { ...map.elevations } };
     if (!paintElevation(edited, tiles, data.height)) return false;
     requireClearAirspace(state, map, edited);
+    requireSupportedFootprints(state, map, edited);
     map.elevations = edited.elevations;
     return true;
   },
 
   setElevationLink(state, _session, data) {
     const map = findMap(state, data.mapId);
-    return setElevationLink(map, coordinates(map, data.from?.x, data.from?.y), coordinates(map, data.to?.x, data.to?.y), data.connection);
+    const edited = { ...map, elevationLinks: { ...map.elevationLinks } };
+    if (!setElevationLink(edited, coordinates(map, data.from?.x, data.from?.y), coordinates(map, data.to?.x, data.to?.y), data.connection)) return false;
+    requireSupportedFootprints(state, map, edited);
+    map.elevationLinks = edited.elevationLinks;
+    return true;
   },
 
   setSceneVision(state, _session, data) {
@@ -2202,7 +2256,6 @@ const dmActions = {
     requireGame(state.actors.length < 240, 'This campaign already has 240 creatures.', 409);
     const map = findMap(state, data.mapId);
     const { x, y } = coordinates(map, data.x, data.y);
-    requireGame(isWalkable(map, x, y) && !occupied(state, map.id, x, y), 'Choose an open square.', 409);
     requireGame(data.kind === 'npc' || data.kind === 'enemy', 'Choose NPC or enemy.');
     const monsterId = data.monsterId ?? (data.kind === 'enemy' ? 'wolf' : 'commoner');
     const name = data.name?.trim() ? text(data.name, 48, 'a creature name') : undefined;
@@ -2210,11 +2263,10 @@ const dmActions = {
     const creatureAppearance = data.creatureAppearance === undefined ? undefined : readCreatureAppearance(data.creatureAppearance);
     const placement = { mapId: map.id, x, y, kind: data.kind, hidden: Boolean(data.hidden), color,
       ...(creatureAppearance ? { creatureAppearance } : {}) };
-    if (data.statBlock === undefined) state.actors.push(makePlacement({ ...placement, monsterId, name }));
-    else {
-      const stats = makeCustomCreature(data.statBlock, { templateId: data.monsterId, name });
-      state.actors.push({ ...stats, ...placement, id: randomUUID() });
-    }
+    const actor = data.statBlock === undefined ? makePlacement({ ...placement, monsterId, name })
+      : { ...makeCustomCreature(data.statBlock, { templateId: data.monsterId, name }), ...placement, id: randomUUID() };
+    requireGame(groundSpaceOpen(state, map, actor), `Choose open terrain for the whole ${actor.size} creature.`, 409);
+    state.actors.push(actor);
   },
 
   editCreature(state, _session, data) {
@@ -2230,8 +2282,10 @@ const dmActions = {
       requireGame(typeof data.hidden === 'boolean', 'Choose whether the creature is hidden.');
       identity.hidden = data.hidden;
     }
-    const { hp, ...stats } = editCreatureSheet(actor, data.statBlock, data);
+    const { hp, size, ...stats } = editCreatureSheet(actor, data.statBlock, data);
+    if (size !== undefined) validateSizeChange(state, findMap(state, actor.mapId), actor, size);
     Object.assign(actor, stats, identity);
+    if (size !== undefined) applySizeChange(actor, size);
     if (hp !== undefined) updateHp(state, actor, hp);
   },
 
@@ -2254,6 +2308,8 @@ const dmActions = {
       requireGame(Array.isArray(data.conditions) && data.conditions.every((condition) => CONDITIONS.has(condition)), 'Choose known conditions.');
       next.conditions = [...new Set(data.conditions)];
     }
+    const nextSize = data.size === undefined ? actor.size : sizeCategory(data.size);
+    requireGame(data.size === undefined || nextSize, 'Choose one of the six creature sizes.');
     if (data.x !== undefined || data.y !== undefined || data.mapId !== undefined) {
       const map = findMap(state, data.mapId ?? actor.mapId);
       if (map.id !== actor.mapId) {
@@ -2262,12 +2318,14 @@ const dmActions = {
           'End combat before moving a participant to another map.', 409);
       }
       const { x, y } = coordinates(map, data.x ?? actor.x, data.y ?? actor.y);
-      requireGame(isWalkable(map, x, y) && !occupied(state, map.id, x, y, actor.id), 'Choose an open square.', 409);
+      requireGame(groundSpaceOpen(state, map, { x, y, size: nextSize }, actor.id), 'Choose open terrain for the entire creature.', 409);
       Object.assign(next, { x, y, mapId: map.id });
     }
     const relocated = next.x !== actor.x || next.y !== actor.y || next.mapId !== actor.mapId;
+    if (!relocated && data.size !== undefined) validateSizeChange(state, findMap(state, actor.mapId), actor, nextSize);
     const hp = data.hp === undefined ? Math.min(next.hp, next.maxHp) : integer(data.hp, 0, next.maxHp, 'Current HP');
     Object.assign(actor, next);
+    if (data.size !== undefined) applySizeChange(actor, nextSize);
     if (relocated) {
       delete actor.lastMove;
       delete actor.seatedAt;

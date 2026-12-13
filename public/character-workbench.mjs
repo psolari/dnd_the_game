@@ -1,6 +1,7 @@
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
 import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
 import { armorHasHelmet } from './world-equipment.mjs';
+import { speciesSizes } from './creature-size.mjs';
 
 const abilityKeys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const standard = [15, 14, 13, 12, 10, 8];
@@ -236,6 +237,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function origins() {
     const lineages = species()?.subspecies ?? [];
+    const sizes = speciesSizes(species()?.size);
+    const selectedSize = sizes.includes(draft.size) ? draft.size : sizes.at(-1);
     const classes = draft.classLevels.map((category, index) => {
       const definition = entry('classes', category.classId);
       const disabled = draft.classLevels.filter((_, row) => index !== row).map(item => item.classId);
@@ -256,7 +259,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Background', choice('backgroundId', deck('backgrounds'), draft.backgroundId)),
         field('Alignment', choice('alignment', alignments.map(id => ({ id, name: id })), draft.alignment, 'Unspecified')),
         field('Age', text('age', draft.age, 60)),
-        field('Size', text('size', draft.size, 30, '', species()?.size ?? 'Medium')),
+        field('Size', !isEdit() && sizes.length > 1 ? choice('size', sizes.map(size => ({ id: size, name: size })), selectedSize)
+          : `<output>${escape(isEdit() ? draft.size ?? selectedSize : selectedSize)}</output>`),
       ].join('')) + `<p class="wb-note">${escape(backgroundsText[draft.backgroundId] || '')} ${escape(species()?.traits?.join(' · ') ?? '')}</p>`),
       group('Class and progression', `${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
         'Class features and spell slots follow your level choices. Choose a subclass or enter a custom one.'),

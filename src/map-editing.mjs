@@ -5,7 +5,7 @@ import { propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { storeyOf, storeysOf } from '../public/storeys.mjs';
 import { encounterAt } from './encounters.mjs';
 import { containsTile, mapOccupants, passagesTo, resizeMap, validateCrop, validateFlightPositions } from './map-resize.mjs';
-import { acceptsProp, isWalkable } from './maps.mjs';
+import { acceptsProp, isWalkableSpace } from './maps.mjs';
 
 const labels = {
   setTile: 'terrain', paintTiles: 'terrain', carveDungeon: 'terrain',
@@ -248,6 +248,10 @@ function validateLocalEdit(state, before, map, maps, requireGame) {
   if (before && ['tiles', 'objects', ...geometryFields].some(field => !same(before[field], map[field]))) {
     validateFlightPositions(before, map, actors, requireGame);
   }
+  for (const point of [map.spawn, ...actors.filter(actor => !isAirborne(actor))]) {
+    const previouslyBlocked = before && (point !== map.spawn || same(before.spawn, map.spawn)) && !isWalkableSpace(before, point);
+    requireGame(isWalkableSpace(map, point) || previouslyBlocked, 'Keep creatures and the party spawn clear.', 409);
+  }
   if (before && same(before.tiles, map.tiles) && same(before.spawn, map.spawn) && same(before.objects, map.objects)) return;
   const oldObjects = byObjectId(before?.objects);
   const newObjects = byObjectId(map.objects);
@@ -256,10 +260,6 @@ function validateLocalEdit(state, before, map, maps, requireGame) {
     const seat = oldObjects.get(actor.seatedAt);
     requireGame(!seat || samePosition(seat, newObjects.get(seat.id)),
       'Ask the occupant to stand before moving or removing the seat.', 409);
-  }
-  for (const point of [map.spawn, ...actors.filter(actor => !isAirborne(actor))]) {
-    const previouslyBlocked = before && (point !== map.spawn || same(before.spawn, map.spawn)) && !isWalkable(before, point.x, point.y);
-    requireGame(isWalkable(map, point.x, point.y) || previouslyBlocked, 'Keep creatures and the party spawn clear.', 409);
   }
   for (const object of newObjects.values()) {
     const old = oldObjects.get(object.id);

@@ -1,12 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { elevationAt, elevationKey, linkKey } from '../public/map-geometry.mjs';
 import { propTiles, propType } from '../public/prop-catalog.mjs';
-import { MAX_GROUP_MEMBERS, MAX_PIECE_SIZE, presetSize, rotatePresetPoint, selectionBounds } from '../public/preset-geometry.mjs';
-import { acceptsProp, isWalkable } from './maps.mjs';
-import { catalog } from './rules.mjs';
+import { MAX_GROUP_MEMBERS, MAX_PIECE_SIZE, presetSize, rotatePresetCreature, rotatePresetPoint, selectionBounds } from '../public/preset-geometry.mjs';
+import { gridWidth, spacesOverlap, spaceTiles } from '../public/creature-size.mjs';
+import { isAirborne } from '../public/flight.mjs';
+import { acceptsProp, isWalkableSpace } from './maps.mjs';
+import { groundSpaceOpen } from './creature-space.mjs';
+import { canonicalSize, catalog } from './rules.mjs';
 
 const MAX_PRESETS = 40;
 const monsterIds = new Set(catalog.monsters.map(({ id }) => id));
+
+function groupLayout(group) {
+  const members = group.members.map(member => ({ ...member, size: canonicalSize(member) }));
+  return { ...group, members, width: Math.max(...members.map(member => member.x + gridWidth(member))),
+    height: Math.max(...members.map(member => member.y + gridWidth(member))) };
+}
 
 function pointKey({ x, y }) {
   return elevationKey(x, y);
@@ -139,11 +148,12 @@ function stampPiece(state, map, piece, origin, rotation, { requireGame, validate
     placed.objects.push(rotated);
   }
 
-  const occupied = state.actors.filter(actor => actor.mapId === map.id && actor.hp > 0);
+  const occupied = state.actors.filter(actor => actor.mapId === map.id && actor.hp > 0 && !isAirborne(actor));
   for (const spot of [map.spawn, ...occupied]) {
-    if (!inside(spot, area)) continue;
-    const walkable = !isWalkable(map, spot.x, spot.y) || isWalkable(placed, spot.x, spot.y);
-    const elevationUnchanged = elevationAt(placed, spot.x, spot.y) === elevationAt(map, spot.x, spot.y);
+    const cells = spaceTiles(spot).filter(tile => inside(tile, area));
+    if (!cells.length) continue;
+    const walkable = !isWalkableSpace(map, spot) || isWalkableSpace(placed, spot);
+    const elevationUnchanged = cells.every(({ x, y }) => elevationAt(placed, x, y) === elevationAt(map, x, y));
     requireGame(walkable && elevationUnchanged, 'Move creatures and the party spawn clear before placing this prefab.', 409);
   }
 
@@ -155,13 +165,13 @@ export function presetView(state) {
     dungeonPieces: (state.dungeonPieces ?? []).map(({ id, name, width, height, objects }) => ({
       id, name, width, height, objectCount: objects.length,
     })),
-    enemyGroups: (state.enemyGroups ?? []).map(({ id, name, width, height, members }) => ({
+    enemyGroups: (state.enemyGroups ?? []).map(groupLayout).map(({ id, name, width, height, members }) => ({
       id, name, width, height, members,
     })),
   };
 }
 
-export function presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement, occupied }) {
+export function presetActions({ requireGame, text, integer, findMap, coordinates, validateObjectPosition, makePlacement }) {
   function findPreset(collection, id, label) {
     const preset = (collection ?? []).find(candidate => candidate.id === id);
     requireGame(preset, `That ${label} is unavailable.`, 404);
@@ -209,28 +219,27 @@ export function presetActions({ requireGame, text, integer, findMap, coordinates
           hidden: member.hidden === true,
         };
       });
-      requireGame(new Set(members.map(pointKey)).size === members.length, 'Give each creature a distinct square in the formation.');
       const x = Math.min(...members.map(member => member.x));
       const y = Math.min(...members.map(member => member.y));
-      const width = Math.max(...members.map(member => member.x)) - x + 1;
-      const height = Math.max(...members.map(member => member.y)) - y + 1;
-      state.enemyGroups = [...existing, {
-        id: randomUUID(), name, width, height, members: members.map(member => ({ ...member, ...relative(member, { x, y }) })),
-      }];
+      const group = groupLayout({ id: randomUUID(), name, members: members.map(member => ({ ...member, ...relative(member, { x, y }) })) });
+      requireGame(group.members.every((member, index) => !group.members.slice(0, index).some(other => spacesOverlap(member, other))),
+        'Give each creature distinct squares for its full size in the formation.');
+      state.enemyGroups = [...existing, group];
     },
 
     spawnEnemyGroup(state, _session, data) {
       const map = findMap(state, data.mapId);
-      const group = findPreset(state.enemyGroups, data.presetId, 'enemy group');
+      const group = groupLayout(findPreset(state.enemyGroups, data.presetId, 'enemy group'));
       requireGame(state.actors.length + group.members.length <= 240, 'This campaign cannot fit more than 240 creatures.', 409);
       const origin = coordinates(map, data.x, data.y);
       const rotation = integer(data.rotation ?? 0, 0, 3, 'Rotation');
-      const placements = group.members.map((member) => {
-        const point = translate(rotatePresetPoint(member, group.width, group.height, rotation), origin);
-        requireGame(isWalkable(map, point.x, point.y) && !occupied(state, map.id, point.x, point.y),
-          `Choose open squares for every creature in ${group.name}.`, 409);
-        return { ...member, ...point, kind: 'enemy', mapId: map.id, color: '#ae6659' };
-      });
+      const placements = [];
+      for (const member of group.members) {
+        const point = translate(rotatePresetCreature(member, group.width, group.height, rotation), origin);
+        const actor = { ...member, ...point, kind: 'enemy', mapId: map.id, color: '#ae6659' };
+        requireGame(groundSpaceOpen(state, map, actor, undefined, placements), `Choose space for every creature in ${group.name}.`, 409);
+        placements.push(actor);
+      }
       state.actors.push(...placements.map(makePlacement));
     },
 

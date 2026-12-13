@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { spaceContains } from '../public/creature-size.mjs';
 import { planBuilding } from '../public/building-catalog.mjs';
 import { storeyLabel, storeyOf, storeysOf } from '../public/storeys.mjs';
 import { BuildingPlacementError, stageBuildingFloor } from './building-placement.mjs';
@@ -110,7 +111,7 @@ export function storeyActions({ requireGame, findMap, coordinates, integer, text
         placed = plan.levels.map(floor => {
           const target = next.get(floor.level);
           return stageBuildingFloor(target, floor, {
-            occupied: (x, y) => state.actors.some(actor => actor.mapId === target.id && actor.x === x && actor.y === y),
+            occupied: (x, y) => state.actors.some(actor => actor.mapId === target.id && spaceContains(actor, x, y)),
             resolvePassage: passage => passageTo(next.get(passage.level), passage),
             canBuildOn: (surface, x, y) => acceptsProp(surface, x, y) || surface.tiles[y]?.[x] === 'void',
           });

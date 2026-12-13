@@ -1,6 +1,7 @@
 import { DEFAULT_CREATURE_APPEARANCE, normalizeCreatureAppearance, validCreatureAppearanceField } from '../public/creature-appearance.mjs';
 import { creatureStatBlockForActor, creatureTemplate, readCreatureStatBlock } from '../public/creature-stat-block.mjs';
 import { FLIGHT_STEP_FEET, isAirborne } from '../public/flight.mjs';
+import { sizeCategory } from '../public/creature-size.mjs';
 import { catalog, makeMonster } from './rules.mjs';
 
 const appearanceLabels = {
@@ -25,6 +26,7 @@ export function makeCustomCreature(statBlock, { templateId, name } = {}) {
   return {
     ...base,
     ...stats,
+    size: sizeCategory(stats.size) ?? 'Medium',
     ...(template ? { monsterId } : {}),
     ...(initiative === null ? {} : { sheetOverrides: { initiative } }),
     maxHp: stats.hp,
@@ -49,6 +51,7 @@ export function editCreatureSheet(actor, statBlock = {}, { creatureAppearance } 
   }
 
   for (const [key, value] of Object.entries(stats)) if (has(key)) patch[key] = value;
+  if (has('size')) patch.size = sizeCategory(stats.size) ?? 'Medium';
   if (has('hp')) {
     patch.maxHp = hp;
     patch.hp = actor.hp === actor.maxHp ? hp : Math.min(actor.hp, hp);

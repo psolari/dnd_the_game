@@ -1,6 +1,7 @@
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 import { parseDice } from '../public/dice-notation.mjs';
+import { sizeCategory, speciesSizes } from '../public/creature-size.mjs';
 
 export const standardArray = [15, 14, 13, 12, 10, 8];
 export const experience = [
@@ -220,6 +221,13 @@ function lineageFor(id) {
   return byId.ancestries.get(ancestryAliases[id] ?? id) ?? byId.ancestries.get('human');
 }
 
+export function canonicalSize(actor) {
+  const species = lineageFor(actor.ancestryId);
+  if (!actor.monsterId) return speciesSizes(species.size).at(-1);
+  const monster = byId.monsters.get(monsterAliases[actor.monsterId] ?? actor.monsterId);
+  return sizeCategory(monster?.size) ?? 'Medium';
+}
+
 export function carryingLoad(actor) {
   const size = String(actor.size || lineageFor(actor.ancestryId).size).toLowerCase();
   const multiplier = { tiny: .5, large: 2, huge: 4, gargantuan: 8 }[size] ?? 1;
@@ -376,6 +384,7 @@ export function makeCharacter(input = {}) {
   const actor = {
     name: cleanName(input.name, classData.name),
     classId: classData.id, ancestryId: ancestry.id, backgroundId: background.id,
+    size: speciesSizes(ancestry.size).includes(input.size) ? input.size : speciesSizes(ancestry.size).at(-1),
     abilities: scores, abilityBonuses: bonuses, hp, maxHp: hp, hitDie: classData.hitDie,
     originFeatId: background.featId, originFeatName: background.feat, heroicInspiration: ancestry.id === 'human',
     resistances: ancestry.id === 'dwarf' ? ['poison'] : [],
@@ -393,7 +402,7 @@ export function makeMonster(monsterId, name) {
   if (!monster) throw new Error('Choose a creature from the bestiary.');
   return {
     name: cleanName(name, monster.name),
-    monsterId: monster.id, creatureType: monster.creatureType, challenge: monster.challenge,
+    monsterId: monster.id, creatureType: monster.creatureType, challenge: monster.challenge, size: sizeCategory(monster.size) ?? 'Medium',
     abilities: { ...monster.abilities }, hp: monster.hp, maxHp: monster.hp, hitDice: monster.hitDice,
     ac: monster.ac, speed: monster.speed, flySpeed: monster.speeds?.fly ?? 0, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
     resistances: monster.resistances?.slice() ?? [], immunities: monster.immunities?.slice() ?? [],
