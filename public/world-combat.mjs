@@ -61,6 +61,15 @@ const smooth = value => {
   return clamped * clamped * (3 - 2 * clamped);
 };
 
+const DRINK_DURATION = 1620;
+
+function drinkPose(elapsed) {
+  const lift = smooth(elapsed / 405) * (1 - smooth((elapsed - 1100) / 495));
+  const sip = smooth((elapsed - 380) / 370) * (1 - smooth((elapsed - 975) / 320));
+  const gulp = smooth((elapsed - 750) / 120) * (1 - smooth((elapsed - 895) / 130));
+  return { lift, tilt: .98 * sip + .17 * gulp, headTilt: .22 * sip + .06 * gulp, filled: elapsed < 910 };
+}
+
 export const isTile = tile => Number.isFinite(tile?.x) && Number.isFinite(tile?.y);
 export const tileCenter = (tile, height = 0.67) => [tile.x + 0.5, height, tile.y + 0.5];
 
@@ -150,10 +159,11 @@ export function createCombatTimeline() {
       if (reset) pending.length = 0;
       for (const event of events ?? []) {
         if (!event?.id || seen.has(event.id) || event.mapId !== mapId) continue;
-        if (event.kind !== 'attack' && event.kind !== 'spell') continue;
+        if (!['attack', 'spell', 'drink'].includes(event.kind)) continue;
         seen.add(event.id);
         if (seen.size > 240) seen.delete(seen.values().next().value);
-        pending.push({ ...clipFor(event), event, queued: now, start: null, launch: null, reveal: null, blade: [] });
+        const clip = event.kind === 'drink' ? { duration: DRINK_DURATION } : clipFor(event);
+        pending.push({ ...clip, event, queued: now, start: null, launch: null, reveal: null, blade: [] });
       }
     },
 
@@ -162,9 +172,10 @@ export function createCombatTimeline() {
       if (item) item.reveal = now;
     },
 
-    frame(now, poses) {
+    frame(now, poses, reducedMotion = false) {
       const frames = [];
       const attacks = new Map();
+      const drinks = new Map();
       const reactions = new Map();
       const occupied = new Set();
       for (let index = 0; index < pending.length;) {
@@ -187,6 +198,10 @@ export function createCombatTimeline() {
         }
         index++;
         occupied.add(item.event.actorId);
+        if (item.event.kind === 'drink') {
+          drinks.set(item.event.actorId, drinkPose(reducedMotion ? 870 : elapsed));
+          continue;
+        }
         const frame = {
           ...item, elapsed, targetTiles: targetsFor(item.event),
           rememberLaunch(point) { item.launch ??= point; },
@@ -210,7 +225,7 @@ export function createCombatTimeline() {
         }
         frames.push(frame);
       }
-      return { frames, attacks, reactions, active: pending.length > 0 };
+      return { frames, attacks, drinks, reactions, active: pending.length > 0 };
     },
   };
 }

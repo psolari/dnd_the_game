@@ -421,6 +421,11 @@ function animationLocation(kind, actor, target) {
   };
 }
 
+function drinkAle(state, actor, message, privateTo) {
+  actor.drunkUntil = Date.now() + DRUNK_DURATION;
+  tell(state, message, 'system', privateTo, undefined, animationLocation('drink', actor, actor));
+}
+
 function useObjectAction(state, actor) {
   const combat = turnFor(state, actor);
   if (!combat) return;
@@ -1721,8 +1726,9 @@ const sharedActions = {
     if (type === 'consume' && action === 'use') {
       requireGame(!object.spent, 'This object has already been used.', 409);
       object.spent = true;
-      if (object.type === 'mug') actor.drunkUntil = Date.now() + DRUNK_DURATION;
-      tell(state, `${actor.name} ${propType(object.type).consumes ?? 'uses'} ${object.name}.`, 'system', privateTo);
+      const message = `${actor.name} ${propType(object.type).consumes ?? 'uses'} ${object.name}.`;
+      if (object.type === 'mug') drinkAle(state, actor, message, privateTo);
+      else tell(state, message, 'system', privateTo);
       fireTrigger();
       return;
     }
@@ -1855,8 +1861,7 @@ const sharedActions = {
     if (item.id === 'ale') {
       useObjectAction(state, actor);
       actor.inventory.splice(index, 1);
-      actor.drunkUntil = Date.now() + DRUNK_DURATION;
-      tell(state, `${actor.name} drinks a mug of ale.`, 'system', privateTo);
+      drinkAle(state, actor, `${actor.name} drinks a mug of ale.`, privateTo);
       return;
     }
     if (item.id === 'rations' || item.id === 'bell') {

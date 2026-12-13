@@ -52,7 +52,7 @@ test('the DM can attack in free play with an enemy or NPC', () => {
   assert(state.log.some(entry => entry.animation?.actorId === bandit.id && entry.animation.targetId === actor.id));
 });
 
-test('drinking tavern ale or carried ale causes one minute of local drunken movement', t => {
+test('both ways of drinking ale send a visible animation and cause one minute of local drunken movement', t => {
   const { state, player, actor, other, map, dmAction } = table();
   let now = 180_000;
   t.mock.method(Date, 'now', () => now);
@@ -63,6 +63,12 @@ test('drinking tavern ale or carried ale causes one minute of local drunken move
   assert.equal(actor.drunkUntil, now + 60_000);
   assert.equal(viewFor(state, player).actors.find(item => item.id === actor.id).drunkUntil, actor.drunkUntil);
   assert.equal(viewFor(state, other).actors.find(item => item.id === actor.id).drunkUntil, undefined);
+  const drinkingAnimations = () => viewFor(state, other).log.map(entry => entry.animation).filter(animation => animation?.kind === 'drink');
+  assert.equal(drinkingAnimations().length, 1);
+  assert.equal(drinkingAnimations()[0].actorId, actor.id);
+  assert.equal(drinkingAnimations()[0].mapId, map.id);
+  assert.throws(() => perform(state, player, { type: 'interactObject', action: 'use', objectId: mug.id }), /already been used/);
+  assert.equal(drinkingAnimations().length, 1);
   perform(state, player, { type: 'step', dx: 1, dy: 0 });
   assert.deepEqual([actor.x, actor.y], [5, 5]);
   now += 60_000;
@@ -72,4 +78,8 @@ test('drinking tavern ale or carried ale causes one minute of local drunken move
   perform(state, player, { type: 'useItem', itemId: 'ale' });
   assert.equal(actor.drunkUntil, now + 60_000);
   assert.equal(actor.inventory.includes('ale'), false);
+  assert.equal(drinkingAnimations().length, 2);
+  assert.equal(drinkingAnimations()[1].actorId, actor.id);
+  assert.throws(() => perform(state, player, { type: 'useItem', itemId: 'ale' }), /inventory/);
+  assert.equal(drinkingAnimations().length, 2);
 });

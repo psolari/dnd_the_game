@@ -1061,7 +1061,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     updateCarriedLights();
     syncRoofs();
-    const activeCombat = combatTimeline.frame(now, pose);
+    const activeCombat = combatTimeline.frame(now, pose, reducedMotion.matches);
     animations.active ||= activeCombat.active;
     panOverhead(now);
     camera = cameraForFrame(animations, now);
@@ -1100,6 +1100,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       const highlighted = actor.id === hover?.actor;
       const attack = activeCombat.attacks.get(actor.id);
+      const drink = activeCombat.drinks.get(actor.id);
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
       position.seatBlend ??= actor.seatedAt ? 1 : 0;
       const seated = actor.seatedAt && propVisuals.get(actor.seatedAt)?.object;
@@ -1116,7 +1117,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-        reducedMotion: reducedMotion.matches, action: attack, reaction,
+        reducedMotion: reducedMotion.matches, action: attack, drink, reaction,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
       }) : { height: 1.1 * heightScale };
       const modelCenter = model.center ?? [visual.x, floor + .63 * heightScale, visual.z];
@@ -1148,7 +1149,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.fill.style.background = actor.kind === 'enemy' || health < 0.35 ? '#d48364' : '#98b886';
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
-        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase,
+        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
         top: Math.min(modelTop.y - 18, feet.y - 12),
@@ -1251,6 +1252,17 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.closePath();
           context2d.fillStyle = '#b89659';
           context2d.fill();
+        }
+        if (entry.drink && entry.actor.hp !== 0) {
+          const { lift, tilt } = entry.drink;
+          context2d.translate(x + mix(9, 5, lift), crest + mix(4, 0, lift));
+          context2d.rotate(-tilt);
+          context2d.fillStyle = '#815632';
+          context2d.fillRect(-3, -6, 7, 8);
+          context2d.strokeStyle = '#c3a469';
+          context2d.lineWidth = 1.5;
+          context2d.strokeRect(-3, -6, 7, 8);
+          context2d.strokeRect(4, -4, 3, 4);
         }
         context2d.restore();
       }

@@ -8,6 +8,7 @@ import { creatureGeometry } from './world-creature-geometry.mjs';
 import { apeShape, beastShape, birdShape, dragonShape, reptileShape } from './world-creature-animals.mjs';
 import { aquaticShape, arthropodShape, elementalShape, serpentShape, tentacledShape } from './world-creature-forms.mjs';
 import { specialCreatureShape, humanoidDetails } from './world-creature-special.mjs';
+import { drinkingGrip, heldTankard } from './world-tankard.mjs';
 
 const PALETTE = {
   grass: [0.30, 0.37, 0.25],
@@ -460,6 +461,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat } = flags;
+  const drink = climbing ? null : flags.drink;
   const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
   const z = state.z + (flags.reducedMotion ? 0 : reaction?.offsetZ ?? 0);
   const yaw = action?.yaw ?? seat?.yaw ?? state.yaw;
@@ -527,6 +529,12 @@ export function actorMesh(mesh, actor, state, flags) {
   if (shape) {
     const anchors = shape(geometry, { ...visual, body: bodyColor, trim: trimColor, stride, lift,
       phase: airborne || !moving ? motion : phase, airborne, strike: attack });
+    if (drink) {
+      const [mouthX, mouthY, mouthZ] = anchors.tip ?? anchors.head;
+      const mouth = [mouthX, mouthY - .04, mouthZ - .035];
+      const rest = [mouthX + .22, mouthY - .27, mouthZ - .045];
+      heldTankard(mesh, point, drinkingGrip(rest, mouth, drink), drink);
+    }
     return {
       ...Object.fromEntries(Object.entries(anchors).map(([key, value]) => [key, point(...value)])),
       ...creatureBounds(mesh, origin, x, z, floorHeight),
@@ -564,7 +572,18 @@ export function actorMesh(mesh, actor, state, flags) {
   if (!['skeleton', 'construct'].includes(visual?.model)) miniatureClothing(mesh, point, design.outfit, trimColor, brass, { phase, gait, sit });
   const humanoidWeapon = action?.event.weaponId || visual?.weaponId || actor.weaponId || 'unarmed-strike';
   const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
-  const hand = posture ? [posture[0], posture[1] * scale, posture[2]] : idleHand;
+  const headTilt = drink?.headTilt ?? 0;
+  const tiltCos = Math.cos(headTilt);
+  const tiltSin = Math.sin(headTilt);
+  // Rock the head around the neck and aim the lip of the cup at the tilted mouth.
+  const tiltHead = (x, y, z) => [x, .975 + (y - .975) * tiltCos - z * tiltSin, (y - .975) * tiltSin + z * tiltCos];
+  const headPoint = headTilt ? (x, y, z) => y > .70 ? point(...tiltHead(x, y, z)) : point(x, y, z) : point;
+  const headParts = headTilt ? {
+    ...creatureGeometry(mesh, headPoint),
+    limb: (from, to, width, tint) => mesh.beam(from, to, width, tint, 5, headPoint),
+  } : { box, pillar, limb };
+  const mouth = tiltHead(.014, 1.035, ancestry === 'dragonborn' ? -.294 : -.158);
+  const hand = drink ? drinkingGrip(idleHand, mouth, drink) : posture ? [posture[0], posture[1] * scale, posture[2]] : idleHand;
   let offHand;
   for (const side of [-1, 1]) {
     const shoulder = [side * .27, .86 * scale, 0];
@@ -590,8 +609,9 @@ export function actorMesh(mesh, actor, state, flags) {
   pillar(0, 0.91 * scale, -0.018, 0.101, 0.142, 0.115, skin, 6, 0.90);
   const headgear = design?.showHelmet === false ? undefined : outfit?.helmet;
   if (!headgear || ancestry === 'dragonborn') {
-    miniatureFace(mesh, point, { box, pillar, limb }, design, skin, ancestry, headgear);
+    miniatureFace(mesh, headPoint, headParts, design, skin, ancestry, headgear);
   } else {
+    const { box, pillar } = headParts;
     const coif = headgear === 'coif';
     const helmet = headgear ? shade(armor, 1.15) : steel;
     pillar(0, 1.02 * scale, -0.014, coif ? .144 : .158, .134, .15, helmet, 7, .93);
@@ -624,9 +644,10 @@ export function actorMesh(mesh, actor, state, flags) {
   const facing = posture ? posture[3] : .55;
   const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
   const spellHand = point(...hand);
-  const weapon = climbing ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
+  if (drink) heldTankard(mesh, point, hand, drink);
+  const weapon = climbing || drink ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
   return { ...weapon, ...creatureBounds(mesh, origin, x, z, floorHeight),
-    head: point(0, 1.10, -.10), center: point(0, .72, 0), ground: [x, floorHeight + .05, z] };
+    head: headPoint(0, 1.10, -.10), center: point(0, .72, 0), ground: [x, floorHeight + .05, z] };
 }

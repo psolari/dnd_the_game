@@ -1,5 +1,6 @@
 import { cameraMatrix, color, Mesh, project, shade } from './world-mesh.mjs';
 import { propSize, propType } from './prop-catalog.mjs';
+import { tankardMesh } from './world-tankard.mjs';
 
 const WOOD = [0.48, 0.32, 0.20];
 const DARK_WOOD = [0.30, 0.23, 0.17];
@@ -468,19 +469,11 @@ function decor(g, id) {
       g.box(0, index * .055, 0, .34, .050, .22, tints[index], index * .19);
       g.box(0, .012 + index * .055, -.098, .29, .028, .033, PAPER, index * .19);
     }
-  } else if (id === 'mug' || id === 'feast') {
-    if (id === 'mug') {
-      g.pillar(0, 0, 0, .09, .10, .19, WOOD, 8);
-      g.pillar(0, .16, 0, .108, .107, .031, IRON, 8);
-      g.pillar(0, .193, 0, .076, .076, .011, [.31, .20, .12], 8);
-      g.line([.085, .13, 0], [.153, .12, 0], .025, BRASS);
-      g.line([.153, .12, 0], [.12, .058, 0], .024, BRASS);
-    } else {
-      g.pillar(0, 0, 0, .24, .27, .04, shade(BRASS, 1.15), 10);
-      for (let index = 0; index < 7; index++) {
-        const angle = index * TAU / 7;
-        g.pillar(Math.cos(angle) * .13, .035, Math.sin(angle) * .13, .062, .052, .07, index % 2 ? [.67, .41, .26] : [.67, .49, .22], 5);
-      }
+  } else if (id === 'feast') {
+    g.pillar(0, 0, 0, .24, .27, .04, shade(BRASS, 1.15), 10);
+    for (let index = 0; index < 7; index++) {
+      const angle = index * TAU / 7;
+      g.pillar(Math.cos(angle) * .13, .035, Math.sin(angle) * .13, .062, .052, .07, index % 2 ? [.67, .41, .26] : [.67, .49, .22], 5);
     }
   } else if (id === 'bones') {
     for (let index = 0; index < 5; index++) {
@@ -505,7 +498,8 @@ function decor(g, id) {
 export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevation = 0, alpha = object.hidden ? .46 : 1 } = {}) {
   const { type } = object;
   const g = forge(mesh, object, elevation, alpha);
-  if (['chair', 'stool', 'bench', 'throne'].includes(type)) chair(g, type);
+  if (type === 'mug') tankardMesh(g, !object.spent);
+  else if (['chair', 'stool', 'bench', 'throne'].includes(type)) chair(g, type);
   else if (['table', 'desk', 'workbench', 'banquet-table', 'bar-counter'].includes(type)) {
     const wide = type === 'banquet-table' || type === 'bar-counter';
     table(g, wide ? 1.79 : .77, type === 'desk' || type === 'bar-counter' ? .56 : .70, type === 'bar-counter' ? .64 : .50, WOOD);
