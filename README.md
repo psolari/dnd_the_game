@@ -224,6 +224,10 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 
 - In the DM overhead view, click and drag to rotate the camera angle like the character camera. Use WASD to pan and the mouse wheel to zoom in and out.
 
+- Give the DM a toggle for roof visibility for all players at once. With roofs on, keep the current player roof behavior. With roofs off, hide all roofs for players. Keep the DM's own roof view on a separate toggle.
+- Let the DM resize an existing map from the map editor.
+- Rename **Pieces** to **Prefabs** to cover saved sets of objects, buildings, and other reusable layouts.
+
 ## Verification
 
 ```sh
