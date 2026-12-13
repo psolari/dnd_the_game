@@ -232,6 +232,7 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 - Overhaul player-character appearance with more options and visual previews for individual choices before selection, such as a thumbnail of the goatee. Give each playable species a recognizable body and silhouette, including elves, dragonborn, humans, and dwarves.
 - Give NPCs and enemies recognizable base models across the bestiary, including distinct forms for dragons, air elementals, and humanoid bandits. Let the DM choose a base model for a custom creature and adjust its colors and basic visual features.
 - Let the DM edit and save existing NPC and enemy character sheets, including their stats, abilities, and attacks.
+- Add an ale easter egg. Drinking ale gives the character a **Drunk** effect for one minute of real time, with a wobbly screen and harder-to-control movement for that player.
 
 ## Verification
 
