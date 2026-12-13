@@ -236,6 +236,7 @@ This release is a playable subset of the tabletop rules. Effects that need a DM 
 - Render upper storeys on building exteriors so the number and shape of above-ground floors are visible from outside. Keep the existing playable interiors and stair transitions.
 - Let player characters attack any character. Require confirmation before attacking a non-hostile target, including friendly or neutral NPCs and other player characters.
 - Let the DM attack with a piloted character during free play using the same targeting controls as players.
+- Let flying enemies move through the air and visibly fly above the map. Give the DM separate controls to raise or lower their altitude while piloting them.
 
 ## Verification
 
