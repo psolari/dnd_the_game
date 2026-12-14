@@ -1234,7 +1234,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const source = anchors.get(event.actorId) ?? atTile(event.from);
       const target = anchors.get(event.targetId) ?? atTile(event.to);
       if (source && elapsed >= releaseAt) {
-        clip.rememberLaunch(event.kind === 'spell' ? source.tip ?? source.center : source.hand ?? source.center);
+        clip.rememberLaunch(event.style === 'ray' ? source.head ?? source.center
+          : event.kind === 'spell' ? source.tip ?? source.center : source.hand ?? source.center);
         if (source.grip && source.tip && elapsed <= impactAt + 84 && blade.at(-1)?.elapsed !== elapsed) {
           blade.push({ grip: source.grip, tip: source.tip, elapsed });
         }

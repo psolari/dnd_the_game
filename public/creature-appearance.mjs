@@ -152,6 +152,7 @@ const palettes = {
 };
 
 const variantColors = {
+  'orb:many-eyed': ['#465c5e', '#c8ad68'],
   'air-elemental:stalker': ['#8b9eaa', '#c0d4dc'], 'air-elemental:djinn': ['#6398b1', '#cde3dd'],
   'construct:clay': ['#a47556', '#cba78c'], 'construct:stitched': ['#94866e', '#ae8f70'], 'construct:stone': ['#7e7f77', '#a7a58e'],
   'bird:owl': ['#8c7c67', '#ede0bf'], 'bird:raven': ['#3e4551', '#73808a'], 'feline:tiger': ['#ba814b', '#453636'],

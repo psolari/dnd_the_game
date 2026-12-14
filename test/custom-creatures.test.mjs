@@ -4,6 +4,7 @@ import { creatureStatBlockForActor, creatureTemplate } from '../public/creature-
 import { editCreatureSheet, makeCustomCreature } from '../src/custom-creatures.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
 import { abilityCheck, catalog, getAttackProfile, makeMonster, resolveAttack } from '../src/rules.mjs';
+import { creatureCategory } from '../public/catalog-picker.mjs';
 
 const melee = { name: 'Coil Lash', mode: 'melee', bonus: 8, range: 10, damage: [{ dice: '2d8+3', type: 'slashing' }] };
 const ranged = {
@@ -49,6 +50,30 @@ test('a bestiary starting point inherits existing stats and is independent of th
   for (const template of catalog.monsters) {
     assert.doesNotThrow(() => makeCustomCreature({}, { templateId: template.id }), template.name);
   }
+});
+
+test('the homebrew Beholder is an editable aberration with automated flying and ray attacks', () => {
+  const template = creatureTemplate(catalog, 'beholder');
+  assert.equal(template.homebrew, true);
+  assert.equal(creatureCategory(template), 'Aberrations');
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'Guide').session;
+  const action = (type, fields) => perform(state, dm, { type, ...fields });
+  action('createMap', { name: 'Prism vault', width: 12, height: 10 });
+  const mapId = state.maps.at(-1).id;
+  action('spawnActor', { mapId, x: 2, y: 2, kind: 'enemy', monsterId: template.id, statBlock: { hp: 100 } });
+  const actor = state.actors.at(-1);
+  assert.equal(actor.hp, 100);
+  assert.equal(actor.size, 'Large');
+  assert.equal(actor.flySpeed, 25);
+  assert.equal(actor.attacksPerAction, 2);
+  action('spawnActor', { mapId, x: 5, y: 3, kind: 'npc', monsterId: 'commoner' });
+  const target = state.actors.at(-1);
+  action('fly', { actorId: actor.id, dz: 1 });
+  assert.equal(actor.altitude, 1);
+  action('attack', { actorId: actor.id, targetId: target.id, attackId: 'prism-ray' });
+  assert.equal(state.log.at(-1).animation.style, 'ray');
+  assert.equal(state.log.at(-1).animation.damageType, 'radiant');
 });
 
 test('custom stat blocks reject unusable attacks and assign distinct profile IDs', () => {

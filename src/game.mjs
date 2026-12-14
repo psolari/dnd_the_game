@@ -720,6 +720,7 @@ function paintTerrain(state, map, data, tiles, strict) {
 }
 
 function attackStyle(profile) {
+  if (profile.mode === 'ranged' && /(?:^|-)ray(?:-|$)/i.test(profile.id)) return 'ray';
   if (profile.mode === 'ranged') return 'projectile';
   if (/(?:bite|beak|fang)/i.test(profile.id)) return 'bite';
   if (/(?:unarmed|fist|slam|claw|talon|kick|hoof|tentacle|pseudopod|ram)/i.test(profile.id)) return 'unarmed';

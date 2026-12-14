@@ -1,6 +1,7 @@
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
 import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
 import { armorHasHelmet } from './world-equipment.mjs';
+import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { speciesSizes } from './creature-size.mjs';
 
 const abilityKeys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
@@ -94,7 +95,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   let paintThumbnails;
   let appearanceTab = 'body';
   let appearanceView = 'equipped';
-  let itemQuery = '';
   let spellQuery = '';
   let spellGroup = 'class';
   let spellLevel = '';
@@ -223,7 +223,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     step = section;
     appearanceTab = 'body';
     appearanceView = 'equipped';
-    itemQuery = '';
     spellQuery = '';
     spellGroup = actor ? 'known' : 'class';
     spellLevel = '';
@@ -475,22 +474,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       || '<p class="wb-note">No equipment yet.</p>';
   }
 
-  function itemChoices() {
-    if (!itemQuery.trim()) return '';
-    const s = itemQuery.toLowerCase().trim();
-    const items = deck('items').filter(item => `${item.name} ${item.category}`.toLowerCase().includes(s)).slice(0, 30);
-    return items.map(item => {
-      const cost = item.cost ? `${item.cost.quantity} ${item.cost.unit}` : '';
-      return `<div class="wb-item"><span>${escape(item.name)}</span><small>${escape(cost)}</small>${button('Add', 'item-add', item.id)}</div>`;
-    }).join('') || '<p class="wb-note">No items match.</p>';
-  }
-
   function equipment() {
+    const equipment = deck('items').map(item => ({ ...item, note: item.cost ? `${item.cost.quantity} ${item.cost.unit}` : item.rarity }));
     return group('Equipment and inventory',
       `<div class="wb-tools">${button('Load class kit', 'kit')}${button('Clear inventory', 'kit-clear')}</div>`
       + `<div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
-      + field('Find equipment', `<input id="wb-item-query" type="search" value="${escape(itemQuery)}" placeholder="Weapon, pack, potion…">`)
-      + `<div id="wb-item-results" class="wb-list wb-search">${itemChoices()}</div>`
+      + `${catalogField('Find equipment', 'equipmentItem', equipment, { blank: 'Choose item', category: equipmentCategory, fieldClass: 'wb-field' })}
+        <div class="wb-tools">${button('Add equipment', 'item-add-selected')}</div>`
       + field('Custom items and quantities', area('customItems', draft.customItems.join('\n'), 4000, 'One entry per line')))
       + group('Equipped items', `<div id="wb-equipped" class="wb-grid">${equipmentFields()}</div>
         <details class="wb-drawer"><summary>Attunement</summary><div id="wb-attunements" class="wb-pills">${attunementFields()}</div></details>`)
@@ -516,14 +506,20 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function spellOptions() {
     const query = spellQuery.toLowerCase().trim();
-    return deck('spells').filter(spell => {
+    const spells = deck('spells').filter(spell => {
       if (spellLevel !== '' && spell.level !== Number(spellLevel)) return false;
       if (spellGroup === 'known' && !draft.knownSpellIds.includes(spell.id)) return false;
       if (spellGroup === 'class' && !allowedSpell(spell)) return false;
       return !query || `${spell.name} ${spell.school}`.toLowerCase().includes(query);
-    }).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
-      .map(spell => `<div class="wb-spell"><span>${escape(spell.name)}<small>${spell.level ? `Level ${spell.level}` : 'Cantrip'} · ${escape(trainingLabel(spell.school))}</small></span>
-      ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>`).join('')
+    }).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
+    const levels = new Map();
+    for (const spell of spells) {
+      if (!levels.has(spell.level)) levels.set(spell.level, []);
+      levels.get(spell.level).push(`<div class="wb-spell"><span>${escape(spell.name)}<small>${escape(trainingLabel(spell.school))}</small></span>
+        ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>`);
+    }
+    return [...levels].map(([level, rows], index) => `<details class="wb-drawer spell-level-drawer"${query || spellGroup !== 'all' || spellLevel !== '' || index === 0 ? ' open' : ''}>
+      <summary>${level ? `Level ${level}` : 'Cantrips'}</summary>${rows.join('')}</details>`).join('')
       || '<p class="wb-note">No spells in this view. You can change the class or level filter.</p>';
   }
 
@@ -685,10 +681,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const control = event.target;
     const key = control.dataset.bind;
     if (!key) {
-      if (control.id === 'wb-item-query') {
-        itemQuery = control.value;
-        content.querySelector('#wb-item-results').innerHTML = itemChoices();
-      }
       if (control.id === 'wb-spell-query') {
         spellQuery = control.value;
         content.querySelector('#wb-spell-results').innerHTML = spellOptions();
@@ -839,6 +831,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
     if (wb === 'kit-clear') { draft.inventory = []; inventoryChanged(); }
+    if (wb === 'item-add-selected') {
+      const selected = content.querySelector('[name="equipmentItem"]').value;
+      if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
+    }
     if (wb === 'item-add' && draft.inventory.length < 100) { draft.inventory.push(id); inventoryChanged(); }
     if (wb === 'item-remove') {
       const position = draft.inventory.indexOf(id);

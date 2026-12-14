@@ -432,7 +432,21 @@ function attackEffect(mesh, frame, source, target, reduced) {
     staticEffect(mesh, target, impact, connects ? palette : palettes.miss, !connects, 1);
     return;
   }
-  if (event.mode === 'ranged' || event.style === 'projectile') {
+  if (event.style === 'ray') {
+    const start = frame.launch ?? source.head ?? launchPoint(source);
+    const right = normalize(cross(sub(target.center, start), Y));
+    const end = destination(target, right, !connects);
+    const charge = phase(elapsed, releaseAt - 180, releaseAt + 95);
+    if (charge > 0 && charge < 1) crystal(mesh, start, .12 * Math.sin(Math.PI * charge), rgba(palette.light, .9), charge * TAU);
+    const travel = phase(elapsed, releaseAt, impactAt);
+    const flare = falloff((elapsed - impactAt) / 155);
+    if (travel > 0 && flare > 0) {
+      const tip = lerp(start, end, travel);
+      mesh.beam(start, tip, .054 * flare, rgba(palette.main, .63 * flare), 6);
+      mesh.beam(start, tip, .021 * flare, rgba(palette.light, flare), 6);
+      crystal(mesh, tip, .10 * flare, rgba(palette.light, .83 * flare), travel * 10);
+    }
+  } else if (event.mode === 'ranged' || event.style === 'projectile') {
     const travel = phase(elapsed, releaseAt, impactAt);
     if (travel > 0 && travel < 1) {
       const start = frame.launch || launchPoint(source);

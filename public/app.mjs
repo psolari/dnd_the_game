@@ -1,4 +1,5 @@
 import { createDiceTray } from './dice.mjs';
+import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
 import { requestCampaign, storedToken, storeToken } from './campaign-api.mjs';
@@ -634,7 +635,7 @@ function renderActors() {
       ${actor.kind !== 'player' ? action('Remove', 'delete-actor', { value: actor.id, variant: 'danger' }) : ''}
     </div>
     ${actor.kind === 'player' ? `<form data-form="award-xp" class="form-stack">${field('Award XP', '<input name="amount" type="number" min="1" max="100000" required value="100">')}<button class="button ghost compact" type="submit">Award experience</button>${feedback()}</form>` : ''}
-    <form data-form="give-item" class="form-stack">${field('Give item', `<select name="itemId">${items.map((item) => option(item.id, item.name)).join('')}</select>`)}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
+    <form data-form="give-item" class="form-stack">${catalogField('Give item', 'itemId', items, { blank: 'Choose item', category: equipmentCategory })}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
     ${renderOutOfPlayCharacters()}
   </div>`;
 }
@@ -882,7 +883,7 @@ function renderDetail() {
   const oldLibraryScroll = $('.prop-library-grid', detail)?.scrollTop;
   const placedOpen = $('.placed-props', detail)?.open;
   const focusedForm = oldFocus?.form?.dataset.form || oldFocus?.form?.id;
-  const focusedName = oldFocus?.name;
+  const focusedName = oldFocus?.dataset.catalogTrigger || oldFocus?.name;
   const focusedSummary = oldFocus?.matches('summary') ? oldFocus.parentElement?.querySelector('form')?.dataset.form : undefined;
   const focusSelection = oldFocus?.selectionStart;
   detail.dataset.role = view?.role || 'guest';
@@ -912,7 +913,7 @@ function renderDetail() {
     }
     const input = focusedName && [...form.elements].find((candidate) => candidate.name === focusedName && (candidate.type !== 'checkbox' || candidate.value === oldFocus.value));
     if (focusedForm === formKey && input) {
-      input.focus({ preventScroll: true });
+      (input.closest('catalog-picker') ?? input).focus({ preventScroll: true });
       if (typeof focusSelection === 'number' && typeof input.setSelectionRange === 'function') input.setSelectionRange(focusSelection, focusSelection);
     } else if (focusedSummary === formKey) form.closest('details')?.querySelector('summary')?.focus({ preventScroll: true });
   }

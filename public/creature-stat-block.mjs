@@ -42,7 +42,7 @@ export function creatureDefaults(template) {
     creatureType: template?.creatureType ?? 'humanoid', size: template?.size ?? 'Medium', senses: template?.senses ?? '',
     hp: template?.hp ?? 10, ac: template?.ac ?? 10, speed: template?.speed ?? 30, flySpeed: template?.speeds?.fly ?? 0,
     hitDice: template?.hitDice ?? '',
-    proficiency: template?.proficiency ?? 2, initiative: null, attacksPerAction: 1,
+    proficiency: template?.proficiency ?? 2, initiative: null, attacksPerAction: template?.attacksPerAction ?? 1,
     challenge: template?.challenge ?? 0, xpReward: template?.xp ?? 0,
     abilities: { ...Object.fromEntries(abilityIds.map(id => [id, 10])), ...template?.abilities },
     saveBonuses: { ...template?.saveBonuses }, skillBonuses: { ...template?.skillBonuses },

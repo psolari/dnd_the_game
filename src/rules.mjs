@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
+import { homebrewCreatures } from './homebrew-creatures.mjs';
 import { parseDice } from '../public/dice-notation.mjs';
 import { sizeCategory, speciesSizes } from '../public/creature-size.mjs';
 
@@ -118,7 +119,7 @@ export const catalog = {
   weapons,
   armor,
   items: items.sort((left, right) => left.name.localeCompare(right.name)),
-  monsters: srd.monsters,
+  monsters: [...srd.monsters, ...homebrewCreatures],
   spells: srd.spells.map(spell => ({ ...spell, ...specialSpellRules[spell.id] })),
 };
 
@@ -405,13 +406,14 @@ export function makeMonster(monsterId, name) {
     monsterId: monster.id, creatureType: monster.creatureType, challenge: monster.challenge, size: sizeCategory(monster.size) ?? 'Medium',
     abilities: { ...monster.abilities }, hp: monster.hp, maxHp: monster.hp, hitDice: monster.hitDice,
     ac: monster.ac, speed: monster.speed, flySpeed: monster.speeds?.fly ?? 0, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
+    senses: monster.senses,
     resistances: monster.resistances?.slice() ?? [], immunities: monster.immunities?.slice() ?? [],
     vulnerabilities: monster.vulnerabilities?.slice() ?? [], conditionImmunities: monster.conditionImmunities?.slice() ?? [],
     inventory: [], weaponId: unarmed.id, armorId: null, shieldId: null, spellIds: [], slots: {}, maxSlots: {},
     level: 1, attacks: structuredClone(monster.attacks), attackId: monster.attacks[0]?.id ?? null,
     skillBonuses: { ...monster.skillBonuses }, saveBonuses: { ...monster.saveBonuses },
     featureNames: [...(monster.traits ?? []), ...(monster.specialActions ?? [])],
-    conditions: [], attacksPerAction: 1,
+    conditions: [], attacksPerAction: monster.attacksPerAction ?? 1,
   };
 }
 

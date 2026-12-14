@@ -92,7 +92,7 @@ function distance(event) {
 
 function clipFor(event) {
   const weapon = String(event.weaponId ?? '');
-  const clip = event.kind === 'spell' ? 'spell'
+  const clip = event.kind === 'spell' || event.style === 'ray' ? 'spell'
     : event.mode === 'ranged' || event.style === 'projectile'
       ? /bow|sling|blowgun/.test(weapon) ? 'projectile' : 'thrown'
       : Object.hasOwn(ACTIONS, event.style) ? event.style : 'slash';

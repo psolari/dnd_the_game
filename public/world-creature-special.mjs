@@ -105,16 +105,30 @@ export function specialCreatureShape(g, options) {
     }
     case 'orb': {
       const y = .67 + wave * .09;
+      const manyEyed = variant === 'many-eyed';
       g.oval(0, y, 0, .60, .56, .55, body, 8);
       g.oval(0, y, -.27, .30, .28, .065, trim, 8);
-      g.oval(0, y, -.31, .102, .142, .033, ink, 7);
-      if (details) for (let i = 0; i < 6; i++) {
-        const angle = i * Math.PI / 3;
-        const point = [.39 * Math.cos(angle), y + .39 * Math.sin(angle), -.06];
-        g.tube([point[0] * .56, y + (point[1] - y) * .56, 0], point, .044, .028, body);
-        g.oval(...point, .13, .13, .117, trim);
+      g.oval(0, y, -.31, .102, .142, .033, manyEyed ? shade(trim, .47 + strike * .85) : ink, 7);
+      if (manyEyed) {
+        g.oval(0, y, -.334, .043, .104, .022, ink, 6);
+        for (const side of [-1, 1]) {
+          g.triangle([0, y - .13, -.30], [side * .105, y - .19, -.25], [side * .22, y - .06, -.19], shade(trim, .76));
+        }
       }
-      head = [0, y, -.27];
+      if (details || manyEyed) for (let i = 0; i < 6; i++) {
+        const angle = i * Math.PI / 3;
+        const bend = manyEyed ? .045 * Math.sin(phase + i) : 0;
+        const point = [(.39 + bend) * Math.cos(angle), y + (.39 + bend) * Math.sin(angle), -.06 - strike * .10];
+        const root = [point[0] * .56, y + (point[1] - y) * .56, 0];
+        if (manyEyed) {
+          const joint = [point[0] * .90, y + (point[1] - y) * .90, .05];
+          g.tube(root, joint, .052, .039, body);
+          g.tube(joint, point, .039, .025, shade(body, 1.16));
+        } else g.tube(root, point, .044, .028, body);
+        g.oval(...point, .13, .13, .117, trim);
+        if (manyEyed) g.oval(point[0], point[1], point[2] - .059, .053, .057, .022, shade(trim, .48 + strike * 1.04), 6);
+      }
+      head = [0, y, manyEyed ? -.34 : -.27];
       break;
     }
     case 'mimic': {

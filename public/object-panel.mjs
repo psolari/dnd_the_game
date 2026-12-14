@@ -4,6 +4,7 @@ import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './
 import { elevationAt } from './map-geometry.mjs';
 import { actorLevel } from './flight.mjs';
 import { spaceGap } from './creature-size.mjs';
+import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 
 export function propDistance(actor, object, map) {
   if (!actor) return Infinity;
@@ -68,7 +69,9 @@ function triggerEditor(object, map, actors, ui) {
   const formRows = Array.from({ length: 8 }, (_, index) => {
     const effect = trigger?.effects?.[index];
     return `<div class="form-grid">
-      ${field(`Target ${index + 1}`, `<select name="trigger-target">${option('', 'None', effect ? undefined : '')}${targets.map(target => option(target.id, target.name, effect?.targetId)).join('')}</select>`)}
+      ${catalogField(`Target ${index + 1}`, 'trigger-target', targets, {
+        blank: 'None', value: effect?.targetId, category: target => propType(target.type)?.category ?? 'Creatures',
+      })}
       ${field(`Effect ${index + 1}`, `<select name="trigger-effect">${effects.map(([id, name]) => option(id, name, effect?.action ?? 'toggle')).join('')}</select>`)}
     </div>`;
   });
@@ -150,7 +153,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
       ${type === 'loot' ? `<div class="object-loot-editor">
         ${field('Gold pieces', `<input type="number" name="coins" min="0" max="100000" value="${object.coins ?? 0}">`)}
         <ul class="object-loot-list">${(object.items ?? []).map((id, i) => `<li><span>${escape(names.get(id) ?? id)}</span>${action('Remove', 'object-remove-loot', { value: i, icon: 'x' })}</li>`).join('')}</ul>
-        ${field('Add equipment', `<select name="addItem">${option('', 'Choose item')}${items.map(item => option(item.id, item.name)).join('')}</select>`)}
+        ${catalogField('Add equipment', 'addItem', items, { blank: 'Choose item', category: equipmentCategory })}
         ${action('Add to container', 'object-add-loot', { icon: 'plus' })}
       </div>` : ''}
       <button type="submit" class="button compact">Save object</button>

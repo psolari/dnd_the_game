@@ -6,12 +6,21 @@ import {
 import { CREATURE_MODELS, CREATURE_SCALES, normalizeCreatureAppearance, resolveCreatureVisual } from './creature-appearance.mjs';
 import { flightSpeed } from './flight.mjs';
 import { createMiniaturePreview } from './miniature-preview.mjs';
+import { catalogField, creatureCategory } from './catalog-picker.mjs';
 
 const title = text => text.replace(/^[a-z]/, letter => letter.toUpperCase());
 const creatureRole = kind => kind === 'enemy' ? 'Enemy' : 'NPC';
 const splitLines = text => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const splitChoices = text => text.toLowerCase().split(/[,\n]/).map(item => item.trim()).filter(Boolean);
 const colorFields = ['bodyColor', 'accentColor'];
+const modelFamilies = [
+  ['Humanoids', 'humanoid bandit guard caster pirate goblin kobold giant centaur'],
+  ['Animals', 'canine feline bear hoofed ape bird bat winged-beast aquatic spider insect crustacean'],
+  ['Dragons & reptiles', 'dragon wyvern dragon-turtle reptile dinosaur serpent'],
+  ['Elementals & plants', 'air-elemental earth-elemental fire-elemental water-elemental plant fungus'],
+  ['Undead & spirits', 'skeleton undead specter fiend angel'],
+];
+const modelLabels = new Map(modelFamilies.flatMap(([label, ids]) => ids.split(' ').map(id => [id, label])));
 const changedFields = (previous, next) => Object.fromEntries(Object.entries(next).filter(([key, value]) =>
   JSON.stringify(previous[key]) !== JSON.stringify(value)));
 
@@ -116,7 +125,9 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
           </div>
         </div>
         <div class="creature-fields creature-appearance-fields">
-          ${choice('Base model', 'model', CREATURE_MODELS)}
+          ${catalogField('Base model', 'model', CREATURE_MODELS.filter(model => model.id !== 'auto'), {
+            value: appearance.model === 'auto' ? '' : appearance.model, blank: 'Automatic', category: model => modelLabels.get(model.id) ?? 'Other creatures',
+          })}
           ${choice('Model scale', 'scale', CREATURE_SCALES)}
           ${color('Body color', 'bodyColor')}
           ${color('Accent color', 'accentColor')}
@@ -135,9 +146,9 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
       `<input name="${key}" value="${escape(stats[key].join(', '))}" maxlength="750" placeholder="${placeholder}">`);
     const linesInput = (label, key) => field(label, `<textarea name="${key}" rows="3" maxlength="2500">${escape(stats[key].join('\n'))}</textarea>`);
     body.innerHTML = `<div class="creature-fields creature-identity${editingActor ? ' creature-identity-edit' : ''}">
-      ${editingActor ? '' : field('Starting stat block', `<select name="monsterId" autofocus>${option('', 'From scratch', selectedTemplate?.id ?? '')}
-        ${(catalog.monsters ?? []).map(template => option(template.id, template.name, selectedTemplate?.id)).join('')}
-      </select>`)}
+      ${editingActor ? '' : catalogField('Starting stat block', 'monsterId', catalog.monsters ?? [], {
+        blank: 'From scratch', value: selectedTemplate?.id, category: creatureCategory,
+      })}
       ${field('Name', `<input name="name" maxlength="48" value="${escape(name ?? selectedTemplate?.name ?? '')}"${editingActor ? ' autofocus' : ''} required>`)}
       ${field('Role', `<select name="kind">${option('npc', 'NPC', kind ?? 'npc')}${option('enemy', 'Enemy', kind)}</select>`)}
       <label class="field check-field"><input name="hidden" type="checkbox"${hidden ? ' checked' : ''}> Hidden from players</label>
@@ -207,7 +218,7 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
 
   function readAppearance() {
     return {
-      model: fieldNamed('model').value,
+      model: fieldNamed('model').value || 'auto',
       bodyColor: fieldNamed('bodyColor').hasAttribute('data-custom-color') ? fieldNamed('bodyColor').value : '',
       accentColor: fieldNamed('accentColor').hasAttribute('data-custom-color') ? fieldNamed('accentColor').value : '',
       scale: fieldNamed('scale').value,
@@ -295,7 +306,7 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
       const name = fieldNamed('name').value;
       renderFields({ monsterId: input.value, name: name === selectedTemplate?.name ? undefined : name || undefined,
         kind: fieldNamed('kind').value, hidden: fieldNamed('hidden').checked, creatureAppearance: readAppearance() }, appearanceDrawer().open);
-      fieldNamed('monsterId').focus();
+      fieldNamed('monsterId').closest('catalog-picker').focus({ preventScroll: true });
       return;
     }
     if (input.name === 'attackMode') {
@@ -413,7 +424,8 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
       initialAppearance = actor ? readAppearance() : undefined;
       body.scrollTop = 0;
       dialog.showModal();
-      if (section === 'appearance') fieldNamed('model').focus();
+      if (section === 'appearance') fieldNamed('model').closest('catalog-picker').focus();
+      else if (!actor) fieldNamed('monsterId').closest('catalog-picker').focus();
     },
     close() {
       if (dialog.open) dialog.close();

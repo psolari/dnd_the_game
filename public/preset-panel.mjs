@@ -1,5 +1,6 @@
 import { MAX_GROUP_MEMBERS, MAX_PIECE_SIZE, presetSize, rotatePresetCreature, selectionBounds } from './preset-geometry.mjs';
 import { confirmAction } from './action-confirmation.mjs';
+import { catalogField, creatureCategory } from './catalog-picker.mjs';
 import { gridWidth, spacesOverlap, spaceTiles } from './creature-size.mjs';
 
 const tools = new Set(['preset-capture', 'preset-stamp', 'preset-spawn']);
@@ -71,13 +72,12 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
 
   function renderPanel(ui, monsters, tool, mode) {
     syncMap();
-    const { escape, action, field, feedback, option, panelHeader } = ui;
+    const { escape, action, field, feedback, panelHeader } = ui;
     const { prefabs, groups } = lists();
     const map = getMap();
     const selected = (!tool || ['preset-stamp', 'preset-spawn'].includes(tool)) && selectedPreset();
     const numberField = (label, name, value, max, min = 0) =>
       field(label, `<input name="${name}" type="number" min="${min}" max="${max}" required value="${escape(value ?? '')}">`);
-    const options = monsters.map(({ id, name }) => option(id, name, 'bandit')).join('');
     const saved = (items, label, begin, remove, empty) => items.length
       ? `<div class="actor-list">${items.map(preset => `<div class="sheet-item">
           <div><strong>${escape(preset.name)}</strong><small>${escape(label(preset))}</small></div>
@@ -131,7 +131,7 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
           <form data-form="preset-save-group" class="form-stack">
             ${field('Group name', '<input name="name" maxlength="60" required placeholder="Five Bandits">')}
             <div class="form-grid">
-              ${field('Creature', `<select name="addMonster">${options}</select>`)}
+              ${catalogField('Creature', 'addMonster', monsters, { value: 'bandit', category: creatureCategory })}
               ${numberField('How many', 'addCount', 1, MAX_GROUP_MEMBERS, 1)}
             </div>
             <div class="button-row">${action('Add to group', 'preset-add-members', { icon: 'plus', disabled: !monsters.length || group.length >= MAX_GROUP_MEMBERS })}</div>
