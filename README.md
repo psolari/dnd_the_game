@@ -207,6 +207,10 @@ To let players split themselves, select a linked stairway or portal in **Objects
 
 Use **Drink ale** on a placed tankard or a mug in your inventory. Anyone who can see your character will see them raise and sip from a tankard. For one real-time minute, the drinker’s camera rocks and drifts in and out of focus, and their movement staggers. During the first 30 seconds, text across the drinker’s interface blurs and shows scrambled letters. Reduced-motion mode uses a steady map tint, a static text effect, and a still drinking pose.
 
+### Request a roll
+
+As DM, open **Roll requests** below the dice panel, expand **Request a roll**, select one or more active player characters, and choose a skill check, ability check, saving throw, or custom dice expression. Set normal/advantage/disadvantage for d20 checks, and optionally enter a DC. Custom dice use normal rolls. A private DC (the default) and its success/failure result are visible only to the DM. Send the request; each selected player sees **Roll now** in their own Roll requests panel. The server uses the saved request and current character sheet to resolve it. Results appear in the DM and rolling player's roll request history and dice log; other players do not receive them. The DM can cancel any pending request. Pending requests and recent results survive a reload or reconnect; requests are tied to the selected character/account. If that character is out of play, the DM can cancel or wait until they return. This does not spend actions or advance combat.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.

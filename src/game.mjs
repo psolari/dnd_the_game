@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
@@ -113,6 +114,7 @@ export function newCampaign() {
     encounters: {},
     log: [],
     journal: [],
+    rollRequests: [],
   };
 }
 
@@ -308,6 +310,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       };
     }),
     combat, log,
+    rollRequests: rollRequestView(state, session, full),
     journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview) }),
   };
 }
@@ -1329,7 +1332,10 @@ const CONDITIONS = new Set([
   'paralyzed', 'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious',
 ]);
 
+const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, diceEvent });
+
 const sharedActions = {
+  ...rollRequestActions.player,
   ...journalActions({ requireGame }),
 
   setTravelWalking(state, session, data) {
@@ -1999,6 +2005,7 @@ const sharedActions = {
 };
 
 const dmActions = {
+  ...rollRequestActions.dm,
   fly(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -2505,7 +2512,7 @@ export function perform(state, session, data) {
     const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]
       : actor && ['combat', 'magic'].includes(entry.kind) ? [actor.id, targetId].filter(Boolean) : []);
     delete entry.sightActors;
-    if (entry.kind !== 'chat' && data.type !== 'roll') {
+    if (entry.kind !== 'chat' && !['roll', 'answerRollRequest'].includes(data.type)) {
       entry.mapId ??= entry.animation?.mapId ?? reactionMapId ?? actor?.mapId ?? data.mapId;
     }
     if (!participants.length) continue;

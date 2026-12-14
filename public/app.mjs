@@ -1,4 +1,5 @@
 import { createDiceTray } from './dice.mjs';
+import { createRollRequestPanel } from './roll-requests.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -32,6 +33,7 @@ const dialog = $('#session-dialog');
 const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack });
 const pendingAttacks = new Map();
 const catalog = {};
+const rollRequestPanel = createRollRequestPanel($('#roll-request-panel'), { catalog, run });
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
 const showDrunkText = createDrunkText(document.body);
@@ -1118,6 +1120,7 @@ function render(combatAnimations = []) {
   $('#chat-form').hidden = !view || preview;
   $('#chronicle').hidden = !view;
   $('#dice-panel').hidden = !view || preview;
+  rollRequestPanel.update(view);
   $('#camera-tools').hidden = false;
   $('#camera-switch').hidden = !currentActor() || editing;
   renderRoster();
