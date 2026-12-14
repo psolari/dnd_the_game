@@ -6,25 +6,39 @@ This is the source of truth for the next development work, approved scope, owner
 
 When Paolo says **"implement the next steps"**, read this backlog from the latest remote main. Codex owns E–J; ChatGPT owns A–D. Follow your own ordered queue below; never take the other agent's work unless Paolo explicitly reassigns it. No additional feature briefing should be needed.
 
-### Mandatory workflow: branch → test → owner merge → next ticket
+### Mandatory workflow: parallel rounds → separate branches → owner tests and merges → next round
 
-1. Fetch the latest main; inspect existing branches, open PRs, the current implementation and tests. Preserve any uncommitted local changes. Never reset or overwrite the owner's work.
-2. **Only one backlog implementation may be in progress across both agents.** If a backlog branch or PR is awaiting Paolo's testing or merge, stop and report its status. If Paolo requests corrections, make them on that same branch. Do not stack PRs or begin another ticket.
-3. Select the earliest unchecked ticket in your queue whose explicit prerequisites are merged. If the next item is blocked by the other agent, report that dependency and select the next independently ready item from your own queue only. If a ticket already exists, verify against the acceptance criteria and complete only missing work; use a documentation-only PR if no implementation is necessary.
-4. Create a new branch from the latest remote main, e.g. `feature/codex-e01-area-targeting` or `feature/chatgpt-b04-roll-requests`. Include the ticket ID in the name. **All implementation, tests, migrations, fixes, and associated documentation MUST be committed to that branch. Never commit or push implementation changes directly to main.** The initial creation of this backlog on main is the sole exception authorised by Paolo.
-5. Implement only the selected ticket. Reuse the existing architecture. Add regression tests, preserve old saves, update documentation and ensure proper server-side permissions and multiplayer synchronisation. Do not introduce unrelated features or dependencies.
-6. Run `npm test` and relevant targeted tests. For visual work, smoke-test in a browser when possible, with separate DM and player sessions; use two players for visibility, ownership or synchronisation tests. Test with disposable campaign data, not the owner's live save. Explicitly report any test that could not be run. Never claim unrun tests passed.
-7. On the feature branch, tick only the completed ticket in this backlog. A checked item on an unmerged branch is provisional; it is complete only when it appears on main after Paolo merges. Leave incomplete work unchecked and describe limitations.
-8. Push the feature branch and open a PR to main. Provide the PR link, branch name, summary, exact test results, known limitations and step-by-step manual acceptance tests. Include how to check out and run the branch locally. For example:
+**Two agents may work simultaneously, one ticket and one feature branch per agent per round.** Only Paolo may test-approve and merge into main. No implementation commits directly to main.
+
+1. Fetch the latest remote main; read this file, inspect current branches, open PRs, existing implementation and tests. Preserve local uncommitted work. Use a separate checkout/worktree if needed; never reset or overwrite the owner's work.
+2. Determine the current round from the table in section 2. The current round is the earliest round with any unchecked assigned ticket on merged main. Each agent may implement only its own unchecked ticket in that round. If your ticket is already checked on main, wait for the other agent; do not start a later round. If both are checked, advance to the next round on Paolo's subsequent instruction. In Codex-only rounds, ChatGPT has no assigned work.
+3. Check for an existing branch or PR for your ticket before creating anything. If it is awaiting Paolo's test/merge, stop and report it. Make requested corrections on the same branch. A branch or PR for the other agent's current-round ticket is allowed. Never stack PRs or start multiple tickets per agent.
+4. Verify explicit dependencies are merged on main, and compare the other agent's current ticket and any available diff against your proposed changes. Identify shared files, functions, schemas, permissions, event protocols and save migrations. Parallel development is allowed when changes are independent or safely separable. Shared files alone are not a blocker, but overlapping logic, incompatible contracts, significant merge risk or dependencies require sequential work: stop and explain the conflict, and let the prerequisite/first agent merge before starting the other ticket. Do not silently skip ahead or reassign work. If uncertain, ask Paolo to choose the order. If an assigned ticket already exists, verify against acceptance criteria and complete only missing work; use a documentation-only PR if fully implemented.
+5. Create your own feature branch from the latest remote main, e.g. `feature/codex-g01-positional-audio` or `feature/chatgpt-b04-roll-requests`. Include the agent and ticket ID. **All implementation, tests, migrations, fixes and associated documentation MUST be committed to that branch. Never commit or push implementation changes directly to main.** The owner-authorised creation and administrative revision of this backlog on main are documentation-only exceptions, not permission to bypass the branch workflow for feature work.
+6. Implement only your assigned ticket. Reuse the existing architecture; minimise changes to shared modules. Add regression tests, preserve old saves, update documentation, and ensure server-side permissions and multiplayer synchronisation. Do not add unrelated features or dependencies.
+7. Run `npm test` and targeted tests. For visual work, smoke-test in a browser when possible, with separate DM/player sessions; use two players for visibility, ownership or synchronisation tests. Use disposable campaign data, not the owner's live save. Report exact results and anything that could not be run; never claim unrun tests passed.
+8. In your feature branch, tick **only your own completed ticket** in BACKLOG.md. A checked box on an unmerged branch is provisional; only the checkbox on merged main counts. Preserve all other tickets, checkboxes, ownership, queue order and instructions. Leave incomplete work unchecked; describe limitations. Paolo does not need to edit the backlog himself.
+9. Push your branch and open a PR to main. Include the ticket ID, round, branch, summary, exact automated test results, limitations, overlap/dependency review and step-by-step manual acceptance tests. Include local checkout/run instructions, for example:
    - `git fetch origin`
    - `git switch --track origin/<branch>` (or switch to the existing local branch)
    - macOS/Linux: `SAVE_FILE=data/backlog-test.json npm start`
    - PowerShell: `$env:SAVE_FILE='data/backlog-test.json'; npm start`
-   Use a fresh test save or a separate copy of an existing campaign. Do not commit save files or secrets.
-9. **STOP. Paolo must personally test and merge the PR. Only Paolo may merge.** Do not merge, auto-merge, push to main, or proceed to another ticket even if automated tests pass or approval is given. If fixes are requested, repeat steps 5–9 on the same branch.
-10. On a subsequent instruction to continue, verify the previous PR is actually merged into main and there are no outstanding backlog branches awaiting testing, then begin the next ready ticket from updated main.
+   Use a fresh test save or a separate copy of an existing campaign; do not commit saves or secrets. Then STOP and wait for Paolo. Only Paolo may merge, even if automated tests pass or he approves the implementation.
+10. Paolo tests and merges the two PRs **one at a time**, in either order when independent. After the first merge, the remaining agent must refresh its existing feature branch from the updated main (merge main into the feature branch, or use a safe rebase only if appropriate and authorised). Resolve conflicts without discarding either implementation; for BACKLOG.md retain both completed checkboxes and all unrelated content. Re-run the full test suite and applicable integration/manual tests, update the PR and report any changed testing steps. Paolo tests the updated second branch before merging it. If the branch cannot be refreshed or tests cannot be run, disclose the blocker and stop rather than merging unverified work. Never merge main into the wrong checkout or push to main.
+11. **Round completion gate:** both assigned tickets must be checked on remote main (and their implementation PRs merged) before either agent starts the next round. Codex-only rounds require just the Codex ticket. On Paolo's next "implement the next steps" instruction, both agents independently fetch remote main and derive the current round from the checkboxes; no chat memory or manual progress tracking is required. If a prior task is unmerged, report the remaining work and wait. An agent may never advance merely because its own task is done.
+12. After a merge, the corresponding feature branch is no longer needed; Paolo may delete it. An already-merged stale branch does not block progress. An abandoned/unmerged branch should be explicitly resolved or superseded with Paolo's approval, not silently ignored or deleted. Never delete a branch with unmerged work without explicit authorisation.
 
-If permissions or execution facilities are unavailable, report the blocker and provide precise remaining verification steps. Do not bypass the workflow. A dependency being marked complete on an unmerged branch is not sufficient.
+If permissions or execution facilities are unavailable, report the blocker and precise verification steps. Do not bypass the workflow. A dependency marked complete only on an unmerged branch is not sufficient.
+
+### Codex model guidance
+
+Paolo selects the model and reasoning effort in Codex; these are recommendations, not required model switches or assumptions about account access. As of 14 December 2026, OpenAI recommends GPT-6.2 Sol as the starting point for most Codex tasks ([model selection guidance](https://developers.openai.com/api/docs/guides/model-selection)).
+
+- **Default:** GPT-6.2 Sol, High reasoning, Standard speed. Use Medium reasoning for smaller, well-scoped UI, cosmetic and animation tickets.
+- **Complex:** GPT-6.3 Astra, High reasoning (if available in the model picker), for difficult multi-system changes: E01–E07, H02–H06, I08 and J05–J09. Use the strongest available Astra model or Sol High if the recommended model is unavailable.
+- **Extra High:** reserve for difficult bugs, failed attempts or complex architecture requiring deeper analysis; not the default.
+- Suggested first five Codex tickets: G01 Sol High; G02 Sol Medium; G03 Sol High; E01 Astra High; F01 Sol Medium.
+- Keep model recommendations flexible as availability changes. Prefer Standard speed to conserve the usage allowance; do not initiate paid usage or change account settings.
 
 ### Product principles and boundaries
 
@@ -42,13 +56,72 @@ If permissions or execution facilities are unavailable, report the blocker and p
 
 ## 2. Execution queues (one ticket per PR)
 
-These queues prioritise practical features, minimise overlap and provide dependency ordering. The owner may explicitly reprioritise. A–D belong to ChatGPT; E–J belong to Codex. Dependencies are additional gates, not permission to implement another agent's ticket.
+These queues prioritise practical features, minimise overlap and provide dependency ordering. A–D belong to ChatGPT; E–J belong to Codex. Dependencies are additional gates, not permission to implement another agent's ticket. Follow the paired rounds below.
 
 **ChatGPT order:** B04 → B05 → B06 → A01 → A03 → B01 → B03 → A02 → A04 → A05 → A06 → A08 → A07 → A09 → A10 → D01 → D02 → D03 → D04 → B02 → B07 → B08 → B09 → B10 → B11 → B12 → B13 → C01 → C09 → C02 → C03 → C04 → C05 → C06 → C07 → C08.
 
 **Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
 
-The starting tickets are B04 (ChatGPT: DM-requested rolls) and G01 (Codex: positional audio). Whichever agent Paolo instructs first takes its own next ready ticket; the other waits until merge.
+### Development rounds (authoritative pairing)
+
+The queues above are paired by position. This fixed round table is the authoritative progress gate; dependencies and conflict checks may require the two tickets in a round to run sequentially, but do not allow skipping a round. The first 36 rounds have two assigned tickets; rounds 37–52 are Codex-only. Paolo can explicitly reprioritise by approving a documented update to the round plan.
+
+| Round | ChatGPT | Codex |
+| ---: | --- | --- |
+| 1 | B04 — Request a roll | G01 — Positional audio |
+| 2 | B05 — Secret dice rolls | G02 — Object sound emitters |
+| 3 | B06 — Group checks | G03 — Audio occlusion |
+| 4 | A01 — Short rests | E01 — Area spell targeting |
+| 5 | A03 — Heroic Inspiration | F01 — Emote wheel |
+| 6 | B01 — Encounter difficulty calculator | F02 — Sleeping animation |
+| 7 | B03 — DM screen | F03 — Eating animation |
+| 8 | A02 — Class abilities | F04 — Sheathe/draw weapons |
+| 9 | A04 — Grappling and shoving | F05 — Cosmetic backpacks |
+| 10 | A05 — Ready action | F06 — Magical weapon appearances |
+| 11 | A06 — Additional reactions | F07 — Facial expressions |
+| 12 | A08 — Condition duration tracker | F08 — Smithing animation |
+| 13 | A07 — Legendary creatures | F09 — Alchemy animation |
+| 14 | A09 — Level-up wizard | F10 — Cooking animation |
+| 15 | A10 — Environmental damage | F11 — Workbench animation |
+| 16 | D01 — Tavern dice games | F12 — Playable instruments |
+| 17 | D02 — Tavern card games | G04 — Footsteps |
+| 18 | D03 — Arm wrestling | G05 — Rain interactions |
+| 19 | D04 — Drinking contests | G06 — Snow footprints |
+| 20 | B02 — NPC generator | G07 — Ambient wildlife |
+| 21 | B07 — Session checkpoints | E08 — Critical hit effects |
+| 22 | B08 — Combat undo | E09 — Death animations |
+| 23 | B09 — Scene duplication | E10 — Ghost spectator mode |
+| 24 | B10 — Campaign import/export | E04 — Cover |
+| 25 | B11 — Pause game | E03 — Stealth and hiding |
+| 26 | B12 — Turn notifications | E02 — Persistent spell effects |
+| 27 | B13 — Session recap | E05 — Summoning/companions |
+| 28 | C01 — Keys and locks | E06 — Jumping |
+| 29 | C09 — Advanced trigger logic | E07 — Swimming |
+| 30 | C02 — Combination locks | J02 — Map ping |
+| 31 | C03 — Item placement puzzles | J03 — Follow party leader |
+| 32 | C04 — Switch sequence puzzles | J04 — Mass creature controls |
+| 33 | C05 — Hidden compartments | J01 — DM-defined NPC routines |
+| 34 | C06 — Illusory walls | I01 — Destructible objects |
+| 35 | C07 — Magical mirrors | I02 — Moveable objects |
+| 36 | C08 — Disguised mimics | I03 — Environmental attacks |
+| 37 | — | I04 — Explosive barrels |
+| 38 | — | I05 — Fire propagation |
+| 39 | — | I06 — Rope interactions |
+| 40 | — | I07 — Rotating mechanisms |
+| 41 | — | I08 — Visual trigger editor |
+| 42 | — | H01 — Camping |
+| 43 | — | H02 — Mounts |
+| 44 | — | H03 — Wagons |
+| 45 | — | H04 — Carriages |
+| 46 | — | H05 — Small boats |
+| 47 | — | H06 — Group travel |
+| 48 | — | J05 — Overworld map editor |
+| 49 | — | J06 — Linked world locations |
+| 50 | — | J07 — Location discovery |
+| 51 | — | J08 — World map markers |
+| 52 | — | J09 — Overworld travel |
+
+To start, Paolo can tell both agents **"Implement the next steps"**. In round 1, B04 and G01 may be developed concurrently on separate branches, subject to the overlap check. After Paolo merges both, the same instruction starts round 2.
 
 ## 3. ChatGPT-owned tickets (36)
 
@@ -177,12 +250,12 @@ All interactions in this section are cosmetic except existing underlying actions
 ## 5. Shared verification and progress
 
 Each PR must include:
-- Ticket ID and scope, branch name, PR link and dependencies verified on main.
+- Ticket ID, round and scope, branch name, PR link, dependencies verified on main and overlap review with the other agent's current-round ticket.
 - Automated test command(s), results, and limitations.
 - Specific manual test steps with expected results; include DM/player separation, save/reload and existing functionality where relevant.
 - Migration/compatibility notes, security/privacy checks and accessibility/performance considerations.
-- The completed checkbox in this file, provisional until owner merge.
+- Only the agent's completed checkbox in this file, provisional until owner merge; preserve all existing completed checkboxes when refreshing from main.
 
-**Progress is measured from merged main only.** There are 88 tracked tickets: 36 ChatGPT and 52 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
+**Progress is measured from merged main only. Both assigned tickets in a round must be merged before the next round starts.** There are 88 tracked tickets: 36 ChatGPT and 52 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
 
 The backlog is a development plan, not a live deployment, and no feature in it may be considered approved for merging until Paolo has personally tested it.
