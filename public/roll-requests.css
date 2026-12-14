@@ -1,0 +1,13 @@
+#roll-request-panel[hidden], #roll-request-panel [hidden] { display: none !important; }
+#roll-request-panel details > summary { cursor: pointer; color: var(--gold-light); font-size: 12px; font-weight: 650; }
+.roll-request-form { display: grid; gap: 8px; padding-top: 10px; }
+.roll-request-form fieldset { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--edge); border-radius: 6px; }
+.roll-request-form legend { color: var(--muted); font-size: 11px; }
+.roll-request-checkbox { display: flex; align-items: flex-start; gap: 6px; font-size: 11px; overflow-wrap: anywhere; padding: 3px 0; }
+.roll-request-checkbox input { flex: 0 0 auto; width: auto; margin: 2px 0 0; accent-color: var(--gold); }
+.roll-request-form .field { min-width: 0; }
+.roll-request-list { display: grid; gap: 6px; margin-top: 8px; }
+.roll-request-card { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: var(--input); font-size: 12px; overflow-wrap: anywhere; }
+.roll-request-card strong { color: var(--gold-light); }
+.roll-request-card p { margin: 0; }
+.roll-request-result { color: var(--green); font-weight: 650; }
