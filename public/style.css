@@ -190,6 +190,25 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .camera-tools { display: flex; flex-wrap: nowrap; gap: 3px; }
 .camera-tools > button { padding: 6px; min-height: 0; }
 .camera-tools > button:hover { background: #3c412a; }
+#movement-preview-toggle { gap: 5px; padding-inline: 7px; font-size: 10px; font-weight: 700; white-space: nowrap; }
+#movement-preview-toggle[aria-pressed="true"] { color: #c4e9d9; border-color: #78a18d; background: #25392f; }
+.movement-tooltip {
+  position: absolute; inset: 0 auto auto 0; z-index: 5; pointer-events: none;
+  width: max-content; max-width: min(202px, calc(100% - 16px)); padding: 8px 10px;
+  border: 1px solid #778473; border-inline-start-width: 3px; border-radius: 7px;
+  background: #1b231ded; color: #eee9d9; box-shadow: 0 6px 18px #090c0a86;
+}
+.movement-tooltip[data-tone="ready"] { border-color: #83b39b; }
+.movement-tooltip[data-tone="over"] { border-color: #cb8168; }
+.movement-tooltip-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.movement-tooltip-heading span { font-size: 11px; font-weight: 700; }
+.movement-tooltip-heading strong { color: #e9cc93; font: 700 21px/1.08 var(--serif); white-space: nowrap; }
+.movement-tooltip[data-tone="ready"] strong { color: #bce7d4; }
+.movement-tooltip[data-tone="over"] strong { color: #efaa8e; }
+.movement-tooltip p { margin-top: 4px; font-size: 11px; line-height: 1.32; }
+.movement-tooltip [data-move-details] { color: #c3baab; }
+.movement-tooltip :is(strong, p):empty { display: none; }
+@media (max-width: 540px) { .movement-toggle-label { display: none; } }
 .action-notice { max-width: min(360px, 70%); margin-left: auto; font-size: 12px; line-height: 1.4; }
 .action-notice.error { color: #ffd3c6; background: #492b22ee; border-color: #916355; }
 .action-bar { min-height: 47px; padding: 7px 8px; display: flex; align-items: center; gap: 8px; }

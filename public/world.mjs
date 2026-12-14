@@ -12,6 +12,7 @@ import { storeyOf } from './storeys.mjs';
 import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
 import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
+import { createMovementPreview, movementTone } from './movement-preview.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
 const PREVIEW = {
@@ -476,7 +477,7 @@ function cameraInputsAllowed(target) {
   return !target?.closest?.('input,select,textarea,[contenteditable],dialog') && !document.querySelector('dialog[open]');
 }
 
-export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError } = {}) {
+export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview } = {}) {
   const canvas = document.createElement('canvas');
   const labels = document.createElement('div');
   canvas.tabIndex = 0;
@@ -489,6 +490,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   objectLabel.hidden = true;
   labels.append(objectLabel);
   element.replaceChildren(canvas, labels);
+  const movementPreview = createMovementPreview(element, onMovementPreview, schedule);
 
   let graphics;
   let context2d;
@@ -546,6 +548,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let ratio = 1;
   let camera;
   let hover;
+  let hoverPointer;
   let journalTile;
   let hitBoxes = [];
   let yaw = -0.49;
@@ -782,6 +785,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     actors = state.map ? (state.actors ?? []).filter(actor => actor.mapId == null || actor.mapId === nextMap.id) : PREVIEW_ACTORS;
     controlledId = state.controlledId;
     allowSelfTarget = state.allowSelfTarget;
+    movementPreview.setScope(state.movementPreview);
     selectedId = state.selectedId;
     mode = nextMode;
     combat = state.combat;
@@ -1031,6 +1035,38 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
+  function previewRoute() {
+    if (!movementPreview.enabled || !hoverPointer || pointer || document.querySelector('dialog[open]')) {
+      movementPreview.clear();
+      return;
+    }
+    const bounds = element.getBoundingClientRect();
+    const cursor = { x: hoverPointer.x - bounds.left, y: hoverPointer.y - bounds.top, width, height };
+    const target = hitAt(hoverPointer.x, hoverPointer.y);
+    const overBoard = cursor.x >= 0 && cursor.y >= 0 && cursor.x < width && cursor.y < height;
+    const { tile } = target;
+    const preview = movementPreview.track(overBoard && tile && !target.actor && !target.object && !indoorsBlocked(tile.x, tile.y) ? tile : null, cursor);
+    if (!preview?.path?.length) return;
+    const actor = actors.find(entry => entry.id === controlledId);
+    if (!actor) return;
+    const points = [actor, ...preview.path].map(tile => tileCenter({ ...tile, size: actor.size }, actorLevel(map, tile) + .10));
+    const tone = movementTone(preview);
+    const tint = tone === 'over' ? [.94, .51, .38, .90] : tone === 'ready' ? [.61, .88, .78, .91] : [.94, .78, .50, .91];
+    return { points, tint, airborne: preview.flying, destination: { ...preview.path.at(-1), size: actor.size } };
+  }
+
+  function paintRoute(route, effects) {
+    const { points, tint, airborne, destination } = route;
+    for (let i = 1; i < points.length; i++) {
+      const from = points[i - 1], to = points[i];
+      const at = fraction => from.map((value, axis) => mix(value, to[axis], fraction));
+      effects.beam(at(.12), at(.88), .022, tint, 4);
+      effects.ring(...to, .085, .085, tint, 12);
+    }
+    if (airborne) effects.ring(...points.at(-1), .24, .033, tint, 20);
+    else for (const tile of spaceTiles(destination)) markTile(effects, tile, tint);
+  }
+
   function paint(now) {
     frame = undefined;
     const animations = { active: false };
@@ -1183,6 +1219,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
     hitBoxes = seen;
+    const route = previewRoute();
+    if (route && graphics) paintRoute(route, route.airborne ? aerialEffects : effects);
     const atTile = tile => {
       if (!tile) return null;
       const floor = actorLevel(map, tile);
@@ -1213,6 +1251,25 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
+      if (route) {
+        const screen = route.points.map(point => project(camera, point, width, height));
+        if (screen.every(Boolean)) {
+          const last = screen.at(-1);
+          context2d.save();
+          context2d.strokeStyle = `rgb(${route.tint.slice(0, 3).map(value => Math.round(255 * value)).join(',')})`;
+          context2d.lineWidth = 2;
+          context2d.setLineDash([3, 4]);
+          context2d.beginPath();
+          context2d.moveTo(screen[0].x, screen[0].y);
+          for (const point of screen.slice(1)) context2d.lineTo(point.x, point.y);
+          context2d.stroke();
+          context2d.setLineDash([]);
+          context2d.beginPath();
+          context2d.arc(last.x, last.y, 5, 0, 2 * Math.PI);
+          context2d.stroke();
+          context2d.restore();
+        }
+      }
       for (const object of sceneObjects) {
         if (indoorsBlocked(object.x, object.y)) continue;
         const anchor = propAnchor(object, elevationAt(scene, object.x, object.y));
@@ -1337,15 +1394,18 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function hoverAt(event) {
+    hoverPointer = event.pointerType === 'touch' ? undefined : { x: event.clientX, y: event.clientY };
     const next = hitAt(event.clientX, event.clientY);
     const changed = next.actor !== hover?.actor || next.object !== hover?.object || next.tile?.x !== hover?.tile?.x || next.tile?.y !== hover?.tile?.y;
     hover = next;
     canvas.style.cursor = (next.actor || next.object) && (!editor || editor.tool === 'select') ? 'pointer' : next.tile ? 'crosshair' : 'grab';
-    if (changed) schedule();
+    if (changed || movementPreview.enabled) schedule();
   }
 
   canvas.addEventListener('pointerdown', event => {
     if (![0, 1, 2].includes(event.button)) return;
+    movementPreview.clear();
+    if (movementPreview.enabled) schedule();
     const painting = !traveling && ['paint', 'roof', 'elevation'].includes(editor?.tool) && event.button === 0 && !event.altKey;
     pointer = { id: event.pointerId, button: event.button, x: event.clientX, y: event.clientY, dragging: false, painting,
       canDrag: director || event.button !== 0 || event.altKey || event.pointerType === 'touch' || mode === 'follow' };
@@ -1424,8 +1484,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }, options);
 
   canvas.addEventListener('contextmenu', event => event.preventDefault(), options);
-  canvas.addEventListener('pointercancel', () => { pointer = undefined; }, options);
-  canvas.addEventListener('pointerleave', () => { hover = undefined; schedule(); }, options);
+  canvas.addEventListener('pointercancel', () => { pointer = undefined; hoverPointer = undefined; schedule(); }, options);
+  canvas.addEventListener('pointerleave', () => { hover = undefined; hoverPointer = undefined; movementPreview.clear(); schedule(); }, options);
   canvas.addEventListener('wheel', event => {
     event.preventDefault();
     zoom = clamp(zoom * Math.exp(event.deltaY * 0.0013), mode === 'follow' ? 0.57 : 0.38, 2.3);
@@ -1491,6 +1551,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     },
     destroy() {
       disposed = true;
+      movementPreview.clear();
       cancelAnimationFrame(frame);
       listeners.abort();
       observer.disconnect();

@@ -24,13 +24,13 @@ import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
 import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
-import { gridWidth, sizeCategory, spaceGap } from '../public/creature-size.mjs';
+import { gridWidth, sizeCategory, spaceGap, spaceTiles } from '../public/creature-size.mjs';
 import { canFlyStep, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { groundObstructed, groundSpaceOpen, nearestGroundSpace, occupied, standsOn } from './creature-space.mjs';
 import {
   TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasSpaceLineOfSight,
-  isWalkable, isWalkableSpace, paintElevation, setElevationLink, stepCost,
+  isWalkable, isWalkableSpace, paintElevation, setElevationLink, stepCost, stepMovement,
 } from './maps.mjs';
 
 export class GameError extends Error {
@@ -849,6 +849,73 @@ function flightOptions(state, map, actor) {
   return { size: actor.size, airspace: describeAirspace(map), occupied: point => sameLevelOccupied(state, map, point, actor.id) };
 }
 
+function routeMovement(map, actor, path) {
+  const result = { cost: 0, difficult: 0, climbing: 0, elevation: 0, crawling: 0 };
+  if (isAirborne(actor)) return { ...result, cost: path.length * flightMovementCost() };
+  const options = { size: actor.size, prone: actor.conditions?.includes('prone') };
+  for (const [index, point] of path.entries()) {
+    const step = stepMovement(map, path[index - 1] ?? actor, point, options);
+    for (const key of Object.keys(result)) result[key] += step[key];
+  }
+  return result;
+}
+
+function planMove(state, map, actor, destination, { directStep = false, remaining = Infinity, now = Date.now() } = {}) {
+  const flying = isAirborne(actor);
+  const prone = actor.conditions?.includes('prone');
+  const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
+    : flying ? findFlightPath(map, actor, destination, flightOptions(state, map, actor))
+      : findPath(map, actor, destination, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt), { prone });
+  const planned = routeMovement(map, actor, path);
+  if (!path.length || directStep || flying || planned.cost > remaining) return { path, ...planned };
+  const drift = staggerStep(actor, path[0], actor.drunkUntil, now);
+  if (drift !== path[0] && groundStep(state, map, actor, actor, drift) && (!path[1] || groundStep(state, map, actor, drift, path[1]))) {
+    const staggered = [drift, ...path.slice(1)];
+    const movement = routeMovement(map, actor, staggered);
+    if (movement.cost <= remaining) return { path: staggered, ...movement };
+  }
+  return { path, ...planned };
+}
+
+export function previewMovement(state, session, data, { now = Date.now() } = {}) {
+  requireGame(!session.previewActorId, 'Exit player preview to plan movement.', 409);
+  const actor = controlled(state, session, data.actorId);
+  const map = findMap(state, actor.mapId);
+  const combat = encounterAt(state, map.id);
+  requireGame(combat && !map.travel?.startedAt, 'Movement previews are available during combat.', 409);
+  const destination = coordinates(map, data.x, data.y);
+  const ownTurn = combat.activeId === actor.id;
+  const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || currentSpeed(actor, ownTurn ? combat : null) === 0;
+  const remaining = ownTurn ? immobile ? 0 : remainingMovement(actor, combat) : null;
+  const budget = remaining ?? Infinity;
+  const common = {
+    revision: state.revision, remaining, paused: Boolean(combat.reaction), immobile,
+    flying: isAirborne(actor), staggering: !isAirborne(actor) && actor.drunkUntil > now,
+  };
+  if (actor.x === destination.x && actor.y === destination.y) return { ...common, status: 'here', cost: 0, path: [] };
+
+  if (session.role === 'player') {
+    const field = sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+    if (field && !spaceTiles({ ...destination, size: actor.size }).every(({ x, y }) => field.at(x, y) >= SIGHT.darkvision)) {
+      return { ...common, status: 'unseen' };
+    }
+    const known = field ? projectVision(state, map, actor, field) : { ...map };
+    if (field) known.tiles = map.tiles.map((row, y) => row.map((tile, x) => field.at(x, y) >= SIGHT.darkvision ? tile : 'void'));
+    known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
+    const visible = { actors: state.actors.filter(other => other.id === actor.id
+      || (other.mapId === map.id && !other.hidden && (!field || field.canSee(other)))) };
+    const perceived = planMove(visible, known, actor, destination, { remaining: budget, now });
+    if (!perceived.path.length) return { ...common, status: 'blocked' };
+    const actual = planMove(state, map, actor, destination, { remaining: budget, now });
+    // A difference can involve hidden actors or tiles. Keep the undisclosed route off the client.
+    if (JSON.stringify(perceived) !== JSON.stringify(actual)) return { ...common, status: 'uncertain' };
+    return { ...common, status: 'ready', ...actual };
+  }
+
+  const plan = planMove(state, map, actor, destination, { remaining: budget, now });
+  return plan.path.length ? { ...common, status: 'ready', ...plan } : { ...common, status: 'blocked' };
+}
+
 function validateSizeChange(state, map, actor, size) {
   if (gridWidth(actor) === gridWidth({ size })) return;
   const next = { ...actor, size };
@@ -1360,21 +1427,10 @@ const sharedActions = {
     const overloaded = actor.kind === 'player' && rules.carryingLoad(actor).overloaded;
     requireGame(!overloaded && currentSpeed(actor, combat) > 0,
       overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
-    const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
-      : flying ? findFlightPath(map, actor, destination, flightOptions(state, map, actor))
-        : findPath(map, actor, destination, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt));
-    requireGame(path.length, 'There is no open path to that square.', 409);
-    const prone = actor.conditions?.includes('prone');
-    const pathCost = steps => steps.reduce((sum, point, index) => sum + (flying ? flightMovementCost()
-      : stepCost(map, steps[index - 1] ?? actor, point, { size: actor.size, prone })), 0);
     const remaining = combat ? remainingMovement(actor, combat) : Infinity;
-    const cost = pathCost(path);
+    const { path, cost } = planMove(state, map, actor, destination, { directStep, remaining });
+    requireGame(path.length, 'There is no open path to that square.', 409);
     requireGame(cost <= remaining, `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
-    if (!directStep && !flying) {
-      const drift = staggerStep(actor, path[0], actor.drunkUntil);
-      if (drift !== path[0] && groundStep(state, map, actor, actor, drift)
-        && (!path[1] || groundStep(state, map, actor, drift, path[1])) && pathCost([drift, ...path.slice(1)]) <= remaining) path[0] = drift;
-    }
     return walkPath(state, combat, map, actor, path);
   },
 

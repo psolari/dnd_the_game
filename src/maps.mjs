@@ -199,16 +199,27 @@ export function canTraverse(map, from, to, { fromSeat = false, size = from.size 
   return traverseSpace(map, from, to, size, (x, y) => isWalkable(map, x, y), fromSeat);
 }
 
-function cellStepCost(map, from, to) {
+function cellStepMovement(map, from, to) {
   const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
-  const climbing = rise && elevationLinkAt(map, from, to) === 'ladder';
-  return movementCost(map, to.x, to.y) + (climbing ? rise * 10 : Math.max(0, rise - 1) * 5);
+  const ladder = rise > 0 && elevationLinkAt(map, from, to) === 'ladder';
+  const climbing = ladder ? rise * 10 : 0;
+  const elevation = ladder ? 0 : Math.max(0, rise - 1) * 5;
+  const terrain = movementCost(map, to.x, to.y);
+  return { cost: terrain + climbing + elevation, difficult: terrain - 5, climbing, elevation };
 }
 
-export function stepCost(map, from, to, { prone = false, size = from.size } = {}) {
-  const cost = Math.max(...spaceTiles({ ...from, size }).map(tile => cellStepCost(map, tile,
-    { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y })));
-  return cost + (prone ? 5 : 0);
+export function stepMovement(map, from, to, { prone = false, size = from.size } = {}) {
+  let most;
+  for (const tile of spaceTiles({ ...from, size })) {
+    const step = cellStepMovement(map, tile, { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y });
+    if (!most || step.cost > most.cost) most = step;
+  }
+  const crawling = prone ? 5 : 0;
+  return { ...most, cost: most.cost + crawling, crawling };
+}
+
+export function stepCost(map, from, to, options) {
+  return stepMovement(map, from, to, options).cost;
 }
 
 export function paintElevation(map, tiles, height) {
@@ -250,7 +261,7 @@ export function setElevationLink(map, from, to, type) {
   return true;
 }
 
-export function findPath(map, from, to, isOccupied = () => false, allowBlockedStart = false) {
+export function findPath(map, from, to, isOccupied = () => false, allowBlockedStart = false, { prone = false } = {}) {
   const keyOf = (x, y) => y * map.width + x;
   const props = (map.objects ?? []).filter(object => propBlocks(object) || propType(object.type)?.bridge);
   const covers = (filter) => new Set(props.filter(filter).flatMap(propTiles).map(({ x, y }) => keyOf(x, y)));
@@ -291,7 +302,7 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
       if (!traverseSpace(map, current, { x, y }, size, walkable, allowBlockedStart && current.key === start)) continue;
 
       const key = keyOf(x, y);
-      const cost = current.cost + stepCost(map, current, { x, y }, { size });
+      const cost = current.cost + stepCost(map, current, { x, y }, { size, prone });
       if (cost >= (costs.get(key) ?? Infinity)) continue;
       costs.set(key, cost);
       previous.set(key, current.key);

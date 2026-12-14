@@ -19,6 +19,7 @@ import { createDrunkText } from './drunk-text.mjs';
 import { createJournalPanel } from './journal-panel.mjs';
 import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weather.mjs';
 import { createWeather } from './world-weather.mjs';
+import { movementPreviewEnabled } from './movement-preview.mjs';
 import { fuelTimeLabel, itemLight, remainingLightMs } from './light-sources.mjs';
 import {
   itemUseLabel, objectUseLabel, propDistance, renderNearbyObjects, renderPropEditor, renderPropFocus, renderPropLibrary,
@@ -62,6 +63,7 @@ const icons = {
   plus: '<path d="M12 5v14M5 12h14"/>',
   target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/>',
   bolt: '<path d="m13 2-9 12h7l-1 8 10-12h-7z"/>',
+  route: '<circle cx="5" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><path d="M7 18h6a3 3 0 0 0 0-6h-2a3 3 0 0 1 0-6h6"/>',
 };
 
 let token = storedToken();
@@ -81,6 +83,7 @@ let sheetTab = 'sheet';
 let selectedId = null;
 let pilotId = null;
 let playerCamera = 'follow';
+let showMovementPreview = movementPreviewEnabled();
 let tool = 'select';
 let tileType = 'grass';
 let brushSize = 1;
@@ -1056,6 +1059,10 @@ function renderMapControls(combatAnimations = []) {
   $('#roof-switch').setAttribute('aria-pressed', String(dmRoofs));
   const editing = inMapEditor();
   const director = isDM() && !preview;
+  const canPreviewMovement = Boolean(combat && actor && !editing && !travelling && !preview && (!director || tool === 'select'));
+  const previewToggle = $('#movement-preview-toggle');
+  previewToggle.hidden = !canPreviewMovement;
+  previewToggle.setAttribute('aria-pressed', String(showMovementPreview));
   const drunkEndsAt = drunkEnd();
   renderDrunkStatus(drunkEndsAt);
   const canSeeInside = director && !dmRoofs && (editing || !actor || playerCamera !== 'follow' || tool !== 'select');
@@ -1068,6 +1075,8 @@ function renderMapControls(combatAnimations = []) {
     selectedId,
     mode: actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, allowSelfTarget: Boolean(preparedSpell),
+    movementPreview: canPreviewMovement && showMovementPreview && !preparedSpell
+      ? { mapId: map.id, actorId: actor.id, revision: view.revision } : null,
     editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
       anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
@@ -1618,6 +1627,10 @@ $('#roof-switch').addEventListener('click', () => {
   dmRoofs = !dmRoofs;
   renderMapControls();
 });
+$('#movement-preview-toggle').addEventListener('click', () => {
+  showMovementPreview = movementPreviewEnabled(!showMovementPreview);
+  renderMapControls();
+});
 $('#chronicle').addEventListener('toggle', () => {
   if (!$('#chronicle').open) return;
   unreadChat = 0;
@@ -2124,7 +2137,11 @@ async function start() {
   render();
   const renderer = import('./world.mjs').then(({ createWorld }) => {
     const element = $('#world');
-    world = createWorld(element, { onTile: clickTile, onActor: clickActor, onObject: clickObject, onPaint: paintTiles, onStep: step, onError: (message) => notice(message, true) });
+    world = createWorld(element, {
+      onTile: clickTile, onActor: clickActor, onObject: clickObject, onPaint: paintTiles, onStep: step,
+      onError: message => notice(message, true),
+      onMovementPreview: (point, signal) => request(`/api/movement-preview?${new URLSearchParams(point)}`, { signal }),
+    });
     weatherLayer = createWeather($('#viewport'), element);
     renderMapControls();
   }).catch((error) => notice(`The 3D map could not start. ${error.message}`, true));

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, register, tokenDigest, viewFor } from './game.mjs';
+import { GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -57,6 +57,7 @@ let campaign = load();
 const streams = new Set();
 const attempts = new Map();
 const commands = new Map();
+const movementQueries = new Map();
 const catalogJson = JSON.stringify(catalog);
 let lightTimer;
 
@@ -238,6 +239,15 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, viewFor(campaign, sessionFor(bearer(request))));
       return;
     }
+    if (request.method === 'GET' && pathname === '/api/movement-preview') {
+      const session = sessionFor(bearer(request));
+      rateLimit(movementQueries, session.id, 120, 10_000);
+      const actorId = url.searchParams.get('actorId');
+      const x = Number(url.searchParams.get('x') ?? NaN);
+      const y = Number(url.searchParams.get('y') ?? NaN);
+      sendJson(response, 200, previewMovement(campaign, session, { actorId, x, y }));
+      return;
+    }
     if (request.method === 'POST' && pathname === '/api/music') {
       const token = bearer(request);
       const session = sessionFor(token);
@@ -317,7 +327,7 @@ const server = createServer(async (request, response) => {
 
 const heartbeat = setInterval(() => {
   for (const stream of streams) stream.response.write(': heartbeat\n\n');
-  for (const bucket of [attempts, commands]) {
+  for (const bucket of [attempts, commands, movementQueries]) {
     for (const [key, value] of bucket) {
       if (value.until <= Date.now()) bucket.delete(key);
     }
