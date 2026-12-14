@@ -632,10 +632,17 @@ test('the DM can layer uploaded music and ambience in the intended scene', { tim
   const anon = api(server.base);
   const dmSeat = await anon.join('dm', 'Sound director', dmCode);
   const dm = api(server.base, dmSeat.token);
+  const created = await dm.action('createMap', { name: 'Listening field', width: 18, height: 12 });
+  const listeningMap = created.maps.find(map => map.name === 'Listening field');
+  await dm.action('activateMap', { mapId: listeningMap.id });
   const playerSeat = await anon.join('player', 'Listener', playerCode);
   const player = api(server.base, playerSeat.token);
   const listener = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
   const mapId = listener.mapId;
+  const { x, y } = actorIn(listener, listener.characterId);
+  const guestSeat = await anon.join('player', 'Other listener', playerCode);
+  const guest = api(server.base, guestSeat.token);
+  await guest.action('createCharacter', { name: 'Oak', classId: 'fighter', ancestryId: 'human' });
   const otherMapId = dmSeat.view.maps.find(map => map.id !== mapId).id;
   const upload = (token, body) => fetch(`${server.base}/api/music?filename=Evening%20theme.wav`, {
     method: 'POST', body, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/octet-stream' },
@@ -681,6 +688,19 @@ test('the DM can layer uploaded music and ambience in the intended scene', { tim
   const adjusted = await dm.action('setSceneSound', { mapId, trackId: music.id, volume: 25 });
   assert.equal(mapIn(adjusted, mapId).soundscape.layers[1].volume, 25);
   assert.equal(mapIn(adjusted, mapId).soundscape.layers[1].startedAt, startedAt);
+  const position = { x, y };
+  await player.action('setSceneSound', { mapId, trackId: music.id, position }, [403]);
+  await dm.action('setSceneSound', { mapId, trackId: music.id, position: { x: -1, y } }, [400]);
+  await dm.action('setSceneSound', { mapId, trackId: music.id, position: { x, y: .5 } }, [400]);
+  await dm.action('setSceneSound', { mapId, trackId: music.id, position });
+  assert.deepEqual(mapIn(await player.state(), mapId).soundscape.layers[1].position, position);
+  assert.equal(mapIn(await guest.state(), mapId).soundscape.layers[1].startedAt, startedAt);
+
+  await dm.action('setSceneVision', { mapId, enabled: true, ambient: 'darkness' });
+  assert.deepEqual(mapIn(await dm.state(), mapId).soundscape.layers[1].position, position);
+  assert.deepEqual(mapIn(await guest.state(), mapId).soundscape.layers.map(layer => layer.id), ['tavern']);
+  await guest.request(media, undefined, [404]);
+  await dm.action('setSceneVision', { mapId, enabled: false });
   await dm.action('setSceneSound', { mapId, trackId: music.id, volume: 101 }, [400]);
   await dm.action('setSceneSound', { mapId, trackId: 'missing', playing: true }, [404]);
   await dm.action('setWeatherSound', { mapId, enabled: false });
@@ -704,11 +724,17 @@ test('the DM can layer uploaded music and ambience in the intended scene', { tim
   const resumedPlayer = api(server.base, playerSeat.token);
   const savedScene = mapIn(await resumedPlayer.state(), mapId);
   assert.equal(savedScene.soundscape.layers[1].startedAt, startedAt);
+  assert.deepEqual(savedScene.soundscape.layers[1].position, position);
   assert.equal(savedScene.soundscape.weatherEnabled, false);
   const persisted = await fetch(`${server.base}${media}`, { headers: { Authorization: `Bearer ${playerSeat.token}` } });
   assert.equal(persisted.headers.get('content-type'), 'audio/wav');
   assert.deepEqual(Buffer.from(await persisted.arrayBuffer()), wav);
-  await api(server.base, dmSeat.token).action('setSceneSound', { mapId, trackId: music.id, playing: false });
+  const resumedDm = api(server.base, dmSeat.token);
+  await resumedDm.action('setSceneSound', { mapId, trackId: music.id, position: null });
+  const sceneWide = mapIn(await resumedPlayer.state(), mapId).soundscape.layers[1];
+  assert.equal(sceneWide.position, undefined);
+  assert.equal(sceneWide.startedAt, startedAt);
+  await resumedDm.action('setSceneSound', { mapId, trackId: music.id, playing: false });
   assert.deepEqual(mapIn(await resumedPlayer.state(), mapId).soundscape.layers.map(layer => layer.id), ['tavern']);
   await resumedPlayer.request(media, undefined, [404]);
 });

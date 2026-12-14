@@ -2141,6 +2141,7 @@ async function start() {
     world = createWorld(element, {
       onTile: clickTile, onActor: clickActor, onObject: clickObject, onPaint: paintTiles, onStep: step,
       onError: message => notice(message, true),
+      onAudioListener: soundPanel.listen,
       onMovementPreview: (point, signal) => request(`/api/movement-preview?${new URLSearchParams(point)}`, { signal }),
     });
     weatherLayer = createWeather($('#viewport'), element);

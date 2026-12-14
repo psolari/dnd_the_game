@@ -229,6 +229,10 @@ As DM, click **Sound** in the header. Pick sounds from **Ambience**, such as tav
 
 In **Music**, choose a file and click **Upload music**. The library accepts MP3, Ogg, Opus, WAV, M4A, and FLAC files up to 64 MiB. Click **Play** beside an uploaded track to add it to the scene alongside ambience or other music. MP3 works across current desktop and mobile browsers.
 
+To position a playing layer, expand **Scene-wide** under that layer in the scene mix, enter its column and row (both start at 1), and click **Set position**. Players hear it from their character's position, with stereo panning relative to the camera and volume dropping to silence at 60 feet. The DM hears it from the character they're piloting or from the center of the overhead view. With line of sight enabled, players receive positioned layers only while they can see the source tile. Use **Play scene-wide** to restore the original mix without restarting the track.
+
+Use a **Bell** from a character's inventory to ring it at that character's position. It follows the listener's Ambience level and the scene's visibility settings.
+
 Rain plays rainfall automatically. Thunderstorms add occasional thunder cracks, and snow brings in wind. Weather intensity changes their level. The DM can switch **Weather audio** off for an individual scene.
 
 Players click **Enable sound** once per browser tab, then can use **Overall**, **Ambience**, **Music**, and **Mute** to adjust their own mix. These preferences are saved in their browser.

@@ -214,6 +214,17 @@ export function mapIdForSeat(state, session) {
   return characterForSeat(state, session)?.mapId ?? state.mapId;
 }
 
+export function canStreamSceneMusic(state, session, id) {
+  if (session.role === 'dm' && !session.previewActorId) return true;
+  const viewer = characterForSeat(state, session);
+  const map = state.maps.find(entry => entry.id === (viewer?.mapId ?? state.mapId));
+  const layer = map?.soundscape?.layers?.find(entry => entry.id === id);
+  if (!layer) return false;
+  if (!layer.position || !sceneVision(map).enabled) return true;
+  const scene = projectTravelMap(map, { restricted: true, player: true });
+  return visibleTo(state, scene, viewer).canSee(layer.position);
+}
+
 export function viewFor(state, session, { now = Date.now() } = {}) {
   const viewer = characterForSeat(state, session);
   const away = session.role === 'player' && outOfPlayCharacter(state, session.characterId);
@@ -233,7 +244,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     storeyExterior: projectStoreyExterior(state.maps, map),
   })) : active ? [addTravelLeadingRow(state, active, {
     ...projectVision(state, scene, viewer, field),
-    soundscape: sceneSoundscapeView(state, active),
+    soundscape: sceneSoundscapeView(state, active, positionKnown),
     storeyExterior: projectStoreyExterior(state.maps, active, field),
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
@@ -248,7 +259,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     || (!actor.hidden && positionKnown(actor)))));
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
-    const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience } = entry;
+    const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
     if (!full && entry.privateTo && entry.privateTo !== viewerSessionId) return [];
     const eventMapId = entry.mapId ?? animation?.mapId;
     if (!full && eventMapId && eventMapId !== mapId) return [];
@@ -264,7 +275,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       publicDice = { ...publicDice, groups: publicDice.groups.filter(group => group.label?.startsWith('Damage')), summary: 'Area damage' };
     }
     return [{ id, text, kind, dice: publicDice, animation: targets ? { ...animation, targets } : animation,
-      ...(readerId === viewerSessionId ? { reading, journalEntryId } : {}) }];
+      ...(audioCue ? { audioCue } : {}), ...(readerId === viewerSessionId ? { reading, journalEntryId } : {}) }];
   });
   const combat = visibleCombat(encounterAt(state, mapId), actors, viewerId, full);
   const encounters = full ? Object.fromEntries(state.maps.flatMap(map => {
@@ -1973,7 +1984,14 @@ const sharedActions = {
     if (item.id === 'rations' || item.id === 'bell') {
       useObjectAction(state, actor);
       if (item.id === 'rations') actor.inventory.splice(index, 1);
-      tell(state, item.id === 'rations' ? `${actor.name} eats a day’s rations.` : `${actor.name} rings a bell.`, 'system', privateTo);
+      const entry = tell(state, item.id === 'rations' ? `${actor.name} eats a day’s rations.` : `${actor.name} rings a bell.`, 'system', privateTo);
+      if (item.id === 'bell') {
+        const map = findMap(state, actor.mapId);
+        const center = gridWidth(actor) / 2;
+        entry.sightActors = [actor.id];
+        entry.audioCue = { kind: 'bell', mapId: map.id, startedAt: Date.now(), x: actor.x + center,
+          y: actorLevel(map, actor) + .6, z: actor.y + center };
+      }
       return;
     }
     const healingPotions = {

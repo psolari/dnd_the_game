@@ -477,7 +477,7 @@ function cameraInputsAllowed(target) {
   return !target?.closest?.('input,select,textarea,[contenteditable],dialog') && !document.querySelector('dialog[open]');
 }
 
-export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview } = {}) {
+export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onAudioListener } = {}) {
   const canvas = document.createElement('canvas');
   const labels = document.createElement('div');
   canvas.tabIndex = 0;
@@ -903,6 +903,24 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     return [Math.cos(yaw) * sideways - Math.sin(yaw) * forwards, -Math.sin(yaw) * sideways - Math.cos(yaw) * forwards];
   }
 
+  function updateAudioListener(now) {
+    const actor = actors.find(entry => entry.id === controlledId);
+    const position = pose.get(controlledId);
+    const rightX = -camera.forward[2];
+    const rightZ = camera.forward[0];
+    const length = Math.hypot(rightX, rightZ) || 1;
+    let point;
+    if (actor && position) {
+      const visual = displayedPose(map, position, { actor, now, reducedMotion: reducedMotion.matches });
+      point = { x: visual.x, y: visual.floor + .6, z: visual.z };
+    } else if (director) {
+      const x = map.width / 2 + panX;
+      const z = map.height / 2 + panZ;
+      point = { x, y: elevationAt(map, Math.floor(x), Math.floor(z)) + .6, z };
+    }
+    onAudioListener?.(point && { ...point, mapId: map.id, rightX: rightX / length, rightZ: rightZ / length });
+  }
+
   function panOverhead(now) {
     if (!director || mode !== 'overhead' || !keyState.size || !cameraInputsAllowed(document.activeElement)) {
       panClock = undefined;
@@ -1109,6 +1127,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     animations.active ||= activeCombat.active;
     panOverhead(now);
     camera = cameraForFrame(animations, now);
+    if (onAudioListener) updateAudioListener(now);
     move(now);
     const mesh = new Mesh();
     const effects = new Mesh();

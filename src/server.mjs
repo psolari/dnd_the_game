@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -270,9 +270,7 @@ const server = createServer(async (request, response) => {
     if (trackId && (request.method === 'GET' || request.method === 'HEAD')) {
       const session = sessionFor(bearer(request) ?? url.searchParams.get('token'));
       const track = musicTrack(campaign, trackId);
-      const map = campaign.maps.find(map => map.id === mapIdForSeat(campaign, session));
-      const fullDm = session.role === 'dm' && !session.previewActorId;
-      if (!track || (!fullDm && !map?.soundscape?.layers?.some(layer => layer.id === trackId))) {
+      if (!track || !canStreamSceneMusic(campaign, session, trackId)) {
         throw new GameError('That music is unavailable in this scene.', 404);
       }
       await streamMusic(request, response, musicDirectory, track);
