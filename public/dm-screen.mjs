@@ -1,15 +1,15 @@
 import { privateNotes } from './dm-screen-reference.mjs';
 
-export function createDmScreen(root, opener, { run, navigate, openJournalEntry }) {
+export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'
-    + '<button type="button" class="button ghost compact" data-close>Close</button></header>'
+    + '<div class="button-row"><button type="button" class="button ghost compact" data-popout>Pop out</button><button type="button" class="button ghost compact" data-close>Close</button></div></header>'
     + '<p class="empty" data-scene></p><nav class="dm-screen-tabs" aria-label="DM screen sections"></nav>'
     + '<div class="dm-screen-body" data-body></div><div class="dm-screen-live" data-live hidden></div>';
   const find = selector => root.querySelector(selector);
   const nav = find('nav'), body = find('[data-body]');
-  const tabs = [['rolls','Roll requests'],['encounters','Encounter calculator'],['notes','Notes'],['tools','Session tools']];
+  const tabs = [['rolls','Roll requests'],['encounters','Encounter calculator'],['combat','Apply damage'],['legendary','Legendary actions'],['campaign','Campaign'],['notes','Notes'],['tools','Session']];
   const live = find('[data-live]');
-  const panels = new Map([['rolls', document.getElementById('roll-request-panel')], ['encounters', document.getElementById('encounter-calculator')]]);
+  const panels = new Map([['rolls', controls['roll-request-panel']], ['encounters', controls['encounter-calculator']], ['combat',controls['damage-preparation']],['legendary',controls['legendary-actions']],['campaign',controls['dm-preparation-panel']]]);
   const homes = new Map();
   for (const [key, panel] of panels) {
     const marker = document.createComment('DM screen panel home: ' + key);
@@ -23,6 +23,39 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
       panel.classList.toggle('dm-screen-inactive', inScreen && key !== tab);
     }
   }
+  const home = document.createComment('DM screen window home');
+  root.before(home);
+  let popup = null;
+  const popButton = find('[data-popout]');
+  function dock(closeWindow = true) {
+    const old = popup;
+    popup = null;
+    if (root.ownerDocument !== document) home.after(root);
+    root.classList.remove('dm-screen-popped');
+    popButton.textContent = 'Pop out';
+    if (closeWindow && old && !old.closed) old.close();
+  }
+  function popOut() {
+    if (popup && !popup.closed) { dock(); return; }
+    const child = window.open('', '_blank', 'popup,width=760,height=720');
+    if (!child) { popButton.textContent = 'Pop-up blocked; retry'; return; }
+    popup = child;
+    try {
+      child.document.title = 'Tablebound — DM Screen';
+      child.document.documentElement.lang = 'en';
+      for (const stylesheet of document.querySelectorAll('link[rel="stylesheet"]')) {
+        const link = child.document.createElement('link'); link.rel = 'stylesheet'; link.href = stylesheet.href;
+        child.document.head.append(link);
+      }
+      child.document.body.style.margin = '0';
+      child.document.body.append(root);
+      root.classList.add('dm-screen-popped'); popButton.textContent = 'Dock';
+      child.addEventListener('pagehide', () => { if (popup === child) dock(false); });
+      child.focus();
+    } catch { dock(); }
+  }
+  popButton.addEventListener('click', popOut);
+  window.addEventListener('pagehide', () => dock());
   const buttons = new Map();
   let view = null, map = null, allowed = false, tab = 'rolls', noteSignature = '', notesRoot = null;
   let generation = 0, busy = false;
@@ -39,7 +72,7 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
     return node;
   }
   function close(restoreFocus = false) {
-    generation++; busy = false; root.hidden = true; live.hidden = true; body.replaceChildren(); notesRoot = null; noteSignature = '';
+    dock(); generation++; busy = false; root.hidden = true; live.hidden = true; body.replaceChildren(); notesRoot = null; noteSignature = '';
     opener.setAttribute('aria-expanded', 'false');
     if (restoreFocus && allowed) opener.focus();
   }
@@ -76,6 +109,7 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
       const panel = panels.get(tab);
       const details = panel.querySelector(tab === 'rolls' ? '[data-dm]' : '[data-encounter-details]');
       if (details) details.open = true;
+      openPanel?.(tab);
       return;
     }
     if (tab === 'notes') {
@@ -105,11 +139,8 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
       notesRoot = el('div',null,'dm-screen-list'); body.append(notesRoot); renderNotes(true);
       return;
     }
-    body.append(el('p','Session controls. Preparation tools are still available in their existing locations until migration is complete.','empty'));
-    const tools = [['checkpoints','Checkpoints / combat undo'],['hazards','Environmental damage'],['portable','Campaign import / export'],['pause','Pause/resume gameplay']];
-    const list = el('div',null,'dm-screen-tools');
-    for (const [key,label] of tools) list.append(button(label,() => { close(); navigate(key); }));
-    body.append(list);
+    body.append(el('p','Pause or resume gameplay for the table. Chat remains available.','empty'));
+    body.append(button(view?.gamePaused?'Resume gameplay':'Pause gameplay',async()=>{ if(await run('setGamePause',{paused:!view?.gamePaused}))render(); }));
   }
   for (const [id,label] of tabs) {
     const node = button(label,() => { if (tab !== id) { tab = id; render(); } });
@@ -119,7 +150,7 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
   const heading = find('.dm-screen-heading');
   let drag = null;
   heading.addEventListener('pointerdown', event => {
-    if (event.button !== 0 || event.target.closest('button')) return;
+    if (popup || event.button !== 0 || event.target.closest('button')) return;
     const rect = root.getBoundingClientRect();
     drag = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     heading.setPointerCapture(event.pointerId);
@@ -143,10 +174,29 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
     root.hidden = false; opener.setAttribute('aria-expanded','true'); render(); find('[data-close]').focus();
   });
   root.addEventListener('keydown',event => { if (event.key === 'Escape') { event.stopPropagation(); close(true); } });
+  try {
+    const geometry = JSON.parse(localStorage.getItem('tablebound-dm-screen-geometry') || 'null');
+    if (geometry && [geometry.left,geometry.top,geometry.width,geometry.height].every(Number.isFinite)) {
+      root.style.width = Math.min(window.innerWidth - 16, Math.max(320, geometry.width))+'px';
+      root.style.height = Math.min(window.innerHeight - 16, Math.max(220, geometry.height))+'px';
+      root.style.left = Math.max(0,Math.min(window.innerWidth-320,geometry.left))+'px';
+      root.style.top = Math.max(0,Math.min(window.innerHeight-220,geometry.top))+'px';
+      root.style.right = root.style.bottom = 'auto';
+    }
+  } catch {}
+  function saveGeometry() {
+    if (popup || root.hidden) return;
+    const r = root.getBoundingClientRect();
+    try { localStorage.setItem('tablebound-dm-screen-geometry',JSON.stringify({left:r.left,top:r.top,width:r.width,height:r.height})); } catch {}
+  }
+  heading.addEventListener('pointerup', saveGeometry);
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(saveGeometry).observe(root);
   reset();
   return { reset, update(next, scene) {
     if (next?.role !== 'dm' || next.previewActorId) { reset(); return; }
+    const pauseChanged = view?.gamePaused !== next.gamePaused;
     allowed = true; view = next; map = scene; opener.hidden = false; placePanels(true);
+    if(pauseChanged && tab==='tools' && !root.hidden) render();
     find('[data-scene]').textContent = (map?.name ?? 'No scene') + ' · DM only';
     renderNotes();
   }};
