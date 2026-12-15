@@ -2073,7 +2073,7 @@ const sharedActions = {
     clearReady(combat,actor);
     if(data.kind==='spell'){
       const spell=catalogEntry('spells',data.spellId);
-      requireGame(spell&&/^1 action$/i.test((spell.castingTime??'').trim()),'Choose a spell with a casting time of one action.');
+      requireGame(spell&&/^(?:1 )?action$/i.test((spell.castingTime??'').trim()),'Choose a spell with a casting time of one action.');
       requireGame(!combat.surgeAction,'Action Surge cannot be used to Ready a spell.',409);
       requireGame(!combat.spellSlotSpent||spell.level===0,'You already expended a spell slot this turn.',409);
       r.spellId=spell.id;r.description=spell.name;

@@ -708,7 +708,7 @@ export function prepareSpell(actor, target, spellId, options = {}) {
     const count = spellId === 'eldritch-blast' ? 1 + [5, 11, 17].filter(level => actor.level >= level).length : 1;
     attackRolls = Array.from({ length: count }, () => rollAttackCheck(actor, target, profile, options));
   }
-  return { slot, pact, heading, castModifier, saveDc, attackRolls };
+  return { slot, pact, heading, castModifier, attackBonus, saveDc, attackRolls };
 }
 
 // A Ready spell spends its chosen slot when held; attack dice are rolled only on release.
@@ -717,7 +717,7 @@ export function releaseHeldSpell(actor,target,spellId,prepared,options={}){
   if(!spell)throw Error('The readied spell is unavailable.');
   const release={...prepared};
   if(spell.type==='attack'){
-    const profile={bonus:prepared.saveDc-8,mode:spell.attackMode,range:spell.range};
+    const profile={bonus:prepared.attackBonus??prepared.saveDc-8,mode:spell.attackMode,range:spell.range};
     const count=spellId==='eldritch-blast'?1+[5,11,17].filter(level=>actor.level>=level).length:1;
     release.attackRolls=Array.from({length:count},()=>rollAttackCheck(actor,target,profile,options));
   }

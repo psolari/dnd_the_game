@@ -11,7 +11,7 @@ export function createReadyPanel(root,{run,confirmAction,catalog}){
     root.hidden=!actor||!combat||!combat.order.some(t=>t.id===actor.id);
     const r=actor&&combat?.readyActions?.[actor.id];
     const targets=(view?.actors??[]).filter(a=>a.mapId===map?.id&&!a.deathSaves?.dead);
-    const spells=(catalog.spells??[]).filter(s=>actor?.spellIds?.includes(s.id)&&/^1 action$/i.test((s.castingTime??'').trim()));
+    const spells=(catalog.spells??[]).filter(s=>actor?.spellIds?.includes(s.id)&&/^(?:1 )?action$/i.test((s.castingTime??'').trim()));
     const key=JSON.stringify([actor?.id,actor?.hp,actor?.conditions,actor?.spellIds,actor?.slots,actor?.pactMagic,combat?.activeId,combat?.action,combat?.reaction,r,view?.gameplayReview?.waiting,targets.map(a=>[a.id,a.name]),busy]);
     if(signature===key)return;signature=key;body.replaceChildren();if(root.hidden)return;
     const waiting=busy||Boolean(view.gameplayReview?.waiting)||Boolean(combat.reaction);
