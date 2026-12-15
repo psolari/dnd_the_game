@@ -2985,6 +2985,37 @@ function resolveLegendary(state,session,data){
 }
 
 const dmActions = {
+  relocateGroup(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    requireGame(!map.travel && !encounterAt(state, map.id), 'Group relocation is available only on static maps outside combat.', 409);
+    requireGame(Array.isArray(data.actorIds) && data.actorIds.length >= 2 && data.actorIds.length <= 50
+      && new Set(data.actorIds).size === data.actorIds.length, 'Select 2–50 distinct creatures.');
+    const ids = new Set(data.actorIds);
+    const actors = data.actorIds.map(id => findActor(state, id));
+    requireGame(actors.every(actor => actor.mapId === map.id && actor.kind !== 'player' && actor.hp > 0
+      && !isAirborne(actor)), 'Select living, grounded non-player creatures on this scene.', 409);
+    const dx = integer(data.dx, -map.width, map.width, 'Horizontal offset');
+    const dy = integer(data.dy, -map.height, map.height, 'Vertical offset');
+    requireGame(dx !== 0 || dy !== 0, 'Choose a nonzero relocation offset.');
+    const remaining = { ...state, actors: state.actors.filter(actor => !ids.has(actor.id)) };
+    const reserved = [];
+    const blocked = [];
+    for (const actor of actors) {
+      const point = { x: actor.x + dx, y: actor.y + dy, size: actor.size };
+      if (point.x < 0 || point.y < 0 || point.x >= map.width || point.y >= map.height
+        || !groundSpaceOpen(remaining, map, point, actor.id, reserved)) blocked.push(actor.name);
+      reserved.push(point);
+    }
+    requireGame(!blocked.length, 'Group not moved; blocked destinations: ' + blocked.join(', '), 409);
+    for (let i = 0; i < actors.length; i++) {
+      const actor = actors[i];
+      actor.x = reserved[i].x;
+      actor.y = reserved[i].y;
+      delete actor.lastMove;
+      clearSeat(actor);
+      delete actor.altitude;
+    }
+  },
   configureLegendary(state,_session,data){const actor=findActor(state,data.actorId);requireGame(!encounterAt(state,actor.mapId),'End the encounter before changing legendary configuration.',409);configureLegendary(actor,data,requireGame);},
   legendaryAction(state,session,data){return resolveLegendary(state,session,data);},
   legendaryResistance(state,session,data){return resolveLegendary(state,session,data);},
