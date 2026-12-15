@@ -1873,8 +1873,9 @@ const inspirationActions = createInspirationActions({ rules, requireGame, tell, 
 function validTavernPair(state,source,target){
   if(!source||!target||source.hidden||target.hidden||source.hp<=0||target.hp<=0||incapacitated(source)||incapacitated(target)||source.mapId!==target.mapId||isAirborne(source)||isAirborne(target))return false;
   const map=state.maps.find(m=>m.id===source.mapId);
-  return Boolean(map&&!map.travel?.startedAt&&!encounterAt(state,map.id)&&distance(map,source,target)<=5
-    &&hasSpaceLineOfSight(map,source,target,{reach:5})
+  const sharedTable=map?.objects?.some(o=>['table','round-table','banquet-table'].includes(o.type)&&!o.hidden&&!o.destroyed
+    &&propTiles(o).some(tile=>distance(map,source,tile)<=5)&&propTiles(o).some(tile=>distance(map,target,tile)<=5));
+  return Boolean(map&&!map.travel?.startedAt&&!encounterAt(state,map.id)&&source.seatedAt&&target.seatedAt&&!source.lyingDown&&!target.lyingDown&&sharedTable
     &&(!sceneVision(map).enabled||((source.kind!=='player'||visibleTo(state,map,source).canSee(target))&&(target.kind!=='player'||visibleTo(state,map,target).canSee(source)))));
 }
 function canRoleplayDrink(state,actor){
@@ -1887,6 +1888,7 @@ const sharedActions = {
     const actor = findActor(state, data.actorId);
     requireGame(session.role === 'dm' || (actor.kind === 'player' && actor.id === session.characterId), 'You can only rest your own active character.', 403);
     requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
+    requireGame(findMap(state,actor.mapId).travel?.startedAt == null, 'Pause travel before taking a long rest.',409);
     requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
     interruptShortRest(actor);
     clearInspirationRoll(state, actor.id);
@@ -2580,7 +2582,13 @@ const sharedActions = {
 
   roll(state, session, data) {
     const notation = text(data.notation, 32, 'a dice expression');
-    const result = rules.rollDice(notation);
+    let result = rules.rollDice(notation);
+    if (/^1?d20$/i.test(notation) && ['advantage','disadvantage'].includes(data.advantage)) {
+      const second=rules.rollDice(notation).total;
+      const rolls=[result.total,second];
+      const natural=data.advantage==='advantage'?Math.max(...rolls):Math.min(...rolls);
+      result={...result,rolls,total:natural,natural,inspirationMode:data.advantage==='advantage'?1:-1,diceGroups:[{sides:20,faces:rolls,kept:rolls.indexOf(natural)}]};
+    }
     const label = data.label ? text(data.label, 60, 'a roll label') : null;
     const entry = tell(state, `${session.name} rolls ${notation}${label ? ` · ${label}` : ''}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
       (session.role === 'dm' && data.secret === true) || (session.role === 'player' && data.privateRoll === true) ? session.id : null,
@@ -3146,7 +3154,7 @@ const dmActions = {
   applyHazard(state,session,data){
     const actor=findActor(state,data.actorId);const map=findMap(state,actor.mapId);
     requireGame(!map.travel?.startedAt&&!encounterAt(state,map.id)?.reaction,'Stop travel and resolve reactions first.',409);
-    requireGame(data.confirm===true,'Confirm environmental damage.',409);
+    requireGame(data.confirm===true,'Confirm damage.',409);
     const saved=[...hazardDefaults,...(state.hazards??[])].find(h=>h.id===data.hazardId);
     const h=saved??validateHazard(data,requireGame);
     const combat=encounterAt(state,map.id),privateTo=actor.hidden?session.id:null;
