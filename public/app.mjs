@@ -824,6 +824,7 @@ function renderSheet(actor) {
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${actorLoad(actor)}
+    ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
     ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}

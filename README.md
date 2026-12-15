@@ -313,6 +313,24 @@ Expand **Tavern activities**. Invite another nearby visible creature within 5 fe
 
 Activities are persisted and private to participants (subject to scene visibility) and DM oversight. Old saves default to no games. Stale/duplicate play is rejected. Recent ended activities are bounded; game state is separate from combat. Specialised character animations are queued as F15; current controls show committed status, rounds and results. Existing class-ability visuals are queued as F14. Both follow F13 in the independent Codex priority queue.
 
+### Checkpoints and combat undo
+
+DM preparation → Checkpoints / undo: up to four named 4 MiB snapshots, explicit restore confirmation and a safety snapshot. Browser authentication and revision are not restored; changed account roster, missing referenced music assets, active travel, pending reviews or reactions block restoration. Assets are referenced, not embedded; wall-clock timers are not rewound. Immediate combat undo supports the most recent directly committed eligible combat action, restoring pre-action gameplay state. Subsequent changes invalidate it; no multi-action stack or undo across pending reaction/review transactions. Keep external host backups.
+
+### Condition durations, hazards and level advancement
+
+DM preparation → Condition durations: track manual, completed source/target turns, round boundaries or target long-rest expiry; optional current concentration linkage. Prior manual conditions are preserved. Edit remaining duration or remove individual effects. Grapples use their own tracker. Environmental damage: select reusable or custom damage dice, type, optional saving throw and half/no damage on success; confirm each application. Normal damage defenses and concentration handling apply. Falling/lava examples and manual drowning/suffocation ruling are DM-adjudicated; no automatic terrain/survival damage.
+
+Level up on the character sheet opens guided one-level advancement outside combat/travel/pending rests. Choose exactly one additional class level, fixed or DM-approved rolled HP, subclasses, spells, feats and resource choices; review and confirm. Existing custom values remain unless edited; concurrent changes invalidate the draft. Milestone eligibility and multiclass prerequisites are DM-adjudicated. Existing automatic XP awards remain unchanged.
+
+### Locks, discoveries and puzzles
+
+DM preparation → Keys and combinations configures unique keys or server-only case-sensitive combinations. Grant keys explicitly; they are not consumed. Copying locks renews key identity. Traditional lock checks are optional. Hidden discoveries conceals loot props (contents via existing editor) or configures stone/secret doors as illusory walls. Nearby Perception search reveals compartments or opens the wall, using existing door geometry.
+
+Object editor linked triggers accept use, enter, leave, correct placement and solved sequence, optional local boolean conditions, up to eight ordered effects and 0–20 DM-step delays. Advance persisted delayed effects explicitly from Puzzle logic; no clock or recursive scripts. Conditions checked at activation. Pending source cannot duplicate; changed/deleted configuration invalidates queued work. Queue capped at 100. Configure item placement with required catalog item and consume/retain choice; wrong items are not consumed, equipped items must be unequipped first. Switch sequences use two to eight distinct levers, reset on wrong order and may fire an immediate failure effect. DM resets completed puzzles. Solutions and queued effects remain private.
+
+Magical mirrors use a simple original prop model, existing private handouts and linked triggers to reveal portals or operate mechanisms. Normal travel permissions apply. Configure disguised creatures on empty loot props using catalog creature IDs; replacement on use, linked reveal-mimic or DM instruction requires clear footprint. No automatic attack, encounter start or loot. DM manages those separately. F16/F17 queue specialist animations.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.

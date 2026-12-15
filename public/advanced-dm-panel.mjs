@@ -1,3 +1,4 @@
+import { propType } from './prop-catalog.mjs';
 const conditions=['blinded','charmed','deafened','frightened','incapacitated','invisible','paralyzed','petrified','poisoned','prone','restrained','stunned','unconscious'];
 const types=['acid','bludgeoning','cold','fire','force','lightning','necrotic','piercing','poison','psychic','radiant','slashing','thunder','untyped'];
 const abilities=['str','dex','con','int','wis','cha'];
@@ -43,7 +44,7 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
   }
   if(tab==='locks'){
     paragraph('Configure a specific key or secret combination for a door or container. Keys are named character possessions, granted explicitly by the DM; they are not consumed. Normal lock checks can remain available.');
-    const fixtures=(map?.objects??[]).filter(o=>['wood-door','stone-door','secret-door','iron-gate','cage','chest','ornate-chest'].includes(o.type)&&!o.illusion);
+    const fixtures=(map?.objects??[]).filter(o=>['door','loot'].includes(propType(o.type)?.interaction)&&!o.illusion);
     const object=pick('Door or container',[['','Choose object'],...fixtures.map(o=>[o.id,o.name])]);
     const mode=pick('Lock mode',[['none','Normal lock'],['key','Specific key'],['combination','Secret combination']],'key');
     const label=field(body,'Key name','Iron key',()=>{},{max:60});
@@ -69,7 +70,7 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
     button(body,'Remove disguise configuration',()=>act('configureMimic',{mapId:map.id,objectId:disguise.value,enabled:false}),wait||!map);
     button(body,'Reveal creature now',()=>confirmed('Reveal disguised creature?','Reveal','Replace this empty container with the configured creature. No automatic attack or loot.', 'revealMimic',{mapId:map.id,objectId:disguise.value}),wait||!map);
     paragraph('Conceal a loot container as a discoverable compartment, or configure a stone/secret door as an illusory wall. Existing object editor defines compartment contents. Players search nearby; a successful Perception check reveals the compartment or opens the illusion.');
-    const containers=(map?.objects??[]).filter(o=>['chest','ornate-chest','crate','barrel','sack','cabinet','bookshelf'].includes(o.type));
+    const containers=(map?.objects??[]).filter(o=>propType(o.type)?.interaction==='loot');
     const container=pick('Compartment',[['','Choose container'],...containers.map(o=>[o.id,o.name])]);
     const dc=numeric('Compartment discovery DC',13,1,40);
     button(body,'Conceal compartment',()=>act('configureCompartment',{mapId:map.id,objectId:container.value,dc:Number(dc.value),enabled:true}),wait||!map);
