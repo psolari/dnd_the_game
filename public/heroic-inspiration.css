@@ -5,3 +5,8 @@
 .inspiration-card strong, .inspiration-status { color: var(--gold-light); }
 .inspiration-card p { margin: 0; }
 .inspiration-choices { display: flex; flex-wrap: wrap; gap: 5px; max-height: 14rem; overflow-y: auto; }
+
+.gameplay-review-panel[hidden] { display: none !important; }
+.gameplay-review-panel { position: absolute; z-index: 12; top: 70px; left: 50%; transform: translateX(-50%); width: min(420px, calc(100% - 24px)); max-height: 55%; overflow: auto; box-sizing: border-box; display: grid; gap: 7px; padding: 12px; border: 1px solid var(--gold); border-radius: 9px; background: var(--panel, #201f1b); color: var(--text, #eee); box-shadow: 0 6px 24px #0008; }
+.gameplay-review-panel strong { color: var(--gold-light); }
+.gameplay-review-panel p { margin: 0; }

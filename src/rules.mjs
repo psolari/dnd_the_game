@@ -1,3 +1,4 @@
+import { gameplayDie } from './gameplay-dice.mjs';
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 import { homebrewCreatures } from './homebrew-creatures.mjs';
@@ -135,7 +136,11 @@ const sign = value => value < 0 ? `−${Math.abs(value)}` : `+${value}`;
 export const abilityModifier = score => Math.floor(((Number.isFinite(score) ? score : 10) - 10) / 2);
 const modifierFor = (actor, ability) => abilityModifier(actor?.abilities?.[ability]);
 
-export function rollDice(notation, { critical = false, label } = {}) {
+export function rollDice(notation, { critical = false, label, roller } = {}) {
+  return gameplayDie(roller, label ?? 'Dice roll', ['dice', notation, critical, label ?? null], () => rawDice(notation, { critical, label }));
+}
+
+function rawDice(notation, { critical, label }) {
   const { dice, modifier } = parseDice(notation, { critical });
   const rolls = [];
   const diceGroups = [];
@@ -161,6 +166,7 @@ function advantageValue(value) {
 function d20(modifier, advantage = 'normal', actor, label) {
   modifier -= 2 * (actor?.exhaustion ?? 0);
   const keeps = advantageValue(advantage);
+  return gameplayDie(actor, label ?? 'Ability check', ['d20', modifier, keeps, actor?.ancestryId ?? null, label ?? null], () => {
   const rolls = [randomInt(1, 21)];
   if (keeps !== 0) rolls.push(randomInt(1, 21));
   const faces = rolls.slice();
@@ -174,6 +180,7 @@ function d20(modifier, advantage = 'normal', actor, label) {
   const kept = keptRoll === unluckyDie ? faces.length - 1 : keptRoll;
   const diceGroups = [{ sides: 20, faces, kept, modifier, label }];
   return { total: natural + modifier, rolls, modifier, natural, diceGroups, inspirationMode: keeps };
+  });
 }
 
 export function initiativeRoll(actor) {
@@ -488,7 +495,7 @@ export function useItem(actor, itemId, target = actor) {
   if (index === -1) throw new Error('That item is not in your inventory.');
   const healingDie = healingPotions[itemId]?.healing;
   if (!healingDie) throw new Error('Ask the DM to adjudicate using this item.');
-  const roll = rollDice(healingDie, { label: 'Healing' });
+  const roll = rollDice(healingDie, { label: 'Healing', roller: actor });
   const healing = Math.min(Math.max(0, target.maxHp - target.hp), roll.total);
   actor.inventory.splice(index, 1);
   target.hp += healing;
@@ -551,11 +558,11 @@ function applyDamageDefenses(target, part, raw, magical) {
   return damage;
 }
 
-function rollDamage(parts, target, { critical = false, multiplier = 1, magical = false } = {}) {
+function rollDamage(parts, target, { critical = false, multiplier = 1, magical = false, roller } = {}) {
   let damage = 0;
   const diceGroups = [];
   for (const part of parts) {
-    const roll = rollDice(part.dice, { critical, label: `Damage · ${part.type}` });
+    const roll = rollDice(part.dice, { critical, label: `Damage · ${part.type}`, roller });
     diceGroups.push(...roll.diceGroups);
     damage += applyDamageDefenses(target, part.type, Math.floor(roll.total * multiplier), magical);
   }
@@ -582,7 +589,7 @@ export function resolveAttack(actor, target, options = {}) {
   const profile = options.profile ?? getAttackProfile(actor, options);
   const roll = options.roll ? againstArmor(options.roll, target) : rollAttackCheck(actor, target, profile, options);
   const grazed = !roll.hit && profile.mastery === 'graze';
-  const damageRoll = roll.hit ? rollDamage(profile.damage, target, roll) : null;
+  const damageRoll = roll.hit ? rollDamage(profile.damage, target, { ...roll, roller: actor }) : null;
   const damage = damageRoll?.damage ?? (grazed ? applyDamageDefenses(target, profile.damage[0]?.type, profile.ability, false) : 0);
   const diceGroups = [...roll.diceGroups, ...(damageRoll?.diceGroups ?? [])];
   const label = `${actor.name} uses ${profile.name} against ${target.name}`;
@@ -651,7 +658,7 @@ function spellDamage(actor, target, spell, slot, { critical = false, multiplier 
       ?? valueAtOrBefore(part.bySlot, slot);
     return { type: part.type, dice: spellDice(content, castModifier) };
   });
-  return rollDamage(parts, target, { critical, multiplier, magical: true });
+  return rollDamage(parts, target, { critical, multiplier, magical: true, roller: actor });
 }
 
 export function prepareSpell(actor, target, spellId, options = {}) {
@@ -696,7 +703,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     const extra = spell.level === 0 ? [5, 11, 17].filter(level => actor.level >= level).length : slot - spell.level;
     const dice = `${spell.damageDice + extra}d${spell.die}`;
     const damageType = spell.damageType ?? 'fire';
-    const damageRoll = rollDice(dice, { label: `Damage · ${damageType}` });
+    const damageRoll = rollDice(dice, { label: `Damage · ${damageType}`, roller: actor });
     const raw = damageRoll.total;
     diceGroups.push(...damageRoll.diceGroups);
     const creatures = options.targets ?? [target];
@@ -721,12 +728,12 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     result = { text: `${heading}. The DM resolves its effect.`, manual: true };
   } else if (spell.type === 'heal') {
     const dice = spellDice(valueAtOrBefore(spell.healBySlot, slot), castModifier);
-    const roll = rollDice(dice, { label: 'Healing' });
+    const roll = rollDice(dice, { label: 'Healing', roller: actor });
     const healing = Math.max(1, roll.total);
     diceGroups.push(...roll.diceGroups);
     result = { healing, text: `${heading}. ${target.name} recovers up to ${healing} HP.` };
   } else if (spell.type === 'temporary-hp') {
-    const roll = rollDice(`2d4 + ${4 + 5 * (slot - 1)}`, { label: 'Temporary hit points' });
+    const roll = rollDice(`2d4 + ${4 + 5 * (slot - 1)}`, { label: 'Temporary hit points', roller: actor });
     diceGroups.push(...roll.diceGroups);
     result = { temporaryHp: roll.total, text: `${heading}. ${target.name} gains ${roll.total} temporary HP.` };
   } else if (spell.type === 'attack') {
@@ -743,7 +750,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
       if (!roll.hit) continue;
       critical ||= roll.critical;
       const rolled = eldritchBlast
-        ? rollDamage([{ type: 'force', dice: '1d10' }], target, { critical: roll.critical, magical: true })
+        ? rollDamage([{ type: 'force', dice: '1d10' }], target, { critical: roll.critical, magical: true, roller: actor })
         : spellDamage(actor, target, spell, slot, { ...roll, castModifier });
       damage += rolled.damage;
       diceGroups.push(...rolled.diceGroups);
@@ -765,7 +772,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     if (options.absorbMissiles) {
       result = { hit: false, projectiles: darts, damage: 0, text: `${heading} at ${target.name}. Shield blocks the darts.` };
     } else {
-      const roll = rollDice('1d4 + 1', { label: `Damage per dart ×${darts}` });
+      const roll = rollDice('1d4 + 1', { label: `Damage per dart ×${darts}`, roller: actor });
       diceGroups.push(...roll.diceGroups);
       const damage = applyDamageDefenses(target, 'force', roll.total * darts, true);
       result = { hit: true, projectiles: darts, damage, text: `${heading} at ${target.name} for ${damage} damage.` };

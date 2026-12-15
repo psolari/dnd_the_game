@@ -49,7 +49,7 @@ export function inspirationView(state, session, full) {
   const own = actors.find(actor => actor.id === session.characterId && accountFor(state, actor)?.id === session.id);
   if (!own) return [];
   const pending = state.inspirationRolls?.[own.id];
-  return [{ actorId: own.id, name: own.name, available: own.heroicInspiration === true,
+  return [{ actorId: own.id, name: own.name, available: own.heroicInspiration === true, reviewGameplayDice: own.reviewGameplayDice === true,
     ...(own.inspirationAwardPending ? { awardId: own.inspirationAwardPending,
       recipients: actors.filter(actor => actor.id !== own.id && !actor.heroicInspiration).map(actor => ({ actorId: actor.id, name: actor.name })) } : {}),
     ...(own.heroicInspiration === true && pending?.accountId === session.id ? {

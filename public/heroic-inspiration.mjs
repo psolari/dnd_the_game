@@ -42,7 +42,7 @@ export function createInspirationPanel(root, { run, confirmAction }) {
     root.hidden = !role || (role !== 'dm' && !rows.length);
     dm.hidden = role !== 'dm';
     if (role !== previousRole) { dm.open = false; previousRole = role; signature = null; }
-    const next = JSON.stringify([role, rows]);
+    const next = JSON.stringify([role, rows, Boolean(view?.gameplayReview?.waiting)]);
     if (next === signature) return;
     signature = next;
     awards.replaceChildren(); player.replaceChildren();
@@ -62,6 +62,9 @@ export function createInspirationPanel(root, { run, confirmAction }) {
     const row = rows[0];
     if (!row) return;
     player.append(el('p', row.available ? 'Available · 1/1' : 'Not available · 0/1', 'inspiration-status'));
+    action(player, row.reviewGameplayDice ? 'Automated dice review: On' : 'Automated dice review: Off', 'setGameplayReviewPreference',
+      { enabled: !row.reviewGameplayDice }, row.actorId, null, Boolean(view?.gameplayReview?.waiting));
+    player.append(el('p', 'When enabled, your automated attack, spell, save, healing and other gameplay dice pause for a decision while you have Inspiration. Off by default.', 'empty'));
     if (row.awardId) {
       const card = el('div', null, 'inspiration-card');
       card.append(el('strong', 'Additional award'));
@@ -85,6 +88,6 @@ export function createInspirationPanel(root, { run, confirmAction }) {
       card.append(choices);
       action(card, 'Keep original roll', 'dismissInspirationRoll', { actorId: row.actorId, rollId: row.roll.id }, row.roll.id);
       player.append(card);
-    } else if (row.available) player.append(el('p', 'Use after voluntary dice or sheet checks, or review a requested roll or short-rest Hit Die in its own panel. Other automated rolls are not yet integrated.', 'empty'));
+    } else if (row.available) player.append(el('p', 'Use after voluntary dice or sheet checks, review requested rolls and Hit Dice in their panels, or enable automated dice review for gameplay rolls.', 'empty'));
   }};
 }

@@ -5,6 +5,8 @@ import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
 import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
+import { gameplayTime } from './gameplay-dice.mjs';
+import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
@@ -353,6 +355,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     rollRequests: rollRequestView(state, session, full),
     shortRests: shortRestView(state, session, full, rules, encounterAt),
     inspiration: inspirationView(state, session, full),
+    gameplayReview: gameplayReviewView(state, session, full),
     journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview) }),
   };
 }
@@ -914,7 +917,7 @@ function routeMovement(map, actor, path) {
   return result;
 }
 
-function planMove(state, map, actor, destination, { directStep = false, remaining = Infinity, now = Date.now() } = {}) {
+function planMove(state, map, actor, destination, { directStep = false, remaining = Infinity, now = gameplayTime() } = {}) {
   const flying = isAirborne(actor);
   const prone = actor.conditions?.includes('prone');
   const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
@@ -1635,7 +1638,7 @@ const sharedActions = {
       to.altitude = actor.altitude;
       if (!canFlyStep(map, actor, to, flightOptions(state, map, actor))) return false;
     } else {
-      const drift = staggerStep(actor, to, actor.drunkUntil);
+      const drift = staggerStep(actor, to, actor.drunkUntil, gameplayTime());
       if (drift !== to && groundStep(state, map, actor, actor, drift)) to = drift;
       else if (!groundStep(state, map, actor, actor, to)) return false;
     }
@@ -2087,7 +2090,7 @@ const sharedActions = {
     }
     if (type === 'drink' && action === 'use') {
       requireGame(!object.spent, 'The fountain’s magic is spent.', 409);
-      const roll = rules.rollDice('1d8+2', { label: 'Healing' });
+      const roll = rules.rollDice('1d8+2', { label: 'Healing', roller: actor });
       const restored = Math.min(actor.maxHp - actor.hp, roll.total);
       requireGame(restored > 0, 'You are already at full health.', 409);
       heal(state, actor, restored);
@@ -2192,7 +2195,7 @@ const sharedActions = {
     const target = data.targetId ? targetFor(state, session, actor, data.targetId) : actor;
     checkRange(state, actor, target, 5);
     const combat = turnFor(state, actor, 'bonus');
-    const roll = rules.rollDice(expression);
+    const roll = rules.rollDice(expression, { label: 'Healing', roller: actor });
     const amount = roll.total;
     heal(state, target, amount);
     actor.inventory.splice(index, 1);
@@ -2697,6 +2700,12 @@ const dmActions = {
 };
 
 export function perform(state, session, data) {
+  const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
+  if (changed !== false) resetVisibilityCache(state);
+  return changed;
+}
+
+function performAction(state, session, data) {
   requireGame(data && typeof data === 'object' && typeof data.type === 'string', 'Choose an action.');
   const dm = Object.hasOwn(dmActions, data.type);
   if (dm) requireGame(session.role === 'dm', 'Only the Dungeon Master can do that.', 403);
