@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseDice } from '../public/dice-notation.mjs';
+import { requestGroupIndex, pruneRollRequests } from './group-checks.mjs';
 
 const MAX_PENDING = 100;
 const MAX_HISTORY = 100;
@@ -15,12 +16,16 @@ function activeCharacter(state, request) {
 // The DM's player preview deliberately has no request controls.
 export function rollRequestView(state, session, full) {
   const all = state.rollRequests ?? [];
-  if (full) return all.map(request => ({ ...request, available: Boolean(activeCharacter(state, request)) }));
+  const groups = requestGroupIndex(state);
+  if (full) return all.map(request => ({ ...request, available: Boolean(activeCharacter(state, request)),
+    ...(groups.has(request.groupId) ? { group: groups.get(request.groupId).summary } : {}) }));
   if (session.role !== 'player') return [];
   return all.filter(request => request.accountId === session.id && request.actorId === session.characterId)
     .map(request => {
       const { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt, dc, privateDc, result, secretResult, resultRevealed } = request;
+      const group = groups.get(request.groupId)?.summary;
       return { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt,
+        ...(group ? { groupRequest: true, ...(group.sharedOutcome ? { groupOutcome: group.sharedOutcome } : {}) } : {}),
         ...(dc != null && !privateDc ? { dc } : {}),
         available: Boolean(activeCharacter(state, request)),
         ...(secretResult === true ? { secretResult: true, resultRevealed: resultRevealed === true } : {}),
@@ -31,9 +36,7 @@ export function rollRequestView(state, session, full) {
 }
 
 function prune(state) {
-  const completed = state.rollRequests.filter(request => request.status !== 'pending');
-  const discard = new Set(completed.slice(0, Math.max(0, completed.length - MAX_HISTORY)).map(request => request.id));
-  state.rollRequests = state.rollRequests.filter(request => !discard.has(request.id));
+  pruneRollRequests(state, MAX_HISTORY);
 }
 
 // Inject the existing rules and game error/log helpers to avoid a circular game import.
@@ -73,6 +76,11 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
       'Select at least one player character.');
     const ids = [...new Set(data.actorIds)];
     requireGame(ids.every(id => typeof id === 'string'), 'Choose valid player characters.');
+    requireGame(data.groupCheck === undefined || typeof data.groupCheck === 'boolean', 'Choose whether to calculate a group outcome.');
+    if (data.groupCheck === true) {
+      requireGame(ids.length > 1, 'A group ability check needs at least two characters.');
+      requireGame(['ability', 'skill'].includes(spec.kind) && spec.dc != null, 'A group ability check needs an ability or skill check and a DC.');
+    }
     const targets = ids.map(actorId => {
       const actor = state.actors.find(candidate => candidate.id === actorId && candidate.kind === 'player');
       const account = Object.values(state.playerAccounts ?? {}).find(candidate => !candidate.removed && candidate.characterId === actorId);
@@ -82,8 +90,14 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     const existing = state.rollRequests ?? [];
     requireGame(existing.filter(request => request.status === 'pending').length + targets.length <= MAX_PENDING,
       'Too many pending rolls. Resolve or cancel some first.', 409);
+    const groups = requestGroupIndex(state);
+    const activeCount = existing.filter(request => request.status === 'pending' || groups.get(request.groupId)?.summary.pending).length;
+    requireGame(activeCount + targets.length <= 200, 'Too many active roll requests. Finish or cancel outstanding groups first.', 409);
     const createdAt = Date.now();
-    const requests = targets.map(target => ({ ...spec, ...target, id: randomUUID(), status: 'pending', createdAt }));
+    const group = targets.length > 1 ? { id: randomUUID(), groupCheck: data.groupCheck === true } : null;
+    if (group) (state.rollGroups ??= []).push(group);
+    const requests = targets.map(target => ({ ...spec, ...target, id: randomUUID(), status: 'pending', createdAt,
+      ...(group ? { groupId: group.id } : {}) }));
     state.rollRequests = [...existing, ...requests];
     prune(state);
   }
@@ -148,5 +162,28 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
       request.resultActorName ?? request.actorName, { revealed: true });
   }
 
-  return { dm: { requestRoll, cancelRollRequest, revealRequestedRoll }, player: { answerRollRequest } };
+  function finishedGroup(state, session, data) {
+    requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master can decide group outcomes.', 403);
+    const entry = requestGroupIndex(state).get(data.groupId);
+    requireGame(entry, 'That group request is unavailable.', 404);
+    requireGame(entry.summary.pending === 0, 'Finish or cancel all outstanding rolls first.', 409);
+    return entry;
+  }
+
+  function adjudicateGroupRoll(state, session, data) {
+    const entry = finishedGroup(state, session, data);
+    requireGame(['success', 'failure', 'automatic'].includes(data.outcome), 'Choose a valid group outcome.');
+    entry.group.override = data.outcome === 'automatic' ? null : data.outcome;
+  }
+
+  function shareGroupRoll(state, session, data) {
+    const entry = finishedGroup(state, session, data);
+    requireGame(entry.summary.outcome, 'Decide the group outcome first.', 409);
+    requireGame(entry.group.sharedOutcome !== entry.summary.outcome, 'This outcome has already been shared.', 409);
+    // Explicitly share only the collective result with the original recipients.
+    // Never reveal DCs, faces, individual outcomes, counts or other players' requests.
+    entry.group.sharedOutcome = entry.summary.outcome;
+  }
+
+  return { dm: { requestRoll, cancelRollRequest, revealRequestedRoll, adjudicateGroupRoll, shareGroupRoll }, player: { answerRollRequest } };
 }
