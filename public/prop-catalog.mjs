@@ -107,6 +107,10 @@ export const PROP_CATALOG = definitions.map(([id, name, category, color, options
 const byId = new Map(PROP_CATALOG.map(definition => [definition.id, definition]));
 export const propType = id => byId.get(id);
 
+// Fixed doors, stairs, bridges, hazards and magical props are deliberately excluded.
+export const canMoveProp = object => ['Furniture', 'Loot & storage'].includes(propType(object.type)?.category)
+  && !object.illusion && !object.mimic && !object.destroyed;
+
 export function propSize(object) {
   const [width, height] = propType(object.type)?.size ?? [1, 1];
   return object.rotation % 2 ? [height, width] : [width, height];
