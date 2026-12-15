@@ -21,3 +21,8 @@
 #roll-request-panel [data-request-history] { margin-top: 8px; }
 #roll-request-panel [data-history-list] { max-height: 19rem; overflow-y: auto; }
 #roll-request-panel [data-history-count] { display: inline-block; margin-left: 4px; font-weight: 400; }
+
+.roll-group-card { border-color: var(--gold); }
+.roll-group-members { display: grid; gap: 5px; margin-top: 3px; }
+.roll-group-members .roll-request-card { background: var(--surface); }
+.roll-group-actions { display: flex; flex-wrap: wrap; gap: 5px; }

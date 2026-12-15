@@ -219,6 +219,14 @@ For a requested roll, choose **Result visibility → DM only (blind roll)** to l
 
 Players can also select **Private rolls (you and the DM)** in the Dice panel. This applies to voluntary quick dice, ability/skill checks and saving throws from the character sheet. Only the rolling account and full DM view receive the result, including the dice animation; the chronicle labels these rolls Private. Turn the switch off to resume normal public rolls. It defaults to public and resets when leaving the table. This setting does not change combat, death saves, or DM-requested roll visibility. Private player rolls cannot be published by the DM's secret-roll reveal action.
 
+### Group checks
+
+Select two or more characters in **Request a roll** to track their individual rolls as one batch. Pending groups stay in the main panel, including individual results already received, and move into the collapsible request history when everyone has rolled or the DM has cancelled the remaining requests.
+
+For an ability or skill check with a DC, enable **Calculate group ability check** to use the half-or-more threshold (round up for odd-sized groups). The server waits until every member has rolled. Cancelling a member's roll prevents an automatic outcome; the DM can decide it manually. Saving throws and custom dice may also be requested as batches, but do not automatically use the group ability check rule. Group outcomes are advisory and do not change game state.
+
+The DM can set success or failure, restore the automatic result, or share the collective outcome with the original participants. Results are private by default; sharing does not expose individual dice, other players' requests or private DCs. A blind result remains blind even if the group outcome is shared. If the DM revises an outcome, the new result is not shared until explicitly confirmed again. Active batches are kept intact; completed groups expire together under the existing bounded request history. Existing ungrouped requests remain unchanged.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.
