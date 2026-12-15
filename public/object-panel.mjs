@@ -1,4 +1,4 @@
-import { PROP_CATALOG, PROP_CATEGORIES, propSize, propTiles, propType } from './prop-catalog.mjs';
+import { PROP_CATALOG, PROP_CATEGORIES, canMoveProp, propSize, propTiles, propType } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
@@ -154,6 +154,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
       ${type === 'read' ? field('Text players can read', `<textarea name="text" maxlength="1200">${escape(object.text)}</textarea>`) : ''}
       ${checkbox('hidden', 'Hidden from players', object.hidden)}
       ${checkbox('discoverable', 'Can be found by searching', object.discoverable)}
+      ${canMoveProp(object) ? checkbox('movable', 'Players may shift this object (free roam)', object.movable === true) : ''}
       ${lockable ? `<div class="form-grid">${checkbox('open', 'Open', object.open)}${checkbox('locked', 'Locked', object.locked)}</div>` : ''}
       ${type === 'light' ? checkbox('lit', 'Lit', object.lit) : ''}
       ${type === 'trap' ? checkbox('armed', 'Armed', object.armed) : ''}
@@ -177,7 +178,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
 
 export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace) && !object.hidden && propDistance(actor, object, map) <= 20)
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable) && !object.hidden && propDistance(actor, object, map) <= 20)
     .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
@@ -210,6 +211,7 @@ export function renderPropFocus(object, actor, ui, map) {
     ${usable && (object.canPlace||object.placementPuzzle&&!object.placementPuzzle.completed) ? `<label class="field"><span>Choose item to place</span><select id="puzzle-item">${[...new Set(actor.inventory??[])].map(id=>`<option value="${escape(id)}">${escape(lookupName('items',id))}</option>`).join('')}</select></label>${action('Place item','object-use',{value:'place-item'})}` : ''}
     ${usable && command==='combination' ? '<label class="field"><span>Combination</span><input id="lock-combination" type="password" maxlength="64" autocomplete="off"></label>' : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
+    ${usable && object.movable === true && !map.travel ? ['north','east','south','west'].map(direction => action('Shift ' + direction, 'object-shift', { value: direction })).join('') : ''}
     ${usable && object.locked && (object.lockMode||object.specialLock) && (object.canPickLock||object.specialLock?.pickAllowed) ? action('Try lock','object-use',{value:'unlock'}) : ''}
     ${usable && verb ? '<kbd>E</kbd>' : ''}
     ${usable && definition.sleepSurface && actor.seatedAt !== object.id ? action('Sit', 'object-use', { value: 'use' }) : ''}
