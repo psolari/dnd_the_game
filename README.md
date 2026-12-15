@@ -123,6 +123,7 @@ To change size during play, open **Actors**, select any creature or player chara
 | Read and chat | Use a sign, noticeboard, or book to open its text. Reopen it later from **Journal**, or choose **Share with party**. Open **Chronicle** for table messages, or press **T** to start typing. |
 | Manage gear | Open **Items** to equip or unequip weapons, shields, and armor, or use an item with a game action such as **Drink**, **Light**, or **Stabilize**. Worn armor and shields appear on the character model and update Armor Class through the character's gear rules. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
+| Emote | Open **Emotes** in the action bar and choose a gesture. Use Tab or the left and right arrow keys to move through the wheel, Enter to choose, or Escape to close. Characters who can see you see the gesture and a short label. Emotes spend no actions. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
 
 ### Create and edit a character
@@ -206,6 +207,10 @@ To let players split themselves, select a linked stairway or portal in **Objects
 ### Drink tavern ale
 
 Use **Drink ale** on a placed tankard or a mug in your inventory. Anyone who can see your character will see them raise and sip from a tankard. For one real-time minute, the drinker’s camera rocks and drifts in and out of focus, and their movement staggers. During the first 30 seconds, text across the drinker’s interface blurs and shows scrambled letters. Reduced-motion mode uses a steady map tint, a static text effect, and a still drinking pose.
+
+### Play an emote
+
+The **Emotes** wheel offers Wave, Bow, Dance, Kneel, Laugh, Point, Cheer, and Salute. Dance and Kneel require the character to stand on the ground. The DM can use the wheel while piloting a creature. Moving ends an active gesture, and reduced-motion mode holds a still pose.
 
 ### Request a roll
 

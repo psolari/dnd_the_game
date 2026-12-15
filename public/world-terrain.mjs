@@ -461,7 +461,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const { moving, phase, gait, airborne } = state;
   const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
-  const { action, reaction, seat } = flags;
+  const { action, reaction, seat, emote } = flags;
   const drink = climbing ? null : flags.drink;
   const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
   const z = state.z + (flags.reducedMotion ? 0 : reaction?.offsetZ ?? 0);
@@ -520,8 +520,12 @@ export function actorMesh(mesh, actor, state, flags) {
   const fall = flags.reducedMotion ? 0 : (reaction?.fall ?? 0);
   const posture = action?.stance;
   const lean = (posture?.[6] ?? 0) * (flags.reducedMotion ? .35 : 1);
-  const crouch = (posture?.[7] ?? 0);
-  const torsoTwist = posture?.[5] ?? 0;
+  const gesture = emote?.strength ?? 0;
+  const crouch = (posture?.[7] ?? 0) + gesture * (emote?.crouch ?? 0);
+  const torsoTwist = (posture?.[5] ?? 0) + gesture * (emote?.twist ?? 0);
+  const bend = gesture * (emote?.bend ?? 0);
+  const bendCos = Math.cos(bend), bendSin = Math.sin(bend);
+  const rise = sit ? 0 : gesture * (emote?.rootLift ?? 0);
   const seatDrop = (.55 * heightScale - (seat?.height ?? .36)) * sit;
   const motion = flags.reducedMotion ? 0 : (state.now ?? 0) / 220;
   const bob = flags.reducedMotion ? 0 : airborne ? Math.sin(motion) * .06 : (1 - Math.cos(phase * 2)) * gait * .022;
@@ -535,9 +539,13 @@ export function actorMesh(mesh, actor, state, flags) {
       pz -= attack * .12;
       y += attack * .11;
     }
+    if (bend && y > .53) {
+      const aboveHip = y - .53;
+      [y, pz] = [.53 + aboveHip * bendCos + pz * bendSin, pz * bendCos - aboveHip * bendSin];
+    }
     const ox = (px * Math.cos(weight) - pz * Math.sin(weight)) * widthScale;
     const oz = (pz * Math.cos(weight) + px * Math.sin(weight) - upper * lean + upper * (reaction?.shock ?? 0) * .085) * widthScale;
-    const altitude = Math.max(.035, (y + bob - upper * crouch) * heightScale - upper * seatDrop);
+    const altitude = Math.max(.035, (y + bob + rise - upper * crouch) * heightScale - upper * seatDrop);
     const face = oz * Math.cos(fall * 1.48) + altitude * Math.sin(fall * 1.48);
     const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));
     return [x + cosine * ox - sine * face, floorHeight + normalY, z + sine * ox + cosine * face];
@@ -571,9 +579,14 @@ export function actorMesh(mesh, actor, state, flags) {
   const leggings = outfit && !outfit.greaves ? shade(accent, .65) : shade(armor, .72);
   const scale = 1;
   for (const side of [-1, 1]) {
-    const footZ = airborne ? side * .09 + .07 : climbing ? -.105 + side * Math.cos(phase) * .035 : stride * side * 0.221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
+    const kneel = gesture * (emote?.kneel ?? 0);
+    const danceStep = gesture * (emote?.step ?? 0) * side;
+    const plantedZ = stride * side * .221 - sit * .33 - (side > 0 ? attack * .115 : -attack * .06);
+    const footZ = airborne ? side * .09 + .07 : climbing ? -.105 + side * Math.cos(phase) * .035
+      : plantedZ - side * kneel * .23 + danceStep * .16;
     const footY = airborne ? .18 : climbing ? .09 + Math.sin(phase) * side * .09 : Math.max(0, lift * side) * 0.080 - bob;
-    const knee = [side * 0.124, 0.32 * scale + footY * 0.27 + sit * .13, footZ * 0.57 - 0.042 - sit * .13];
+    const knee = [side * 0.124, 0.32 * scale + footY * .27 + sit * .13 - kneel * (side < 0 ? .22 : .09),
+      footZ * .57 - .042 - sit * .13 - (side > 0 ? kneel * .11 : 0)];
     box(side * 0.127, 0.049 + footY, footZ - 0.032, 0.134, 0.121, 0.236, leather);
     limb([side * 0.115, 0.54 * scale, 0], knee, 0.082, leggings);
     limb(knee, [side * 0.127, 0.14 + footY, footZ], 0.069, shade(leggings, 1.15));
@@ -589,7 +602,7 @@ export function actorMesh(mesh, actor, state, flags) {
   if (!['skeleton', 'construct'].includes(visual?.model)) miniatureClothing(mesh, point, design.outfit, trimColor, brass, { phase, gait, sit });
   const humanoidWeapon = action?.event.weaponId || visual?.weaponId || actor.weaponId || 'unarmed-strike';
   const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
-  const headTilt = drink?.headTilt ?? 0;
+  const headTilt = (drink?.headTilt ?? 0) + gesture * (emote?.headTilt ?? 0);
   const tiltCos = Math.cos(headTilt);
   const tiltSin = Math.sin(headTilt);
   // Rock the head around the neck and aim the lip of the cup at the tilted mouth.
@@ -600,13 +613,16 @@ export function actorMesh(mesh, actor, state, flags) {
     limb: (from, to, width, tint) => mesh.beam(from, to, width, tint, 5, headPoint),
   } : { box, pillar, limb };
   const mouth = tiltHead(.014, 1.035, ancestry === 'dragonborn' ? -.294 : -.158);
-  const hand = drink ? drinkingGrip(idleHand, mouth, drink) : posture ? [posture[0], posture[1] * scale, posture[2]] : idleHand;
+  const blendGrip = (rest, raised) => raised ? rest.map((value, index) => mix(value, raised[index], gesture)) : rest;
+  const hand = drink ? drinkingGrip(idleHand, mouth, drink) : posture ? [posture[0], posture[1] * scale, posture[2]]
+    : blendGrip(idleHand, emote?.right);
   let offHand;
   for (const side of [-1, 1]) {
     const shoulder = [side * .27, .86 * scale, 0];
     const swing = -stride * side * .154;
     const emptyHand = [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
-    const grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19] : side === 1 ? hand : emptyHand;
+    const grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19]
+      : side === 1 ? hand : blendGrip(emptyHand, emote?.left);
     const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
     const shoulderWidth = outfit?.shoulder ?? .127;
     pillar(side * .255, .80 * scale, 0, shoulderWidth * .82, shoulderWidth, .13, shoulders, 5, .93);
@@ -662,7 +678,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
   const spellHand = point(...hand);
   if (drink) heldTankard(mesh, point, hand, drink);
-  const weapon = climbing || drink ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
+  const weapon = climbing || drink || emote ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
   return { ...weapon, ...creatureBounds(mesh, origin, x, z, floorHeight),
