@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -112,6 +112,47 @@ async function openEvents(base, token) {
 
 const actorIn = (view, id) => view.actors.find(actor => actor.id === id);
 const mapIn = (view, id) => view.maps.find(map => map.id === id);
+
+test('the DM publishes a map ping to the selected live seat without changing campaign state', { timeout: 10000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'tablebound-ping-'));
+  const saveFile = join(temp, 'campaign.json');
+  const server = await startServer(saveFile);
+  const streams = [];
+  t.after(async () => {
+    await Promise.all(streams.map(stream => stream.close()));
+    await server.stop();
+    await rm(temp, { recursive: true, force: true });
+  });
+  const guest = api(server.base);
+  const [dmSeat, oneSeat, twoSeat] = await Promise.all([
+    guest.join('dm', 'Ping DM', dmCode), guest.join('player', 'Ping one', playerCode), guest.join('player', 'Ping two', playerCode),
+  ]);
+  const dm = api(server.base, dmSeat.token);
+  const one = api(server.base, oneSeat.token);
+  const two = api(server.base, twoSeat.token);
+  const first = await one.action('createCharacter', { name: 'Alder' });
+  const second = await two.action('createCharacter', { name: 'Birch' });
+  const before = await dm.action('setGamePause', { paused: true });
+  const previousSave = await readFile(saveFile, 'utf8');
+  streams.push(...await Promise.all([openEvents(server.base, oneSeat.token), openEvents(server.base, twoSeat.token)]));
+  for (const stream of streams) assert.deepEqual((await stream.next()).mapPings, []);
+  const point = { mapId: before.mapId, x: 2, y: 2, recipientIds: [first.characterId] };
+  await one.action('pingMap', point, [403]);
+  const sent = await dm.action('pingMap', point);
+  const received = await streams[0].next();
+  assert.equal(received.mapPings.length, 1);
+  assert.equal(received.mapPings[0].id, sent.mapPings[0].id);
+  assert.equal(received.revision, before.revision);
+  assert.deepEqual((await two.state()).mapPings, []);
+  assert.deepEqual((await one.state()).mapPings, received.mapPings);
+  assert.equal(await readFile(saveFile, 'utf8'), previousSave);
+
+  const broadcast = await dm.action('pingMap', { ...point, recipientIds: undefined, x: 3 });
+  const otherReceived = await streams[1].next();
+  assert.equal(otherReceived.characterId, second.characterId);
+  assert.deepEqual(otherReceived.mapPings, [broadcast.mapPings.at(-1)], 'the excluded seat never received the first ping');
+  assert.equal(await readFile(saveFile, 'utf8'), previousSave);
+});
 
 function assertFaces(group, sides, count = group?.faces?.length) {
   assert.equal(group?.sides, sides);

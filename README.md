@@ -331,6 +331,12 @@ Object editor linked triggers accept use, enter, leave, correct placement and so
 
 Magical mirrors use a simple original prop model, existing private handouts and linked triggers to reveal portals or operate mechanisms. Normal travel permissions apply. Configure disguised creatures on empty loot props using catalog creature IDs; replacement on use, linked reveal-mimic or DM instruction requires clear footprint. No automatic attack, encounter start or loot. DM manages those separately. F16/F17 queue specialist animations.
 
+### Ping a location
+
+As DM, choose **Ping map** below the board and click a tile, or choose **Enter coordinates** to specify its column and row. Send to **Everyone in this scene** or choose specific players. Recipients get a marker and a coordinate callout for about six seconds. Pings respect each character’s current visibility and stay in the chosen scene and floor. To deliberately point into fog, check **Share the tile even if it is unseen**. This shares the tile location while keeping unseen terrain, creatures, and objects concealed.
+
+Pings are available in free roam and encounters, including while the game is paused. Pause a scrolling journey before placing a ping. A ping does not move anyone’s camera or spend any turn resources.
+
 ### Check cover
 
 Open **Cover preview** below the map and choose a target. The preview checks the held attack, a selected attack spell, or a selected spell that targets a creature and calls for a Dexterity save. Area spell previews show cover next to each visible target. The server checks the full scene when resolving an action.

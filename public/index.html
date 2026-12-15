@@ -126,6 +126,7 @@
           <div class="map-bottom">
             <div class="map-indicators">
               <div id="drunk-status" class="map-help" role="status" hidden>Drunk <span data-drunk-countdown aria-hidden="true"></span></div>
+              <div id="map-ping-status" class="map-help map-ping-status" role="status"></div>
               <div id="map-help" class="map-help"></div>
             </div>
             <div id="action-notice" class="action-notice" aria-live="polite" hidden></div>
@@ -191,6 +192,25 @@
   <dialog id="session-dialog" class="dialog" aria-labelledby="dialog-title">
     <div class="dialog-heading"><h2 id="dialog-title">Table session</h2><button type="button" id="close-session" class="icon-button" aria-label="Close session settings"><span data-icon="x" aria-hidden="true"></span></button></div>
     <div id="session-dialog-body"></div>
+  </dialog>
+  <dialog id="map-ping-dialog" class="dialog" aria-labelledby="map-ping-title">
+    <div class="dialog-heading">
+      <h2 id="map-ping-title">Ping map</h2>
+      <form method="dialog"><button type="submit" class="icon-button" aria-label="Cancel map ping"><span data-icon="x" aria-hidden="true"></span></button></form>
+    </div>
+    <form class="form-stack map-ping-form">
+      <div class="form-grid">
+        <label class="field"><span>Column</span><input type="number" name="column" min="1" required></label>
+        <label class="field"><span>Row</span><input type="number" name="row" min="1" required></label>
+      </div>
+      <label class="field"><span>Send to</span>
+        <select name="audience"><option value="scene">Everyone in this scene</option><option value="selected">Selected players</option></select>
+      </label>
+      <fieldset data-ping-players hidden><legend>Players in this scene</legend><div class="form-stack" data-ping-list></div></fieldset>
+      <label class="field check-field"><input type="checkbox" name="allowUnseen"> Share the tile even if it is unseen</label>
+      <p class="form-feedback" data-form-feedback role="status"></p>
+      <button type="submit" class="button">Send ping</button>
+    </form>
   </dialog>
   <dialog id="emote-dialog" class="dialog emote-dialog" aria-labelledby="emote-wheel-title"></dialog>
 </body>
