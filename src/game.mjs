@@ -24,6 +24,7 @@ import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-r
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
+import { endHiding, HIDE_DC, stealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
 import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
@@ -197,8 +198,20 @@ function outOfPlayCharacter(state, id) {
   return state.outOfPlay?.find(character => character.id === id);
 }
 
-function canSee(actor, session) {
-  return session.role === 'dm' || !actor.hidden || actor.id === session.characterId;
+function actorVisible(state, map, viewer, actor, field, stealth) {
+  if (actor.id === viewer?.id) return true;
+  if (actor.hidden || (field && !field.canSee(actor))) return false;
+  return !actor.stealth || (stealth ?? stealthScene(map, state.actors, incapacitated)).detects(viewer, actor);
+}
+
+function creatureInSight(state, map, viewer, actor) {
+  if (actor.hidden && viewer.id !== actor.id) return false;
+  if (actor.conditions?.includes('invisible') && !sceneVision(map).enabled) {
+    const stealth = stealthScene(map, state.actors, incapacitated);
+    return stealth.observe(viewer, actor) > SIGHT.unseen && actorVisible(state, map, viewer, actor, null, stealth);
+  }
+  const field = sceneVision(map).enabled ? visibleTo(state, map, viewer) : null;
+  return actorVisible(state, map, viewer, actor, field);
 }
 
 function visibleCombat(combat, actors, viewerId, full) {
@@ -269,6 +282,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const restricted = !full && sceneVision(active).enabled;
   const scene = active && !full ? projectTravelMap(active, { restricted, now, player: true }) : null;
   const field = restricted ? visibleTo(state, scene, viewer) : null;
+  const stealth = !full && active && state.actors.some(actor => actor.mapId === mapId && actor.stealth)
+    ? stealthScene(scene, state.actors, incapacitated) : null;
   const positionKnown = position => !restricted || field.canSee(position);
   const maps = full ? state.maps.map(map => ({
     ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map, { director: true }),
@@ -288,8 +303,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       };
     }),
   }, viewer)] : [];
-  const actors = state.actors.filter(actor => full || (actor.mapId === mapId && (actor.id === viewerId
-    || (!actor.hidden && positionKnown(actor)))));
+  const actors = state.actors.filter(actor => full || (actor.mapId === mapId
+    && actorVisible(state, scene, viewer, actor, field, stealth)));
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
@@ -316,11 +331,11 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
         cells: animation.cells.filter(positionKnown) } }];
     }
     if (!full && audience && !audience.includes(viewerId)) return [];
-    if (restricted && animation && (!actorIds.has(animation.actorId)
+    if (!full && (restricted || audience) && animation && (!actorIds.has(animation.actorId)
       || !actorIds.has(animation.targetId) || !positionKnown(animation.from) || !positionKnown(animation.to))) {
       return animation.targetId === viewerId ? [{ id, kind, text: 'Something happens beyond your vision.' }] : [];
     }
-    let publicDice = restricted && dice?.groups.some(group => group.actorId)
+    let publicDice = !full && dice?.groups.some(group => group.actorId)
       ? { ...dice, groups: dice.groups.filter(group => !group.actorId || actorIds.has(group.actorId)) } : dice;
     const targets = restricted && animation?.targets?.filter(target => actorIds.has(target.id) && positionKnown(target));
     if (targets && targets.length !== animation.targets.length && publicDice) {
@@ -359,6 +374,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
       if (!full && actor.grapple && !actors.some(other => other.id === actor.grapple.sourceId)) actor = { ...actor, grapple: {} };
+      if (!full && actor.stealth && actor.id === viewerId) actor = { ...actor, stealth: { dc: actor.stealth.dc } };
       if (full || actor.id === viewerId) actor = { ...actor, holdingGrapple: Boolean(heldCreature(state,actor)) };
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
         ...actor, ...activeEmote, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
@@ -366,8 +382,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       } : { ...actor, ...activeEmote, creatureVisual, flySpeed: flightSpeed(actor) };
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
         weaponId, armorId, shieldId, seatedAt, lyingDown, light, miniature, ancestryId, lineageId, altitude, size } = actor;
-      const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
-        .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)));
+      const seenMove = !actor.stealth && !lastMove?.concealed && (!restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
+        .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision))));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
         ...(actor.weaponSheathed === true ? { weaponSheathed: true } : {}),
@@ -462,8 +478,10 @@ function controlled(state, session, actorId) {
 
 function targetFor(state, session, actor, id) {
   const target = findActor(state, id);
-  requireGame(canSee(target, session) && target.mapId === actor.mapId
-    && playerCanSee(state, session, findMap(state, actor.mapId), target), 'That creature is unavailable.', 404);
+  const map = findMap(state, actor.mapId);
+  const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+  requireGame(target.mapId === actor.mapId && (session.role === 'dm' || actorVisible(state, map, actor, target, field)),
+    'That creature is unavailable.', 404);
   return target;
 }
 
@@ -474,6 +492,27 @@ function incapacitated(actor) {
 function liveActor(actor) {
   requireGame(actor.hp > 0, `${actor.name} is at 0 HP.`, 409);
   requireGame(!incapacitated(actor), `${actor.name} is incapacitated.`, 409);
+}
+
+function stealthMessage(state, actor, message, dice) {
+  const owner = playerAccountForCharacter(state, actor.id);
+  const entry = tell(state, message, dice ? 'dice' : 'system', owner?.id ?? null, dice);
+  entry.mapId = actor.mapId;
+  if (!owner) entry.dmOnly = true;
+}
+
+function detectHidingCreatures(state, map) {
+  const hidden = state.actors.filter(actor => actor.mapId === map.id && actor.stealth);
+  if (!hidden.length) return;
+  const stealth = stealthScene(map, state.actors, incapacitated);
+  for (const actor of hidden) {
+    if (actor.stealth.mapId !== actor.mapId || actor.hp <= 0 || incapacitated(actor)) {
+      endHiding(actor);
+    } else if (stealth.foundByFoe(actor)) {
+      endHiding(actor);
+      stealthMessage(state, actor, `${actor.name} was spotted and is no longer hiding.`);
+    }
+  }
 }
 
 function visibleEmote(state, actor, event, now) {
@@ -533,8 +572,8 @@ function knownCoverGeometry(state, map, actor, session, field) {
   if (session.role === 'dm') return { map, actors: state.actors.filter(candidate => candidate.mapId === map.id) };
   const objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
   const perceived = field ? projectVision(state, { ...map, objects }, actor, field) : { ...map, objects };
-  const actors = state.actors.filter(candidate => candidate.mapId === map.id && canSee(candidate, session)
-    && (candidate.id === actor.id || !field || field.canSee(candidate)));
+  const stealth = stealthScene(map, state.actors, incapacitated);
+  const actors = state.actors.filter(candidate => candidate.mapId === map.id && actorVisible(state, map, actor, candidate, field, stealth));
   return { map: perceived, actors };
 }
 
@@ -802,7 +841,7 @@ function triggerTraps(state, map, actor, previousPoint) {
     const event = inside ? 'enter' : 'leave';
     if (object.trigger) {
       if (fireObjectTrigger(state, map, object, event) && !object.hidden && !actor.hidden) {
-        tell(state, `${actor.name} triggers ${object.name}.`);
+        tell(state, `${actor.name} triggers ${object.name}.`).sightActors = [actor.id];
       }
       continue;
     }
@@ -818,7 +857,7 @@ function triggerTraps(state, map, actor, previousPoint) {
       'combat', null, diceEvent(label, { ...save, diceGroups: [...save.diceGroups, ...(roll?.diceGroups ?? [])] }, {
         summary: passed ? `DC ${object.dc} · Trap avoided` : `DC ${object.dc} · ${damage} damage`,
         outcome: passed ? 'success' : 'failure',
-      }));
+      })).sightActors = [actor.id];
     hurt(state, actor, damage);
     if (actor.hp === 0) break;
   }
@@ -892,17 +931,21 @@ function attackAdvantage(state, actor, target, requested, melee, effects = {}) {
   const conditions = target.conditions ?? [];
   const attackerConditions = actor.conditions ?? [];
   const map = findMap(state, actor.mapId);
+  const stealth = stealthScene(map, state.actors, incapacitated);
   const close = distance(map, actor, target) <= 5;
   const threatened = !melee && state.actors.some((other) => (
-    !other.hidden && other.hp > 0 && other.id !== actor.id && other.mapId === actor.mapId
+    !other.hidden && (!other.stealth || stealth.detects(actor, other))
+      && other.hp > 0 && other.id !== actor.id && other.mapId === actor.mapId
       && isAlly(actor, other) === false && distance(map, actor, other) <= 5
   ));
   const positive = advantageValue(requested) === 1 || effects.advantage
     || conditions.some((condition) => ['blinded', 'restrained', 'paralyzed', 'stunned', 'unconscious'].includes(condition))
-    || (conditions.includes('prone') && close) || attackerConditions.includes('invisible');
+    || (conditions.includes('prone') && close) || attackerConditions.includes('invisible')
+    || (actor.stealth && !stealth.detects(target, actor));
   const negative = advantageValue(requested) === -1 || threatened || effects.disadvantage
     || (attackerConditions.includes('grappled') && actor.grapple?.sourceId !== target.id)
     || (conditions.includes('prone') && !close) || Boolean(target.dodging) || conditions.includes('invisible')
+    || (target.stealth && !stealth.detects(actor, target))
     || attackerConditions.some((condition) => ['blinded', 'frightened', 'poisoned', 'prone', 'restrained'].includes(condition));
   return { advantage: Boolean(positive), disadvantage: Boolean(negative) };
 }
@@ -923,7 +966,7 @@ function updateHp(state, actor, value) {
   if (previous > 0 && actor.hp === 0) {
     delete actor.rage;
     actor.deathSaves = { successes: 0, failures: 0, stable: false, dead: false };
-    tell(state, `${actor.name} falls unconscious.`, 'combat');
+    tell(state, `${actor.name} falls unconscious.`, 'combat').sightActors = [actor.id];
   }
   if (actor.hp > 0) delete actor.deathSaves;
   if (actor.rage && !rules.canRage(actor)) delete actor.rage;
@@ -944,7 +987,7 @@ function hurt(state, target, amount, critical = false, privateTo = null) {
   }
   if (saves && !saves.dead && (saves.failures >= 3 || net - previous >= target.maxHp)) {
     saves.dead = true;
-    tell(state, `${target.name} dies.`, 'combat');
+    tell(state, `${target.name} dies.`, 'combat').sightActors = [target.id];
   }
   if (target.concentration) {
     const dc = Math.min(30, Math.max(10, Math.floor(net / 2)));
@@ -954,9 +997,9 @@ function hurt(state, target, amount, critical = false, privateTo = null) {
       summary: `DC ${dc} · ${passed ? 'Maintained' : 'Lost'}`,
     });
     if (passed) {
-      tell(state, `${target.name} maintains concentration (${check.total} vs DC ${dc}).`, 'magic', privateTo, dice);
+      tell(state, `${target.name} maintains concentration (${check.total} vs DC ${dc}).`, 'magic', privateTo, dice).sightActors = [target.id];
     } else {
-      tell(state, `${target.name} loses concentration on ${target.concentration}.`, 'magic', privateTo, dice ?? undefined);
+      tell(state, `${target.name} loses concentration on ${target.concentration}.`, 'magic', privateTo, dice ?? undefined).sightActors = [target.id];
       delete target.concentration;
     }
   }
@@ -1056,8 +1099,9 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
     const known = field ? projectVision(state, map, actor, field) : { ...map };
     if (field) known.tiles = map.tiles.map((row, y) => row.map((tile, x) => field.at(x, y) >= SIGHT.darkvision ? tile : 'void'));
     known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
-    const visible = { actors: state.actors.filter(other => other.id === actor.id
-      || (other.mapId === map.id && !other.hidden && (!field || field.canSee(other)))) };
+    const stealth = stealthScene(map, state.actors, incapacitated);
+    const visible = { actors: state.actors.filter(other => other.mapId === map.id
+      && actorVisible(state, map, actor, other, field, stealth)) };
     const perceived = planMove(visible, known, actor, destination, { remaining: budget, now });
     if (!perceived.path.length) return { ...common, status: 'blocked' };
     const actual = planMove(state, map, actor, destination, { remaining: budget, now });
@@ -1151,8 +1195,9 @@ function castAreaSpell(state, session, data, actor, spell) {
     return cover != null && (forced || cover !== 'total') ? [{ other, cover }] : [];
   });
   if (legacy) {
+    const known = new Set(knownCoverGeometry(state, map, actor, session, field).actors.map(other => other.id));
     for (const { other } of targets) {
-      if (canSee(other, session) && (!field || field.canSee(other))) confirmAttack(session, actor, other, data);
+      if (known.has(other.id)) confirmAttack(session, actor, other, data);
     }
   } else requireGame(data.confirmArea === true, 'Preview and confirm the spell before casting.', 409);
   if (data.previewRevision !== undefined) {
@@ -1162,6 +1207,7 @@ function castAreaSpell(state, session, data, actor, spell) {
   rules.spendPreparedSlot(actor, prepared);
   spend(combat, 'action');
   if (combat && spell.level > 0) combat.spellSlotSpent = true;
+  revealVerbalSpell(actor, spell);
   const strike = {
     mode: 'area', actorId: actor.id, targetId: actor.id, spellId: spell.id, prepared,
     shape: { origin: shape.origin, direction: shape.direction }, cells: plan.tiles(),
@@ -1178,15 +1224,16 @@ function finishAreaCast(state,combat,strike){
   const {prepared,shape}=strike;
   const targets=strike.targetIds.map(id=>state.actors.find(a=>a.id===id&&a.mapId===map.id)).filter(Boolean);
   const limited = sceneVision(map).enabled;
+  const stealth = stealthScene(map, state.actors, incapacitated);
   const viewers = state.actors.filter(other => other.kind === 'player' && other.mapId === map.id)
-    .map(other => ({ id: other.id, sight: limited ? visibleTo(state, map, other) : null }));
+    .map(other => ({ other, sight: limited ? visibleTo(state, map, other) : null }));
   const targetCovers = new Map(Object.entries(strike.targetCovers ?? {}));
   const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets, targetCovers });
 
   const outcomes = result.targetResults.map((outcome, index) => {
     const creature = targets[index];
     return { ...outcome, creature, id: creature.id,
-      seenBy: viewers.filter(viewer => !creature.hidden && (!viewer.sight || viewer.sight.canSee(creature))).map(viewer => viewer.id) };
+      seenBy: viewers.filter(({ other, sight }) => actorVisible(state, map, other, creature, sight, stealth)).map(({ other }) => other.id) };
   });
   const animation = {
     ...animationLocation('spell', actor, actor),
@@ -1391,7 +1438,7 @@ function eligibleReactionSpell(state,combat,actor,source,kind) {
   if(actor.conditions?.includes('blinded')||(source.hidden&&actor.kind==='player'))return false;
   const map=findMap(state,actor.mapId);
   return distance(map,actor,source)<=60&&hasSpaceLineOfSight(map,actor,source,{reach:60})
-    &&(sceneVision(map).enabled?visibleTo(state,map,actor).canSee(source):!source.conditions?.includes('invisible'))
+    && creatureInSight(state, map, actor, source)
     && (kind !== 'hellish-rebuke' || attackCover(map, actor, source, state.actors, 60) !== 'total');
 }
 function offerExtraReaction(state,combat,kind,strike,ids) {
@@ -1423,9 +1470,13 @@ function resumeCast(state,combat,strike){
   strike.prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,strike.cover),spell.id,strike.prepared,{
     distance:distance(findMap(state,actor.mapId),actor,target),context:attackAdvantage(state,actor,target,strike.advantage,spell.attackMode!=='ranged')
   });
+  if (strike.prepared.attackRolls?.length) endHiding(actor);
   const hit=strike.prepared.attackRolls?.findLast(x=>x.hit);
   if((hit||spell.id==='magic-missile'&&!combat?.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
   finishSpell(state,combat,strike);
+}
+function revealVerbalSpell(actor, spell) {
+  if (spell.components?.includes('V')) endHiding(actor);
 }
 function reactionLog(state,source,target,message,dice){
   const entry=tell(state,message,'magic',null,dice);
@@ -1449,6 +1500,7 @@ function resolveExtraReaction(state,combat,session,data,reaction,responder){
     requireGame(eligibleReactionSpell(state,combat,responder,source,kind),'Reaction no longer available. Choose Pass.',409);
     const prepared=rules.prepareSpell(responder,responder,kind,{slotLevel:data.slotLevel});
     rules.spendPreparedSlot(responder,prepared);
+    revealVerbalSpell(responder, catalogEntry('spells', kind));
     (combat.reactionsUsed??=[]).push(responder.id);
     if(combat.activeId===responder.id)combat.spellSlotSpent=true;
     if(kind==='counterspell'){
@@ -1515,6 +1567,7 @@ function beginAttack(state, combat, session, actor, target, profile, advantage, 
     distance: distance(findMap(state, actor.mapId), actor, target),
     context: attackAdvantage(state, actor, target, advantage, profile.mode !== 'ranged', mastery),
   });
+  endHiding(actor);
   if (effects) {
     effects.vex = effects.vex.filter(({ source, target: marked }) => source !== actor.id || marked !== target.id);
     effects.sap = effects.sap.filter(({ target }) => target !== actor.id);
@@ -1539,7 +1592,7 @@ function opportunityRequests(state, combat, map, mover, destination) {
     const reach = profile.reach ?? profile.range ?? 5;
     if (distance(map, actor, mover) > reach || distance(map, actor, { ...destination, size: mover.size }) <= reach
       || attackCover(map, actor, mover, state.actors, reach) === 'total') return [];
-    const visible = sceneVision(map).enabled ? visibleTo(state, map, actor).canSee(mover) : !mover.conditions?.includes('invisible');
+    const visible = creatureInSight(state, map, actor, mover);
     return visible ? [{ responderId: actor.id, profile }] : [];
   });
 }
@@ -1565,6 +1618,7 @@ function continueInterruptedMove(state, combat, map) {
 
 function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false } = {}) {
   const from = actorPosition(actor);
+  const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
   const air = flying ? flightOptions(state, map, actor) : null;
   const walked = [];
@@ -1602,11 +1656,12 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
       triggerTraps(state, map, dragged, previous);
     }
     cleanGrapples(state, { distance, incapacitated });
+    detectHidingCreatures(state, map);
     if (combat) combat.movement = remainingMovement(actor, combat);
     if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
     if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
   }
-  if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked };
+  if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked, ...(concealed ? { concealed } : {}) };
   return Boolean(walked.length || combat?.reaction);
 }
 
@@ -1737,7 +1792,8 @@ function takeCharacterOutOfPlay(state, actor) {
   (state.outOfPlay ??= []).push(actor);
   clearCharacterPreviews(state, actor.id);
   removeFromEncounter(state, actor.mapId, actor.id);
-  if (!actor.hidden) tell(state, `${actor.name} steps out of play.`).mapId = actor.mapId;
+  if (actor.stealth) endHiding(actor);
+  else if (!actor.hidden) tell(state, `${actor.name} steps out of play.`).mapId = actor.mapId;
 }
 
 function bringCharacterBack(state, actor, map) {
@@ -1984,6 +2040,7 @@ const sharedActions = {
 
     session.inactiveCharacters.splice(index, 1);
     if (current) {
+      endHiding(current);
       delete current.lastMove;
       clearSeat(current);
       session.inactiveCharacters.push(current);
@@ -2191,6 +2248,7 @@ const sharedActions = {
     rules.spendPreparedSlot(actor, prepared);
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
+    revealVerbalSpell(actor, spell);
     const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, saveCover, advantage:data.advantage,
       privateTo: actor.hidden || target.hidden ? session.id : null };
     if(offerCounterspell(state,combat,spell,strike))return;
@@ -2216,6 +2274,7 @@ const sharedActions = {
       if (reaction.kind === 'shield') {
         requireGame(canUseShield(combat, responder), 'Shield is unavailable. Choose Pass to continue.', 409);
         rules.spendPreparedSlot(responder, rules.prepareSpell(responder, responder, 'shield'));
+        revealVerbalSpell(responder, catalogEntry('spells', 'shield'));
         (combat.shields ??= []).push(responder.id);
         if (combat.activeId === responder.id) combat.spellSlotSpent = true;
         const animation = { ...animationLocation('spell', responder, responder), spellId: 'shield', school: 'abjuration', spellType: 'manual' };
@@ -2226,6 +2285,7 @@ const sharedActions = {
         const reach = reaction.profile.reach ?? reaction.profile.range ?? 5;
         requireGame(mover.hp > 0 && distance(map, responder, mover) <= reach,
           'The creature is out of reach. Choose Pass to continue.', 409);
+        requireGame(creatureInSight(state, map, responder, mover), 'The creature is out of sight. Choose Pass to continue.', 409);
         opportunityCover = attackCover(map, responder, mover, state.actors, reach);
         requireGame(opportunityCover !== 'total', 'Total cover blocks this attack. Choose Pass to continue.', 409);
       }
@@ -2270,6 +2330,7 @@ const sharedActions = {
       r.spellId=spell.id;r.description=spell.name;
       r.prepared=rules.prepareSpell(actor,actor,spell.id,{slotLevel:data.slotLevel,holdOnly:true});
       rules.spendPreparedSlot(actor,r.prepared);if(spell.level>0)combat.spellSlotSpent=true;
+      revealVerbalSpell(actor, spell);
       r.concentrationId=randomUUID();actor.concentration='Readied '+spell.name;actor.concentrationId=r.concentrationId;
     }
     (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
@@ -2306,6 +2367,7 @@ const sharedActions = {
         if(spell.type==='heal'||spell.type==='healing')requireGame(!target.deathSaves?.dead,'That creature has died.',409);
         const map=findMap(state,actor.mapId);
         const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,cover),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
+        if (prepared.attackRolls?.length) endHiding(actor);
         consumeReady(combat,actor,r,requireGame,canReact);
         const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,saveCover,privateTo:actor.hidden||target.hidden?session.id:null};
         const hit=prepared.attackRolls?.findLast(x=>x.hit);
@@ -2337,6 +2399,34 @@ const sharedActions = {
     if (data.action === 'disengage') actor.disengaging = true;
     spend(combat, 'action');
     tell(state, `${actor.name} takes the ${data.action} action.`, 'combat', actor.hidden ? session.id : null);
+  },
+
+  hide(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(!actor.stealth, 'That creature is already hiding.', 409);
+    requireGame(!data.override || session.role === 'dm', 'Only the DM can rule that a creature can attempt to hide.', 403);
+    const map = findMap(state, actor.mapId);
+    const combat = turnFor(state, actor, 'action');
+    const stealth = stealthScene(map, state.actors, incapacitated);
+    requireGame(data.override === true || stealth.canHide(actor),
+      'Hide requires heavy obscurement or strong cover and a position outside enemy sight.', 409);
+    const roll = rules.abilityCheck(actor, { skill: 'stealth', dc: HIDE_DC });
+    const success = roll.total >= HIDE_DC;
+    spend(combat, 'action');
+    if (success) {
+      actor.stealth = { mapId: map.id, dc: roll.total };
+      delete actor.emote;
+    }
+    const summary = success ? `Hiding · Search DC ${roll.total}` : 'Hide failed · DC 15';
+    stealthMessage(state, actor, `${actor.name} ${success ? 'is hiding' : 'fails to hide'}.`,
+      diceEvent(`${actor.name} · Hide`, roll, { summary, outcome: success ? 'success' : 'failure' }));
+  },
+
+  revealStealth(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    if (!endHiding(actor)) return false;
+    stealthMessage(state, actor, `${actor.name} is no longer hiding.`);
   },
 
   stand(state, session, data) {
@@ -2459,14 +2549,41 @@ const sharedActions = {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
-    useObjectAction(state, actor);
-    const roll = rules.abilityCheck(actor, { skill: 'perception' });
+    const combat = turnFor(state, actor, 'action');
+    spend(combat, 'action');
+    const stealth = stealthScene(map, state.actors, incapacitated);
+    // Low-light dice depend only on the search area, not the presence of a hidden creature.
+    let nearDim = false;
+    const extent = gridWidth(actor) + 1;
+    const level = actorLevel(map, actor);
+    const airspace = describeAirspace(map);
+    for (let y = Math.max(0, actor.y - 2); y <= Math.min(map.height - 1, actor.y + extent) && !nearDim; y++) {
+      for (let x = Math.max(0, actor.x - 2); x <= Math.min(map.width - 1, actor.x + extent) && !nearDim; x++) {
+        const tile = { x, y };
+        nearDim = distance(map, actor, tile) <= 10 && stealth.observe(actor, tile) === SIGHT.dim;
+        for (let altitude = Math.max(level - 2, elevationAt(map, x, y) + 1); altitude <= level + 2 && !nearDim; altitude++) {
+          const point = { ...tile, altitude };
+          nearDim = airspace.canHover(point) && stealth.observe(actor, point) === SIGHT.dim;
+        }
+      }
+    }
+    const roll = rules.abilityCheck(actor, { skill: 'perception', advantage: nearDim ? 'disadvantage' : 'normal' });
+    const normal = roll.rolls[0] + roll.modifier;
     const discovered = (map.objects ?? []).filter(object => ((object.hidden && object.discoverable)||(object.illusion&&!object.illusionRevealed))
-      && canReachObject(map, actor, object, 10) && propTiles(object).some(tile => playerCanSee(state, session, map, tile)) && roll.total >= object.dc);
+      && canReachObject(map, actor, object, 10) && propTiles(object).some(tile => playerCanSee(state, session, map, tile)
+        && (stealth.observe(actor, tile) === SIGHT.dim ? roll.total : normal) >= object.dc));
     for (const object of discovered) {object.hidden=false;if(object.illusion){object.illusionRevealed=true;object.open=true;object.locked=false;}}
     const summary = discovered.length ? `Found ${discovered.map(object => object.name).join(', ')}.` : 'Found nothing concealed nearby.';
-    tell(state, `${actor.name} searches nearby. ${summary}`, 'dice', actor.hidden ? session.id : null,
-      diceEvent(`${actor.name} · Search`, roll, { summary }));
+    const creatures = state.actors.filter(other => other.mapId === map.id && other.id !== actor.id && !other.hidden && other.stealth
+      && distance(map, actor, other) <= 10 && !stealth.detects(actor, other) && stealth.find(actor, other, normal, roll.total));
+    for (const creature of creatures) if (!creature.stealth) {
+      stealthMessage(state, creature, `${creature.name} was spotted and is no longer hiding.`);
+    }
+    const result = [discovered.length && summary, creatures.length && `Found ${creatures.map(other => other.name).join(', ')}.`]
+      .filter(Boolean).join(' ') || summary;
+    const lightNote = nearDim ? ` · Clear ${normal}, low light ${roll.total}` : '';
+    stealthMessage(state, actor, `${actor.name} searches nearby. ${result}`,
+      diceEvent(`${actor.name} · Search`, roll, { summary: result + lightNote }));
   },
 
   interactObject(state, session, data) {
@@ -3437,6 +3554,7 @@ function performAction(state, session, data) {
   const targetId = reaction?.strike?.targetId ?? encounter?.interruptedMove?.actorId ?? data.targetId;
   const moverId = encounter?.interruptedMove?.actorId ?? actorId;
   const previousMove = state.actors.find(actor => actor.id === moverId)?.lastMove?.id;
+  const previouslyHiding = new Set(state.actors.filter(actor => actor.stealth).map(actor => actor.id));
   const lastEvent = state.log.at(-1);
   const beforeEdit = captureMapEdit(state, data, session);
   const priorCharacterId = session.characterId;
@@ -3461,12 +3579,17 @@ function performAction(state, session, data) {
     && !['redirectInspiration', 'setWeaponSheathed', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);
   if (changed === false) return false;
   recordMapEdit(state, data, beforeEdit);
+  // A preview or out-of-character message does not advance what a creature notices.
+  if (data.type !== 'setVisionPreview' && data.type !== 'chat') {
+    for (const map of state.maps) detectHidingCreatures(state, map);
+  }
   const actor = state.actors.find(actor => actor.id === actorId);
   const moveId = state.actors.find(actor => actor.id === moverId)?.lastMove?.id;
   refreshExploration(state, moveId && moveId !== previousMove ? moverId : undefined);
   for (const entry of state.log.slice(state.log.indexOf(lastEvent) + 1)) {
+    const concernsStealth = actor?.stealth || previouslyHiding.has(actorId) || previouslyHiding.has(targetId);
     const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]
-      : actor && ['combat', 'magic'].includes(entry.kind) ? [actor.id, targetId].filter(Boolean) : []);
+      : actor && (concernsStealth || ['combat', 'magic'].includes(entry.kind)) ? [actor.id, targetId].filter(Boolean) : []);
     delete entry.sightActors;
     if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll', 'rerollInspiration', 'decideRequestedRoll'].includes(data.type)) {
       entry.mapId ??= entry.animation?.mapId ?? reactionMapId ?? actor?.mapId ?? data.mapId;
@@ -3474,10 +3597,14 @@ function performAction(state, session, data) {
     if (!participants.length) continue;
     const subjects = state.actors.filter(actor => participants.includes(actor.id));
     const map = state.maps.find(map => map.id === (entry.animation?.mapId ?? subjects[0]?.mapId));
-    if (!sceneVision(map).enabled) continue;
+    if (!map) continue;
+    const limited = sceneVision(map).enabled;
+    if (!limited && !subjects.some(subject => subject.stealth)) continue;
+    const stealth = stealthScene(map, state.actors, incapacitated);
     entry.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id
-      && (entry.animation?.targetId === viewer.id || subjects.every(subject => subject.id === viewer.id
-        || (!subject.hidden && visibleTo(state, map, viewer).canSee(subject))))).map(viewer => viewer.id);
+      && (entry.animation?.targetId === viewer.id || subjects.every(subject =>
+        actorVisible(state, map, viewer, subject, limited ? visibleTo(state, map, viewer) : null, stealth))))
+      .map(viewer => viewer.id);
   }
   return changed;
 }

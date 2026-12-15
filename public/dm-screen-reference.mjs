@@ -51,6 +51,7 @@ export const RULES = [
 ];
 export const TABLE_GUIDE = [
   ['Cover preview', 'Under the map, open Cover preview and choose a target for a weapon or targeted spell. Area spell previews show cover from the effect’s origin next to visible targets. Tablebound applies +2 or +5 to qualifying Dexterity saves. Sacred Flame ignores partial cover. In Actors, the DM can set a Cover override or restore Automatic.'],
+  ['Hide and Search', 'Use Hide below the map for a DC 15 Dexterity (Stealth) check while heavily obscured or behind three-quarters or total cover and outside enemy sight. Use Search within 10 feet for a Wisdom (Perception) check against the Stealth result. Each uses an action in combat. The app also compares Passive Perception for individual observers with a clear sense of the space, including the low-light penalty. A hostile discovery, attack roll or spell with a Verbal component ends hiding. For noise or other rulings, use Reveal yourself or Actors → End hiding. Actors → Allow Hide attempt lets the DM waive the position requirement. Hidden from players remains a separate DM control.'],
   ['Sheathe and draw weapons', 'Tablebound cosmetic control. Choose Sheathe weapon or Draw weapon below the map. As DM, pilot a creature with a held weapon model to use it. The equipped weapon and turn resources stay the same. Attacks still show the weapon in hand.'],
 ];
 export const CONDITIONS = [

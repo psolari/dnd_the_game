@@ -339,6 +339,14 @@ Half cover adds +2 and three-quarters cover adds +5 to AC or to a qualifying Dex
 
 In **Actors**, set **Cover override** to apply a cover level to incoming attacks and qualifying spell effects from any direction, or choose **Automatic** to use scene geometry. **Override affected creatures** still lets the DM choose the recipients of an individual area spell.
 
+### Hide and Search
+
+Choose **Hide** below the map. You need heavy obscurement or three-quarters or total cover, and you must be outside enemies’ sight. The server rolls Dexterity (Stealth) against DC 15. On success the roll total becomes your Search DC, shown privately below the map. In an encounter, attempting Hide spends your action, even on a failed check. A successful Hide grants the Invisible condition’s attack and initiative benefits while the creature stays concealed.
+
+Each observer uses their own sight and Passive Perception. Darkvision and dim light affect detection, and opening a door or lighting a torch can make a difference. **Search** rolls Wisdom (Perception) for creatures and discoveries within 10 feet and spends one action in an encounter. In a mixed-light search, the first die is used for clear sight and the lower die for low light. A friendly observer can notice a hiding creature for themselves. A hostile observer who finds it ends its Hide for everyone. Stealth still applies when the DM shows the whole board.
+
+An attack roll or a spell with a Verbal component ends Hide. Choose **Reveal yourself** for deliberate noise or if the DM adjudicates another way you were found. The DM can use **Actors → End hiding** or **Allow Hide attempt** to waive the usual position requirement, such as when preparing an ambush before enemies are placed. **Hidden from players** remains available for staging creatures before a reveal.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.
