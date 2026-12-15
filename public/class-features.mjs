@@ -3,6 +3,8 @@
 export const CLASS_FEATURES = [
   { id: 'second-wind', name: 'Second Wind', classId: 'fighter', minimum: 1,
     uses: [[1,2],[4,3],[10,4]], shortRecovery: 1, cost: 'bonus' },
+  { id: 'bardic-inspiration', name: 'Bardic Inspiration', classId: 'bard', minimum: 1, uses: [[1,1]], shortRecovery: 0, cost: 'bonus' },
+  { id: 'persistent-rage', name: 'Persistent Rage recovery', classId: 'barbarian', minimum: 15, uses: [[15,1]], shortRecovery: 0, cost: 'initiative' },
   { id: 'rage', name: 'Rage', classId: 'barbarian', minimum: 1,
     uses: [[1,2],[3,3],[6,4],[12,5],[17,6]], shortRecovery: 1, cost: 'bonus' },
   { id: 'action-surge', name: 'Action Surge', classId: 'fighter', minimum: 2,
@@ -18,10 +20,10 @@ export function featureResources(actor) {
   return CLASS_FEATURES.flatMap(feature => {
     const level = classLevel(actor, feature.classId);
     if (level < feature.minimum) return [];
-    const max = feature.uses.filter(([threshold]) => threshold <= level).at(-1)[1];
+    const max = feature.id === 'bardic-inspiration' ? Math.max(1, Math.floor(((actor.abilities?.cha ?? 10) - 10) / 2)) : feature.uses.filter(([threshold]) => threshold <= level).at(-1)[1];
     const raw = actor.classFeatureSpent?.[feature.id];
     const spent = Number.isInteger(raw) ? Math.max(0, Math.min(max, raw)) : 0;
-    return [{ ...feature, level, max, spent, remaining: max - spent }];
+    return [{ ...feature, level, max, spent, remaining: max - spent, shortRecovery: feature.id === 'bardic-inspiration' && level >= 5 ? 'all' : feature.shortRecovery }];
   });
 }
 export function setFeatureRemaining(actor, feature, remaining) {
@@ -61,4 +63,11 @@ export function finishRageTurn(actor) {
   actor.rage.turns++;
   actor.rage.remaining--;
   if (actor.rage.turns >= 100 || actor.rage.remaining <= 0) delete actor.rage;
+}
+
+export function sneakAttackDice(actor) { return Math.ceil(classLevel(actor, 'rogue') / 2); }
+export function bardicDie(actor) { const level = classLevel(actor, 'bard'); return level >= 15 ? 12 : level >= 10 ? 10 : level >= 5 ? 8 : 6; }
+export function hasBardicInspiration(actor) { return [6,8,10,12].includes(actor?.bardicInspiration?.sides) && actor.bardicInspiration.turnsLeft > 0 && !actor.deathSaves?.dead; }
+export function addBardicDie(roll, face, sides) {
+  return { ...roll, total: roll.total + face, diceGroups: [...roll.diceGroups, { sides, faces: [face], label: 'Bardic Inspiration' }] };
 }

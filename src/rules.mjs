@@ -1,5 +1,5 @@
 import { gameplayDie } from './gameplay-dice.mjs';
-import { recoverClassFeatures, rageActive, rageAllowed, rageDamage } from '../public/class-features.mjs';
+import { recoverClassFeatures, rageActive, rageAllowed, rageDamage, hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 import { homebrewCreatures } from './homebrew-creatures.mjs';
@@ -195,7 +195,17 @@ export function initiative(actor) {
 }
 
 export function deathSaveRoll(actor) {
-  return d20(0, 'normal', actor, 'Death save');
+  const roll = d20(0, 'normal', actor, 'Death save');
+  return roll.natural === 1 ? roll : bardicTest(actor, roll, 10, 'Death save');
+}
+
+export function bardicTest(actor, roll, dc, label) {
+  if (!Number.isFinite(dc) || roll.total >= dc || !hasBardicInspiration(actor)) return roll;
+  const grant = actor.bardicInspiration;
+  const bonus = gameplayDie(actor, 'Bardic Inspiration · ' + label, ['bardic', grant.id, grant.sides, roll.total], () => ({ total: 0, rolls: [], modifier: 0, diceGroups: [] }));
+  if (!bonus.total) return roll;
+  delete actor.bardicInspiration;
+  return addBardicDie(roll, bonus.total, grant.sides);
 }
 
 function ownsArmorProficiency(actor, equipped) {
@@ -214,7 +224,7 @@ export function heavyArmor(actor) { return byId.armor.get(actor.armorId)?.group 
 export function isRaging(actor) { return rageActive(actor, heavyArmor(actor)); }
 export function canRage(actor) { return rageAllowed(actor, heavyArmor(actor)); }
 
-export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal' } = {}) {
+export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal', dc } = {}) {
   const relevantSkill = byId.skills.get(skill);
   const id = String(relevantSkill?.ability ?? ability ?? 'str').toLowerCase();
   if ((skill && !relevantSkill) || !byId.abilities.has(id)) throw new Error('Choose a valid ability or skill.');
@@ -229,7 +239,7 @@ export function abilityCheck(actor, { ability, skill, save = false, advantage = 
   const negative = Boolean(impediment) || advantageValue(advantage) < 0;
   const adjusted = Number(positive) - Number(negative);
   const label = save ? `${id.toUpperCase()} save` : relevantSkill?.name ?? `${id.toUpperCase()} check`;
-  return d20(Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0), adjusted, actor, label);
+  return bardicTest(actor, d20(Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0), adjusted, actor, label), dc, label);
 }
 
 function cleanName(name, fallback) {
@@ -457,6 +467,7 @@ export function awardXp(actor, amount) {
 export function longRest(actor) {
   recoverClassFeatures(actor, true);
   delete actor.rage;
+  delete actor.bardicInspiration;
   actor.hp = actor.maxHp;
   actor.slots = { ...actor.maxSlots };
   if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
@@ -551,7 +562,7 @@ export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = 
     range: thrownMelee ? weapon.throwRange : reach, longRange: thrownMelee ? weapon.throwLongRange : weapon.longRange,
     mode: thrownMelee ? 'ranged' : weapon.mode, reach,
     mastery: actor.masteredWeaponIds?.includes(weapon.id) ? weapon.mastery : undefined,
-    ability, abilityId, burdenedByHeavyWeapon: weapon.properties.includes('heavy') && (weapon.mode === 'ranged' ? dex : str) < 1,
+    ability, abilityId, sneakWeapon: weapon.properties.includes('finesse') || weapon.mode === 'ranged', burdenedByHeavyWeapon: weapon.properties.includes('heavy') && (weapon.mode === 'ranged' ? dex : str) < 1,
   };
 }
 
@@ -586,7 +597,8 @@ export function rollAttackCheck(actor, target, profile, { advantage, context, di
     || (profile.mode === 'ranged' && typeof distance === 'number' && distance <= 5)
     || (profile.longRange && typeof distance === 'number' && distance > profile.range);
   const adjusted = Number(Boolean(favorable)) - Number(Boolean(unfavorable));
-  return againstArmor(d20(profile.bonus, adjusted, actor, 'Attack'), target);
+  const roll = d20(profile.bonus, adjusted, actor, 'Attack');
+  return againstArmor(roll.natural === 1 || roll.natural === 20 ? roll : bardicTest(actor, roll, target.ac, 'Attack'), target);
 }
 
 function againstArmor(roll, target) {
@@ -600,12 +612,14 @@ export function resolveAttack(actor, target, options = {}) {
   const roll = options.roll ? againstArmor(options.roll, target) : rollAttackCheck(actor, target, profile, options);
   const grazed = !roll.hit && profile.mastery === 'graze';
   const rageBonus = roll.hit && profile.abilityId === 'str' && isRaging(actor) ? rageDamage(actor) : 0;
-  const damageRoll = roll.hit ? rollDamage(profile.damage, target, { ...roll, roller: actor, flatBonus: rageBonus }) : null;
+  const sneak = roll.hit ? Math.max(0, options.sneakDice ?? 0) : 0;
+  const parts = profile.damage.map((part, index) => index === 0 ? { ...part, dice: part.dice + (sneak ? '+' + sneak + 'd6' : '') + (rageBonus ? '+' + rageBonus : '') } : part);
+  const damageRoll = roll.hit ? rollDamage(parts, target, { ...roll, roller: actor }) : null;
   const damage = damageRoll?.damage ?? (grazed ? applyDamageDefenses(target, profile.damage[0]?.type, profile.ability, false) : 0);
   const diceGroups = [...roll.diceGroups, ...(damageRoll?.diceGroups ?? [])];
   const label = `${actor.name} uses ${profile.name} against ${target.name}`;
   const check = `d20 [${roll.rolls.join(', ')}] ${sign(roll.modifier)} = ${roll.total} vs AC ${target.ac}`;
-  const result = roll.hit ? `${roll.critical ? 'critical hit' : 'hit'} for ${damage} damage${rageBonus ? ` (includes Rage +${rageBonus} before defenses)` : ''}`
+  const result = roll.hit ? `${roll.critical ? 'critical hit' : 'hit'} for ${damage} damage${rageBonus ? ` (includes Rage +${rageBonus} before defenses)` : ''}${sneak ? ` (includes Sneak Attack ${sneak}d6)` : ''}`
     : grazed ? `miss, Graze deals ${damage} damage` : 'miss';
   const masteryNotes = {
     cleave: 'Cleave can strike one more nearby creature this turn.',
@@ -617,7 +631,7 @@ export function resolveAttack(actor, target, options = {}) {
     vex: 'Vex grants advantage on your next attack against this target before the end of your next turn.',
   };
   const mastery = roll.hit ? masteryNotes[profile.mastery] : null;
-  return { hit: roll.hit, critical: roll.critical, damage, roll, diceGroups, text: `${label}. ${check}. ${result}.${mastery ? ` ${mastery}` : ''}` };
+  return { hit: roll.hit, critical: roll.critical, damage, roll, diceGroups, sneakUsed: sneak > 0, text: `${label}. ${check}. ${result}.${mastery ? ` ${mastery}` : ''}` };
 }
 
 function valueAtOrBefore(table, level) {
@@ -654,7 +668,7 @@ function chooseSlot(actor, spell, requested) {
 
 export function canCastSpell(actor, spellId) {
   const spell = byId.spells.get(spellId);
-  if (!spell || !actor.spellIds?.includes(spellId) || impairedByArmor(actor)) return false;
+  if (!spell || !actor.spellIds?.includes(spellId) || impairedByArmor(actor) || isRaging(actor)) return false;
   try {
     chooseSlot(actor, spell);
     return true;
@@ -725,7 +739,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
         || spell.id === 'shatter' && (creature.creatureType ?? byId.monsters.get(creature.monsterId)?.creatureType) === 'construct';
       const helpless = creature.hp === 0 || conditions.some(condition => ['paralyzed', 'petrified', 'stunned', 'unconscious'].includes(condition));
       const check = spell.save === 'dex' && helpless ? { total: null, diceGroups: [] }
-        : abilityCheck(creature, { ability: spell.save, save: true, advantage: disadvantage ? 'disadvantage' : 'normal' });
+        : abilityCheck(creature, { ability: spell.save, save: true, dc, advantage: disadvantage ? 'disadvantage' : 'normal' });
       const passed = check.total !== null && check.total >= dc;
       const adjusted = passed ? (spell.saveSuccess === 'none' ? 0 : Math.floor(raw / 2)) : raw;
       const damage = applyDamageDefenses(creature, damageType, adjusted, true);
@@ -771,7 +785,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     if (eldritchBlast) Object.assign(result, { projectiles: attackRolls.length, strikes });
   } else if (spell.type === 'save') {
     const dc = saveDc;
-    const roll = abilityCheck(target, { ability: spell.save, save: true, advantage: options.saveAdvantage });
+    const roll = abilityCheck(target, { ability: spell.save, save: true, dc, advantage: options.saveAdvantage });
     diceGroups.push(...roll.diceGroups);
     const passed = roll.total >= dc;
     const multiplier = passed ? (spell.saveSuccess === 'half' ? 0.5 : 0) : 1;
