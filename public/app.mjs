@@ -210,7 +210,7 @@ const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
   escape, onClose: () => $('[data-action="ping-map"]')?.focus(),
 });
 const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Prefabs'], ['routes', 'Routes']];
-const tableTabs = [['scene', 'Scene'], ['actors', 'Actors'], ['sheet', 'Sheet'], ['groups', 'Groups'], ['travel', 'Travel']];
+const tableTabs = [['scene', 'Scene'], ['actors', 'Characters &amp; Creatures'], ['sheet', 'Sheet'], ['groups', 'Groups']];
 
 function heldHealth(actor) {
   if (!actor) return actor;
@@ -565,23 +565,19 @@ function renderScene() {
         ${escape(actor.name)} · ${escape(view.maps.find(scene => scene.id === actor.mapId)?.name)}</label>`).join('')}</div>
       <button class="button ghost compact" type="submit">Send selected characters here</button>${feedback()}
     </form></details>` : ''}
-    ${renderVision(map)}
     ${map ? `<details><summary>Weather</summary><form class="form-stack" data-form="scene-weather">
       ${field('Weather effect', `<select name="weather">${WEATHER_OPTIONS.map(([id, label]) => option(id, label, weather.type)).join('')}</select>`)}
       ${field('Intensity', `<select name="intensity">${WEATHER_INTENSITIES.map(([id, label]) => option(id, label, weather.intensity)).join('')}</select>`)}
       <button type="submit" class="button ghost compact">Apply weather</button>${feedback()}
     </form></details>` : ''}
+    ${renderVision(map)}
     ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
     ${!viewedCombat() && map?.travel?.startedAt == null && candidates.length > 1 ? `<details><summary>Choose encounter participants</summary><form data-form="start-encounter" class="form-stack">
       <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${entry.kind !== 'npc' && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
       <button class="button ghost compact" type="submit">Start encounter</button>
       ${feedback()}
     </form></details>` : ''}
-    <details><summary>Campaign settings</summary><form data-form="campaign-name" class="form-stack">
-      ${field('Campaign name', `<input name="name" maxlength="50" value="${escape(view.campaignName)}" required>`)}
-      <button class="button ghost compact" type="submit">Rename campaign</button>
-      ${feedback()}
-    </form></details>
+    ${map?.travel ? `<details><summary>Journey controls</summary>${renderTravelPanel({ view, map, mode: 'play' }, objectUI)}</details>` : ''}
   </div>`;
 }
 
@@ -665,7 +661,8 @@ function renderActors() {
   const fullItems = ['weapons', 'armor', 'items'].flatMap((key) => list(key));
   const items = [...new Map(fullItems.map((entry) => [entry.id, entry])).values()].sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="detail-content">
-    ${panelHeader('Scene actors', 'users')}
+    ${panelHeader(selected ? actor.name : 'Characters & Creatures', 'users')}
+    ${selected ? action('Back to characters & creatures', 'actor-list-back') : `
     <div class="button-row">
       ${action('Create creature', 'creature-new', { icon: 'plus', disabled: !catalog.monsters || map?.travel?.startedAt != null })}
       ${tool === 'place' ? action('Stop placing', 'map-tool', { value: 'place' })
@@ -683,6 +680,7 @@ function renderActors() {
         ${feedback()}
       </form>
     </details>
+    ${renderOutOfPlayCharacters()}`}
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
       ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
@@ -701,7 +699,7 @@ function renderActors() {
       <details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ` (${actor.conditions.length})` : ''}</summary>
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
       </details>
-      ${field('DM notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}
+      <details><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
       <div class="button-row">
         <button class="button compact" type="submit">Save actor</button>
         ${actor.kind !== 'player' ? action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' }) : ''}
@@ -710,7 +708,6 @@ function renderActors() {
     </form>
     <div class="button-row">
       ${action('Relocate', 'map-tool', { value: 'relocate', active: tool === 'relocate', icon: 'compass' })}
-      ${action('Long rest', 'rest', { value: actor.id, icon: 'shield' })}
       ${actor.stealth ? action('End hiding', 'reveal-stealth', { value: actor.id, icon: 'eye' })
         : actor.hp > 0 ? action('Allow Hide attempt', 'allow-hide', { value: actor.id, icon: 'eye' }) : ''}
       ${actor.kind !== 'player' ? action('Remove', 'delete-actor', { value: actor.id, variant: 'danger' }) : ''}
@@ -718,7 +715,6 @@ function renderActors() {
     ${actor.stealth ? `<p class="empty">Hiding · Search DC ${escape(actor.stealth.dc)}</p>` : ''}
     ${actor.kind === 'player' ? `<form data-form="award-xp" class="form-stack">${field('Award XP', '<input name="amount" type="number" min="1" max="100000" required value="100">')}<button class="button ghost compact" type="submit">Award experience</button>${feedback()}</form>` : ''}
     <form data-form="give-item" class="form-stack">${catalogField('Give item', 'itemId', items, { blank: 'Choose item', category: equipmentCategory })}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
-    ${renderOutOfPlayCharacters()}
   </div>`;
 }
 
@@ -1307,6 +1303,8 @@ function render(combatAnimations = []) {
   if (dialog.open && view) renderSession();
   $('#open-journal').hidden = !view;
   $('#open-accounts').hidden = !isDM() || preview;
+  $('#open-campaign-settings').hidden = !isDM() || preview;
+  if ((!isDM() || preview) && $('#campaign-settings-dialog').open) $('#campaign-settings-dialog').close();
   journalPanel.update(view, map);
   soundPanel.update(view, map);
   if ($('#reading-dialog').open) updateReadingActions();
@@ -1416,7 +1414,7 @@ function leave() {
   cancelConfirmation();
   world?.clearCombatAnimations();
   unreadChat = 0;
-  $('#chronicle').open = false;
+  $('#chronicle').open = true;
   if ($('#reading-dialog').open) $('#reading-dialog').close();
   readingId = undefined;
   journalPanel.close();
@@ -1841,6 +1839,13 @@ async function changeAltitude(dz) {
 $('#session-control').addEventListener('click', openSession);
 $('#map-editor-switch').addEventListener('click', () => switchMapEditor(!inMapEditor()));
 $('#open-journal').addEventListener('click', () => journalPanel.show());
+$('#open-campaign-settings').addEventListener('click', () => {
+  if (!isDM() || isVisionPreview()) return;
+  const modal = $('#campaign-settings-dialog');
+  $('input[name="name"]', modal).value = view.campaignName;
+  $('[data-form-feedback]', modal).textContent = '';
+  modal.showModal();
+});
 $('#close-session').addEventListener('click', () => dialog.close());
 $('#close-reading').addEventListener('click', () => $('#reading-dialog').close());
 $('#reading-journal').addEventListener('click', () => {
@@ -2165,7 +2170,8 @@ document.addEventListener('click', async (event) => {
     if (preparedSpell) castAt(value);
     else chooseActor(value);
   }
-  if (command === 'dm-tab') changePanel(value);
+  if (command === 'actor-list-back' && isDM()) { selectedId = null; tool = 'select'; render(); return; }
+  if (command === 'dm-tab') { if (value === 'actors' && panel !== 'actors') selectedId = null; changePanel(value); }
   if (command === 'sheet-tab') { sheetTab = value; renderDetail(); }
   if (command === 'pilot-actor') {
     if (pilotId === value) {
@@ -2341,7 +2347,10 @@ document.addEventListener('submit', async (event) => {
     if (await run('sendCharacters', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds') }, form)) clearDraft(formName);
   }
   if (formName === 'rename-map' && await run('renameMap', { mapId: form.dataset.mapId, name: get('name') }, form)) clearDraft(formName);
-  if (formName === 'campaign-name') run('setCampaignName', { name: get('name') }, form);
+  if (formName === 'campaign-name' && isDM()) {
+    if (await run('setCampaignName', { name: get('name') }, form)) $('[data-form-feedback]', form).textContent = 'Campaign name updated.';
+    return;
+  }
   if (formName === 'start-encounter') {
     const actorIds = fields.getAll('actorIds');
     if (actorIds.length < 2) $('[data-form-feedback]', form).textContent = 'Select at least two participants.';
