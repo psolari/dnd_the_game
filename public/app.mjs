@@ -672,6 +672,16 @@ function renderActors() {
     </div>
     ${tool === 'place' ? creatureEditor.renderPlacement() : ''}
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">No creatures on this map yet.</p>'}</div>
+    <details><summary>Group relocation</summary>
+      <form data-form="relocate-group" class="form-stack" data-map-id="${escape(map?.id ?? '')}">
+        <p class="empty">Select living ground creatures. Move the whole formation by a tile offset; if any destination is blocked, nobody moves. Static scenes outside combat only.</p>
+        <div class="form-grid">${actors.filter(entry => entry.kind !== 'player' && entry.hp > 0 && !entry.altitude).map(entry => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"> ${escape(entry.name)} (${entry.x + 1}, ${entry.y + 1})</label>`).join('') || '<p class="empty">No eligible creatures.</p>'}</div>
+        <div class="form-grid">${field('Horizontal tiles (+ east)', `<input name="dx" type="number" min="-${map?.width ?? 1}" max="${map?.width ?? 1}" value="0" required>`)}
+        ${field('Vertical tiles (+ south)', `<input name="dy" type="number" min="-${map?.height ?? 1}" max="${map?.height ?? 1}" value="0" required>`)}</div>
+        <button type="submit" class="button compact"${map?.travel || view.encounters?.[map?.id] ? ' disabled' : ''}>Relocate selected creatures</button>
+        ${feedback()}
+      </form>
+    </details>
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
@@ -2221,6 +2231,15 @@ document.addEventListener('submit', async (event) => {
   if (formName === 'recover') return recover(form, fields);
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
+  if (formName === 'relocate-group' && isDM()) {
+    if (form.dataset.mapId !== viewedMap()?.id) return;
+    if (await run('relocateGroup', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds'), dx: number('dx'), dy: number('dy') }, form)) {
+      clearDraft(formName);
+      notice('Group relocated.');
+      render();
+    }
+    return;
+  }
   if (formName === 'scene-vision' && isDM()) {
     if (await run('setSceneVision', { mapId: viewedMap()?.id, enabled: fields.has('enabled'), remember: fields.has('remember'), ambient: get('ambient') }, form)) clearDraft(formName);
     return;
