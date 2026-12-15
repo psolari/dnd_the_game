@@ -2327,6 +2327,10 @@ document.addEventListener('submit', async (event) => {
     for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent', 'movable']) {
       if (form.elements.namedItem(key)) payload[key] = fields.has(key);
     }
+    if (form.elements.namedItem('destructible')) {
+      payload.durability = fields.has('destructible')
+        ? { maxHp: number('object-max-hp'), hp: number('object-hp'), ac: number('object-ac') } : null;
+    }
     if (fields.has('trigger-event')) {
       const event = get('trigger-event');
       const effects = fields.getAll('trigger-effect');
