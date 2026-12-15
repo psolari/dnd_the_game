@@ -2,7 +2,7 @@ import { featureResources, rageActive, rageDamage, sneakAttackDice, bardicDie, h
 export function createClassFeaturePanel(root, { run }) {
   root.innerHTML = '<details data-class-features><summary>Class abilities</summary><div data-class-list class="class-feature-list"></div></details>';
   const disclosure = root.querySelector('details'), list = root.querySelector('[data-class-list]');
-  let signature = null, role = null, latest = null, latestMap = null;
+  let signature = null, role = null, latest = null, latestMap = null, latestActor = null;
   const busy = new Set();
   const el = (tag, text, cls) => {
     const node = document.createElement(tag);
@@ -10,12 +10,12 @@ export function createClassFeaturePanel(root, { run }) {
     if (cls) node.className = cls;
     return node;
   };
-  function render(view, map) {
-    latest = view; latestMap = map;
+  function render(view, map, selected) {
+    latest = view; latestMap = map; latestActor = selected;
     const nextRole = view?.previewActorId ? null : view?.role;
     const dm = nextRole === 'dm';
     const actors = nextRole ? (view.actors ?? []) : [];
-    const rows = actors.filter(actor => actor.kind === 'player' && (dm ? actor.mapId === map?.id : actor.id === view.characterId))
+    const rows = actors.filter(actor => actor.kind === 'player' && (dm ? actor.mapId === map?.id && actor.id===selected?.id : actor.id === view.characterId))
       .map(actor => ({ id: actor.id, name: actor.name, hp: actor.hp, maxHp: actor.maxHp, conditions: actor.conditions ?? [],
         rage: rageActive(actor), rageState: actor.rage, rageDamage: rageDamage(actor), sneak: sneakAttackDice(actor),
         sneakEnabled: actor.sneakAttackEnabled === true, bardic: hasBardicInspiration(actor) ? actor.bardicInspiration : null,
@@ -43,7 +43,7 @@ export function createClassFeaturePanel(root, { run }) {
           if (use.disabled || busy.has(key) || (confirmMessage && !window.confirm(confirmMessage))) return;
           busy.add(key); use.disabled = true;
           try { await run(type,{actorId:row.id,...(typeof fields === 'function' ? fields() : fields)}); }
-          finally { busy.delete(key); signature = null; render(latest, latestMap); }
+          finally { busy.delete(key); signature = null; render(latest, latestMap, latestActor); }
         });
         container.append(use);
         return use;
