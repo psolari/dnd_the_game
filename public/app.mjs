@@ -684,7 +684,7 @@ function renderActors() {
       </form>
     </details>
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
-    ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack">
+    ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
       ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
       <button type="submit" class="button compact">Save companion assignment</button>${feedback()}</form>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
@@ -948,7 +948,10 @@ function renderDetail() {
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
-    map?.width, map?.height, inMapEditor() ? view?.mapEditHistory?.[map?.id] : null,
+    map?.width, map?.height, view?.companionIds,
+    isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId]) : null,
+    !isDM() ? view?.actors?.map(entry=>[entry.id,entry.name,entry.kind,entry.hp > 0]) : null,
+    inMapEditor() ? view?.mapEditHistory?.[map?.id] : null,
     ['presets', 'groups'].includes(panel) ? presetPanel.snapshot() : null,
     panel === 'actors' ? [view?.outOfPlay, creatureEditor.snapshot()] : null,
     buildingCategory, buildingId, buildingRotation, storeyTargetId, objectDetail, Object.keys(catalog)]);
@@ -969,7 +972,8 @@ function renderDetail() {
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
       if (entries.length && (formKey !== 'update-actor' || detail.dataset.actor === selectedId)
-        && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)) prior.set(formKey, entries);
+        && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)
+        && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
   }
@@ -2252,7 +2256,7 @@ document.addEventListener('submit', async (event) => {
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
   if (formName === 'assign-companion' && isDM()) {
-    if (selectedActor()?.kind !== 'player' && selectedActor()) {
+    if (selectedActor()?.kind !== 'player' && selectedActor() && form.dataset.actorId === selectedId) {
       if (await run('assignCompanion', { actorId: selectedId, ownerId: get('ownerId') }, form)) clearDraft(formName);
     }
     return;
