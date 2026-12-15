@@ -1,1 +1,2 @@
 .class-feature-list,.class-feature-card,.class-feature-row{display:grid;gap:6px}.class-feature-card{border:1px solid var(--edge);border-radius:7px;background:var(--input);padding:8px;margin-top:7px}.class-feature-row strong{color:var(--gold-light)}.class-feature-row p{margin:0}#class-feature-panel[hidden]{display:none!important}#class-feature-panel summary{cursor:pointer;color:var(--gold-light);font-size:12px;font-weight:650}
+.class-feature-row select { min-width:0; width:100%; } .class-feature-row button { white-space:normal; }
