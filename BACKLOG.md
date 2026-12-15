@@ -30,6 +30,16 @@ When Paolo says **"implement the next steps"**, read this backlog from the lates
 
 If permissions or execution facilities are unavailable, report the blocker and precise verification steps. Do not bypass the workflow. A dependency marked complete only on an unmerged branch is not sufficient.
 
+### Owner-approved independent development mode (15 December 2026)
+
+Paolo explicitly authorises ChatGPT to continue all independent A–D work while Codex credits are unavailable, and to queue the corresponding specialist visual work for Codex. This section supersedes the synchronised round gate and one-ticket-only restrictions in steps 2–4, 6, 8–11 and section 2 while independent mode is active. Both agents still own their original tickets. The round table remains the historical priority plan, not a mutual waiting gate.
+
+- Select the earliest eligible own work, or group genuinely independent tickets into a clearly documented testing batch where this makes progress safer/faster. Record the reason for any reordered ticket; never skip actual dependencies. A missing Codex prerequisite or incompatible in-progress implementation blocks only affected tickets, not unrelated work. Check code and live PRs, not just checkbox names.
+- One active feature branch/PR per agent (a batch may contain multiple scoped tickets, preferably separate commits). Each batch starts from current merged main, with explicit prerequisite checks; related prerequisites within the same batch must be implemented and tested in order. Do not start further dependent branches on unmerged changes. Owner can approve independent additional batches after testing/merging the current one. No direct implementation on main and no agent merges.
+- Mark only actually completed tickets provisionally on the feature branch; leave incomplete work unchecked. Report what remains, exact tests, limitations and any unresolved dependencies. Keep the DM screen current. Update BACKLOG.md and README in the same PR.
+- For each added mechanic needing specialist visual work, add a distinct or explicitly grouped Codex follow-up with mechanical prerequisites, event/state contract, animation acceptance criteria, privacy, reduced-motion and multiplayer tests. Codex resumes at the earliest eligible pending visual priority (F13 first after F05/A04); prioritise new mechanical visual follow-ups over unrelated cosmetic work after their dependencies merge. Keep both queues and counts consistent; never mark visual work complete merely because mechanics are complete.
+- Continue this mode on subsequent owner instructions until Paolo requests the synchronised gate again. No unattended/background execution is implied. Each active implementation batch remains subject to owner testing and merge.
+
 ### Mandatory DM screen maintenance (both agents)
 
 For every implementation ticket and subticket, review the DM screen (`public/dm-screen.mjs`, `public/dm-screen-reference.mjs` and related files) as part of acceptance. Add or update concise licensed rules and condition summaries whenever applicable rules change; add discoverable guidance for new features, DM controls and useful shortcuts (including player-only or cosmetic features where the DM needs to know how they work). Distinguish automated, manual and optional/house-rule behaviour. Keep the reference searchable, accurate, and free of duplicate or obsolete entries. Preserve DM-only permissions and clear private content during player preview and sign-out. Include necessary screen updates and regression/visibility checks in the same feature PR, not a future maintenance ticket. Every PR must state what was updated in the DM screen, or explicitly justify why no update is needed. Both agents must reconcile each other's screen entries when refreshing a branch after the first merge.
@@ -72,7 +82,7 @@ These queues prioritise practical features, minimise overlap and provide depende
 
 ### Development rounds (authoritative pairing)
 
-The round table below is the authoritative progress gate; dependencies and conflict checks may require the two tickets in a round to run sequentially, but do not allow skipping a round. At Paolo's request, F13 has been inserted as a dedicated Codex-only priority round immediately after round 9 (A04/F05); ChatGPT waits during this round. This preserves every previously approved pairing and avoids concurrent changes to combat mechanics while grapple animations are integrated. Rounds 1–9 and 11–37 have two assigned tickets; round 10 and rounds 38–53 are Codex-only. Paolo can explicitly reprioritise by approving a documented update to the round plan.
+Outside owner-approved independent development mode, the round table below is the authoritative progress gate; dependencies and conflict checks may require the two tickets in a round to run sequentially, but do not allow skipping a round. At Paolo's request, F13 has been inserted as a dedicated Codex-only priority round immediately after round 9 (A04/F05); ChatGPT waits during this round. This preserves every previously approved pairing and avoids concurrent changes to combat mechanics while grapple animations are integrated. Rounds 1–9 and 11–37 have two assigned tickets; round 10 and rounds 38–53 are Codex-only. Paolo can explicitly reprioritise by approving a documented update to the round plan.
 
 | Round | ChatGPT | Codex |
 | ---: | --- | --- |
@@ -276,6 +286,6 @@ Each PR must include:
 - Migration/compatibility notes, security/privacy checks and accessibility/performance considerations.
 - Only the agent's completed checkbox in this file, provisional until owner merge; preserve all existing completed checkboxes when refreshing from main.
 
-**Progress is measured from merged main only. Both assigned tickets in a round must be merged before the next round starts.** There are 89 tracked tickets: 36 ChatGPT and 53 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
+**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** There are 89 tracked tickets: 36 ChatGPT and 53 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
 
 The backlog is a development plan, not a live deployment, and no feature in it may be considered approved for merging until Paolo has personally tested it.
