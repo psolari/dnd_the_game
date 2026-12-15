@@ -6,7 +6,8 @@ import { createShortRestActions, shortRestView, interruptShortRest } from './sho
 import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
-import { gameplayTime } from './gameplay-dice.mjs';
+import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
+import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
@@ -339,6 +340,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
+      if (!full && actor.grapple && !actors.some(other => other.id === actor.grapple.sourceId)) actor = { ...actor, grapple: { dc: actor.grapple.dc } };
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
         ...actor, ...activeEmote, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
@@ -351,6 +353,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
         ...(actor.weaponSheathed === true ? { weaponSheathed: true } : {}),
         ...(rules.isRaging(actor) ? { raging: true } : {}),
+        ...(actor.grapple && actors.some(other => other.id === actor.grapple.sourceId) ? { grapple: { sourceId: actor.grapple.sourceId } } : {}),
         ...(isAirborne(actor) ? { altitude } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
@@ -821,6 +824,7 @@ function attackAdvantage(state, actor, target, requested, melee, effects = {}) {
     || conditions.some((condition) => ['blinded', 'restrained', 'paralyzed', 'stunned', 'unconscious'].includes(condition))
     || (conditions.includes('prone') && close) || attackerConditions.includes('invisible');
   const negative = advantageValue(requested) === -1 || threatened || effects.disadvantage
+    || (attackerConditions.includes('grappled') && actor.grapple?.sourceId !== target.id)
     || (conditions.includes('prone') && !close) || Boolean(target.dodging) || conditions.includes('invisible')
     || attackerConditions.some((condition) => ['blinded', 'frightened', 'poisoned', 'prone', 'restrained'].includes(condition));
   return { advantage: Boolean(positive), disadvantage: Boolean(negative) };
@@ -1352,9 +1356,14 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
   for (const [index, point] of path.entries()) {
     const previousPoint = actorPosition(actor);
     if (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point)) break;
+    const dragged = !forced ? heldCreature(state, actor) : null;
+    const dragTo = dragged && dragPoint(map, actor, dragged, point);
+    // Validate the pair before charging movement. Exclude the moving source from
+    // the target's collision test; their new footprints cannot overlap.
+    if (dragged && (!dragTo || !groundStep({ ...state, actors: state.actors.filter(other => other.id !== actor.id) }, map, dragged, dragged, dragTo))) break;
     if (combat) {
-      const cost = flying ? flightMovementCost() : stepCost(map, previousPoint, point,
-        { size: actor.size, prone: actor.conditions?.includes('prone') });
+      const cost = (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost() : stepCost(map, previousPoint, point,
+        { size: actor.size, prone: actor.conditions?.includes('prone') }));
       if (cost > remainingMovement(actor, combat, flying)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
       if (requests.length) {
@@ -1370,6 +1379,14 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     Object.assign(actor, point);
     if (point.altitude === null) delete actor.altitude;
     walked.push(point);
+    if (dragged) {
+      const previous = actorPosition(dragged);
+      clearSeat(dragged);
+      dragged.x = dragTo.x; dragged.y = dragTo.y;
+      dragged.lastMove = { id: randomUUID(), from: previous, path: [actorPosition(dragged)] };
+      triggerTraps(state, map, dragged, previous);
+    }
+    cleanGrapples(state, { distance, incapacitated });
     if (combat) combat.movement = remainingMovement(actor, combat);
     if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
     if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
@@ -1778,7 +1795,10 @@ const sharedActions = {
     requireGame(!overloaded && currentSpeed(actor, combat) > 0,
       overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
     const remaining = combat ? remainingMovement(actor, combat) : Infinity;
-    const { path, cost } = planMove(state, map, actor, destination, { directStep, remaining });
+    const plan = planMove(state, map, actor, destination, { directStep, remaining });
+    const path = plan.path;
+    const dragged = heldCreature(state, actor);
+    const cost = plan.cost + (dragged ? path.length * dragExtra(actor, dragged) : 0);
     requireGame(path.length, 'There is no open path to that square.', 409);
     requireGame(cost <= remaining, `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
     return walkPath(state, combat, map, actor, path);
@@ -1802,6 +1822,80 @@ const sharedActions = {
     return sharedActions.move(state, session, { actorId: actor.id, ...to }, true);
   },
 
+  unarmedControl(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const target = targetFor(state, session, actor, data.targetId);
+    const map = findMap(state, actor.mapId);
+    requireGame(['grapple','push','prone'].includes(data.option), 'Choose grapple, push, or knock prone.');
+    requireGame(actor.id !== target.id && target.hp > 0, 'Choose another living creature.', 409);
+    requireGame(canGrappleSize(actor,target), 'Target must be at most one size larger.', 409);
+    requireGame(!isAirborne(actor) && !isAirborne(target), 'Airborne grappling and shoving require DM adjudication.', 409);
+    checkRange(state, actor, target, 5);
+    confirmAttack(session, actor, target, data);
+    const combat = turnFor(state, actor);
+    requireGame(!combat || combat.action || combat.attacksRemaining > 0, combatResources.action, 409);
+    if (data.option === 'grapple') {
+      requireGame(freeHand(actor) && !heldCreature(state,actor), 'Free a hand or release your current grapple first.', 409);
+      requireGame(!target.conditions?.includes('grappled') && !target.conditionImmunities?.includes('grappled'), 'That target cannot be grappled.', 409);
+      requireGame(!actor.grapple && !heldCreature(state,target), 'Linked grapples require DM adjudication.', 409);
+    }
+    if (data.option === 'prone') requireGame(!target.conditionImmunities?.includes('prone'), 'That target is immune to being prone.', 409);
+    if (combat) {
+      if (combat.action) combat.attacksRemaining = actor.attacksPerAction ?? 1;
+      combat.action = false;
+      combat.attacksRemaining--;
+    }
+    if (rules.isRaging(actor) && !isAlly(actor,target)) extendRage(actor);
+    const dc = grappleDC(actor);
+    const better = ['str','dex'].sort((a,b) => (target.saveBonuses?.[b] ?? rules.abilityModifier(target.abilities?.[b]) + (target.saveIds?.includes(b) ? target.proficiency ?? 2 : 0))
+      - (target.saveBonuses?.[a] ?? rules.abilityModifier(target.abilities?.[a]) + (target.saveIds?.includes(a) ? target.proficiency ?? 2 : 0)))[0];
+    const ability = gameplayDie(target, 'Choose a saving throw against an unarmed manoeuvre', ['grapple-save-choice',better], () => ({ ability: better })).ability;
+    const autoFail = target.conditions?.some(c => ['paralyzed','petrified','stunned','unconscious'].includes(c));
+    const roll = autoFail ? null : rules.abilityCheck(target, { ability, save: true, dc,
+      advantage: ability === 'dex' && target.conditions?.includes('restrained') ? 'disadvantage' : ability === 'dex' && target.dodging ? 'advantage' : 'normal' });
+    const failed = !roll || roll.total < dc;
+    let outcome = failed ? 'fails the save' : 'resists';
+    if (failed && data.option === 'grapple') { applyGrapple(target, actor); clearSeat(target); outcome = 'is grappled'; }
+    if (failed && data.option === 'prone') { target.conditions = [...new Set([...(target.conditions ?? []),'prone'])]; clearSeat(target); outcome = 'falls prone'; }
+    if (failed && data.option === 'push') {
+      const point = pushPoint(actor,target);
+      if (walkPath(state,null,map,target,[point],{forced:true})) outcome = 'is pushed 5 ft';
+      else outcome = 'fails the save, but terrain blocks the push';
+    }
+    const entry = tell(state, actor.name + ' attempts ' + data.option + ': ' + target.name + ' ' + outcome + '.', 'combat',
+      actor.hidden || target.hidden ? session.id : null, roll ? diceEvent('Unarmed manoeuvre · '+ability.toUpperCase()+' save',roll,{summary:'DC '+dc+' · '+outcome}) : undefined);
+    entry.sightActors = [actor.id,target.id];
+  },
+
+  escapeGrapple(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(actor.grapple && actor.conditions?.includes('grappled'), 'There is no tracked grapple to escape.', 409);
+    requireGame(['athletics','acrobatics'].includes(data.skill), 'Choose Athletics or Acrobatics.');
+    const combat = turnFor(state,actor,'action');
+    const dc = actor.grapple.dc;
+    const source = state.actors.find(other=>other.id===actor.grapple.sourceId);
+    const roll = rules.abilityCheck(actor,{skill:data.skill,dc});
+    spend(combat,'action');
+    const passed = roll.total>=dc;
+    if (passed) clearGrapple(actor);
+    const account = playerAccountForCharacter(state,actor.id);
+    const entry = tell(state, actor.name + (passed?' escapes the grapple.':' fails to escape the grapple.'), 'combat', account?.id ?? session.id,
+      diceEvent('Escape grapple',roll,{summary:passed?'Escaped':'Still grappled'}));
+    entry.playerPrivateRoll = true;
+  },
+
+  releaseGrapple(state,session,data) {
+    const actor = controlled(state,session,data.actorId);
+    const target = heldCreature(state,actor);
+    requireGame(target,'No tracked grapple to release.',409);
+    requireGame(!encounterAt(state,actor.mapId)?.reaction,'Resolve the pending reaction first.',409);
+    clearGrapple(target);
+    const entry=tell(state,actor.name+' releases '+target.name+'.','combat',actor.hidden||target.hidden?session.id:null);
+    entry.sightActors=[actor.id,target.id];
+  },
+
   attack(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -1811,7 +1905,8 @@ const sharedActions = {
     confirmAttack(session, actor, target, data);
     const combat = turnFor(state, actor);
     requireGame(!combat || combat.action || combat.attacksRemaining > 0, combatResources.action, 409);
-    const profile = rules.getAttackProfile(actor, { attackId: data.attackId });
+    const profile = rules.getAttackProfile(actor, { attackId: data.attackId, unarmedOnly: data.unarmed === true });
+    requireGame(!heldCreature(state,actor) || !catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'), 'Release the grapple before using a two-handed weapon.',409);
     const range = profile.longRange ?? profile.range ?? 5;
     checkRange(state, actor, target, range);
     if (combat) {
@@ -2389,6 +2484,10 @@ const sharedActions = {
 };
 
 const dmActions = {
+  clearGrapple(state,_session,data) {
+    const actor=findActor(state,data.actorId);
+    requireGame(clearGrapple(actor),'No tracked grapple to clear.',409);
+  },
   ...rollRequestActions.dm,
   ...shortRestActions.dm,
   expireBardicInspiration(state, _session, data) {
@@ -2415,6 +2514,7 @@ const dmActions = {
     const combat = turnFor(state, actor);
     requireGame(currentSpeed(actor, combat, true) >= flightMovementCost(), 'This creature cannot fly under its current conditions.', 409);
     const map = findMap(state, actor.mapId);
+    requireGame(!heldCreature(state,actor), 'Release the grapple before changing altitude.',409);
     const to = flightDestination(map, actor, dz);
     requireGame(to && canFlyStep(map, actor, to, flightOptions(state, map, actor)), 'There is no room to fly or land there.', 409);
     requireGame(!combat || remainingMovement(actor, combat, true) >= flightMovementCost(), 'You do not have enough movement to change altitude.', 409);
@@ -2927,6 +3027,7 @@ function performAction(state, session, data) {
   const priorCharacterId = session.characterId;
   const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
+  cleanGrapples(state,{distance,incapacitated});
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll
