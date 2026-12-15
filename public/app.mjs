@@ -60,12 +60,39 @@ const encounterCalculator = createEncounterCalculator($('#encounter-calculator')
 const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
 const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, catalog });
-const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction, transfer: transferCampaign });
+const parking = $('#control-parking');
+const controlNodes = Object.fromEntries([...parking.children].map(node => [node.id,node]));
+const prepOptions = {run,confirmAction,transfer:transferCampaign};
+const preparationPanel = createPreparationPanel(controlNodes['dm-preparation-panel'], {...prepOptions, heading:'Campaign management',tabs:[['checkpoints','Checkpoints / undo'],['portable','Campaign import / export']]});
+const damagePanel = createPreparationPanel(controlNodes['damage-preparation'], {...prepOptions,heading:'Apply damage',tabs:[['hazards','Apply damage']]});
+const legendaryPanel = createPreparationPanel(controlNodes['legendary-actions'], {...prepOptions,heading:'Legendary actions',tabs:[['legendary-actions','Legendary actions']]});
+const mapPreparation = createPreparationPanel(controlNodes['map-preparation'], {...prepOptions,heading:'Map tools',tabs:[['copy','Duplicate scene'],['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic']]});
+const npcPreparation = createPreparationPanel(controlNodes['npc-preparation'], {...prepOptions,heading:'Creature preparation',tabs:[['npc','NPC generator'],['legendary','Legendary configuration']],getActorId:()=>selectedActor()?.id});
+function mountContextControls() {
+  const prompts = $('#context-prompts');
+  const mount = (id,target) => {
+    const node = controlNodes[id], destination = target || parking;
+    if (node.parentNode !== destination) destination.append(node);
+  };
+  const fullDM = isDM() && !isVisionPreview();
+  const player = view?.role === 'player' && !isVisionPreview();
+  const actions = detail.querySelector('[data-sheet-actions]');
+  const rest = detail.querySelector('[data-sheet-rest]');
+  for (const id of ['grapple-panel','ready-panel','class-feature-panel']) mount(id,actions);
+  mount('short-rest-panel',rest);
+  mount('inspiration-panel',rest || (player && view.inspiration?.some(row=>row.roll||row.awardId) ? prompts : null));
+  mount('turn-notifications',player ? prompts : null);
+  mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
+  if (!fullDM) mount('roll-request-panel',player ? prompts : null);
+  mount('map-preparation',fullDM && inMapEditor() && ['maps','objects'].includes(panel) ? detail.querySelector('.detail-content') : null);
+  mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' ? detail.querySelector('.detail-content') : null);
+}
+const quickRollMode = () => $('#quick-roll-mode').value;
 const turnNotification = createTurnNotification($('#turn-notifications'));
 const coverPreview = createCoverPreview($('#attack-cover'), (path, init) => requestCampaign(path, token, init));
 const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
 $('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
-const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
+const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id), panels: controlNodes, openPanel: (key)=>({combat:damagePanel,campaign:preparationPanel,legendary:legendaryPanel}[key]?.open()) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
@@ -730,7 +757,6 @@ function renderChecks(actor) {
   <form data-form="check" class="form-stack sheet-section">
     ${field('Check or save', `<select name="check"><optgroup label="Ability checks">${scores.map((ability) => option(`ability:${ability.id}`, ability.name)).join('')}</optgroup><optgroup label="Skills">${optionsFor('skills')}</optgroup><optgroup label="Saving throws">${scores.map((ability) => option(`save:${ability.id}`, ability.name)).join('')}</optgroup></select>`)}
     <div class="form-grid">
-      ${field('Roll type', '<select name="advantage"><option value="normal">Normal</option><option value="advantage">Advantage</option><option value="disadvantage">Disadvantage</option></select>')}
       ${field('DC (optional)', '<input name="dc" type="number" min="1" max="40" placeholder="—">')}
     </div>
     ${isDM() ? '<p class="empty">The Secret rolls switch below the Dice panel also applies to sheet checks.</p>' : '<p class="empty">Roll visibility in the Dice panel also applies to sheet checks.</p>'}
@@ -884,13 +910,14 @@ function renderSheet(actor) {
     </details>` : ''}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${player && actor.heroicInspiration ? '<p class="condition-text">★ Heroic Inspiration available</p>' : ''}
+    ${player && sheetTab === 'sheet' ? action(actor.heroicInspiration ? 'Remove Heroic Inspiration' : 'Add Heroic Inspiration', 'set-inspiration', { value: actor.id }) : ''}
     ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? action('Long rest', 'rest', { value: actor.id, icon: 'shield', disabled: Boolean(viewedCombat() || viewedMap()?.travel?.startedAt || actor.hp <= 0) }) : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
     ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}
-    ${sheetTab === 'sheet' ? `<div class="sheet-section">
+    ${sheetTab === 'actions' ? '<div data-sheet-actions></div>' : sheetTab === 'sheet' ? `<div class="sheet-section">
       ${actor.level ? `<p class="empty">${background ? `${escape(background)} · ` : ''}${escape(actor.xp ?? 0)} XP${actor.nextLevelXp ? ` / ${escape(actor.nextLevelXp)}` : ''} · Proficiency ${signed(actor.proficiency ?? 2)}</p>` : ''}
       ${actor.weaponId ? `<p class="empty">Weapon · ${escape(lookupName('weapons', actor.weaponId))}</p>` : ''}
       ${actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map((entry) => title(entry.name || entry.id || entry)).join(', '))}</p>` : ''}
@@ -902,7 +929,7 @@ function renderSheet(actor) {
     ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}</details>` : ''}
     ${actor.resources?.length ? `<section class="sheet-section"><h3>Resources</h3>${sheetFacts(actor.resources.map(resource => [resource.name, `${resource.current}/${resource.max}`]))}</section>` : ''}
     ${journal.some(([, value]) => value) ? `<details><summary>Journal</summary>${sheetFacts(journal)}</details>` : ''}
-    ${actor.specialActions?.length ? `<details><summary>Monster actions for the DM</summary><p class="empty">${escape(actor.specialActions.join(' · '))}</p></details>` : ''}` : sheetTab === 'inventory' ? renderInventory(actor) : renderSpells(actor)}
+    ${actor.specialActions?.length ? `<details><summary>Monster actions for the DM</summary><p class="empty">${escape(actor.specialActions.join(' · '))}</p></details>` : ''}${!isDM() && player ? '<div data-sheet-rest></div>' : ''}` : sheetTab === 'inventory' ? renderInventory(actor) : renderSpells(actor)}
   </div>`;
 }
 
@@ -925,7 +952,7 @@ function renderDMDetail(map, actor, encounter) {
     actors: renderActors,
     groups: () => presetPanel.render(objectUI, list('monsters'), tool, 'groups'),
     travel: () => renderTravelPanel({ view, map, mode: 'play' }, objectUI),
-    sheet: () => actor ? `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}`
+    sheet: () => actor ? `${tabBar([['sheet', 'Sheet'], ['actions', 'Actions'], ['inventory', 'Items'], ['spells', 'Spells']], sheetTab, 'sheet-tab')}${renderSheet(actor)}`
       : '<div class="detail-content"><p class="empty">Select an actor to view their sheet.</p></div>',
   };
   return `${tabBar(tableTabs, panel, 'dm-tab')}${(tools[panel] ?? tools.scene)()}`;
@@ -995,7 +1022,7 @@ function renderDetail() {
     detail.innerHTML = `<div class="detail-content">${panelHeader('Character out of play', 'users')}
       <p class="empty">Ask the Dungeon Master to bring ${escape(name ?? 'your character')} back when you’re ready to rejoin.</p></div>`;
   } else if (!actor) detail.innerHTML = renderCharacterCreation();
-  else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['inventory', 'Items'], ['spells', 'Spells'], ['objects', 'Nearby']], sheetTab, 'sheet-tab')}
+  else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['actions', 'Actions'], ['inventory', 'Items'], ['spells', 'Spells'], ['objects', 'Nearby']], sheetTab, 'sheet-tab')}
     ${sheetTab === 'objects' ? renderNearbyObjects(map?.objects?.filter(object => visibleInRoom(object)), currentActor(), selectedObjectId, objectUI, map) : renderSheet(actor)}`;
   for (const form of detail.querySelectorAll('form')) {
     const formKey = form.dataset.form || form.id;
@@ -1015,6 +1042,7 @@ function renderDetail() {
       if (typeof focusSelection === 'number' && typeof input.setSelectionRange === 'function') input.setSelectionRange(focusSelection, focusSelection);
     } else if (focusedSummary === formKey) form.closest('details')?.querySelector('summary')?.focus({ preventScroll: true });
   }
+  mountContextControls();
   const newConditions = $('.conditions-drawer', detail);
   if (newConditions && conditionsOpen) newConditions.open = true;
   const library = $('.prop-library-grid', detail);
@@ -1154,6 +1182,7 @@ function renderMapControls(combatAnimations = []) {
   else if (combat) hud.innerHTML = `${icon('swords')}<span><strong>Encounter</strong> · Waiting for your turn</span>`;
   else if (actor) hud.innerHTML = `${actorIcon(actor)}<span><strong>${escape(actor.name)}</strong> · ${isDM() ? 'Piloting' : 'Free roam'}</span>`;
   else hud.innerHTML = `${icon('compass')}<span>${isDM() ? 'Dungeon Master' : 'Campaign table'}</span>`;
+  if (!isDM() && actor?.heroicInspiration && !preview) hud.insertAdjacentHTML('beforeend','<span class="inspiration-status" title="Heroic Inspiration available">★ Inspiration</span>');
   if (actor?.stealth && !preview && !travelling) {
     hud.insertAdjacentHTML('beforeend', `<span class="stealth-status">Hiding · DC ${escape(actor.stealth.dc)}</span>`);
   }
@@ -1187,6 +1216,8 @@ function renderMapControls(combatAnimations = []) {
     }));
   }
   if (actor?.seatedAt) buttons.push(action(actor.lyingDown ? 'Get up' : 'Stand up', 'object-stand', { icon: 'arrow' }));
+  if (actor && !preview && !inMapEditor() && !combat) { if (tavernPanel.canOffer()) buttons.push(action('Offer a contest','offer-contest')); }
+  if (actor && !preview && !inMapEditor()) buttons.push(action('Actions','open-actions'));
   if (actor) buttons.push(action('Nearby', 'show-nearby', { icon: 'compass' }));
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
   if (combat && !combat.reaction && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
@@ -1291,12 +1322,12 @@ function render(combatAnimations = []) {
   $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
   $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : editing || preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview' : editing ? 'Map editor'
     : travelling ? 'Travelling' : preparing ? 'DM preparation' : view?.gameplayReview?.waiting ? 'Dice decision pending' : combat?.reaction ? 'Reaction pending' : combat ? 'Turn based' : 'Free roam'}</span>`;
-  $('#game-pause').hidden = !isDM() || preview;
+  $('#game-pause').hidden = true;
   $('#game-pause').textContent = view?.gamePaused ? 'Resume game' : 'Pause game';
   $('#game-paused-banner').hidden = !view?.gamePaused;
   turnNotification.update(view,notice);
-  preparationPanel.update(view,map);
-  tavernPanel.update(view,map,currentActor()||selectedActor(),combat);
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation]) prep.update(view,map);
+  tavernPanel.update(view,map,currentActor(),combat);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
@@ -1329,6 +1360,7 @@ function render(combatAnimations = []) {
   $('#camera-switch').hidden = !currentActor() || editing;
   renderRoster();
   renderDetail();
+  mountContextControls();
   renderMapControls(combatAnimations);
   renderChronicle();
 }
@@ -1448,7 +1480,8 @@ function leave() {
   classFeaturePanel.update(null);
   grapplePanel.update(null);
   readyPanel.update(null);
-  preparationPanel.reset();
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation]) prep.reset();
+  $('#quick-roll-mode').value = 'normal';
   turnNotification.reset();
   tavernPanel.update(null);
   playerCamera = 'follow';
@@ -1555,7 +1588,7 @@ function chooseActor(id) {
 
 async function castAt(targetId) {
   if (!preparedSpell || data('spells', preparedSpell)?.type === 'area-save') return;
-  const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId };
+  const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId, advantage: quickRollMode() };
   const target = actorBy(targetId);
   const spell = data('spells', preparedSpell);
   if (selectedSpellSlot) payload.slotLevel = selectedSpellSlot === 'pact' ? 'pact' : Number(selectedSpellSlot);
@@ -1812,7 +1845,7 @@ async function clickActor(id) {
     selectedId = id;
     renderMapControls();
     const attackId = actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined;
-    run('attack', { actorId: actor.id, targetId: id, attackId, confirmNonHostile });
+    run('attack', { actorId: actor.id, targetId: id, attackId, confirmNonHostile, advantage: quickRollMode() });
     return;
   }
   chooseActor(id);
@@ -2006,7 +2039,7 @@ document.addEventListener('click', async (event) => {
   if (!button || button.disabled) return;
   if (button.dataset.roll) {
     const count = diceQuantity();
-    run('roll', { notation: count === 1 ? button.dataset.roll : `${count}${button.dataset.roll}`, secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
+    run('roll', { notation: count === 1 ? button.dataset.roll : `${count}${button.dataset.roll}`, advantage: count === 1 && button.dataset.roll==='d20' ? quickRollMode() : 'normal', secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
     return;
   }
   const command = button.dataset.action;
@@ -2160,6 +2193,9 @@ document.addEventListener('click', async (event) => {
   if (command === 'hide' || command === 'allow-hide') run('hide', { actorId: value || currentActor()?.id, override: command === 'allow-hide' });
   if (command === 'reveal-stealth') run('revealStealth', { actorId: value });
   if (command === 'object-stand') run('standFromSeat', { actorId: currentActor()?.id });
+  if (command === 'offer-contest') return tavernPanel.open();
+  if (command === 'open-actions') { if (isDM()) { selectedId = currentActor()?.id; panel='sheet'; } sheetTab='actions'; render(); return; }
+  if (command === 'set-inspiration') { const actor=actorBy(value); if (actor?.kind==='player' && (isDM()||actor.id===view.characterId)) return run('setHeroicInspiration',{actorId:actor.id,available:!actor.heroicInspiration}); }
   if (command === 'show-nearby') {
     if (isDM()) notice('Click an object on the map while piloting.');
     else {
@@ -2206,7 +2242,7 @@ document.addEventListener('click', async (event) => {
   if (command === 'stand') run('stand', { actorId: currentActor()?.id });
   if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
   if (command === 'combat-action') run('combatAction', { actorId: currentActor()?.id, action: value });
-  if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value, secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
+  if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value, advantage: quickRollMode(), secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
   if (command === 'weapon-carry') run('setWeaponSheathed', { actorId: currentActor()?.id, sheathed: value === 'sheathe' });
   if (command === 'equip' || command === 'unequip') run('equip', { actorId: displayActor()?.id, itemId: value, remove: command === 'unequip' });
   if (command === 'adjust-spell-slot') {
@@ -2407,7 +2443,7 @@ document.addEventListener('submit', async (event) => {
       ability,
       skill: ability ? undefined : kind,
       save: kind === 'save',
-      advantage: get('advantage'),
+      advantage: quickRollMode(),
       dc: number('dc'),
       secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll(),
     }, form);
