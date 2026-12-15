@@ -17,12 +17,12 @@ export function createGameplayReviewPanel(root, { run, confirmAction }) {
     signature = next;
     root.replaceChildren();
     if (!review?.waiting) return;
-    root.append(el('strong', review.bardic ? 'Bardic Inspiration · Failed D20 Test' : 'Inspiration · Roll decision'));
+    root.append(el('strong', review.saveChoice ? 'Unarmed manoeuvre · Saving throw' : review.bardic ? 'Bardic Inspiration · Failed D20 Test' : 'Inspiration · Roll decision'));
     if (!review.id) {
-      root.append(el('p', 'Waiting for a player to finish a dice decision. The DM can keep the roll or cancel the action.', 'empty'));
+      root.append(el('p', 'Waiting for a player to finish a dice decision. The DM can resolve or cancel the action.', 'empty'));
       return;
     }
-    root.append(el('p', (review.actorName ? review.actorName + ' · ' : '') + review.label + ' · ' + review.total));
+    root.append(el('p', (review.actorName ? review.actorName + ' · ' : '') + review.label + (review.saveChoice ? '' : ' · ' + review.total)));
     root.append(el('p', 'Gameplay is paused until the decision is complete. Only the final result is applied.', 'empty'));
     const choices = el('div', null, 'inspiration-choices');
     const payload = { transactionId: review.id, decisionId: review.decisionId };
@@ -46,6 +46,12 @@ export function createGameplayReviewPanel(root, { run, confirmAction }) {
         } finally { busy.delete(review.decisionId); refresh(); }
       });
       choices.append(node);
+    }
+    if (review.saveChoice) {
+      button('Strength save','decideGameplayRoll',{decision:'str'});
+      button('Dexterity save','decideGameplayRoll',{decision:'dex'});
+      if(review.director)button('Cancel action','cancelGameplayRoll',{},['Cancel manoeuvre?','Cancel action','No attack will be spent.']);
+      root.append(choices);return;
     }
     button(review.director ? 'Keep original for player' : 'Keep original', 'decideGameplayRoll', { decision: 'keep' });
     if (review.director) {
