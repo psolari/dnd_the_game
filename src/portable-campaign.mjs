@@ -1,0 +1,68 @@
+export function portableState(state){
+  const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
+  const s=JSON.parse(JSON.stringify(Object.fromEntries(keys.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]))));
+  s.playerAccounts=Object.fromEntries(Object.entries(s.playerAccounts??{}).map(([id,a])=>[id,{id:a.id,role:a.role,name:a.name,characterId:a.characterId??null,inactiveCharacters:a.inactiveCharacters??[],...(a.removed?{removed:true}:{})}]));
+  return s;
+}
+
+export function validatePortableState(s,tiles,check){
+  const obj=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
+  const arr=(v,n)=>Array.isArray(v)&&v.length<=n;
+  const id=v=>typeof v==='string'&&/^[a-zA-Z0-9_.:-]{1,160}$/.test(v)&&!['__proto__','constructor','prototype'].includes(v);
+  const name=(v,n)=>typeof v==='string'&&v.trim().length>0&&v.length<=n;
+  const point=(m,v)=>obj(v)&&Number.isInteger(v.x)&&Number.isInteger(v.y)&&v.x>=0&&v.y>=0&&v.x<m.width&&v.y<m.height;
+  let nodes=0;
+  function walk(v,depth){
+    check(++nodes<=1000000&&depth<=32,'Campaign exceeds structural limits.');
+    if(v===null||typeof v==='boolean')return;
+    if(typeof v==='number'){check(Number.isFinite(v),'Invalid number.');return;}
+    if(typeof v==='string'){check(v.length<=65536,'Campaign string too long.');return;}
+    check(typeof v==='object','Invalid value.');
+    if(Array.isArray(v)){check(v.length<=100000,'Collection too large.');for(const x of v)walk(x,depth+1);}
+    else for(const [k,x] of Object.entries(v)){check(!['__proto__','constructor','prototype'].includes(k)&&k.length<=200,'Unsafe campaign key.');walk(x,depth+1);}
+  }
+  check(obj(s),'Missing campaign.');walk(s,0);
+  const allowed=new Set(['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary']);
+  check(Object.keys(s).every(k=>allowed.has(k)),'Unrecognised or private campaign field.');
+  check(s.version===1&&name(s.name,120)&&[undefined,1].includes(s.creatureSpaceVersion),'Unsupported save version or invalid name.');
+  check(arr(s.maps,24)&&s.maps.length>0,'Invalid scenes.');
+  const maps=new Map();
+  for(const m of s.maps){
+    check(obj(m)&&id(m.id)&&!maps.has(m.id)&&name(m.name,120),'Invalid or duplicate scene.');
+    check(Number.isInteger(m.width)&&Number.isInteger(m.height)&&m.width>=1&&m.height>=1&&m.width<=48&&m.height<=48,'Invalid dimensions.');
+    check(arr(m.tiles,48)&&m.tiles.length===m.height&&m.tiles.every(row=>Array.isArray(row)&&row.length===m.width&&row.every(t=>tiles.includes(t))),'Invalid terrain.');
+    check(point(m,m.spawn)&&arr(m.objects??[],3000),'Invalid scene spawn or objects.');
+    const ids=new Set();for(const o of m.objects??[]){check(obj(o)&&id(o.id)&&!ids.has(o.id)&&name(o.type,100)&&point(m,o),'Invalid or duplicate scene object.');ids.add(o.id);}
+    check(m.travel?.startedAt==null,'Stop active travel first.');maps.set(m.id,m);
+  }
+  check(maps.has(s.mapId),'Missing active scene.');
+  check(!s.combat&&(!s.encounters||obj(s.encounters)&&!Object.values(s.encounters).some(Boolean)),'End encounters first.');
+  check(arr(s.actors,240)&&arr(s.outOfPlay??[],1000)&&obj(s.playerAccounts??{}),'Invalid actors or accounts.');
+  const seen=new Set(),active=new Set(),owned=new Set(),names=new Set();
+  function actor(a,placed,playerOnly){
+    check(obj(a)&&id(a.id)&&!seen.has(a.id)&&name(a.name,120)&&['player','npc','enemy'].includes(a.kind),'Invalid or duplicate actor.');
+    check(!playerOnly||a.kind==='player','Stored character must be a player.');
+    check(maps.has(a.mapId)&&(!placed||point(maps.get(a.mapId),a)),'Invalid actor scene or position.');
+    check(Number.isFinite(a.hp)&&Number.isFinite(a.maxHp)&&a.hp>=0&&a.maxHp>=1&&a.hp<=a.maxHp&&!a.shortRest?.pendingDie,'Invalid HP or pending rest dice.');
+    seen.add(a.id);if(a.kind==='player'&&placed!==null)active.add(a.id);
+  }
+  for(const a of s.actors)actor(a,true,false);
+  for(const a of s.outOfPlay??[])actor(a,false,true);
+  const accounts=Object.entries(s.playerAccounts??{});check(accounts.length<=128,'Too many player accounts.');
+  for(const [k,a] of accounts){
+    check(obj(a)&&id(k)&&k===a.id&&a.role==='player'&&name(a.name,40)&&Object.keys(a).every(x=>['id','role','name','characterId','inactiveCharacters','removed'].includes(x)),'Invalid account.');
+    const normalized=a.name.normalize('NFKC').trim().toLowerCase();check(!names.has(normalized),'Duplicate player name.');names.add(normalized);
+    check(a.characterId==null||active.has(a.characterId)&&!owned.has(a.characterId),'Invalid character ownership.');
+    if(a.characterId!=null)owned.add(a.characterId);
+    check(arr(a.inactiveCharacters,1000),'Invalid inactive characters.');for(const c of a.inactiveCharacters)actor(c,null,true);
+  }
+  check(seen.size<=1500&&[...active].every(x=>owned.has(x)),'Invalid or unowned player character.');
+  for(const key of ['log','journal','rollRequests','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','musicLibrary'])if(s[key]!==undefined)check(arr(s[key],key==='musicLibrary'?64:5000),'Invalid '+key);
+  check(!(s.rollRequests??[]).some(r=>r?.review),'Resolve roll reviews first.');
+  const tracks=new Set();
+  for(const t of s.musicLibrary??[]){
+    check(obj(t)&&typeof t.id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(t.id)&&!tracks.has(t.id)&&name(t.name,80)&&['.mp3','.ogg','.opus','.wav','.m4a','.flac'].includes(t.extension)&&Object.keys(t).every(k=>['id','name','extension'].includes(k)),'Invalid music metadata.');
+    tracks.add(t.id);
+  }
+  return s;
+}

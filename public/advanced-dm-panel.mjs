@@ -2,7 +2,7 @@ import { propType } from './prop-catalog.mjs';
 const conditions=['blinded','charmed','deafened','frightened','incapacitated','invisible','paralyzed','petrified','poisoned','prone','restrained','stunned','unconscious'];
 const types=['acid','bludgeoning','cold','fire','force','lightning','necrotic','piercing','poison','psychic','radiant','slashing','thunder','untyped'];
 const abilities=['str','dex','con','int','wis','cha'];
-export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render}){
+export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer}){
   const paragraph=s=>body.append(el('p',s,'empty'));
   const pick=(label,rows,value='')=>{
     const wrap=el('label',null,'field');wrap.append(el('span',label));const n=el('select');
@@ -16,6 +16,15 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
   const wait=Boolean(view.gameplayReview?.waiting);
   async function confirmed(title,label,description,type,payload){
     if(await confirmAction(title,label,description))await act(type,payload);
+  }
+  if(tab==='portable'){
+    paragraph('Export versioned JSON including current game content, player ownership, private DM game content and uploaded music. Browser credentials, checkpoints, undo and map-edit history are excluded. Keep exports private and import trusted files only.');
+    paragraph('End combat, stop journeys and resolve pending rolls. Limits: 8 MiB state and 32 MiB combined music. Import replaces this campaign after confirmation, saves a host-side backup and signs out other browsers. Existing music is never overwritten.');
+    button(body,'Export portable campaign',()=>transfer('export'),wait);
+    const file=el('input');file.type='file';file.accept='.json,application/json';file.setAttribute('aria-label','Choose portable campaign JSON');body.append(file);
+    button(body,'Import and replace campaign',async()=>{const selected=file.files?.[0];if(!selected){paragraph('Choose a JSON file first.');return;}const revision=view.revision;
+      if(await confirmAction('Replace the entire campaign?','Replace campaign','Import '+selected.name+', save a server-side backup and sign out all other browsers. Only import a trusted export.'))await transfer('import',selected,revision);
+    },wait);return;
   }
   if(tab==='legendary'){
     paragraph('Configure a DM-controlled creature outside combat. The server tracks action costs, resistance uses and the initiative-20 lair window. Named effects are DM-adjudicated; no attack, damage or save outcome is applied automatically.');

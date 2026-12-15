@@ -19,6 +19,8 @@ const formats = new Map([
   ['.flac', { mime: 'audio/flac', matches: bytes => bytes.toString('ascii', 0, 4) === 'fLaC' }],
 ]);
 
+export function validMusicBytes(extension,bytes){return Boolean(formats.get(extension)?.matches(bytes.subarray(0,128)));}
+
 function musicPath(directory, track) {
   return join(directory, track.id + track.extension);
 }

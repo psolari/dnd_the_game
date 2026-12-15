@@ -1,15 +1,18 @@
 import { createServer } from 'node:http';
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, unlinkSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
-import { dirname, extname, resolve, sep } from 'node:path';
+import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { canStreamSceneMusic, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
-import { discardMusic, receiveMusic, streamMusic, streamSound } from './music-files.mjs';
+import { discardMusic, receiveMusic, streamMusic, streamSound, validMusicBytes } from './music-files.mjs';
 import { musicTrack } from './soundscape.mjs';
+import { portableState, validatePortableState } from './portable-campaign.mjs';
+import { restorable } from './checkpoints.mjs';
+import { TILE_TYPES } from './maps.mjs';
 import { travelDistance } from '../public/travel-route.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
@@ -71,11 +74,10 @@ function sendJson(response, status, body) {
   response.end(data);
 }
 
-async function readJson(request) {
+async function readJson(request, limit = 64 * 1024) {
   if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) {
     throw new GameError('Send a JSON request.', 415);
   }
-  const limit = 64 * 1024;
   if (Number(request.headers['content-length']) > limit) throw new GameError('Request is too large.', 413);
   const chunks = [];
   let size = 0;
@@ -187,6 +189,52 @@ async function staticFile(pathname, request, response) {
   response.end(request.method === 'HEAD' ? undefined : await readFile(file));
 }
 
+const stateLimit=8*1024*1024,audioLimit=32*1024*1024,archiveLimit=56*1024*1024;
+let archiveBusy=false;
+const archiveCheck=(ok,message,status=400)=>{if(!ok)throw new GameError(message,status);};
+const audioPath=t=>join(musicDirectory,t.id+t.extension);
+function ensureIdle(state){archiveCheck(restorable(state)&&!state.combat&&!Object.values(state.encounters??{}).some(Boolean),'End encounters, stop journeys and finish pending rolls/rest dice first.',409);}
+function checkArchiveState(state){archiveCheck(state&&Buffer.byteLength(JSON.stringify(state),'utf8')<=stateLimit,'Campaign exceeds 8 MiB or is missing.',413);return validatePortableState(state,TILE_TYPES,archiveCheck);}
+function exportCampaign(state){
+  ensureIdle(state);const snapshot=checkArchiveState(portableState(state));let total=0;
+  const assets=(snapshot.musicLibrary??[]).map(t=>{
+    const file=audioPath(t);archiveCheck(existsSync(file),'Referenced music is missing.',409);
+    const info=statSync(file);total+=info.size;archiveCheck(info.isFile()&&total<=audioLimit,'Portable music exceeds 32 MiB.',413);
+    const bytes=readFileSync(file);archiveCheck(bytes.length===info.size&&validMusicBytes(t.extension,bytes),'Invalid audio file.',409);
+    return {id:t.id,base64:bytes.toString('base64')};
+  });return {format:'tablebound-portable',version:1,campaign:snapshot,assets};
+}
+function importCampaign(archive,session,token){
+  archiveCheck(archive?.format==='tablebound-portable'&&archive.version===1&&Object.keys(archive).every(k=>['format','version','campaign','assets'].includes(k)),'Unsupported portable campaign format.');
+  const next=checkArchiveState(archive.campaign);
+  archiveCheck(Array.isArray(archive.assets)&&archive.assets.length===(next.musicLibrary??[]).length,'Asset list does not match the campaign.');
+  const tracks=new Map((next.musicLibrary??[]).map(t=>[t.id,t])),assets=[],seen=new Set();let total=0;
+  for(const asset of archive.assets){
+    const track=tracks.get(asset?.id),encoded=asset?.base64;
+    archiveCheck(track&&!seen.has(track.id)&&typeof encoded==='string'&&encoded.length<=Math.ceil(audioLimit/3)*4&&/^[A-Za-z0-9+/]*={0,2}$/.test(encoded),'Invalid asset.');
+    seen.add(track.id);const bytes=Buffer.from(encoded,'base64');total+=bytes.length;
+    archiveCheck(total<=audioLimit&&bytes.toString('base64')===encoded&&validMusicBytes(track.extension,bytes),'Invalid or oversized audio.');
+    const file=audioPath(track);
+    if(existsSync(file))archiveCheck(statSync(file).isFile()&&statSync(file).size===bytes.length&&readFileSync(file).equals(bytes),'Conflicting audio file; use a fresh campaign instead.',409);
+    else assets.push({file,bytes});
+  }
+  next.sessions={[tokenDigest(token)]:{id:session.id,name:session.name,role:'dm',characterId:null}};
+  next.revision=campaign.revision;next.outOfPlay??=[];next.playerAccounts??={};next.encounters??={};next.log??=[];next.journal??=[];next.rollRequests??=[];
+  try{
+    migratePlayerAccounts(next);migrateCreatureSizes(next);
+    for(const actor of [...next.actors,...next.outOfPlay,...Object.values(next.playerAccounts).flatMap(a=>a.inactiveCharacters)])migratePactMagic(actor);
+    JSON.stringify(viewFor(next,next.sessions[tokenDigest(token)]));playerAccountAdminView(next);nextLightExpiry(next);
+    for(const player of Object.values(next.playerAccounts))if(!player.removed)JSON.stringify(viewFor(next,player));
+  }catch{throw new GameError('Campaign failed migration or projection validation. No live data replaced.');}
+  const added=[];
+  try{
+    mkdirSync(dirname(saveFile),{recursive:true,mode:0o700});
+    writeFileSync(saveFile+'.before-import-'+randomUUID()+'.json',JSON.stringify(campaign),{flag:'wx',mode:0o600});
+    if(assets.length)mkdirSync(musicDirectory,{recursive:true,mode:0o700});
+    for(const asset of assets){writeFileSync(asset.file,asset.bytes,{flag:'wx',mode:0o600});added.push(asset.file);}
+    publish(next);
+  }catch(error){if(campaign!==next)for(const file of added){try{unlinkSync(file);}catch{}}throw error;}
+}
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff');
   response.setHeader('Referrer-Policy', 'no-referrer');
@@ -194,6 +242,17 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     const { pathname } = url;
     const accountsRoute = pathname === '/api/admin/accounts';
+    if(pathname==='/api/admin/campaign'&&['GET','POST'].includes(request.method)){
+      const token=bearer(request),seat=sessionFor(token);requireAccountAdmin(seat);
+      rateLimit(commands,'portable:'+seat.id,4,60_000);archiveCheck(!archiveBusy,'Another transfer is running.',409);archiveBusy=true;
+      try{
+        if(request.method==='GET'){sendJson(response,200,exportCampaign(campaign));return;}
+        const data=await readJson(request,archiveLimit),current=sessionFor(token);requireAccountAdmin(current);
+        archiveCheck(data?.confirm===true&&data.expectedRevision===campaign.revision,'Confirm the current revision; reopen import if it changed.',409);
+        ensureIdle(campaign);importCampaign(data.archive,current,token);
+        sendJson(response,200,{view:viewFor(campaign,sessionFor(token))});return;
+      }finally{archiveBusy=false;}
+    }
     if (request.method === 'GET' && pathname === '/health') {
       sendJson(response, 200, { status: 'ok' });
       return;

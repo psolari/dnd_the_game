@@ -1,6 +1,6 @@
 import { generateNpc,npcNotes,makeRecap,createTurnTracker } from './dm-preparation.mjs';
 import { renderAdvancedDm } from './advanced-dm-panel.mjs';
-export function createPreparationPanel(root,{run,confirmAction}) {
+export function createPreparationPanel(root,{run,confirmAction,transfer}) {
   root.innerHTML='<details data-prep-details><summary>DM preparation</summary><div data-prep-body class="class-feature-list"></div></details>';
   const details=root.querySelector('details'),body=root.querySelector('[data-prep-body]');
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -13,8 +13,8 @@ export function createPreparationPanel(root,{run,confirmAction}) {
   async function act(type,payload,after){if(busy||!active)return;const epoch=generation;busy=true;try{const ok=await run(type,payload);if(ok&&active&&epoch===generation)after?.();}finally{if(epoch===generation){busy=false;render();}}}
   function render(){
     body.replaceChildren();if(!active)return;
-    const tabs=el('div',null,'dm-screen-tabs');for(const [key,label] of [['npc','NPC generator'],['copy','Duplicate scene'],['recap','Session recap'],['checkpoints','Checkpoints / undo'],['conditions','Condition durations'],['hazards','Environmental damage'],['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic'],['legendary','Legendary creatures']]){const n=button(tabs,label,()=>{tab=key;render();});n.setAttribute('aria-pressed',String(key===tab));}body.append(tabs);
-    if(['checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render});
+    const tabs=el('div',null,'dm-screen-tabs');for(const [key,label] of [['npc','NPC generator'],['copy','Duplicate scene'],['recap','Session recap'],['checkpoints','Checkpoints / undo'],['conditions','Condition durations'],['hazards','Environmental damage'],['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic'],['legendary','Legendary creatures'],['portable','Campaign import / export']]){const n=button(tabs,label,()=>{tab=key;render();});n.setAttribute('aria-pressed',String(key===tab));}body.append(tabs);
+    if(['checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary','portable'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer});
     if(tab==='npc'){
       body.append(el('p','Generate an original NPC idea, then edit it. Nothing is placed or saved without your approval.','empty'));
       button(body,draft?'Regenerate suggestion':'Generate NPC',()=>{draft=generateNpc();render();});

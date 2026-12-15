@@ -54,7 +54,7 @@ const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
 const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
-const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction });
+const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction, transfer: transferCampaign });
 const turnNotification = createTurnNotification($('#turn-notifications'));
 const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
 $('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
@@ -370,6 +370,27 @@ function connectEvents() {
       }
     }
   };
+}
+
+let transferringCampaign=false;
+async function transferCampaign(mode,file,expectedRevision){
+  if(transferringCampaign||!token||!isDM()||isVisionPreview())return;
+  const currentToken=token;transferringCampaign=true;
+  try{
+    if(mode==='export'){
+      const archive=await request('/api/admin/campaign');
+      if(token!==currentToken||!isDM()||isVisionPreview())return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(archive)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='tablebound-campaign-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Portable campaign exported.');
+    }else{
+      if(!file||file.size>56*1024*1024)throw new Error('Choose a portable JSON file under 56 MiB.');
+      const json=await file.text();
+      if(token!==currentToken||!isDM()||isVisionPreview())return;
+      const archive=JSON.parse(json),result=await request('/api/admin/campaign',{method:'POST',body:JSON.stringify({confirm:true,expectedRevision,archive})});
+      if(token===currentToken){acceptView(result.view);notice('Campaign imported. Other browsers must sign in again.');}
+    }
+  }catch(error){if(token===currentToken)notice(error.message,true);}finally{transferringCampaign=false;}
 }
 
 async function run(type, payload = {}, form) {
@@ -1151,7 +1172,7 @@ function renderMapControls(combatAnimations = []) {
 function navigateDmTool(key, dc) {
   if (!isDM() || isVisionPreview()) return;
   if (key === 'journal') return journalPanel.show();
-  if (['npc','copy','recap','checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary'].includes(key)) return preparationPanel.open(key);
+  if (['npc','copy','recap','checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary','portable'].includes(key)) return preparationPanel.open(key);
   if (key === 'pause') { $('#game-pause').focus(); return; }
   if (key === 'tavern') return tavernPanel.open();
   if (key === 'sound') { $('#open-sound').click(); return; }
