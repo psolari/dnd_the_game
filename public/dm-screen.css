@@ -23,3 +23,6 @@
 .dm-screen-live { min-height: 0; overflow: auto; }
 .dm-screen-live[hidden], .dm-screen-body[hidden] { display: none !important; }
 @media (max-width: 560px) { .dm-screen { width: calc(100vw - 16px); height: 65vh; resize: none; } }
+
+.dm-screen-live .dm-screen-inactive { display: none !important; }
+.dm-screen-live { flex: 1; }
