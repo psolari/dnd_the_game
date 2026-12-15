@@ -2,7 +2,7 @@ import { propType } from './prop-catalog.mjs';
 const conditions=['blinded','charmed','deafened','frightened','incapacitated','invisible','paralyzed','petrified','poisoned','prone','restrained','stunned','unconscious'];
 const types=['acid','bludgeoning','cold','fire','force','lightning','necrotic','piercing','poison','psychic','radiant','slashing','thunder','untyped'];
 const abilities=['str','dex','con','int','wis','cha'];
-export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer}){
+export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId}){
   const paragraph=s=>body.append(el('p',s,'empty'));
   const pick=(label,rows,value='')=>{
     const wrap=el('label',null,'field');wrap.append(el('span',label));const n=el('select');
@@ -26,18 +26,22 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
       if(await confirmAction('Replace the entire campaign?','Replace campaign','Import '+selected.name+', save a server-side backup and sign out all other browsers. Only import a trusted export.'))await transfer('import',selected,revision);
     },wait);return;
   }
-  if(tab==='legendary'){
+  if(tab==='legendary'||tab==='legendary-actions'){
     paragraph('Configure a DM-controlled creature outside combat. The server tracks action costs, resistance uses and the initiative-20 lair window. Named effects are DM-adjudicated; no attack, damage or save outcome is applied automatically.');
     const monsters=actors.filter(a=>a.kind!=='player');
+    if(tab==='legendary'){
     const actor=pick('Legendary creature',[['','Choose creature'],...monsters.map(a=>[a.id,a.name])]);
     const actions=numeric('Actions per turn',3,0,10),resists=numeric('Resistances per long rest',3,0,10);
     const options=field(body,'Action options (name:cost; name:cost)','Tail attack:1; Roar:2',()=>{},{max:720});
     const lair=field(body,'Lair action name (optional)','',()=>{},{max:80});
     const combat=view.encounters?.[map?.id];
     const fill=()=>{const c=monsters.find(a=>a.id===actor.value)?.legendary;actions.value=c?.actions??3;resists.value=c?.resistances??3;options.value=c?c.options.map(o=>o.name+':'+o.cost).join('; '):'Tail attack:1; Roar:2';lair.value=c?.lair??'';};
-    actor.addEventListener('change',fill);
+    actor.addEventListener('change',fill); if(actorId && monsters.some(a=>a.id===actorId)){actor.value=actorId;fill();}
     button(body,'Save configuration',()=>act('configureLegendary',{actorId:actor.value,actions:Number(actions.value),resistances:Number(resists.value),lair:lair.value,options:options.value.split(';').map(s=>s.trim()).filter(Boolean).map(s=>{const i=s.lastIndexOf(':');return {name:s.slice(0,i).trim(),cost:Number(s.slice(i+1))};})}),wait||Boolean(combat));
     button(body,'Remove configuration',()=>act('configureLegendary',{actorId:actor.value,enabled:false}),wait||Boolean(combat));
+    return;
+    }
+    const combat=view.encounters?.[map?.id];
     const window=combat?.legendaryWindow;
     for(const a of monsters.filter(a=>a.legendary)){
       const c=a.legendary;
@@ -157,17 +161,17 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
   paragraph('Apply damage manually to a selected creature. No automatic falling, suffocation or terrain survival system. Choose damage type, dice and optional save; damage uses the normal resistance, immunity and concentration rules.');
   const target=pick('Target',actorOptions);
   const list=[...(view.hazardDefaults??[]),...(view.hazards??[])];
-  const profile=pick('Hazard',[['','Custom'],...list.map(h=>[h.id,h.name])]);
-  const name=field(body,'Name','Environmental hazard',()=>{},{max:60});
-  const dice=field(body,'Damage dice','1d6',()=>{},{max:50});
+  const profile=pick('Damage template',[['','Custom'],...list.map(h=>[h.id,h.name])]);
+  const name=field(body,'Name','Damage',()=>{},{max:60});
+  const dice=field(body,'Damage amount or dice','1d6',()=>{},{max:50});
   const damageType=pick('Damage type',types.map(t=>[t,t]),'bludgeoning');
   const ability=pick('Saving throw',[['','None'],...abilities.map(a=>[a,a.toUpperCase()])]);
   const dc=numeric('DC',12,1,40);
   const success=pick('On successful save',[['half','Half damage'],['none','No damage']],'half');
   profile.addEventListener('change',()=>{const h=list.find(row=>row.id===profile.value);if(!h)return;name.value=h.name;dice.value=h.dice;damageType.value=h.type;ability.value=h.save?.ability??'';dc.value=String(h.save?.dc??12);success.value=h.save?.success??'half';});
   const fields=()=>({name:name.value,dice:dice.value,damageType:damageType.value,save:ability.value?{ability:ability.value,dc:Number(dc.value),success:success.value}:null});
-  button(body,'Apply damage',()=>confirmed('Apply environmental damage?','Apply damage','The selected dice and saving throw will resolve on the server.', 'applyHazard',{actorId:target.value,...fields(),confirm:true}),wait);
-  button(body,'Save as new hazard',()=>act('saveHazard',fields()),wait);
-  button(body,'Update selected saved hazard',()=>{if((view.hazards??[]).some(h=>h.id===profile.value))act('saveHazard',{...fields(),hazardId:profile.value});},wait);
-  button(body,'Delete selected saved hazard',()=>{if((view.hazards??[]).some(h=>h.id===profile.value))confirmed('Delete hazard?','Delete','Removes the saved template.','deleteHazard',{hazardId:profile.value});},wait);
+  button(body,'Apply damage',()=>confirmed('Apply damage?','Apply damage','The selected dice and saving throw will resolve on the server.', 'applyHazard',{actorId:target.value,...fields(),confirm:true}),wait);
+  button(body,'Save damage template',()=>act('saveHazard',fields()),wait);
+  button(body,'Update selected template',()=>{if((view.hazards??[]).some(h=>h.id===profile.value))act('saveHazard',{...fields(),hazardId:profile.value});},wait);
+  button(body,'Delete selected template',()=>{if((view.hazards??[]).some(h=>h.id===profile.value))confirmed('Delete hazard?','Delete','Removes the saved template.','deleteHazard',{hazardId:profile.value});},wait);
 }
