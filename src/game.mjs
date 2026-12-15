@@ -26,7 +26,7 @@ import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurnin
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
 import { endHiding, HIDE_DC, stealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
-import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
+import { canMoveProp, propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
@@ -329,7 +329,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
         id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
-        ...lockView(object,viewer), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
+        ...lockView(object,viewer), ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
         ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
@@ -2545,6 +2545,30 @@ const sharedActions = {
       { label, dc, privateRoll: data.privateRoll === true || actor.hidden, mapId: data.privateRoll === true ? undefined : actor.mapId });
   },
 
+  shiftObject(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    requireGame(!map.travel && !encounterAt(state, map.id), 'Move scenery only on a static scene outside combat.', 409);
+    requireGame(!isAirborne(actor) && !actor.seatedAt, 'Stand on the ground before moving scenery.', 409);
+    const object = visibleObject(state, map, session, data.objectId);
+    requireGame(object.movable === true && canMoveProp(object), 'The DM has not enabled moving this object.', 409);
+    requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight first.', 409);
+    requireGame(!state.actors.some(a => a.seatedAt === object.id), 'Clear the occupant first.', 409);
+    const offsets = { north: [0,-1], east: [1,0], south: [0,1], west: [-1,0] };
+    requireGame(Object.hasOwn(offsets, data.direction), 'Choose a cardinal direction.');
+    const [dx,dy] = offsets[data.direction];
+    const next = { ...object, x: object.x + dx, y: object.y + dy };
+    for (const tile of propTiles(object)) {
+      const x = tile.x + dx, y = tile.y + dy;
+      requireGame(x >= 0 && y >= 0 && x < map.width && y < map.height
+        && elevationAt(map, x, y) === elevationAt(map, tile.x, tile.y), 'Cannot move scenery across an edge or height change.', 409);
+      requireGame(!occupied(state, map.id, x, y), 'The destination is occupied.', 409);
+    }
+    validateObjectPosition(state, map, next);
+    Object.assign(object, next);
+  },
+
   approachObject(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -3310,6 +3334,10 @@ const dmActions = {
       requireGame(!state.actors.some(actor => actor.seatedAt === object.id), 'Ask the occupant to stand before moving the seat.', 409);
       Object.assign(next, coordinates(map, data.x ?? object.x, data.y ?? object.y));
       next.rotation = integer(data.rotation ?? object.rotation, 0, 3, 'Rotation');
+    }
+    if (data.movable !== undefined) {
+      requireGame(typeof data.movable === 'boolean' && (!data.movable || canMoveProp(object)), 'Only eligible furniture and storage can be made moveable.');
+      next.movable = data.movable;
     }
     if (data.name !== undefined) next.name = text(data.name, 60, 'an object name');
     if (data.text !== undefined) next.text = shortText(data.text, 1200, 'description');
