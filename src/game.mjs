@@ -5,7 +5,7 @@ import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
 import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
-import { featureResources, setFeatureRemaining } from '../public/class-features.mjs';
+import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn } from '../public/class-features.mjs';
 import { gameplayTime } from './gameplay-dice.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
@@ -837,10 +837,12 @@ function updateHp(state, actor, value) {
   actor.hp = Math.max(0, Math.min(actor.maxHp, value));
   if (actor.kind !== 'player') return;
   if (previous > 0 && actor.hp === 0) {
+    delete actor.rage;
     actor.deathSaves = { successes: 0, failures: 0, stable: false, dead: false };
     tell(state, `${actor.name} falls unconscious.`, 'combat');
   }
   if (actor.hp > 0) delete actor.deathSaves;
+  if (actor.rage && !rules.canRage(actor)) delete actor.rage;
 }
 
 function hurt(state, target, amount, critical = false, privateTo = null) {
@@ -1279,6 +1281,7 @@ function beginAttack(state, combat, session, actor, target, profile, advantage) 
     advantage: effects?.vex.some(({ source, target: marked }) => source === actor.id && marked === target.id),
     disadvantage: effects?.sap.some(({ target }) => target === actor.id),
   };
+  if (rules.isRaging(actor) && combat?.activeId === actor.id && !isAlly(actor, target)) extendRage(actor);
   const roll = rules.rollAttackCheck(actor, defenseFor(target, combat), profile, {
     distance: distance(findMap(state, actor.mapId), actor, target),
     context: attackAdvantage(state, actor, target, advantage, profile.mode !== 'ranged', mastery),
@@ -1408,6 +1411,8 @@ function endCombat(state, mapId) {
 }
 
 function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
+  const previous = state.actors.find(actor => actor.id === combat.activeId);
+  if (previous?.rage) finishRageTurn(previous);
   let round = combat.round;
   for (let checked = 0; checked < combat.order.length; checked += 1, nextIndex += 1) {
     if (nextIndex === combat.order.length) {
@@ -1467,6 +1472,7 @@ function removeFromEncounter(state, mapId, id) {
 }
 
 function takeCharacterOutOfPlay(state, actor) {
+  delete actor.rage;
   requireGame(actor.kind === 'player', 'Choose a player character.');
   state.actors.splice(state.actors.indexOf(actor), 1);
   delete actor.lastMove;
@@ -1533,6 +1539,16 @@ const sharedActions = {
     const feature = featureResources(actor).find(entry => entry.id === data.featureId);
     requireGame(feature && feature.remaining > 0, 'This class feature is unavailable or expended.', 409);
     requireGame(data.expectedRemaining === feature.remaining, 'The feature uses changed. Refresh before continuing.', 409);
+    if (feature.id === 'rage') {
+      const combat = turnFor(state, actor, 'bonus');
+      requireGame(!rules.isRaging(actor) && rules.canRage(actor), 'Rage is already active or unavailable (including Heavy armor).', 409);
+      requireGame(actor.shortRest?.status !== 'pending', 'Complete or cancel the short rest before raging.', 409);
+      setFeatureRemaining(actor, feature, feature.remaining - 1);
+      spend(combat, 'bonus');
+      startRage(actor);
+      tell(state, actor.name + ' enters Rage.', 'combat', actor.hidden ? session.id : null);
+      return;
+    }
     if (feature.id === 'second-wind') {
       const combat = turnFor(state, actor, 'bonus');
       requireGame(actor.hp < actor.maxHp, 'Your Hit Points are already full.', 409);
@@ -1555,6 +1571,26 @@ const sharedActions = {
       combat.action = true;
       tell(state, actor.name + ' uses Action Surge for one additional non-Magic action.', 'combat', actor.hidden ? session.id : null);
     }
+  },
+
+  maintainRage(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(rules.isRaging(actor), 'Rage is not active.', 409);
+    const combat = turnFor(state, actor, 'bonus');
+    requireGame(combat, 'Outside combat, the DM adjudicates Rage duration.', 409);
+    requireGame(featureResources(actor).find(f => f.id === 'rage')?.level < 15, 'Persistent Rage does not require extension.', 409);
+    spend(combat, 'bonus');
+    extendRage(actor);
+    tell(state, actor.name + ' extends Rage.', 'combat', actor.hidden ? session.id : null);
+  },
+
+  endRage(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(actor.rage, 'Rage is not active.', 409);
+    if (session.role !== 'dm') turnFor(state, actor);
+    delete actor.rage;
+    tell(state, actor.name + ' ends Rage.', 'combat', actor.hidden ? session.id : null);
   },
 
   setTravelWalking(state, session, data) {
@@ -2816,6 +2852,8 @@ function performAction(state, session, data) {
   const priorCharacterId = session.characterId;
   const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
+  // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
+  for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll
     && state.inspirationRolls?.[priorCharacterId]?.id === previousInspiredRoll
     && !['redirectInspiration', 'setWeaponSheathed', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);

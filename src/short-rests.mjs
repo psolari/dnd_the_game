@@ -94,6 +94,7 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
       return actor;
     });
     for (const actor of actors) {
+      delete actor.rage;
       actor.shortRest = { id: randomUUID(), status: 'pending', spent: 0, healed: 0 };
       tell(state, actor.name + ' is granted a short rest.', 'system', accountFor(state, actor).id);
     }

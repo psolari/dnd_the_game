@@ -1,5 +1,5 @@
 import { gameplayDie } from './gameplay-dice.mjs';
-import { recoverClassFeatures } from '../public/class-features.mjs';
+import { recoverClassFeatures, rageActive, rageAllowed, rageDamage } from '../public/class-features.mjs';
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 import { homebrewCreatures } from './homebrew-creatures.mjs';
@@ -210,6 +210,10 @@ function impairedByArmor(actor) {
   return [actor.armorId, actor.shieldId].some(id => !ownsArmorProficiency(actor, byId.armor.get(id)));
 }
 
+export function heavyArmor(actor) { return byId.armor.get(actor.armorId)?.group === 'heavy'; }
+export function isRaging(actor) { return rageActive(actor, heavyArmor(actor)); }
+export function canRage(actor) { return rageAllowed(actor, heavyArmor(actor)); }
+
 export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal' } = {}) {
   const relevantSkill = byId.skills.get(skill);
   const id = String(relevantSkill?.ability ?? ability ?? 'str').toLowerCase();
@@ -221,7 +225,9 @@ export function abilityCheck(actor, { ability, skill, save = false, advantage = 
   const bonus = expert ? actor.proficiency * 2 : trained ? actor.proficiency : 0;
   const impediment = (skill === 'stealth' && byId.armor.get(actor.armorId)?.stealthDisadvantage)
     || (['str', 'dex'].includes(id) && impairedByArmor(actor));
-  const adjusted = impediment ? (advantageValue(advantage) > 0 ? 0 : -1) : advantage;
+  const positive = advantageValue(advantage) > 0 || (id === 'str' && isRaging(actor));
+  const negative = Boolean(impediment) || advantageValue(advantage) < 0;
+  const adjusted = Number(positive) - Number(negative);
   const label = save ? `${id.toUpperCase()} save` : relevantSkill?.name ?? `${id.toUpperCase()} check`;
   return d20(Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0), adjusted, actor, label);
 }
@@ -450,6 +456,7 @@ export function awardXp(actor, amount) {
 
 export function longRest(actor) {
   recoverClassFeatures(actor, true);
+  delete actor.rage;
   actor.hp = actor.maxHp;
   actor.slots = { ...actor.maxSlots };
   if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
@@ -526,7 +533,8 @@ export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = 
     && (!actor.armorId || actor.armorId === 'unarmored')
     && ((weapon.group === 'martial' && weapon.mode === 'melee' && weapon.properties.includes('light')) || weapon.id === unarmed.id
       || (weapon.group === 'simple' && weapon.mode === 'melee' && !weapon.properties.some(property => ['heavy', 'two-handed'].includes(property))));
-  const ability = weapon.properties.includes('finesse') || monkWeapon ? Math.max(dex, str) : weapon.mode === 'ranged' ? dex : str;
+  const abilityId = weapon.properties.includes('finesse') || monkWeapon ? (str >= dex ? 'str' : 'dex') : weapon.mode === 'ranged' ? 'dex' : 'str';
+  const ability = abilityId === 'str' ? str : dex;
   let dice = twoHanded && !actor.shieldId ? weapon.twoHandedDamage ?? weapon.damage : weapon.damage;
   if (monkWeapon) {
     const martialDie = actor.level >= 17 ? 12 : actor.level >= 11 ? 10 : actor.level >= 5 ? 8 : 6;
@@ -543,7 +551,7 @@ export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = 
     range: thrownMelee ? weapon.throwRange : reach, longRange: thrownMelee ? weapon.throwLongRange : weapon.longRange,
     mode: thrownMelee ? 'ranged' : weapon.mode, reach,
     mastery: actor.masteredWeaponIds?.includes(weapon.id) ? weapon.mastery : undefined,
-    ability, burdenedByHeavyWeapon: weapon.properties.includes('heavy') && (weapon.mode === 'ranged' ? dex : str) < 1,
+    ability, abilityId, burdenedByHeavyWeapon: weapon.properties.includes('heavy') && (weapon.mode === 'ranged' ? dex : str) < 1,
   };
 }
 
@@ -552,21 +560,21 @@ function matchesDamage(entries, part, magical) {
     || (entry.includes('nonmagical') && !magical && entry.split(' from ')[0].includes(part)));
 }
 
-function applyDamageDefenses(target, part, raw, magical) {
+export function applyDamageDefenses(target, part, raw, magical = false) {
   if (matchesDamage(target.immunities, part, magical)) return 0;
   let damage = Math.max(0, raw);
-  if (matchesDamage(target.resistances, part, magical)) damage = Math.floor(damage / 2);
+  if (matchesDamage(target.resistances, part, magical) || (isRaging(target) && ['bludgeoning','piercing','slashing'].includes(part))) damage = Math.floor(damage / 2);
   if (matchesDamage(target.vulnerabilities, part, magical)) damage *= 2;
   return damage;
 }
 
-function rollDamage(parts, target, { critical = false, multiplier = 1, magical = false, roller } = {}) {
+function rollDamage(parts, target, { critical = false, multiplier = 1, magical = false, roller, flatBonus = 0 } = {}) {
   let damage = 0;
   const diceGroups = [];
-  for (const part of parts) {
+  for (const [index, part] of parts.entries()) {
     const roll = rollDice(part.dice, { critical, label: `Damage · ${part.type}`, roller });
     diceGroups.push(...roll.diceGroups);
-    damage += applyDamageDefenses(target, part.type, Math.floor(roll.total * multiplier), magical);
+    damage += applyDamageDefenses(target, part.type, Math.floor((roll.total + (index === 0 ? flatBonus : 0)) * multiplier), magical);
   }
   return { damage, diceGroups };
 }
@@ -591,12 +599,13 @@ export function resolveAttack(actor, target, options = {}) {
   const profile = options.profile ?? getAttackProfile(actor, options);
   const roll = options.roll ? againstArmor(options.roll, target) : rollAttackCheck(actor, target, profile, options);
   const grazed = !roll.hit && profile.mastery === 'graze';
-  const damageRoll = roll.hit ? rollDamage(profile.damage, target, { ...roll, roller: actor }) : null;
+  const rageBonus = roll.hit && profile.abilityId === 'str' && isRaging(actor) ? rageDamage(actor) : 0;
+  const damageRoll = roll.hit ? rollDamage(profile.damage, target, { ...roll, roller: actor, flatBonus: rageBonus }) : null;
   const damage = damageRoll?.damage ?? (grazed ? applyDamageDefenses(target, profile.damage[0]?.type, profile.ability, false) : 0);
   const diceGroups = [...roll.diceGroups, ...(damageRoll?.diceGroups ?? [])];
   const label = `${actor.name} uses ${profile.name} against ${target.name}`;
   const check = `d20 [${roll.rolls.join(', ')}] ${sign(roll.modifier)} = ${roll.total} vs AC ${target.ac}`;
-  const result = roll.hit ? `${roll.critical ? 'critical hit' : 'hit'} for ${damage} damage`
+  const result = roll.hit ? `${roll.critical ? 'critical hit' : 'hit'} for ${damage} damage${rageBonus ? ` (includes Rage +${rageBonus} before defenses)` : ''}`
     : grazed ? `miss, Graze deals ${damage} damage` : 'miss';
   const masteryNotes = {
     cleave: 'Cleave can strike one more nearby creature this turn.',
@@ -664,6 +673,7 @@ function spellDamage(actor, target, spell, slot, { critical = false, multiplier 
 }
 
 export function prepareSpell(actor, target, spellId, options = {}) {
+  if (isRaging(actor)) throw new Error('You cannot cast spells while raging.');
   const spell = byId.spells.get(spellId);
   if (!spell || !actor.spellIds?.includes(spellId)) throw new Error('This spell is not available to this character.');
   if (impairedByArmor(actor)) throw new Error('Remove any armor or shield you cannot use proficiently before casting.');
