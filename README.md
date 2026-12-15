@@ -290,6 +290,29 @@ Expand **Unarmed manoeuvres**, select a creature, and choose Grapple, Shove 5 ft
 
 Moving on the ground while holding a creature drags it by the same tile offset, validating both footprints and terrain before moving. Each 5 ft step costs an additional 5 ft unless the target is Tiny or two or more size categories smaller. Forced movement does not provoke opportunity attacks for the dragged or shoved target. A blocked shove does not move the target; a blocked drag stops before overlap. Shove/prone/escape, release, removal, size/equipment changes, separation beyond reach or incapacitation can end a tracked grapple as appropriate. Aerial manoeuvres, carrying across changes in elevation, multi-grapples, grappling unconscious creatures at 0 HP, and exceptional weapon/monster features are DM-adjudicated; automatic altitude changes while holding a creature are blocked until release. Opportunity-attack grapple/shove variants and Monk alternative grapple DCs remain manual. The DM can adjust positions and conditions with existing controls. No new automatic time progression. 
 
+### Independent DM preparation and session tools
+
+Expand **DM preparation** in the left rail or use the DM screen shortcuts. The NPC generator makes editable original fictional names, occupations, appearances, personality and motivation suggestions with body/accent colours. Nothing is saved or placed automatically. Save a private journal note, or confirm placement of a Commoner at chosen open grid coordinates; notes and colours are included in the placement. These are suggestions, not NPC AI. The generated descriptive appearance is a note, not a procedural clothing editor.
+
+Duplicate scene clones the viewed static floor group with fresh map/object IDs, remapped internal door/trigger/stair links and stopped/remapped emitters. External destinations are cleared rather than linked to the original. Actors, encounter state, journal, exploration and undo history are not copied. Active audio and fuel clocks do not duplicate. The original and current party scene stay unchanged; scrolling travel routes must be created separately. This copies the current object state and contents, so review loot/locks before using the copy.
+
+**Pause game** is a persisted campaign-wide DM control. All player action submissions except chat, including movement/spell previews, are blocked at the server while paused. Players may reconnect; pending decisions can be resolved by the DM where the existing rules permit, and the DM can resume even during a pending decision. Existing DM controls still obey their own permissions/reaction rules. This is not a global time freeze: existing wall-clock effects, audio and scrolling travel continue unless independently stopped. The table shows a pause banner.
+
+Players see current/upcoming visible initiative order in **Turn notifications**, with optional visual messages (local browser preference). No audio notification is added; hidden initiative positions are not exposed. Repeated views and initial reconnects do not repeat the notification.
+
+Session recap builds an editable deterministic draft from selected retained unrestricted Chronicle events and shared journal entries. Private rolls, DM-only and audience-limited events, and area-result events are excluded. It is intentionally not a full archival transcript. Select entries, build/edit the draft, save privately in the journal and review before explicitly sharing via the existing journal controls. No external AI or automatic publication.
+
+### Tavern activities
+
+Expand **Tavern activities**. Invite another nearby visible creature within 5 feet outside combat; player characters accept or decline their own invitation and the DM controls NPC participants. Both must consent before an activity begins. One active invitation or activity per character. Participants or the DM can cancel, and an active activity cancels when participants are no longer eligible (separation, combat, travel, incapacitation, removal or visibility loss). No automatic NPC decisions, rewards, wagers, item transfer or stat changes.
+
+- Dice match: each participant rolls server-side 2d6 in each of three rounds, revealed after both play; higher total wins the round, draws allowed.
+- Card match: server securely shuffles a 52-card deck and deals three cards to each participant. Choose one private card per round; only after both choose are faces revealed and ranks compared. Player hands are not exposed to other participants or to the DM; DM sees only NPC hands they control. Best score after three rounds wins or draws.
+- Arm wrestling: the DM chooses an optional opposed Strength-check resolution or declares an outcome/draw.
+- Drinking contest: each participant needs ale in inventory or an available nearby tankard to join. The DM adjudicates the consensual roleplay outcome. Contest play itself never consumes ale, causes drunkenness or changes HP, resources or stats; normal Drink ale interaction remains separate.
+
+Activities are persisted and private to participants (subject to scene visibility) and DM oversight. Old saves default to no games. Stale/duplicate play is rejected. Recent ended activities are bounded; game state is separate from combat. Specialised character animations are queued as F15; current controls show committed status, rounds and results. Existing class-ability visuals are queued as F14. Both follow F13 in the independent Codex priority queue.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.

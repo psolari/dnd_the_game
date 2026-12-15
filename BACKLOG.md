@@ -32,7 +32,7 @@ If permissions or execution facilities are unavailable, report the blocker and p
 
 ### Owner-approved independent development mode (15 December 2026)
 
-Paolo explicitly authorises ChatGPT to continue all independent A–D work while Codex credits are unavailable, and to queue the corresponding specialist visual work for Codex. This section supersedes the synchronised round gate and one-ticket-only restrictions in steps 2–4, 6, 8–11 and section 2 while independent mode is active. Both agents still own their original tickets. The round table remains the historical priority plan, not a mutual waiting gate.
+Paolo explicitly authorises ChatGPT to continue all independent A–D work while Codex credits are unavailable, and to queue the corresponding specialist visual work for Codex. This section supersedes the synchronised round gate and one-ticket-only restrictions in steps 2–4, 6, 8–11 and section 2 while independent mode is active. Both agents still own their original tickets. The round table remains the historical priority plan, not a mutual waiting gate. Independent-mode follow-ups F14 and F15 appear in the Codex queue and ticket list, rather than being inserted into that historical table.
 
 - Select the earliest eligible own work, or group genuinely independent tickets into a clearly documented testing batch where this makes progress safer/faster. Record the reason for any reordered ticket; never skip actual dependencies. A missing Codex prerequisite or incompatible in-progress implementation blocks only affected tickets, not unrelated work. Check code and live PRs, not just checkbox names.
 - One active feature branch/PR per agent (a batch may contain multiple scoped tickets, preferably separate commits). Each batch starts from current merged main, with explicit prerequisite checks; related prerequisites within the same batch must be implemented and tested in order. Do not start further dependent branches on unmerged changes. Owner can approve independent additional batches after testing/merging the current one. No direct implementation on main and no agent merges.
@@ -78,7 +78,7 @@ These queues prioritise practical features, minimise overlap and provide depende
 
 **ChatGPT order:** B04 → B05 → B06 → A01 → A03 → B01 → B03 → A02 → A04 → A05 → A06 → A08 → A07 → A09 → A10 → D01 → D02 → D03 → D04 → B02 → B07 → B08 → B09 → B10 → B11 → B12 → B13 → C01 → C09 → C02 → C03 → C04 → C05 → C06 → C07 → C08.
 
-**Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F13 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
+**Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F13 → F14 → F15 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
 
 ### Development rounds (authoritative pairing)
 
@@ -142,6 +142,12 @@ Outside owner-approved independent development mode, the round table below is th
 
 To start, Paolo can tell both agents **"Implement the next steps"**. In round 1, B04 and G01 may be developed concurrently on separate branches, subject to the overlap check. After Paolo merges both, the same instruction starts round 2.
 
+### Independent-mode batch record (provisional until owner merge)
+
+- Batch 1 — `feature/chatgpt-independent-dm-tools`: B02, B09, B11, B12, B13 and D01–D04. Reordered these nine independent tickets to deliver cohesive preparation/session tools and consent-based recreation without touching the specialised animation or combat-reaction pipelines. No Codex prerequisites; A04 is merged. All implementation checkboxes remain provisional until the owner merges this batch. Static map groups duplicate; scrolling travel routes are explicitly unsupported. Turn notifications are visual-only and based on the visible order. Recap uses retained unrestricted history and shared journal entries. Tavern games are two-creature, free-roam, no-stakes activities; drinking is roleplay only.
+- Animation follow-ups F14 and F15 are appended to the independent Codex priority queue after F13. F14 addresses already-merged A02; F15 requires this batch merged. B02/B09/B11/B12/B13 are editing, preparation or UI tools and do not require character animations; the turn/pause indicators are included in this batch.
+- A05, A06, A08, A07, A09, A10, B07, B08, B10 and C01–C09 remain unchecked. They are not all Codex-blocked: they remain work for subsequent owner-approved batches. Preserve true dependencies (for example B08 requires B07 or compatible restoration, and C02/C03/C04 require their stated prerequisites). No claim of all remaining work being complete.
+
 ## 3. ChatGPT-owned tickets (36)
 
 ### A — D&D mechanics (10)
@@ -169,18 +175,18 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 ### B — DM tools (13)
 
 - [x] **B01 — Encounter difficulty calculator.** Use 2024 encounter XP budgets for selected party levels and chosen enemy groups; clearly label estimates and manual adjustments. No random generation.
-- [ ] **B02 — NPC generator.** Generate editable suggested names, appearances, occupations, personalities and characteristics from original/licensed data; preview before DM saves/places anything. No automatic NPC placement or behaviour.
+- [x] **B02 — NPC generator.** Generate editable suggested names, appearances, occupations, personalities and characteristics from original/licensed data; preview before DM saves/places anything. No automatic NPC placement or behaviour.
 - [x] **B03 — DM screen.** Dedicated quick-reference panel for licensed rules, campaign notes, DCs, conditions and frequent controls; accessible during play without disclosing DM-only information.
 - [x] **B04 — Request a roll.** DM selects player(s), ability/skill/save/custom dice, advantage/disadvantage and optional private DC; player receives actionable prompt, server resolves dice and reports result to intended recipients. Prevent duplicate submissions, handle reconnects and permit cancellation. Foundation for B05/B06.
 - [x] **B05 — Secret dice rolls.** DM can roll privately and optionally reveal later; enforce server-side visibility across logs, event streams and reloads. Also support private requested rolls. Player-controlled public/private toggle for voluntary dice and sheet checks; private results visible only to the rolling account and DM, independent of DM-requested roll settings. Depends on B04.
 - [x] **B06 — Group checks.** Request the same roll from selected party members, track individual results and optionally show group outcome under 2024 rules; DM can adjudicate. Depends on B04/B05.
 - [ ] **B07 — Session checkpoints.** Named snapshots with creation time, restore confirmation and safety backup; preserve campaign, actors, journal, scenes, relevant assets and permissions. DM only. Test restore/reload and avoid exposing secrets.
 - [ ] **B08 — Combat undo.** Undo recent combat action(s) with authoritative state restoration of HP, movement, slots, resources, conditions, initiative and related log/events; block unsafe undo across conflicting changes. DM only; depends on B07 or compatible transaction infrastructure.
-- [ ] **B09 — Scene duplication.** Clone scene terrain, objects and settings with fresh IDs; correctly remap internal links and handle external links/floors explicitly. Do not duplicate active player characters or combat by default.
+- [x] **B09 — Scene duplication.** Clone scene terrain, objects and settings with fresh IDs; correctly remap internal links and handle external links/floors explicitly. Do not duplicate active player characters or combat by default.
 - [ ] **B10 — Campaign import/export.** Versioned portable export and validated import with asset handling, safe limits, migration, backup and DM confirmation; exclude active authentication tokens and secrets. Never overwrite live data without explicit confirmation. Coordinate with B07.
-- [ ] **B11 — Pause game.** DM pause/resume prevents player movement and interactions at server level while retaining appropriate DM controls and communication. Specify scope for split parties and restore cleanly on reconnect.
-- [ ] **B12 — Turn notifications.** Current/upcoming turn indicators and optional visual/audio notification; respect user volume/preferences and separate encounters. Avoid repeated notifications on refresh.
-- [ ] **B13 — Session recap.** Generate an editable, preferably deterministic draft from selected session history and journal entries; DM reviews before sharing. No external AI service required, no invention of events, no disclosure of private notes.
+- [x] **B11 — Pause game.** DM pause/resume prevents player movement and interactions at server level while retaining appropriate DM controls and communication. Specify scope for split parties and restore cleanly on reconnect.
+- [x] **B12 — Turn notifications.** Current/upcoming turn indicators and optional visual/audio notification; respect user volume/preferences and separate encounters. Avoid repeated notifications on refresh.
+- [x] **B13 — Session recap.** Generate an editable, preferably deterministic draft from selected session history and journal entries; DM reviews before sharing. No external AI service required, no invention of events, no disclosure of private notes.
 
 ### C — Environment / trigger logic (9)
 
@@ -196,12 +202,12 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 
 ### D — Recreational flavour (4)
 
-- [ ] **D01 — Tavern dice games.** Optional player-initiated recreational dice activity, server-resolved and visible to participants; no automatic rewards, wager transfers or character-stat changes.
-- [ ] **D02 — Tavern card games.** Optional simple shared card activity with fair server-side shuffle, private hands and participant permissions; no automatic rewards or wagers.
-- [ ] **D03 — Arm wrestling.** Optional consenting player/NPC contest, with DM choosing whether to use checks and declaring outcome if desired; no automatic injury, progression or reward.
-- [ ] **D04 — Drinking contests.** Extend existing ale interaction with optional consensual contest; reuse existing reduced-motion settings, no new progression, stat penalties or automatic rewards.
+- [x] **D01 — Tavern dice games.** Optional player-initiated recreational dice activity, server-resolved and visible to participants; no automatic rewards, wager transfers or character-stat changes.
+- [x] **D02 — Tavern card games.** Optional simple shared card activity with fair server-side shuffle, private hands and participant permissions; no automatic rewards or wagers.
+- [x] **D03 — Arm wrestling.** Optional consenting player/NPC contest, with DM choosing whether to use checks and declaring outcome if desired; no automatic injury, progression or reward.
+- [x] **D04 — Drinking contests.** Extend existing ale interaction with optional consensual contest; reuse existing reduced-motion settings, no new progression, stat penalties or automatic rewards.
 
-## 4. Codex-owned tickets (53)
+## 4. Codex-owned tickets (55)
 
 ### E — Combat and magical effects (10)
 
@@ -216,7 +222,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - [ ] **E09 — Death animations.** Appropriate collapse/defeat poses; distinguish unconscious/downed PCs from dead actors, restore on healing/revival and preserve visibility/footprints. No automatic corpse looting.
 - [ ] **E10 — Ghost spectator mode.** Optional DM-enabled spectator camera for dead characters only; restrict to DM-authorised visibility and scene, no movement/interaction or hidden data leak. Can disable immediately. Depends on E09.
 
-### F — Character animations and customisation (13)
+### F — Character animations and customisation (15)
 
 All interactions in this section are cosmetic except existing underlying actions. Reuse procedural models, miniature preview, avatar style, prop and motion systems. Sync visible animations to authorised observers; allow interruption; handle creature/model compatibility and reduced motion. Follow the mandatory combat animation and visual feedback requirement above.
 
@@ -234,6 +240,9 @@ All interactions in this section are cosmetic except existing underlying actions
 - [ ] **F12 — Playable instruments.** Select lute/flute/drum or other supported instrument and perform animation with original/licensed sounds; stop on demand, positional sound where available; no automatic Bardic Inspiration or bonuses. Depends on G01.
 
 - [ ] **F13 — Grapple and shove animations (priority).** Depends on A04 merged on main. Reuse the existing server-authoritative unarmed manoeuvre outcomes, tracked grapple state and movement events. Provide distinct, coordinated character animations: grapple attempt (reach towards defender), successful grapple (sustained holding/restraint pose), failed attempt (defender resists or pushes away), dragging (both characters move together while held), shove (push and target stumble in the actual resolved direction/distance, including blocked shove feedback), knock prone (fall into the existing prone pose), successful escape (break free), failed escape (remain held), and voluntary release or automatic grapple cleanup (return to appropriate normal/condition pose). Make player-initiated and DM-controlled/NPC manoeuvres equally visible to authorised observers. Pending save/Inspiration choices must not appear as a committed success; cancelled actions must clear any anticipation. Derive persistent poses from the current authoritative grapple/condition state after reconnect, and play transient animations once per committed event, not on every view update. Handle different creature sizes/footprints, humanoid and non-humanoid models with safe fallback, sheathed equipment, collision, interrupted moves, blocked dragging, death/incapacitation, scene transfers, removal and simultaneous combat. Respect hidden actors, split scenes, reduced motion and performance. Do not add mechanical effects, change A04 eligibility, force movement, delay gameplay resolution, or reveal private roll details. Reuse licensed/original visual assets only. Update the DM screen and README with the visual behaviour and manual limitations. Add regression tests for state-to-animation mapping, event deduplication, cleanup, privacy and compatibility; browser acceptance with DM and two players covering all outcomes, reconnect, cancelled decisions and reduced motion. **Schedule: round 10, immediately after A04 and F05 merge; no later ticket starts until F13 is merged.**
+
+- [ ] **F14 — Class ability visual feedback (priority).** Depends on A02 merged. Add distinct original/licensed visual cues for Second Wind (healing), Action Surge, Rage activation/ongoing pose/end, Sneak Attack on qualifying committed hits, Bardic Inspiration grant/received die/spend and relevant recovery. Do not change class resource limits, actions, damage, rolls, or disclose private results. Persistent visual state follows authorised actor projection; transient effects deduplicated from committed events, never played as success for pending/cancelled decisions. Respect supported creature models, weapon visibility, conditions, scene boundaries, hidden actors, reduced motion and sound settings. DM screen guidance, regression and DM/two-player browser tests. Independent-mode priority after F13.
+- [ ] **F15 — Tavern activity animations (priority).** Depends on D01–D04 merged. Add coordinated two-participant dice rolling, private card dealing/selection and simultaneous reveal, arm-wrestling start/effort/win/draw/end, and optional roleplay tankard/cheer poses for drinking contests. Reuse the persisted tavernGames projection (id, mapId, participants, status, version, round, playedIds, rounds, winner) and existing procedural motion; render only authorised, committed states and outcomes. Card faces must remain private until both plays resolve; never expose private hands to another player or DM, never animate an unaccepted invitation as an active game. Respect cancellation, movement, combat start, scene transfer, visibility, unsupported models and reduced motion; clean up on reconnect and avoid replaying transient events. No wagers, rewards, intoxication/stat changes, item consumption, forced seating or automatic NPC play. Add DM screen guidance and multiplayer/browser tests including private card choice and cancellation. Independent-mode priority after F14.
 
 ### G — Audio and environmental immersion (7)
 
@@ -286,6 +295,6 @@ Each PR must include:
 - Migration/compatibility notes, security/privacy checks and accessibility/performance considerations.
 - Only the agent's completed checkbox in this file, provisional until owner merge; preserve all existing completed checkboxes when refreshing from main.
 
-**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** There are 89 tracked tickets: 36 ChatGPT and 53 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
+**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** There are 91 tracked tickets: 36 ChatGPT and 55 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
 
 The backlog is a development plan, not a live deployment, and no feature in it may be considered approved for merging until Paolo has personally tested it.
