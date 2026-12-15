@@ -34,6 +34,10 @@ If permissions or execution facilities are unavailable, report the blocker and p
 
 For every implementation ticket and subticket, review the DM screen (`public/dm-screen.mjs`, `public/dm-screen-reference.mjs` and related files) as part of acceptance. Add or update concise licensed rules and condition summaries whenever applicable rules change; add discoverable guidance for new features, DM controls and useful shortcuts (including player-only or cosmetic features where the DM needs to know how they work). Distinguish automated, manual and optional/house-rule behaviour. Keep the reference searchable, accurate, and free of duplicate or obsolete entries. Preserve DM-only permissions and clear private content during player preview and sign-out. Include necessary screen updates and regression/visibility checks in the same feature PR, not a future maintenance ticket. Every PR must state what was updated in the DM screen, or explicitly justify why no update is needed. Both agents must reconcile each other's screen entries when refreshing a branch after the first merge.
 
+### Mandatory combat animation and visual feedback (both agents)
+
+Every new combat mechanic must include appropriate visible feedback, including distinctive success/failure, ongoing state, movement, and ending animations where relevant. Mechanics remain server-authoritative; render only committed outcomes or explicitly authorised visible anticipation, never a guessed outcome or a cancelled/pending action as a success. Reuse the existing procedural character, motion, effects and sound systems. Respect actor visibility, split scenes, creature sizes/models, flight, reduced motion and interruption; provide a readable fallback for unsupported models. Animations must not change action costs, positions, dice, damage or other gameplay outcomes, block gameplay resolution, or introduce autonomous behaviours. ChatGPT implements the gameplay contracts and minimal feedback; Codex owns specialised animation/rendering work. If specialist work cannot be included safely in the mechanic's PR, add an explicit Codex visual follow-up ticket and prioritise it immediately after its mechanical dependency, with Paolo's approval of any round-plan change. Each PR must identify its visual feedback, any outstanding animation dependency, and appropriate regression and multiplayer/browser acceptance checks. Preserve existing DM screen maintenance requirements.
+
 ### Codex model guidance
 
 Paolo selects the model and reasoning effort in Codex; these are recommendations, not required model switches or assumptions about account access. As of 14 December 2026, OpenAI recommends GPT-6.2 Sol as the starting point for most Codex tasks ([model selection guidance](https://developers.openai.com/api/docs/guides/model-selection)).
@@ -64,11 +68,11 @@ These queues prioritise practical features, minimise overlap and provide depende
 
 **ChatGPT order:** B04 → B05 → B06 → A01 → A03 → B01 → B03 → A02 → A04 → A05 → A06 → A08 → A07 → A09 → A10 → D01 → D02 → D03 → D04 → B02 → B07 → B08 → B09 → B10 → B11 → B12 → B13 → C01 → C09 → C02 → C03 → C04 → C05 → C06 → C07 → C08.
 
-**Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
+**Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F13 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
 
 ### Development rounds (authoritative pairing)
 
-The queues above are paired by position. This fixed round table is the authoritative progress gate; dependencies and conflict checks may require the two tickets in a round to run sequentially, but do not allow skipping a round. The first 36 rounds have two assigned tickets; rounds 37–52 are Codex-only. Paolo can explicitly reprioritise by approving a documented update to the round plan.
+The round table below is the authoritative progress gate; dependencies and conflict checks may require the two tickets in a round to run sequentially, but do not allow skipping a round. At Paolo's request, F13 has been inserted as a dedicated Codex-only priority round immediately after round 9 (A04/F05); ChatGPT waits during this round. This preserves every previously approved pairing and avoids concurrent changes to combat mechanics while grapple animations are integrated. Rounds 1–9 and 11–37 have two assigned tickets; round 10 and rounds 38–53 are Codex-only. Paolo can explicitly reprioritise by approving a documented update to the round plan.
 
 | Round | ChatGPT | Codex |
 | ---: | --- | --- |
@@ -81,49 +85,50 @@ The queues above are paired by position. This fixed round table is the authorita
 | 7 | B03 — DM screen | F03 — Eating animation |
 | 8 | A02 — Class abilities | F04 — Sheathe/draw weapons |
 | 9 | A04 — Grappling and shoving | F05 — Cosmetic backpacks |
-| 10 | A05 — Ready action | F06 — Magical weapon appearances |
-| 11 | A06 — Additional reactions | F07 — Facial expressions |
-| 12 | A08 — Condition duration tracker | F08 — Smithing animation |
-| 13 | A07 — Legendary creatures | F09 — Alchemy animation |
-| 14 | A09 — Level-up wizard | F10 — Cooking animation |
-| 15 | A10 — Environmental damage | F11 — Workbench animation |
-| 16 | D01 — Tavern dice games | F12 — Playable instruments |
-| 17 | D02 — Tavern card games | G04 — Footsteps |
-| 18 | D03 — Arm wrestling | G05 — Rain interactions |
-| 19 | D04 — Drinking contests | G06 — Snow footprints |
-| 20 | B02 — NPC generator | G07 — Ambient wildlife |
-| 21 | B07 — Session checkpoints | E08 — Critical hit effects |
-| 22 | B08 — Combat undo | E09 — Death animations |
-| 23 | B09 — Scene duplication | E10 — Ghost spectator mode |
-| 24 | B10 — Campaign import/export | E04 — Cover |
-| 25 | B11 — Pause game | E03 — Stealth and hiding |
-| 26 | B12 — Turn notifications | E02 — Persistent spell effects |
-| 27 | B13 — Session recap | E05 — Summoning/companions |
-| 28 | C01 — Keys and locks | E06 — Jumping |
-| 29 | C09 — Advanced trigger logic | E07 — Swimming |
-| 30 | C02 — Combination locks | J02 — Map ping |
-| 31 | C03 — Item placement puzzles | J03 — Follow party leader |
-| 32 | C04 — Switch sequence puzzles | J04 — Mass creature controls |
-| 33 | C05 — Hidden compartments | J01 — DM-defined NPC routines |
-| 34 | C06 — Illusory walls | I01 — Destructible objects |
-| 35 | C07 — Magical mirrors | I02 — Moveable objects |
-| 36 | C08 — Disguised mimics | I03 — Environmental attacks |
-| 37 | — | I04 — Explosive barrels |
-| 38 | — | I05 — Fire propagation |
-| 39 | — | I06 — Rope interactions |
-| 40 | — | I07 — Rotating mechanisms |
-| 41 | — | I08 — Visual trigger editor |
-| 42 | — | H01 — Camping |
-| 43 | — | H02 — Mounts |
-| 44 | — | H03 — Wagons |
-| 45 | — | H04 — Carriages |
-| 46 | — | H05 — Small boats |
-| 47 | — | H06 — Group travel |
-| 48 | — | J05 — Overworld map editor |
-| 49 | — | J06 — Linked world locations |
-| 50 | — | J07 — Location discovery |
-| 51 | — | J08 — World map markers |
-| 52 | — | J09 — Overworld travel |
+| 10 | — | F13 — Grapple and shove animations |
+| 11 | A05 — Ready action | F06 — Magical weapon appearances |
+| 12 | A06 — Additional reactions | F07 — Facial expressions |
+| 13 | A08 — Condition duration tracker | F08 — Smithing animation |
+| 14 | A07 — Legendary creatures | F09 — Alchemy animation |
+| 15 | A09 — Level-up wizard | F10 — Cooking animation |
+| 16 | A10 — Environmental damage | F11 — Workbench animation |
+| 17 | D01 — Tavern dice games | F12 — Playable instruments |
+| 18 | D02 — Tavern card games | G04 — Footsteps |
+| 19 | D03 — Arm wrestling | G05 — Rain interactions |
+| 20 | D04 — Drinking contests | G06 — Snow footprints |
+| 21 | B02 — NPC generator | G07 — Ambient wildlife |
+| 22 | B07 — Session checkpoints | E08 — Critical hit effects |
+| 23 | B08 — Combat undo | E09 — Death animations |
+| 24 | B09 — Scene duplication | E10 — Ghost spectator mode |
+| 25 | B10 — Campaign import/export | E04 — Cover |
+| 26 | B11 — Pause game | E03 — Stealth and hiding |
+| 27 | B12 — Turn notifications | E02 — Persistent spell effects |
+| 28 | B13 — Session recap | E05 — Summoning/companions |
+| 29 | C01 — Keys and locks | E06 — Jumping |
+| 30 | C09 — Advanced trigger logic | E07 — Swimming |
+| 31 | C02 — Combination locks | J02 — Map ping |
+| 32 | C03 — Item placement puzzles | J03 — Follow party leader |
+| 33 | C04 — Switch sequence puzzles | J04 — Mass creature controls |
+| 34 | C05 — Hidden compartments | J01 — DM-defined NPC routines |
+| 35 | C06 — Illusory walls | I01 — Destructible objects |
+| 36 | C07 — Magical mirrors | I02 — Moveable objects |
+| 37 | C08 — Disguised mimics | I03 — Environmental attacks |
+| 38 | — | I04 — Explosive barrels |
+| 39 | — | I05 — Fire propagation |
+| 40 | — | I06 — Rope interactions |
+| 41 | — | I07 — Rotating mechanisms |
+| 42 | — | I08 — Visual trigger editor |
+| 43 | — | H01 — Camping |
+| 44 | — | H02 — Mounts |
+| 45 | — | H03 — Wagons |
+| 46 | — | H04 — Carriages |
+| 47 | — | H05 — Small boats |
+| 48 | — | H06 — Group travel |
+| 49 | — | J05 — Overworld map editor |
+| 50 | — | J06 — Linked world locations |
+| 51 | — | J07 — Location discovery |
+| 52 | — | J08 — World map markers |
+| 53 | — | J09 — Overworld travel |
 
 To start, Paolo can tell both agents **"Implement the next steps"**. In round 1, B04 and G01 may be developed concurrently on separate branches, subject to the overlap check. After Paolo merges both, the same instruction starts round 2.
 
@@ -186,7 +191,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - [ ] **D03 — Arm wrestling.** Optional consenting player/NPC contest, with DM choosing whether to use checks and declaring outcome if desired; no automatic injury, progression or reward.
 - [ ] **D04 — Drinking contests.** Extend existing ale interaction with optional consensual contest; reuse existing reduced-motion settings, no new progression, stat penalties or automatic rewards.
 
-## 4. Codex-owned tickets (52)
+## 4. Codex-owned tickets (53)
 
 ### E — Combat and magical effects (10)
 
@@ -201,9 +206,9 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - [ ] **E09 — Death animations.** Appropriate collapse/defeat poses; distinguish unconscious/downed PCs from dead actors, restore on healing/revival and preserve visibility/footprints. No automatic corpse looting.
 - [ ] **E10 — Ghost spectator mode.** Optional DM-enabled spectator camera for dead characters only; restrict to DM-authorised visibility and scene, no movement/interaction or hidden data leak. Can disable immediately. Depends on E09.
 
-### F — Character animations and customisation (12)
+### F — Character animations and customisation (13)
 
-All interactions in this section are cosmetic except existing underlying actions. Reuse procedural models, miniature preview, avatar style, prop and motion systems. Sync visible animations to authorised observers; allow interruption; handle creature/model compatibility and reduced motion.
+All interactions in this section are cosmetic except existing underlying actions. Reuse procedural models, miniature preview, avatar style, prop and motion systems. Sync visible animations to authorised observers; allow interruption; handle creature/model compatibility and reduced motion. Follow the mandatory combat animation and visual feedback requirement above.
 
 - [x] **F01 — Emote wheel.** Player-selectable wave, bow, dance, kneel, laugh, point, cheer and salute; visible to others who can see the actor.
 - [x] **F02 — Sleeping animation.** Lie down/get up on beds or bedrolls; no automatic rests, recovery or time skip.
@@ -217,6 +222,8 @@ All interactions in this section are cosmetic except existing underlying actions
 - [ ] **F10 — Cooking animation.** Visually stir/use a pot or cooking station; no food produced or mechanical effects.
 - [ ] **F11 — Workbench animation.** Visually work at a bench; no crafting or item production.
 - [ ] **F12 — Playable instruments.** Select lute/flute/drum or other supported instrument and perform animation with original/licensed sounds; stop on demand, positional sound where available; no automatic Bardic Inspiration or bonuses. Depends on G01.
+
+- [ ] **F13 — Grapple and shove animations (priority).** Depends on A04 merged on main. Reuse the existing server-authoritative unarmed manoeuvre outcomes, tracked grapple state and movement events. Provide distinct, coordinated character animations: grapple attempt (reach towards defender), successful grapple (sustained holding/restraint pose), failed attempt (defender resists or pushes away), dragging (both characters move together while held), shove (push and target stumble in the actual resolved direction/distance, including blocked shove feedback), knock prone (fall into the existing prone pose), successful escape (break free), failed escape (remain held), and voluntary release or automatic grapple cleanup (return to appropriate normal/condition pose). Make player-initiated and DM-controlled/NPC manoeuvres equally visible to authorised observers. Pending save/Inspiration choices must not appear as a committed success; cancelled actions must clear any anticipation. Derive persistent poses from the current authoritative grapple/condition state after reconnect, and play transient animations once per committed event, not on every view update. Handle different creature sizes/footprints, humanoid and non-humanoid models with safe fallback, sheathed equipment, collision, interrupted moves, blocked dragging, death/incapacitation, scene transfers, removal and simultaneous combat. Respect hidden actors, split scenes, reduced motion and performance. Do not add mechanical effects, change A04 eligibility, force movement, delay gameplay resolution, or reveal private roll details. Reuse licensed/original visual assets only. Update the DM screen and README with the visual behaviour and manual limitations. Add regression tests for state-to-animation mapping, event deduplication, cleanup, privacy and compatibility; browser acceptance with DM and two players covering all outcomes, reconnect, cancelled decisions and reduced motion. **Schedule: round 10, immediately after A04 and F05 merge; no later ticket starts until F13 is merged.**
 
 ### G — Audio and environmental immersion (7)
 
@@ -269,6 +276,6 @@ Each PR must include:
 - Migration/compatibility notes, security/privacy checks and accessibility/performance considerations.
 - Only the agent's completed checkbox in this file, provisional until owner merge; preserve all existing completed checkboxes when refreshing from main.
 
-**Progress is measured from merged main only. Both assigned tickets in a round must be merged before the next round starts.** There are 88 tracked tickets: 36 ChatGPT and 52 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
+**Progress is measured from merged main only. Both assigned tickets in a round must be merged before the next round starts.** There are 89 tracked tickets: 36 ChatGPT and 53 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
 
 The backlog is a development plan, not a live deployment, and no feature in it may be considered approved for merging until Paolo has personally tested it.
