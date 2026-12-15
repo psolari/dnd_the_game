@@ -1883,6 +1883,25 @@ function canRoleplayDrink(state,actor){
   return Boolean(map?.objects?.some(o=>o.type==='mug'&&!o.hidden&&!o.spent&&canReachObject(map,actor,o)));
 }
 const sharedActions = {
+  rest(state, session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(session.role === 'dm' || (actor.kind === 'player' && actor.id === session.characterId), 'You can only rest your own active character.', 403);
+    requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
+    requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
+    interruptShortRest(actor);
+    clearInspirationRoll(state, actor.id);
+    const hadInspiration = actor.heroicInspiration === true;
+    expireEffects(state,{actorId:actor.id,rest:true});
+    rules.longRest(actor);
+    resetLegendary(actor);
+    if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
+    delete actor.temporaryHp;
+    delete actor.concentration;
+    delete actor.deathSaves;
+    tell(state, `${actor.name} completes a long rest.`);
+  },
+
+
   ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules}),
   ...rollRequestActions.player,
   ...shortRestActions.player,
@@ -3653,22 +3672,6 @@ const dmActions = {
     tell(state, `${actor.name} earns ${amount} XP${extra}.`);
   },
 
-  rest(state, _session, data) {
-    const actor = findActor(state, data.actorId);
-    requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
-    requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
-    interruptShortRest(actor);
-    clearInspirationRoll(state, actor.id);
-    const hadInspiration = actor.heroicInspiration === true;
-    expireEffects(state,{actorId:actor.id,rest:true});
-    rules.longRest(actor);
-    resetLegendary(actor);
-    if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
-    delete actor.temporaryHp;
-    delete actor.concentration;
-    delete actor.deathSaves;
-    tell(state, `${actor.name} completes a long rest.`);
-  },
 
   giveItem(state, _session, data) {
     const actor = findActor(state, data.actorId);
