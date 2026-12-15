@@ -7,7 +7,7 @@ export function removeEffect(state,id){
   const list=effects(state), row=list.find(e=>e.id===id);
   if(!row)return false;
   state.timedConditions=list.filter(e=>e.id!==id);
-  const actor=actorFor(state,row.targetId);
+  const actor=actorFor(state,row.targetId)??(state.outOfPlay??[]).find(a=>a.id===row.targetId)??Object.values(state.playerAccounts??{}).flatMap(a=>a.inactiveCharacters??[]).find(a=>a.id===row.targetId);
   if(actor&&!row.manualBefore&&!state.timedConditions.some(e=>e.targetId===row.targetId&&e.condition===row.condition))
     actor.conditions=(actor.conditions??[]).filter(c=>c!==row.condition);
   return true;

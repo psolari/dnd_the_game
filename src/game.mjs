@@ -2510,6 +2510,7 @@ const sharedActions = {
 
 const dmActions = {
   addTimedCondition(state,_session,data){addEffect(state,data,{requireGame,conditions:CONDITIONS,encounterAt});},
+  editTimedCondition(state,_session,data){const row=state.timedConditions?.find(e=>e.id===data.effectId);requireGame(row&&['turn','round'].includes(row.duration),'Choose a timed condition.',404);row.remaining=integer(data.count,1,100,'Remaining duration');},
   removeTimedCondition(state,_session,data){requireGame(removeEffect(state,data.effectId),'Condition effect not found.',404);},
   saveHazard(state,_session,data){
     const hazard=validateHazard(data,requireGame);const list=state.hazards??=[];
