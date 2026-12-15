@@ -48,7 +48,7 @@ export function cleanTavernGames(state,validPair) {
     }
   }
 }
-export function tavernActions({requireGame,controlled,targetFor,validPair,canDrink,rules,draw=randomInt,makeId=randomUUID}){
+export function tavernActions({requireGame,controlled,targetFor,validPair,canDrink,rules,animate=()=>{},draw=randomInt,makeId=randomUUID}){
   const games=state=>state.tavernGames??=[];
   function find(state,data){const game=games(state).find(g=>g.id===data.gameId);
     requireGame(game,'That activity is unavailable.',404);return game;}
@@ -109,6 +109,7 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
         } else resultRound(game,game.type==='cards'?selected.map(c=>c.rank):selected);
         if(game.type==='cards')game.rounds.at(-1).cards=selected;
         if(game.status==='complete')delete game.hands;
+        animate(state,game,game.rounds.at(-1)?.winner??null);
       }
       game.version++;
     },
