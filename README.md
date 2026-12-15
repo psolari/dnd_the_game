@@ -302,6 +302,17 @@ Players see current/upcoming visible initiative order in **Turn notifications**,
 
 Session recap builds an editable deterministic draft from selected retained unrestricted Chronicle events and shared journal entries. Private rolls, DM-only and audience-limited events, and area-result events are excluded. It is intentionally not a full archival transcript. Select entries, build/edit the draft, save privately in the journal and review before explicitly sharing via the existing journal controls. No external AI or automatic publication.
 
+### Beta functional foundations (partial tickets)
+
+These controls are limited to the implemented gameplay foundations; expanded controls and visual work remain in BACKLOG.md.
+
+- **Group relocation:** in Actors, expand Group relocation, select 2–50 living grounded non-player creatures and enter horizontal/vertical tile offsets. The server moves the whole formation only when every final footprint is legal. No combat, airborne, player-character or travelling-map relocation through this control.
+- **Companions:** select a non-player creature in Actors and save a Companion owner on the same scene. The assigned player opens their own sheet → Party and companions and chooses an assigned visible creature and visible map coordinates (one-based). Movement uses ordinary free-roam pathing; combat actions, expiry/dismissal and board control are pending. The DM can clear the assignment.
+- **Party approach:** in your sheet → Party and companions, choose another visible party member and Move near party member. This is an explicit one-off path to a free square within 5 ft, not continuous automatic following.
+- **Linked trigger preview:** in Map editor → Objects, select an object, expand Linked trigger, configure event, condition, ordered effects, delays and reset, then Validate & preview trigger. It validates with the server schema and shows the condition against current state and cumulative DM-step timing. It does not execute anything, mutate the scene, or simulate final effects.
+- **Destructible scenery:** in object settings, enable Destructible scenery for eligible ordinary solid scenery. Set maximum HP, current HP and AC manually; 0 HP makes it non-blocking/non-occluding without removing its ID. The original model remains until visual work is completed. Restore HP or disable destructibility only with a clear footprint. Attack and damage automation are not included.
+- **Moveable scenery:** in eligible furniture/storage object settings, enable Players may shift this object. In free roam a nearby standing character may select the prop and Shift north/east/south/west. Each request moves the prop one tile on level compatible ground, preserving links. It cannot move through occupied squares, onto unsupported ground or move an occupied seat. Strength, weight, combat costs, dragging bodies and animations are pending.
+
 ### Tavern activities
 
 Expand **Tavern activities**. Invite another nearby visible creature within 5 feet outside combat; player characters accept or decline their own invitation and the DM controls NPC participants. Both must consent before an activity begins. One active invitation or activity per character. Participants or the DM can cancel, and an active activity cancels when participants are no longer eligible (separation, combat, travel, incapacitation, removal or visibility loss). No automatic NPC decisions, rewards, wagers, item transfer or stat changes.
