@@ -1,6 +1,7 @@
 import { THUNDER_CLIPS, weatherSoundLevels } from './soundscape.mjs';
 import { elevationAt } from './map-geometry.mjs';
 import { spatialMix } from './spatial-audio.mjs';
+import { createAudioOcclusion } from './audio-occlusion.mjs';
 
 const FADE_SECONDS = .09;
 
@@ -10,6 +11,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
   const thunderBuffers = new Map();
   let scene;
   let listener;
+  let travelling;
   let heard = new Set();
   let clock;
   let playback;
@@ -23,10 +25,18 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
   const fade = (gain, value) => gain.gain.setTargetAtTime(value, playback.context.currentTime, FADE_SECONDS);
   const needsGesture = () => playback?.context.state !== 'running' || [...playing.values()].some(track => track.blocked);
 
+  function occlusionAt(point) {
+    const geometry = travelling?.map.id === scene.id ? travelling : scene;
+    const trace = geometry.occlusion ??= createAudioOcclusion(geometry.map);
+    const offset = geometry.offset ?? 0;
+    return offset ? trace({ ...listener, z: listener.z + offset }, { ...point, z: point.z + offset }) : trace(listener, point);
+  }
+
   function mixChannel(channel) {
     const { gain, pan } = spatialMix(listener, channel.point);
-    const level = channel.volume / 100 * gain;
-    const { context } = playback;
+    const loss = gain && channel.point && scene ? occlusionAt(channel.point) : 0;
+    const level = channel.volume / 100 * gain * .55 ** loss;
+    const { context, openCutoff } = playback;
     if (channel.level === undefined || level === 0 && channel.level !== 0 || Math.abs(level - channel.level) >= .002) {
       channel.level = level;
       channel.gain.gain.cancelScheduledValues(context.currentTime);
@@ -37,23 +47,46 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
       channel.panner.pan.cancelScheduledValues(context.currentTime);
       channel.panner.pan.setTargetAtTime(pan, context.currentTime, FADE_SECONDS);
     }
+    if (channel.filter) {
+      const cutoff = Math.max(450, openCutoff * .15 ** loss);
+      if (channel.cutoff !== cutoff) {
+        channel.cutoff = cutoff;
+        channel.filter.frequency.cancelScheduledValues(context.currentTime);
+        channel.filter.frequency.setTargetAtTime(cutoff, context.currentTime, FADE_SECONDS);
+      }
+    }
+  }
+
+  function disconnectChannel(channel) {
+    channel.gain.disconnect();
+    channel.panner?.disconnect();
+    channel.filter?.disconnect();
   }
 
   function routeChannel(channel, point) {
     if (channel.level === undefined || Boolean(point) !== Boolean(channel.point)) {
-      channel.gain.disconnect();
-      channel.panner?.disconnect();
+      disconnectChannel(channel);
       channel.panner = point && playback.context.createStereoPanner?.();
+      channel.filter = point && playback.context.createBiquadFilter();
       channel.pan = 0;
-      if (channel.panner) channel.gain.connect(channel.panner).connect(playback[channel.kind]);
-      else channel.gain.connect(playback[channel.kind]);
+      channel.cutoff = undefined;
+      let output = channel.gain;
+      if (channel.panner) output = output.connect(channel.panner);
+      if (channel.filter) {
+        channel.filter.type = 'lowpass';
+        channel.filter.frequency.value = playback.openCutoff;
+        output = output.connect(channel.filter);
+      }
+      output.connect(playback[channel.kind]);
     }
     channel.point = point;
     mixChannel(channel);
   }
 
-  function listen(nextListener) {
+  function listen(nextListener, scenery, offset = 0) {
     listener = nextListener;
+    if (scenery !== travelling?.map) travelling = scenery && { map: scenery };
+    if (travelling) travelling.offset = offset;
     if (!playback) return;
     for (const track of playing.values()) if (track.point) mixChannel(track);
     for (const cue of cues) mixChannel(cue);
@@ -123,8 +156,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
       track.audio.removeAttribute('src');
       track.audio.load();
       track.source.disconnect();
-      track.gain.disconnect();
-      track.panner?.disconnect();
+      disconnectChannel(track);
     }, 360);
   }
 
@@ -165,8 +197,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
         envelope.disconnect();
         if (--remaining) return;
         cues.delete(channel);
-        gain.disconnect();
-        channel.panner?.disconnect();
+        disconnectChannel(channel);
       };
       tone.start(start);
       tone.stop(start + duration);
@@ -247,10 +278,12 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
       cues.clear();
       heard.clear();
     }
+    if (map?.travel?.startedAt == null) travelling = undefined;
     if (changedStorm) stopThunder();
     if (playback && thunder !== weather.thunder) fade(playback.thunder, weather.thunder / 100);
     thunder = weather.thunder;
-    scene = map && { id: map.id, layers, seat };
+    const occlusion = map === scene?.map ? scene?.occlusion : undefined;
+    scene = map && { id: map.id, map, layers, seat, occlusion };
     syncLayers();
     if (changedStorm) scheduleThunder(true);
     for (const { id, audioCue } of log) {
@@ -275,7 +308,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     thunderGain.connect(ambience);
     limiter.connect(master).connect(context.destination);
     context.addEventListener('statechange', onStatus);
-    playback = { context, master, ambience, music, thunder: thunderGain };
+    playback = { context, master, ambience, music, thunder: thunderGain, openCutoff: context.sampleRate * .48 };
     applyVolume();
   }
 

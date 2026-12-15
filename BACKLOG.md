@@ -209,7 +209,7 @@ All interactions in this section are cosmetic except existing underlying actions
 
 - [x] **G01 — Positional audio.** Extend existing Web Audio scene audio with listener position/orientation and distance attenuation/panning for game sounds and music/ambience sources. Preserve existing non-positional layers and user sound controls. Test two players at different distances, scene switching and mute. No microphone, voice chat or voice capture.
 - [x] **G02 — Object sound emitters.** DM can attach/enable a sound at a prop or location, choose volume/range and start/stop; support fireplaces, rivers, waterfalls, portals and bells using licensed/original sounds. Persist scene settings and do not expose hidden source metadata. Depends on G01.
-- [ ] **G03 — Audio occlusion.** Muffle positional sources through walls, closed doors and floors, with smooth transitions; respect map/floor boundaries and update when doors open. Depends on G01/G02.
+- [x] **G03 — Audio occlusion.** Muffle positional sources through walls, closed doors and floors, with smooth transitions; respect map/floor boundaries and update when doors open. Depends on G01/G02.
 - [ ] **G04 — Footsteps.** Different appropriate sounds on grass, wood, stone, snow and water; tie to visible movement and avoid duplicate events or leaking hidden creature position. Depends on G01.
 - [ ] **G05 — Rain interactions.** Cosmetic puddles, splashes and ripples during DM-selected rain; no default difficult terrain or stats changes. Respect performance/reduced motion.
 - [ ] **G06 — Snow footprints.** Temporary cosmetic footprints in snow; DM-enabled if they could affect hidden information, do not reveal hidden actors or track them to unauthorised clients.
