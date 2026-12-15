@@ -114,7 +114,7 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
     }
     body.append(el('p','Open the existing table controls. No action is sent automatically.','empty'));
     const tools = [['rolls','Request a roll'],['secret','Secret rolls'],['rests','Grant short rest'],['inspiration','Award Inspiration'],
-      ['classes','Class abilities'],['grapples','Unarmed manoeuvres'],['encounters','Encounter calculator'],['journal','Campaign journal'],['sound','Scene sound'],['combat','Start / end encounter']];
+      ['classes','Class abilities'],['grapples','Unarmed manoeuvres'],['npc','NPC generator'],['copy','Duplicate scene'],['recap','Session recap'],['checkpoints','Checkpoints / combat undo'],['conditions','Condition durations'],['hazards','Environmental damage'],['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic'],['legendary','Legendary creatures'],['portable','Campaign import / export'],['pause','Pause/resume gameplay'],['tavern','Tavern activities'],['encounters','Encounter calculator'],['journal','Campaign journal'],['sound','Scene sound'],['combat','Start / end encounter']];
     const list = el('div',null,'dm-screen-tools');
     for (const [key,label] of tools) list.append(button(label,() => { close(); navigate(key); }));
     body.append(list);

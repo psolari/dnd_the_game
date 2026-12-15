@@ -1,3 +1,4 @@
+import { levelGain, fixedLevelHp } from './level-up.mjs';
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
 import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
 import { armorHasHelmet } from './world-equipment.mjs';
@@ -88,6 +89,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const warning = dialog.querySelector('[data-form-feedback]');
   const form = dialog.querySelector('form');
   let original;
+  let levelUpMode=false, levelUpRevision=null;
   let initial;
   let draft;
   let step;
@@ -214,12 +216,14 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     starterSpells();
   }
 
-  function show(actor, section = 'origins') {
+  function show(actor, section = 'origins', options = {}) {
     if (!deck('classes').length) return;
     original = actor ?? null;
     draft = buildSpecs(original);
     if (!actor) loadDefaults();
     initial = original ? payload() : null;
+    levelUpMode=Boolean(actor&&options.levelUp);levelUpRevision=options.revision??null;
+    if(levelUpMode){draft.classLevels[0].level++;Object.assign(draft,fixedLevelHp(original,entry('classes',draft.classLevels[0].classId)));}
     step = section;
     appearanceTab = 'body';
     appearanceView = 'equipped';
@@ -261,7 +265,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Size', !isEdit() && sizes.length > 1 ? choice('size', sizes.map(size => ({ id: size, name: size })), selectedSize)
           : `<output>${escape(isEdit() ? draft.size ?? selectedSize : selectedSize)}</output>`),
       ].join('')) + `<p class="wb-note">${escape(backgroundsText[draft.backgroundId] || '')} ${escape(species()?.traits?.join(' · ') ?? '')}</p>`),
-      group('Class and progression', `${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
+      group('Class and progression', `${levelUpMode?'<p class="wb-note">Choose exactly one additional level, either in an existing class or a new multiclass entry. Keep existing subclasses; choose a new subclass when eligible. Ask your DM about prerequisites and milestone approval.</p>':''}${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
         'Class features and spell slots follow your level choices. Choose a subclass or enter a custom one.'),
       group('Custom names', grid(
         field('Species name on sheet', text('speciesName', draft.speciesName, 60)) +
@@ -409,7 +413,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     'Assign +2 and +1 to two scores or +1 to three scores.') : '';
 
     return group('Ability scores', focus + `<div class="wb-ability-grid">${abilities}</div>`) + bonuses
-      + group('Health and resources', grid(
+      + group('Health and resources', (levelUpMode?button('Suggest fixed HP for selected class','level-hp')+'<p class="wb-note">Use the suggested fixed increase or enter your DM-approved rolled result. Review spell choices, feats, resources and custom overrides before saving.</p>':'')+grid(
         field('Current HP', number('hp', draft.hp, 0, 2000, isEdit() ? '' : 'Full')) +
         field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000, isEdit() ? '' : 'Class average')) +
         field('Temporary HP', number('temporaryHp', draft.temporaryHp, 0, 1000)) +
@@ -599,6 +603,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const outfit = MINIATURE_OPTIONS.outfit.find(option => option.id === draft.miniature.outfit)?.name;
     return group(draft.name || 'Unnamed character', `<div class="wb-review">
       <div><span>Classes</span><strong>${escape(classSummary)}</strong></div>
+      ${levelUpMode?`<div><span>Level</span><strong>${original.level} → ${level()}</strong></div><div><span>Maximum HP</span><strong>${original.maxHp} → ${draft.maxHp}</strong></div><div><span>Current HP</span><strong>${original.hp} → ${draft.hp}</strong></div><div><span>Feats</span><strong>${escape(draft.featIds.map(id=>nameOf('feats',id)).join(', ')||'None')}</strong></div><div><span>Resource counters</span><strong>${escape(draft.resources.map(r=>r.name+' '+r.current+'/'+r.max).join(', ')||'None')}</strong></div>`:''}
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
@@ -611,7 +616,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function render(restoreFocus = false) {
     const index = stages.findIndex(([id]) => id === step);
     const current = document.activeElement?.dataset.bind;
-    dialog.querySelector('#workbench-title').textContent = isEdit() ? draft.name || 'Character sheet' : 'Create character';
+    dialog.querySelector('#workbench-title').textContent = levelUpMode ? 'Level up · '+draft.name : isEdit() ? draft.name || 'Character sheet' : 'Create character';
     dialog.dataset.stage = step;
     steps.innerHTML = stages.map(([id, label], i) =>
       `<button type="button" data-wb="step" data-id="${id}" ${i === index ? 'aria-current="step"' : ''}>${label}</button>`).join('');
@@ -624,8 +629,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     back.disabled = index === 0;
     next.hidden = index === stages.length - 1;
     const save = dialog.querySelector('[type="submit"]');
-    save.hidden = !isEdit() && step !== 'review';
-    save.textContent = isEdit() ? 'Save character sheet' : 'Create character';
+    save.hidden = (!isEdit()||levelUpMode) && step !== 'review';
+    save.textContent = levelUpMode?'Confirm level up':isEdit() ? 'Save character sheet' : 'Create character';
     save.disabled = busy;
     warning.textContent = '';
     if (restoreFocus && current) [...content.querySelectorAll('[data-bind]')].find(input => input.dataset.bind === current)?.focus({ preventScroll: true });
@@ -802,6 +807,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!target || !draft) return;
     const { wb, id } = target.dataset;
     const index = stages.findIndex(([id]) => id === step);
+    if(wb==='level-hp'&&levelUpMode){const gained=levelGain(original,draft.classLevels);if(!gained){warning.textContent='Choose exactly one additional class level first.';return;}Object.assign(draft,fixedLevelHp(original,entry('classes',gained),draft.abilities.con));render(true);}
     if (wb === 'close') dialog.close();
     if (wb === 'step') navigate(id);
     if (wb === 'next' && index < stages.length - 1) navigate(stages[index + 1][0]);
@@ -904,6 +910,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function validate() {
+    if(levelUpMode&&!levelGain(original,draft.classLevels))return ['origins','Add exactly one level; do not remove or replace existing classes or subclasses.'];
     if (!draft.name.trim()) return ['origins', 'Enter your character’s name.'];
     if (!draft.classLevels.every(entry => Number.isInteger(entry.level) && entry.level >= 1) || level() > 20) {
       return ['origins', 'Choose class levels totaling 1 to 20.'];
@@ -936,7 +943,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!draft || busy) return;
-    if (!isEdit() && step !== 'review') return;
+    if ((!isEdit()||levelUpMode) && step !== 'review') return;
     const error = validate();
     if (error) {
       navigate(error[0]);
@@ -946,7 +953,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     busy = true;
     try {
       const sheet = changes();
-      if (original && !Object.keys(sheet).length || await onSave(original, sheet, form)) dialog.close();
+      if (original && !Object.keys(sheet).length || await onSave(original, sheet, form,levelUpMode?{levelUp:true,revision:levelUpRevision}:{})) dialog.close();
     } finally { busy = false; }
   });
   return { show };

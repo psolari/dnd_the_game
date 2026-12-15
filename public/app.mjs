@@ -7,7 +7,10 @@ import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
 import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
 import { createDmScreen } from './dm-screen.mjs';
 import { createClassFeaturePanel } from './class-feature-panel.mjs';
+import { createReadyPanel } from './ready-panel.mjs';
 import { createGrapplePanel } from './grapple-panel.mjs';
+import { createPreparationPanel, createTurnNotification } from './dm-preparation-panel.mjs';
+import { createTavernPanel } from './tavern-panel.mjs';
 import { carryWeaponId } from './weapon-carry.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
@@ -52,6 +55,11 @@ const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
 const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
+const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, catalog });
+const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction, transfer: transferCampaign });
+const turnNotification = createTurnNotification($('#turn-notifications'));
+const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
+$('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
 const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
@@ -366,8 +374,30 @@ function connectEvents() {
   };
 }
 
+let transferringCampaign=false;
+async function transferCampaign(mode,file,expectedRevision){
+  if(transferringCampaign||!token||!isDM()||isVisionPreview())return;
+  const currentToken=token;transferringCampaign=true;
+  try{
+    if(mode==='export'){
+      const archive=await request('/api/admin/campaign');
+      if(token!==currentToken||!isDM()||isVisionPreview())return;
+      const url=URL.createObjectURL(new Blob([JSON.stringify(archive)],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download='tablebound-campaign-'+new Date().toISOString().slice(0,10)+'.json';document.body.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);notice('Portable campaign exported.');
+    }else{
+      if(!file||file.size>56*1024*1024)throw new Error('Choose a portable JSON file under 56 MiB.');
+      const json=await file.text();
+      if(token!==currentToken||!isDM()||isVisionPreview())return;
+      const archive=JSON.parse(json),result=await request('/api/admin/campaign',{method:'POST',body:JSON.stringify({confirm:true,expectedRevision,archive})});
+      if(token===currentToken){acceptView(result.view);notice('Campaign imported. Other browsers must sign in again.');}
+    }
+  }catch(error){if(token===currentToken)notice(error.message,true);}finally{transferringCampaign=false;}
+}
+
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
+  if (view?.role==='player' && view.gamePaused && type!=='chat') { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
   const submit = form && $('button[type="submit"]', form);
@@ -386,8 +416,8 @@ async function run(type, payload = {}, form) {
   }
 }
 
-async function saveCharacter(actor, sheet, form) {
-  if (actor) return run('editCharacter', { actorId: actor.id, sheet }, form);
+async function saveCharacter(actor, sheet, form, options={}) {
+  if (actor) return run(options.levelUp?'levelUpCharacter':'editCharacter', { actorId: actor.id, sheet,...(options.levelUp?{expectedRevision:options.revision,confirm:true}:{}) }, form);
   const alreadyPlaying = Boolean(view?.characterId);
   const saved = await run('createCharacter', { ...sheet, buildSheet: true }, form);
   if (saved && alreadyPlaying && workbenchDialog.open) {
@@ -812,11 +842,12 @@ function renderSheet(actor) {
   ];
   return `<div class="detail-content">
     <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
-    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
+    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${actorLoad(actor)}
+    ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
     ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}
@@ -965,19 +996,24 @@ function renderReactionPrompt(reaction) {
   const box = $('#reaction-prompt');
   box.hidden = !reaction;
   if (!reaction) return;
-  const heading = reaction.kind === 'shield' ? 'Cast Shield?' : reaction.kind === 'opportunity' ? 'Opportunity attack' : 'Reaction pending';
+  const extraNames={'counterspell':'Counterspell','hellish-rebuke':'Hellish Rebuke','feather-fall':'Feather Fall'};
+  const extra=extraNames[reaction.kind];
+  const heading = extra ? 'Cast '+extra+'?' : reaction.kind === 'shield' ? 'Cast Shield?' : reaction.kind === 'opportunity' ? 'Opportunity attack' : 'Reaction pending';
   let description;
   if (!reaction.canChoose) {
     description = reaction.responderName ? `Waiting for ${reaction.responderName} to choose.` : 'Waiting for a reaction to resolve.';
   } else if (reaction.kind === 'shield') {
     const trigger = reaction.spellId === 'magic-missile' ? 'Magic Missile is incoming.' : `An attack hits${reaction.checkTotal == null ? '' : ` with a roll of ${reaction.checkTotal}`}.`;
     description = `${trigger} Shield costs one spell slot and grants +5 AC until the start of the caster’s next turn.`;
+  } else if(extra) {
+    const target=reaction.targetName??'A creature';
+    description=reaction.kind==='counterspell'?target+' is casting a spell. Use a slot to try to interrupt it.':reaction.kind==='hellish-rebuke'?target+' just dealt damage to you. Retaliate with fire damage.':target+' is falling. Use a slot to prevent damage from this fall.';
   } else {
     description = `${reaction.targetName ?? 'A creature'} is about to leave reach. Make an attack with ${reaction.weaponName ?? 'a melee strike'} or let it move.`;
   }
   const markup = `<div class="reaction-copy" role="status"><h2>${heading}${reaction.canChoose && isDM() ? ` · ${escape(reaction.responderName)}` : ''}</h2><p>${escape(description)}</p></div>
     ${reaction.canChoose ? `<div class="button-row">
-      ${action(reaction.kind === 'shield' ? 'Cast Shield' : 'Take attack', 'reaction-use', { value: reaction.id, variant: 'primary', icon: reaction.kind === 'shield' ? 'shield' : 'swords' })}
+      ${action(extra ? 'Cast '+extra : reaction.kind === 'shield' ? 'Cast Shield' : 'Take attack', 'reaction-use', { value: reaction.id, variant: 'primary', icon: reaction.kind === 'shield' ? 'shield' : 'swords' })}
       ${action(isDM() ? 'Pass for creature' : 'Pass', 'reaction-pass', { value: reaction.id })}
     </div>` : ''}`;
   if (box.dataset.prompt !== markup) {
@@ -1143,6 +1179,9 @@ function renderMapControls(combatAnimations = []) {
 function navigateDmTool(key, dc) {
   if (!isDM() || isVisionPreview()) return;
   if (key === 'journal') return journalPanel.show();
+  if (['npc','copy','recap','checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary','portable'].includes(key)) return preparationPanel.open(key);
+  if (key === 'pause') { $('#game-pause').focus(); return; }
+  if (key === 'tavern') return tavernPanel.open();
   if (key === 'sound') { $('#open-sound').click(); return; }
   if (key === 'combat') {
     const control = $('#mode-switch');
@@ -1183,6 +1222,12 @@ function render(combatAnimations = []) {
   $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
   $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : editing || preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview' : editing ? 'Map editor'
     : travelling ? 'Travelling' : preparing ? 'DM preparation' : view?.gameplayReview?.waiting ? 'Dice decision pending' : combat?.reaction ? 'Reaction pending' : combat ? 'Turn based' : 'Free roam'}</span>`;
+  $('#game-pause').hidden = !isDM() || preview;
+  $('#game-pause').textContent = view?.gamePaused ? 'Resume game' : 'Pause game';
+  $('#game-paused-banner').hidden = !view?.gamePaused;
+  turnNotification.update(view,notice);
+  preparationPanel.update(view,map);
+  tavernPanel.update(view,map,currentActor()||selectedActor(),combat);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
@@ -1206,6 +1251,7 @@ function render(combatAnimations = []) {
   dmScreen.update(view, map);
   classFeaturePanel.update(view, map);
   grapplePanel.update(view, map, currentActor() || selectedActor(), combat);
+  readyPanel.update(view, map, currentActor() || selectedActor(), combat);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
@@ -1330,6 +1376,10 @@ function leave() {
   dmScreen.reset();
   classFeaturePanel.update(null);
   grapplePanel.update(null);
+  readyPanel.update(null);
+  preparationPanel.reset();
+  turnNotification.reset();
+  tavernPanel.update(null);
   playerCamera = 'follow';
   preparedSpell = null;
   spellQuery = '';
@@ -1524,7 +1574,9 @@ async function propUse(command, itemId) {
   } else if (propDistance(actor, object, viewedMap()) > 5) {
     await run('approachObject', { actorId: actor.id, objectId: object.id });
   } else {
-    await run('interactObject', { actorId: actor.id, objectId: object.id, action: command, itemId });
+    const code=command==='combination'?$('#lock-combination')?.value:undefined;
+    if(command==='place-item')itemId=$('#puzzle-item')?.value;
+    await run('interactObject', { actorId: actor.id, objectId: object.id, action: command, itemId, code });
   }
 }
 
@@ -1947,6 +1999,9 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
+  if(command==='level-up'){
+    const actor=actorBy(value);if(actor?.kind==='player'&&actor.level<20&&!viewedCombat()&&(isDM()||actor.id===view.characterId))workbench.show(actor,'origins',{levelUp:true,revision:view.revision});
+  }
   if (['edit-sheet', 'edit-health', 'edit-appearance'].includes(command)) {
     const actor = actorBy(value);
     const step = { 'edit-sheet': 'origins', 'edit-health': 'abilities', 'edit-appearance': 'appearance' }[command];
@@ -2190,8 +2245,10 @@ document.addEventListener('submit', async (event) => {
     if (fields.has('trigger-event')) {
       const event = get('trigger-event');
       const effects = fields.getAll('trigger-effect');
+      const delays=fields.getAll('trigger-delay');
+      const conditionTarget=get('trigger-condition-target');
       payload.trigger = event ? {
-        event, reset: get('trigger-reset'), effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index] })).filter(effect => effect.targetId),
+        event, reset: get('trigger-reset'), ...(conditionTarget?{condition:{targetId:conditionTarget,field:get('trigger-condition-field'),value:fields.has('trigger-condition-value')}}:{}),effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index],delay:Number(delays[index]??0) })).filter(effect => effect.targetId),
       } : null;
     }
     if (await run('updateObject', payload, form)) clearDraft(formName);

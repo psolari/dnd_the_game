@@ -70,6 +70,7 @@ const definitions = [
   ['statue', 'Stone guardian', 4, '#aaa897', { ...furniture, ...clue }],
   ['sarcophagus', 'Sarcophagus', 4, '#ad9d8d', { ...container, size: [1, 2] }],
   ['portal', 'Runic portal', 4, '#9090dd', exit],
+  ['magical-mirror', 'Magical mirror', 4, '#8fa5cb', { ...clue, blocks:true, verb:'Gaze into mirror', description:'The glass reflects a strange light.' }],
   ['fountain', 'Healing fountain', 4, '#7cb8ba', { blocks: true, interaction: 'drink' }],
   ['shrine', 'Roadside shrine', 4, '#b4a375', { ...furniture, ...clue }],
   ['cage', 'Iron cage', 4, '#a2a6aa', { ...door, opaque: false }],

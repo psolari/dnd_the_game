@@ -561,6 +561,12 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
     g.pillar(0, .48, 0, .15, 0, .28, shade([.62, .68, .91], object.lit ? 1.05 : .66), 5);
   }
   else if (['pine', 'oak', 'boulder', 'log', 'bush', 'flowers', 'mushrooms'].includes(type)) natural(g, type);
+  else if (type === 'magical-mirror') {
+    g.box(0,0,.07,.76,.12,.35,DARK_WOOD);
+    g.box(0,.12,.08,.68,1.43,.15,BRASS);
+    g.box(0,.20,-.005,.54,1.27,.035,[.51,.68,.79]);
+    g.line([-.22,1.32,-.033],[.20,.89,-.033],.012,[.83,.91,.95]);
+  }
   else if (['signpost', 'noticeboard', 'banner'].includes(type)) sign(g, type);
   else if (['tent', 'cart', 'well', 'market-stall', 'fountain'].includes(type)) camp(g, type);
   else if (['pillar', 'statue', 'shrine', 'altar', 'gravestone', 'lever', 'pressure-plate', 'spike-trap', 'bear-trap', 'rune-trap'].includes(type)) dungeon(g, type, object);

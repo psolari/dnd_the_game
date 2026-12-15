@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import {eligibleReactionResource,refundInterruptedSpell,rebukeDice,rebukeRaw} from './additional-reactions.mjs';
 import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
@@ -7,6 +8,15 @@ import { createInspirationActions, inspirationView, rememberInspirationRoll, cle
 import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
+import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
+import { readyView, clearReady, readyValid, cleanReady, consumeReady } from './ready-actions.mjs';
+import { configureLegendary, openLegendaryWindow, spendLegendary, resetLegendary } from './legendary.mjs';
+import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
+import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
+import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
+import { triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
+import { levelGain } from '../public/level-up.mjs';
+import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
@@ -196,13 +206,15 @@ function visibleCombat(combat, actors, viewerId, full) {
   const activeId = visibleIds.has(combat.activeId) ? combat.activeId : null;
   const active = activeId ? actors.find(actor => actor.id === activeId) : null;
   return {
-    round: combat.round, activeId, order, movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
+    round: combat.round, activeId, order, ...(activeId ? { turnId: combat.turnId ?? null } : {}), movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
     ...(full && active && flightSpeed(active) ? { flightMovement: remainingMovement(active, combat, true) } : {}),
     action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
     initiativeRecovery: (combat.initiativeRecovery ?? []).filter(id => visibleIds.has(id)),
     sneakAttackUsed: (combat.sneakAttackUsed ?? []).filter(id => full || id === viewerId),
     surgeUsed: Boolean(activeId && combat.surgeUsed), surgeAction: Boolean(activeId && combat.surgeAction),
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
+    ...(full ? { legendaryWindow: combat.legendaryWindow ?? null, legendaryTurnId: combat.turnId } : {}),
+    readyActions: readyView(combat,actors,viewerId,full,canReact),
     reaction: visibleReaction(combat, actors, viewerId, full),
     shieldedIds: (combat.shields ?? []).filter(id => visibleIds.has(id)),
   };
@@ -218,7 +230,7 @@ function visibleReaction(combat, actors, viewerId, full) {
   return {
     id: reaction.id, kind: reaction.kind, responderId: reaction.responderId, responderName: responder?.name,
     targetName: actors.find(actor => actor.id === targetId)?.name,
-    weaponName: reaction.profile?.name, spellId: reaction.strike?.spellId, checkTotal: reaction.checkTotal, canChoose,
+    weaponName: reaction.profile?.name, spellId: reaction.kind==='counterspell'&&!full?undefined:reaction.strike?.spellId, checkTotal: reaction.checkTotal, canChoose,
   };
 }
 
@@ -266,7 +278,9 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
-        id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on,
+        id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
+        ...lockView(object,viewer), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
+        ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
       };
@@ -331,11 +345,13 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
-      ...presetView(state), encounters, musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
+      ...presetView(state), encounters, checkpoints: checkpointView(state), triggerQueue:state.triggerQueue??[], timedConditions: state.timedConditions??[], hazards: state.hazards??[], hazardDefaults, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
     } : {}),
+    gamePaused: state.gamePaused === true,
+    tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
@@ -579,15 +595,29 @@ function setPlacedLight(object, lit) {
   return true;
 }
 
+function revealDisguise(state,map,object){
+  const config=object.mimic;
+  if(!config||state.actors.length>=240||map.travel?.startedAt!=null)return false;
+  const actor=makePlacement({monsterId:config.monsterId,name:config.name,mapId:map.id,x:object.x,y:object.y,kind:'enemy',hidden:false,color:'#c76d52'});
+  const remaining={...map,objects:map.objects.filter(o=>o.id!==object.id)};
+  if(!groundSpaceOpen(state,remaining,actor))return false;
+  map.objects=remaining.objects;clearTargetLinks(map,object.id);state.actors.push(actor);
+  const entry=tell(state,object.name+' reveals itself as '+actor.name+'.','combat',object.hidden?'__dm_only__':null);
+  entry.mapId=map.id;entry.sightActors=[actor.id];if(object.hidden)entry.dmOnly=true;
+  return true;
+}
+
 function triggerEffect(state, map, { targetId, action }) {
   const fixture = (map.objects ?? []).find(entry => entry.id === targetId);
   const target = fixture ?? state.actors.find(actor => actor.id === targetId && actor.mapId === map.id && actor.kind !== 'player');
   if (!target) return false;
+  if(action==='reveal-mimic')return Boolean(fixture&&revealDisguise(state,map,fixture));
   if (action === 'reveal' || action === 'hide') {
+    if(fixture?.illusion){if(action==='hide'&&!canCloseDoor(state,map,fixture))return false;fixture.illusionRevealed=action==='reveal';fixture.open=fixture.illusionRevealed;return true;}
     target.hidden = action === 'hide';
     return true;
   }
-  if (!fixture) return false;
+  if (!fixture||fixture.illusion) return false;
   const kind = propType(fixture.type)?.interaction;
   if (kind === 'door' || kind === 'loot') {
     if (action === 'unlock') fixture.locked = false;
@@ -610,9 +640,8 @@ function triggerEffect(state, map, { targetId, action }) {
 
 function fireObjectTrigger(state, map, object, event) {
   const trigger = object.trigger;
-  if (trigger?.event !== event || object.triggerFired || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
-  let activated = false;
-  for (const effect of trigger.effects) activated = triggerEffect(state, map, effect) || activated;
+  if (!triggerReady(state,map,object,event) || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
+  const activated=executeTrigger(state,map,object,trigger,triggerEffect);
   if (activated && trigger.reset !== 'auto') object.triggerFired = true;
   return activated;
 }
@@ -955,6 +984,7 @@ function planMove(state, map, actor, destination, { directStep = false, remainin
 }
 
 export function previewMovement(state, session, data, { now = Date.now() } = {}) {
+  requireGame(pauseAllows(session,state.gamePaused===true,'previewMovement'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview to plan movement.', 409);
   const actor = controlled(state, session, data.actorId);
   const map = findMap(state, actor.mapId);
@@ -1019,6 +1049,7 @@ function prepareAreaCast(state, session, data) {
 }
 
 export function previewAreaSpell(state, session, data) {
+  requireGame(pauseAllows(session,state.gamePaused===true,'previewAreaSpell'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview before casting a spell.', 409);
   const plan = prepareAreaCast(state, session, data);
   const { actor, spell, field, reason, shape, outOfSight } = plan;
@@ -1069,13 +1100,22 @@ function castAreaSpell(state, session, data, actor, spell) {
     requireGame(data.previewRevision === state.revision, 'The map changed. Review the updated spell area before casting.', 409);
   }
 
+  rules.spendPreparedSlot(actor, prepared);
+  spend(combat, 'action');
+  if (combat && spell.level > 0) combat.spellSlotSpent = true;
+  const strike={mode:'area',actorId:actor.id,targetId:actor.id,spellId:spell.id,prepared,shape:{origin:shape.origin,direction:shape.direction},cells:plan.tiles(),targetIds:targets.map(t=>t.id)};
+  if(offerCounterspell(state,combat,spell,strike))return;
+  finishAreaCast(state,combat,strike);
+}
+
+function finishAreaCast(state,combat,strike){
+  const actor=findActor(state,strike.actorId),map=findMap(state,actor.mapId),spell=catalogEntry('spells',strike.spellId);
+  const {prepared,shape}=strike;
+  const targets=strike.targetIds.map(id=>state.actors.find(a=>a.id===id&&a.mapId===map.id)).filter(Boolean);
   const limited = sceneVision(map).enabled;
   const viewers = state.actors.filter(other => other.kind === 'player' && other.mapId === map.id)
     .map(other => ({ id: other.id, sight: limited ? visibleTo(state, map, other) : null }));
   const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets });
-  rules.spendPreparedSlot(actor, prepared);
-  spend(combat, 'action');
-  if (combat && spell.level > 0) combat.spellSlotSpent = true;
 
   const outcomes = result.targetResults.map((outcome, index) => {
     const creature = targets[index];
@@ -1086,7 +1126,7 @@ function castAreaSpell(state, session, data, actor, spell) {
     ...animationLocation('spell', actor, actor),
     targetId: undefined,
     to: spell.area.direction ? shape.origin : shape.origin,
-    bearing: shape.direction, cells: plan.tiles(), spellId: spell.id, school: spell.school,
+    bearing: shape.direction, cells: strike.cells, spellId: spell.id, school: spell.school,
     spellType: spell.type, area: spell.area, mode: spell.area.direction ? 'melee' : 'ranged', damageType: spell.damageType ?? 'fire',
     targets: outcomes.map(({ creature, damage }) => ({
       id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
@@ -1109,6 +1149,7 @@ function castAreaSpell(state, session, data, actor, spell) {
       if (creature.hidden) followup.dmOnly = true;
     }
   }
+  offerRebuke(state,combat,actor,outcomes);
 }
 
 function validateSizeChange(state, map, actor, size) {
@@ -1208,6 +1249,7 @@ function finishAttack(state, combat, strike) {
   tell(state, result.text, 'combat', privateTo, dice, animation);
   hurt(state, target, result.damage, result.critical, privateTo);
   applyMastery(state, combat, profile, actor, target, result, privateTo);
+  offerRebuke(state,combat,actor,[{creature:target,damage:result.damage}]);
 }
 
 function finishSpell(state, combat, strike) {
@@ -1267,12 +1309,106 @@ function finishSpell(state, combat, strike) {
   }
   if (result.healing) heal(state, target, result.healing);
   if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
-  if (spell.concentration) actor.concentration = spell.name;
+  if (spell.concentration) { actor.concentration = spell.name; actor.concentrationId = randomUUID(); }
+  offerRebuke(state,combat,actor,affected??[{creature:target,damage:result.damage}]);
 }
 
 function canReact(combat, actor) {
   return actor.hp > 0 && !incapacitated(actor) && !combat.reactionsUsed?.includes(actor.id)
     && combat.order.some(turn => turn.id === actor.id);
+}
+
+// Persisted reaction transactions. Candidates are rechecked at decision time.
+function eligibleReactionSpell(state,combat,actor,source,kind) {
+  if(!eligibleReactionResource(combat,actor,source,kind,canReact,rules.canCastSpell))return false;
+  if(actor.id===source.id)return kind==='feather-fall';
+  if(actor.conditions?.includes('blinded')||(source.hidden&&actor.kind==='player'))return false;
+  const map=findMap(state,actor.mapId);
+  return distance(map,actor,source)<=60&&hasSpaceLineOfSight(map,actor,source,{reach:60})
+    &&(sceneVision(map).enabled?visibleTo(state,map,actor).canSee(source):!source.conditions?.includes('invisible'));
+}
+function offerExtraReaction(state,combat,kind,strike,ids) {
+  if(!combat)return false;
+  const source=state.actors.find(a=>a.id===strike.actorId);
+  const remaining=[...ids];
+  while(remaining.length){
+    const id=remaining.shift(),actor=state.actors.find(a=>a.id===id);
+    if(!eligibleReactionSpell(state,combat,actor,source,kind))continue;
+    combat.reaction={id:randomUUID(),kind,responderId:id,strike,remaining};
+    return true;
+  }
+  return false;
+}
+function reactionOrder(combat){return combat?.order.map(t=>t.id)??[];}
+function offerCounterspell(state,combat,spell,strike){
+  if(!combat||!spell.components?.some(c=>['V','S','M'].includes(c)))return false;
+  return offerExtraReaction(state,combat,'counterspell',strike,reactionOrder(combat));
+}
+function offerRebuke(state,combat,source,affected){
+  if(!combat||combat.reaction)return;
+  const damaged=new Set(affected.filter(x=>x.damage>0).map(x=>x.creature.id));
+  offerExtraReaction(state,combat,'hellish-rebuke',{actorId:source.id,targetId:source.id},reactionOrder(combat).filter(id=>damaged.has(id)));
+}
+function resumeCast(state,combat,strike){
+  if(strike.mode==='ready')return;
+  if(strike.mode==='area')return finishAreaCast(state,combat,strike);
+  const actor=findActor(state,strike.actorId),target=findActor(state,strike.targetId),spell=catalogEntry('spells',strike.spellId);
+  strike.prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat),spell.id,strike.prepared,{
+    distance:distance(findMap(state,actor.mapId),actor,target),context:attackAdvantage(state,actor,target,strike.advantage,spell.attackMode!=='ranged')
+  });
+  const hit=strike.prepared.attackRolls?.findLast(x=>x.hit);
+  if((hit||spell.id==='magic-missile'&&!combat?.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
+  finishSpell(state,combat,strike);
+}
+function reactionLog(state,source,target,message,dice){
+  const entry=tell(state,message,'magic',null,dice);
+  entry.mapId=source.mapId;entry.sightActors=[...new Set([source.id,target.id])];
+  if(source.hidden||target.hidden)entry.dmOnly=true;
+}
+function finishHazard(state,actor,h,privateTo){
+  const save=h.save?rules.abilityCheck(actor,{ability:h.save.ability,save:true,dc:h.save.dc}):null;
+  const roll=rules.rollDice(h.dice,{label:h.name});const passed=save&&save.total>=h.save.dc;
+  const raw=passed?(h.save.success==='half'?Math.floor(roll.total/2):0):roll.total;
+  const damage=rules.applyDamageDefenses(actor,h.type,raw);
+  const entry=tell(state,actor.name+' suffers '+damage+' '+h.type+' damage from '+h.name+'.','combat',privateTo,diceEvent(h.name,{...roll,diceGroups:[...(save?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed':'Environmental damage'}));
+  entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
+  hurt(state,actor,damage,false,privateTo);
+}
+function resolveExtraReaction(state,combat,session,data,reaction,responder){
+  const {kind,strike,remaining=[]}=reaction;
+  const source=findActor(state,strike.actorId);
+  let stop=false;
+  if(data.choice==='use'){
+    requireGame(eligibleReactionSpell(state,combat,responder,source,kind),'Reaction no longer available. Choose Pass.',409);
+    const prepared=rules.prepareSpell(responder,responder,kind,{slotLevel:data.slotLevel});
+    rules.spendPreparedSlot(responder,prepared);
+    (combat.reactionsUsed??=[]).push(responder.id);
+    if(combat.activeId===responder.id)combat.spellSlotSpent=true;
+    if(kind==='counterspell'){
+      const check=rules.abilityCheck(source,{ability:'con',save:true,dc:prepared.saveDc});
+      stop=check.total<prepared.saveDc;
+      if(stop){
+        refundInterruptedSpell(source,strike.prepared);
+        if(combat.activeId===source.id&&strike.prepared.slot>0)combat.spellSlotSpent=false;
+        if(strike.mode==='ready')clearReady(combat,source);
+      }
+      reactionLog(state,responder,source,responder.name+' casts Counterspell: '+(stop?'spell interrupted; original slot not spent.':'caster succeeds; spell continues.'),diceEvent('Counterspell · Constitution save',check,{summary:'DC '+prepared.saveDc+' · '+(stop?'Interrupted':'Resisted')}));
+    }else if(kind==='hellish-rebuke'){
+      const check=source.conditions?.some(c=>['paralyzed','petrified','stunned','unconscious'].includes(c))?null:rules.abilityCheck(source,{ability:'dex',save:true,dc:prepared.saveDc,advantage:source.conditions?.includes('restrained')?'disadvantage':'normal'});
+      const roll=rules.rollDice(rebukeDice(prepared.slot),{label:'Hellish Rebuke',roller:responder});
+      const passed=check&&check.total>=prepared.saveDc;
+      const damage=rules.applyDamageDefenses(source,'fire',rebukeRaw(roll.total,passed),true);
+      reactionLog(state,responder,source,responder.name+' casts Hellish Rebuke: '+damage+' fire damage.',diceEvent('Hellish Rebuke',{...roll,diceGroups:[...(check?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed · half damage':'Save failed'}));
+      hurt(state,source,damage,false,responder.hidden||source.hidden?session.id:null);
+    }else{
+      stop=true;reactionLog(state,responder,source,responder.name+' casts Feather Fall: '+source.name+' takes no damage from this fall.');
+    }
+  }
+  delete combat.reaction;
+  if(stop)return;
+  if(offerExtraReaction(state,combat,kind,strike,remaining))return;
+  if(kind==='counterspell')resumeCast(state,combat,strike);
+  if(kind==='feather-fall')finishHazard(state,source,strike.hazard,strike.privateTo);
 }
 
 function canUseShield(combat, actor) {
@@ -1398,6 +1534,8 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
 
 function startTurn(state, combat, index, round) {
   const actor = findActor(state, combat.order[index].id);
+  clearReady(combat,actor);
+  openLegendaryWindow(state,combat,actor,round,index);
   delete actor.dodging;
   delete actor.disengaging;
   combat.reactionsUsed = (combat.reactionsUsed ?? []).filter(id => id !== actor.id);
@@ -1408,6 +1546,7 @@ function startTurn(state, combat, index, round) {
   effects.vex = effects.vex.filter(({ source, futureTurn }) => source !== actor.id || futureTurn)
     .map((effect) => effect.source === actor.id ? { ...effect, futureTurn: false } : effect);
   combat.index = index;
+  combat.turnId = randomUUID();
   combat.activeId = actor.id;
   combat.round = round;
   combat.movementSpent = 0;
@@ -1431,6 +1570,9 @@ function startTurn(state, combat, index, round) {
 }
 
 function endCombat(state, mapId) {
+  const ended=encounterAt(state,mapId);
+  if(ended)for(const id of Object.keys(ended.readyActions??{}))clearReady(ended,state.actors.find(a=>a.id===id),id);
+  expireEffects(state,{mapId,end:true});
   setEncounter(state, mapId, null);
   for (const actor of state.actors.filter(actor => actor.mapId === mapId)) {
     delete actor.dodging;
@@ -1441,6 +1583,7 @@ function endCombat(state, mapId) {
 
 function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
   const previous = state.actors.find(actor => actor.id === combat.activeId);
+  if (previous) expireEffects(state,{mapId,actorId:previous.id});
   if (previous?.rage) finishRageTurn(previous);
   if (previous?.bardicInspiration && --previous.bardicInspiration.turnsLeft <= 0) delete previous.bardicInspiration;
   if (previous && combat.initiativeRecovery) combat.initiativeRecovery = combat.initiativeRecovery.filter(id => id !== previous.id);
@@ -1451,6 +1594,7 @@ function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
       round += 1;
     }
     if (canTakeTurn(findActor(state, combat.order[nextIndex].id))) {
+      expireEffects(state,{mapId,rounds:round-combat.round});
       startTurn(state, combat, nextIndex, round);
       return;
     }
@@ -1474,6 +1618,7 @@ function compareInitiative(left, right) {
 function removeFromEncounter(state, mapId, id) {
   const combat = encounterAt(state, mapId);
   if (!combat) return;
+  clearReady(combat,state.actors.find(a=>a.id===id)??state.outOfPlay?.find(a=>a.id===id),id);
   const index = combat.order.findIndex(turn => turn.id === id);
   const active = combat.activeId === id;
   const strike = combat.reaction?.strike;
@@ -1556,7 +1701,20 @@ const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, 
 const shortRestActions = createShortRestActions({ rules, requireGame, encounterAt, tell, diceEvent });
 const inspirationActions = createInspirationActions({ rules, requireGame, tell, diceEvent });
 
+function validTavernPair(state,source,target){
+  if(!source||!target||source.hidden||target.hidden||source.hp<=0||target.hp<=0||incapacitated(source)||incapacitated(target)||source.mapId!==target.mapId||isAirborne(source)||isAirborne(target))return false;
+  const map=state.maps.find(m=>m.id===source.mapId);
+  return Boolean(map&&!map.travel?.startedAt&&!encounterAt(state,map.id)&&distance(map,source,target)<=5
+    &&hasSpaceLineOfSight(map,source,target,{reach:5})
+    &&(!sceneVision(map).enabled||((source.kind!=='player'||visibleTo(state,map,source).canSee(target))&&(target.kind!=='player'||visibleTo(state,map,target).canSee(source)))));
+}
+function canRoleplayDrink(state,actor){
+  if(actor.inventory?.includes('ale'))return true;
+  const map=state.maps.find(m=>m.id===actor.mapId);
+  return Boolean(map?.objects?.some(o=>o.type==='mug'&&!o.hidden&&!o.spent&&canReachObject(map,actor,o)));
+}
 const sharedActions = {
+  ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules}),
   ...rollRequestActions.player,
   ...shortRestActions.player,
   ...inspirationActions.player,
@@ -1761,6 +1919,14 @@ const sharedActions = {
     tell(state, `${next.name} is now in play.`).mapId = destination.id;
   },
 
+  levelUpCharacter(state,session,data){
+    const actor=controlled(state,session,data.actorId);
+    requireGame(actor.kind==='player'&&actor.level<20&&!encounterAt(state,actor.mapId)&&findMap(state,actor.mapId).travel?.startedAt==null&&actor.shortRest?.status!=='pending','Level up outside combat, travel and pending rests.',409);
+    requireGame(data.confirm===true&&data.expectedRevision===state.revision,'The campaign changed; reopen the level-up wizard and review again.',409);
+    requireGame(levelGain(actor,data.sheet?.classLevels),'Add exactly one level without replacing existing classes or subclasses.',409);
+    const previous=actor.level;const {hp,deathSaves}=applyCharacterSheet(actor,data.sheet);requireGame(actor.level===previous+1,'Choose exactly one new level.',409);updateHp(state,actor,hp);if(deathSaves)actor.deathSaves=deathSaves;
+    tell(state,actor.name+' advances to level '+actor.level+'.','system',actor.hidden?session.id:null);
+  },
   editCharacter(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     requireGame(actor.kind === 'player', 'Only a player character has a character sheet.', 409);
@@ -1939,20 +2105,18 @@ const sharedActions = {
     if (spell.type === 'heal' || spell.type === 'healing') requireGame(!target.deathSaves?.dead, 'That creature has died.', 409);
     const map = findMap(state, actor.mapId);
 
-    requireGame(!combat || spell.id !== 'shield', 'Shield is cast from its reaction prompt during an encounter.', 409);
+    requireGame(!combat || !['shield','counterspell','hellish-rebuke','feather-fall'].includes(spell.id), 'Cast this spell from its reaction prompt during an encounter.', 409);
     const prepared = rules.prepareSpell(actor, defenseFor(target, combat), spell.id, {
-      slotLevel: data.slotLevel, distance: distance(map, actor, target),
+      slotLevel: data.slotLevel, holdOnly:true, distance: distance(map, actor, target),
       context: attackAdvantage(state, actor, target, data.advantage, spell.attackMode !== 'ranged'),
     });
     rules.spendPreparedSlot(actor, prepared);
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
-    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared,
+    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, advantage:data.advantage,
       privateTo: actor.hidden || target.hidden ? session.id : null };
-    const triggeringRoll = prepared.attackRolls?.findLast(roll => roll.hit);
-    const incomingMissiles = spell.id === 'magic-missile' && !combat?.shields?.includes(target.id);
-    if ((triggeringRoll || incomingMissiles) && offerShield(combat, target, strike, triggeringRoll?.total)) return;
-    finishSpell(state, combat, strike);
+    if(offerCounterspell(state,combat,spell,strike))return;
+    resumeCast(state,combat,strike);
   },
 
   resolveReaction(state, session, data) {
@@ -1963,6 +2127,11 @@ const sharedActions = {
     requireGame(session.role === 'dm' || session.characterId === reaction.responderId, 'You do not control this reaction.', 403);
     requireGame(data.choice === 'use' || data.choice === 'pass', 'Choose to use the reaction or pass.');
     const responder = findActor(state, reaction.responderId);
+    if(['counterspell','hellish-rebuke','feather-fall'].includes(reaction.kind)){
+      resolveExtraReaction(state,combat,session,data,reaction,responder);
+      if(!combat.reaction)continueInterruptedMove(state,combat,map);
+      return;
+    }
     if (data.choice === 'use') {
       requireGame(canReact(combat, responder), 'This reaction is unavailable. Choose Pass to continue.', 409);
       if (reaction.kind === 'shield') {
@@ -2003,6 +2172,73 @@ const sharedActions = {
     advanceTurn(state, combat, mapId);
   },
 
+  readyAction(state,session,data){
+    const actor=controlled(state,session,data.actorId);liveActor(actor);
+    const combat=turnFor(state,actor,'action');requireGame(combat,'Ready is an encounter action.',409);
+    requireGame(['attack','spell','manual'].includes(data.kind),'Choose attack, spell or DM-adjudicated action.');
+    const trigger=text(data.trigger,160,'a perceptible trigger');
+    requireGame(typeof data.trigger==='string'&&data.trigger.trim().length<=160,'Keep the trigger within 160 characters.');
+    const r={id:randomUUID(),mapId:actor.mapId,kind:data.kind,trigger,description:data.kind==='manual'?text(data.description,100,'an action or movement description'):data.kind==='attack'?'One attack':'Spell'};
+    clearReady(combat,actor);
+    if(data.kind==='spell'){
+      const spell=catalogEntry('spells',data.spellId);
+      requireGame(spell&&/^(?:1 )?action$/i.test((spell.castingTime??'').trim()),'Choose a spell with a casting time of one action.');
+      requireGame(!combat.surgeAction,'Action Surge cannot be used to Ready a spell.',409);
+      requireGame(!combat.spellSlotSpent||spell.level===0,'You already expended a spell slot this turn.',409);
+      r.spellId=spell.id;r.description=spell.name;
+      r.prepared=rules.prepareSpell(actor,actor,spell.id,{slotLevel:data.slotLevel,holdOnly:true});
+      rules.spendPreparedSlot(actor,r.prepared);if(spell.level>0)combat.spellSlotSpent=true;
+      r.concentrationId=randomUUID();actor.concentration='Readied '+spell.name;actor.concentrationId=r.concentrationId;
+    }
+    (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
+    const e=tell(state,actor.name+' readies an action.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
+    if(r.kind==='spell')offerCounterspell(state,combat,catalogEntry('spells',r.spellId),{mode:'ready',actorId:actor.id,targetId:actor.id,spellId:r.spellId,prepared:r.prepared});
+  },
+  resolveReady(state,session,data){
+    const actor=controlled(state,session,data.actorId),combat=encounterAt(state,actor.mapId);
+    const r=combat?.readyActions?.[actor.id];
+    requireGame(r&&r.id===data.readyId&&readyValid(combat,actor,r,incapacitated),'The Ready action has expired.',409);
+    requireGame(!combat.reaction,'Resolve the pending reaction first.',409);
+    requireGame(['use','cancel'].includes(data.choice),'Choose resolve or cancel.');
+    if(data.choice==='cancel'){clearReady(combat,actor);return;}
+    requireGame(data.confirmTrigger===true,'Confirm that the declared trigger occurred.',409);
+    requireGame(canReact(combat,actor),'Reaction unavailable.',409);
+    if(r.kind==='attack'){
+      const target=targetFor(state,session,actor,data.targetId);
+      requireGame(target.id!==actor.id&&!target.deathSaves?.dead&&(target.hp>0||target.kind==='player'),'Choose a valid target.');
+      confirmAttack(session,actor,target,data);
+      const profile=rules.getAttackProfile(actor,{attackId:data.attackId,unarmedOnly:data.unarmed===true});
+      requireGame(!heldCreature(state,actor)||!catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'),'Release the grapple first.',409);
+      checkRange(state,actor,target,profile.longRange??profile.range??5);
+      consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile);return;
+    }
+    if(r.kind==='spell'){
+      const spell=catalogEntry('spells',r.spellId);
+      requireGame(spell&&!rules.isRaging(actor),'Held spell unavailable.',409);
+      if(spell.type!=='area-save'){
+        const target=spell.target==='self'||!data.targetId?actor:targetFor(state,session,actor,data.targetId);
+        requireGame(spell.target!=='enemy'||actor.id!==target.id,'Choose another target.');
+        requireGame(spell.target!=='ally'||isAlly(actor,target),'Choose an ally.');
+        if(isOffensiveSpell(spell))confirmAttack(session,actor,target,data);
+        if(target.id!==actor.id)checkRange(state,actor,target,spell.range??5);
+        if(spell.type==='heal'||spell.type==='healing')requireGame(!target.deathSaves?.dead,'That creature has died.',409);
+        const map=findMap(state,actor.mapId);
+        const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
+        consumeReady(combat,actor,r,requireGame,canReact);
+        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,privateTo:actor.hidden||target.hidden?session.id:null};
+        const hit=prepared.attackRolls?.findLast(x=>x.hit);
+        if((hit||spell.id==='magic-missile'&&!combat.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
+        finishSpell(state,combat,strike);return;
+      }
+      // AoE targeting requires its existing preview transaction; Ready records the release
+      // and slot use but the DM adjudicates an area effect instead of silently auto-targeting.
+      consumeReady(combat,actor,r,requireGame,canReact);
+      if(spell.concentration){actor.concentration=spell.name;actor.concentrationId=randomUUID();}
+      const e=tell(state,actor.name+' releases a readied area spell; the DM resolves its effect.','magic',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;return;
+    }
+    consumeReady(combat,actor,r,requireGame,canReact);
+    const e=tell(state,actor.name+' resolves a readied action; the DM adjudicates its effect.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
+  },
   combatAction(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -2143,9 +2379,9 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     useObjectAction(state, actor);
     const roll = rules.abilityCheck(actor, { skill: 'perception' });
-    const discovered = (map.objects ?? []).filter(object => object.hidden && object.discoverable
+    const discovered = (map.objects ?? []).filter(object => ((object.hidden && object.discoverable)||(object.illusion&&!object.illusionRevealed))
       && canReachObject(map, actor, object, 10) && propTiles(object).some(tile => playerCanSee(state, session, map, tile)) && roll.total >= object.dc);
-    for (const object of discovered) object.hidden = false;
+    for (const object of discovered) {object.hidden=false;if(object.illusion){object.illusionRevealed=true;object.open=true;object.locked=false;}}
     const summary = discovered.length ? `Found ${discovered.map(object => object.name).join(', ')}.` : 'Found nothing concealed nearby.';
     tell(state, `${actor.name} searches nearby. ${summary}`, 'dice', actor.hidden ? session.id : null,
       diceEvent(`${actor.name} · Search`, roll, { summary }));
@@ -2158,12 +2394,27 @@ const sharedActions = {
     const object = visibleObject(state, map, session, data.objectId);
     const definition = propType(object.type);
     const type = definition?.interaction;
-    requireGame(type || object.trigger?.event === 'use', 'This object is scenery.', 409);
+    requireGame(type || object.trigger?.event === 'use'||object.placementPuzzle, 'This object is scenery.', 409);
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
     const action = data.action ?? 'use';
+    requireGame(!object.illusion||object.illusionRevealed,'This appears to be a solid wall.',409);
     const privateTo = object.hidden || actor.hidden ? session.id : null;
     const fireTrigger = () => fireObjectTrigger(state, map, object, 'use');
+    if(object.mimic?.event==='use'){
+      useObjectAction(state,actor);requireGame(revealDisguise(state,map,object),'The creature cannot emerge here. Ask the DM to clear its space.',409);return;
+    }
+    if(action==='place-item'){
+      const puzzle=object.placementPuzzle;
+      requireGame(puzzle&&!puzzle.completed,'This placement puzzle is unavailable.',409);
+      const index=actor.inventory?.indexOf(data.itemId)??-1;
+      requireGame(index>=0,'You do not carry that item.',409);
+      requireGame(!puzzle.consume||data.itemId!==puzzle.itemId||![actor.weaponId,actor.armorId,actor.shieldId,actor.light?.itemId].includes(data.itemId),'Unequip the item before placing it.',409);
+      useObjectAction(state,actor);
+      if(data.itemId!==puzzle.itemId||!fireObjectTrigger(state,map,object,'place')){tell(state,actor.name+' tries an item. Nothing happens.','system',session.id);return;}
+      if(puzzle.consume)actor.inventory.splice(index,1);
+      puzzle.completed=true;tell(state,actor.name+' activates '+object.name+'.','system',privateTo);return;
+    }
 
     if (type === 'read' && action === 'use') {
       if (!privateTo) tell(state, `${actor.name} inspects ${object.name}.`);
@@ -2264,7 +2515,14 @@ const sharedActions = {
     }
 
     useObjectAction(state, actor);
+    if (['door','loot'].includes(type)&&['use-key','combination'].includes(action)) {
+      const success=trySpecialLock(actor,object,action,data.code,requireGame);
+      if(success)object.locked=false;
+      const entry=tell(state,success?actor.name+' unlocks '+object.name+'.':actor.name+' cannot unlock '+object.name+'.','system',privateTo);entry.sightActors=[actor.id];
+      return;
+    }
     if (['door', 'loot'].includes(type) && action === 'unlock') {
+      requireGame(!object.specialLock||object.specialLock.pickAllowed,'This lock requires its key or combination.',409);
       requireGame(object.locked, 'This object is already unlocked.', 409);
       const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand', dc: object.dc });
       const success = roll.total >= object.dc;
@@ -2274,6 +2532,7 @@ const sharedActions = {
       return;
     }
     if (['door', 'loot'].includes(type) && action === 'use') {
+      requireGame(!object.illusion,'The illusion has dissipated.',409);
       requireGame(!object.locked || object.open, 'It is locked. Try to unlock it first.', 409);
       const open = !object.open;
       if (type === 'door') toggleDoor(state, map, object, open);
@@ -2326,6 +2585,7 @@ const sharedActions = {
       }
       const fired = fireTrigger();
       object.on = !object.on;
+      for(const anchor of map.objects??[]){const puzzle=anchor.switchPuzzle;if(!puzzle)continue;const result=advanceSequence(puzzle,object.id);if(result==='success'){if(fireObjectTrigger(state,map,anchor,'sequence'))puzzle.completed=true;}else if(result==='failure'){for(const effect of puzzle.failureEffects??[])triggerEffect(state,map,effect);}}
       tell(state, `${actor.name} pulls ${object.name}.${fixture || fired ? ' The mechanism clicks.' : ''}`, 'system', privateTo);
       return;
     }
@@ -2483,7 +2743,54 @@ const sharedActions = {
   },
 };
 
+function resolveLegendary(state,session,data){
+  const actor=findActor(state,data.actorId),combat=encounterAt(state,actor.mapId);
+  requireGame(!combat?.reaction&&!state.gameplayRollReview,'Resolve pending reactions and rolls first.',409);
+  const description=spendLegendary(actor,combat,data,requireGame,incapacitated);
+  const entry=tell(state,actor.name+' '+description,'combat',actor.hidden?session.id:null);
+  entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
+}
+
 const dmActions = {
+  configureLegendary(state,_session,data){const actor=findActor(state,data.actorId);requireGame(!encounterAt(state,actor.mapId),'End the encounter before changing legendary configuration.',409);configureLegendary(actor,data,requireGame);},
+  legendaryAction(state,session,data){return resolveLegendary(state,session,data);},
+  legendaryResistance(state,session,data){return resolveLegendary(state,session,data);},
+  lairAction(state,session,data){return resolveLegendary(state,session,data);},
+  configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot','Choose a loot disguise.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
+  revealMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(revealDisguise(state,map,object),'No configured disguise or insufficient room.',409);},
+  advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
+  configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
+  configureSwitchPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.switchPuzzle;return;}requireGame(object.trigger?.event==='sequence','Configure a sequence trigger first.',409);requireGame(Array.isArray(data.order)&&data.order.length>=2&&data.order.length<=8&&new Set(data.order).size===data.order.length&&data.order.every(id=>map.objects.some(o=>o.id===id&&propType(o.type)?.interaction==='lever')),'Choose 2–8 distinct levers.');const failureEffects=data.failureEffects?.length?configureTrigger(map,object,{event:'use',reset:'auto',effects:data.failureEffects},state.actors).effects:[];requireGame(failureEffects.every(e=>!e.delay),'Failure effects must be immediate.');object.switchPuzzle={order:[...data.order],progress:0,completed:false,failureEffects};object.triggerFired=false;},
+  resetPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.placementPuzzle||object.switchPuzzle,'Choose a puzzle.');if(object.placementPuzzle)object.placementPuzzle.completed=false;if(object.switchPuzzle){object.switchPuzzle.completed=false;object.switchPuzzle.progress=0;}object.triggerFired=false;state.triggerQueue=(state.triggerQueue??[]).filter(q=>q.mapId!==map.id||q.sourceId!==object.id);},
+  configureSpecialLock(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(['door','loot'].includes(propType(object.type)?.interaction)&&!object.illusion,'Choose a door or container.');requireGame(data.mode==='none'||!object.open||propType(object.type)?.interaction!=='door'||canCloseDoor(state,map,object),'Clear the doorway first.',409);configureLock(object,data,requireGame);},
+  grantLockKey(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId),actor=findActor(state,data.actorId);return grantKey(actor,object,requireGame);},
+  configureCompartment(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(propType(object.type)?.interaction==='loot','Choose a container.');requireGame(typeof data.enabled==='boolean','Choose conceal or reveal.');object.hidden=data.enabled;object.discoverable=data.enabled;object.dc=integer(data.dc,1,40,'Discovery DC');if(data.enabled)object.open=false;},
+  configureIllusion(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.type==='secret-door'||object.type==='stone-door','Choose a stone or secret door.');requireGame(['conceal','reveal','remove'].includes(data.mode),'Choose an illusion mode.');if(data.mode==='remove'){delete object.illusion;delete object.illusionRevealed;return;}requireGame(data.mode==='reveal'||canCloseDoor(state,map,object),'Clear the wall footprint first.',409);object.illusion=true;object.illusionRevealed=data.mode==='reveal';object.hidden=false;object.open=object.illusionRevealed;object.locked=false;delete object.specialLock;object.dc=integer(data.dc,1,40,'Discovery DC');},
+  addTimedCondition(state,_session,data){addEffect(state,data,{requireGame,conditions:CONDITIONS,encounterAt});},
+  editTimedCondition(state,_session,data){const row=state.timedConditions?.find(e=>e.id===data.effectId);requireGame(row&&['turn','round'].includes(row.duration),'Choose a timed condition.',404);row.remaining=integer(data.count,1,100,'Remaining duration');},
+  removeTimedCondition(state,_session,data){requireGame(removeEffect(state,data.effectId),'Condition effect not found.',404);},
+  saveHazard(state,_session,data){
+    const hazard=validateHazard(data,requireGame);const list=state.hazards??=[];
+    const old=list.find(h=>h.id===data.hazardId);
+    requireGame(data.hazardId==null||old,'Hazard not found.',404);
+    requireGame(old||list.length<30,'Maximum 30 saved hazards.',409);
+    if(old)Object.assign(old,hazard);else list.push({...hazard,id:randomUUID()});
+  },
+  deleteHazard(state,_session,data){requireGame(state.hazards?.some(h=>h.id===data.hazardId),'Hazard not found.',404);state.hazards=state.hazards.filter(h=>h.id!==data.hazardId);},
+  applyHazard(state,session,data){
+    const actor=findActor(state,data.actorId);const map=findMap(state,actor.mapId);
+    requireGame(!map.travel?.startedAt&&!encounterAt(state,map.id)?.reaction,'Stop travel and resolve reactions first.',409);
+    requireGame(data.confirm===true,'Confirm environmental damage.',409);
+    const saved=[...hazardDefaults,...(state.hazards??[])].find(h=>h.id===data.hazardId);
+    const h=saved??validateHazard(data,requireGame);
+    const combat=encounterAt(state,map.id),privateTo=actor.hidden?session.id:null;
+    if(h.id==='fall'&&offerExtraReaction(state,combat,'feather-fall',{actorId:actor.id,targetId:actor.id,hazard:h,privateTo},reactionOrder(combat)))return;
+    finishHazard(state,actor,h,privateTo);
+  },
+  duplicateScene(state,_session,data) {
+    const copy = duplicateScene(state,data.mapId,data.name,requireGame);
+    tell(state, 'Scene duplicated (' + copy.count + ' map(s)).', 'system', _session.id).dmOnly = true;
+  },
   clearGrapple(state,_session,data) {
     const actor=findActor(state,data.actorId);
     requireGame(clearGrapple(actor),'No tracked grapple to clear.',409);
@@ -2719,6 +3026,7 @@ const dmActions = {
     const id = randomUUID();
     const object = source ? { ...structuredClone(source), id, x, y, rotation }
       : standardObject(id, type, x, y, { rotation });
+    if (source) {renewLock(object);delete object.switchPuzzle;delete object.placementPuzzle;if(['place','sequence'].includes(object.trigger?.event))delete object.trigger;}
     if (object.targetStairId) {
       delete object.targetMapId;
       delete object.targetPoint;
@@ -2805,6 +3113,7 @@ const dmActions = {
     const object = objectAt(map, data.objectId);
     requireGame(object.trigger?.reset === 'manual', 'Only a manual trigger needs to be reset.', 409);
     object.triggerFired = false;
+    state.triggerQueue=(state.triggerQueue??[]).filter(q=>q.mapId!==map.id||q.sourceId!==object.id);
     object.on = false;
     if (propType(object.type)?.interaction === 'trap') object.armed = true;
   },
@@ -2825,7 +3134,9 @@ const dmActions = {
     const name = data.name?.trim() ? text(data.name, 48, 'a creature name') : undefined;
     const color = /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : creatureTokenColor(data.kind);
     const creatureAppearance = data.creatureAppearance === undefined ? undefined : readCreatureAppearance(data.creatureAppearance);
+    requireGame(data.notes === undefined || (typeof data.notes === 'string' && data.notes.length <= 1500), 'Keep creature notes to 1,500 characters.');
     const placement = { mapId: map.id, x, y, kind: data.kind, hidden: Boolean(data.hidden), color,
+      ...(data.notes === undefined ? {} : { notes: data.notes.trim() }),
       ...(creatureAppearance ? { creatureAppearance } : {}) };
     const actor = data.statBlock === undefined ? makePlacement({ ...placement, monsterId, name })
       : { ...makeCustomCreature(data.statBlock, { templateId: data.monsterId, name }), ...placement, id: randomUUID() };
@@ -2978,7 +3289,9 @@ const dmActions = {
     interruptShortRest(actor);
     clearInspirationRoll(state, actor.id);
     const hadInspiration = actor.heroicInspiration === true;
+    expireEffects(state,{actorId:actor.id,rest:true});
     rules.longRest(actor);
+    resetLegendary(actor);
     if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
     delete actor.temporaryHp;
     delete actor.concentration;
@@ -2998,8 +3311,24 @@ const dmActions = {
 };
 
 export function perform(state, session, data) {
+  requireGame(pauseAllows(session,state.gamePaused===true,data?.type), 'The DM has paused gameplay. Chat remains available.', 409);
+  if (['createCheckpoint','deleteCheckpoint','restoreCheckpoint','undoCombatAction'].includes(data?.type)) {
+    const changed=checkpointAction(state,session,data,requireGame);
+    resetVisibilityCache(state);
+    return changed;
+  }
+  if (data?.type === 'setGamePause') {
+    requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master outside player preview can pause or resume.', 403);
+    requireGame(typeof data.paused === 'boolean', 'Choose pause or resume.');
+    if (Boolean(state.gamePaused) === data.paused) return false;
+    state.gamePaused = data.paused;
+    delete state.combatUndo;
+    tell(state,data.paused?'The DM pauses gameplay.':'The DM resumes gameplay.','system');
+    return true;
+  }
+  const before=beforeCombatUndo(state,session,data);
   const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
-  if (changed !== false) resetVisibilityCache(state);
+  if (changed !== false) { afterCombatUndo(state,before); resetVisibilityCache(state); }
   return changed;
 }
 
@@ -3026,8 +3355,16 @@ function performAction(state, session, data) {
   const beforeEdit = captureMapEdit(state, data, session);
   const priorCharacterId = session.characterId;
   const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
+  // Timing windows close on the next gameplay command in this encounter.
+  const timingMap=state.actors.find(a=>a.id===actorId)?.mapId??data.mapId??mapIdForSeat(state,session);
+  const timingCombat=encounterAt(state,timingMap);
+  if(timingCombat&&!['legendaryAction','legendaryResistance','lairAction','chat','setVisionPreview','activateMap','roll'].includes(data.type))delete timingCombat.legendaryWindow;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   cleanGrapples(state,{distance,incapacitated});
+  cleanTavernGames(state,validTavernPair);
+  cleanReady(state,incapacitated);
+  cleanEffects(state,encounterAt);
+  cleanTriggerQueue(state);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll

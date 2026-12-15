@@ -49,10 +49,12 @@
       </div>
       <div class="scene-actions">
         <span class="mode-tag" id="mode-tag"><span data-icon="compass" aria-hidden="true"></span><span>Free roam</span></span>
+        <button type="button" class="button ghost compact" id="game-pause" hidden>Pause game</button>
         <button type="button" class="button ghost compact" id="map-editor-switch" hidden></button>
         <button type="button" class="button compact" id="mode-switch" hidden><span data-icon="swords" aria-hidden="true"></span><span>Start encounter</span></button>
       </div>
     </section>
+    <div id="game-paused-banner" role="status" hidden>Gameplay paused by the DM · Chat remains available.</div>
     <div class="table-layout">
       <aside class="rail roster" aria-label="Party and initiative">
         <section class="panel-section">
@@ -85,7 +87,11 @@
         </section>
         <section id="roll-request-panel" class="panel-section" aria-label="Roll requests" hidden></section>
         <section id="short-rest-panel" class="panel-section" aria-label="Short rests" hidden></section>
+        <section id="turn-notifications" class="panel-section" hidden><p data-turn-label></p><label class="recap-choice"><input type="checkbox" data-turn-pref> Turn notification messages</label></section>
+        <section id="tavern-panel" class="panel-section" aria-label="Tavern activities" hidden></section>
+        <section id="dm-preparation-panel" class="panel-section" aria-label="DM preparation" hidden></section>
         <section id="grapple-panel" class="panel-section" aria-label="Unarmed manoeuvres" hidden></section>
+        <section id="ready-panel" class="panel-section" aria-label="Ready action" hidden></section>
         <section id="class-feature-panel" class="panel-section" aria-label="Class abilities" hidden></section>
         <section id="inspiration-panel" class="panel-section" aria-label="Heroic Inspiration" hidden></section>
         <section id="encounter-calculator" class="panel-section" aria-label="Encounter difficulty calculator" hidden></section>
