@@ -1,3 +1,4 @@
+import { appendReviewControls } from './roll-review-controls.mjs';
 // DM-requested rolls use the existing campaign API and dice tray. User-provided
 // names and results are written as text, never inserted into markup.
 export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
@@ -247,18 +248,36 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
           card.append(el('p', 'Cancelled by the DM.', 'empty'));
         } else {
           if (!request.available) card.append(el('p', 'Character is not currently in play.', 'empty'));
-          if (isDM || request.available) {
-            const button = el('button', isDM ? 'Cancel request' : 'Roll now', 'button compact' + (isDM ? ' ghost' : ''));
+          function action(label, type, payload = {}, disabled = false) {
+            const button = el('button', label, 'button compact ghost');
             button.type = 'button';
-            button.disabled = busy.has(request.id);
+            button.dataset.requestId = request.id;
+            button.dataset.reviewDisabled = disabled ? 'true' : 'false';
+            button.disabled = disabled || busy.has(request.id);
             button.addEventListener('click', async () => {
-              if (busy.has(request.id)) return;
+              if (disabled || busy.has(request.id)) return;
               busy.add(request.id);
-              button.disabled = true;
-              try { await run(isDM ? 'cancelRollRequest' : 'answerRollRequest', { requestId: request.id }); }
-              finally { busy.delete(request.id); button.disabled = false; }
+              function refresh() {
+                for (const candidate of root.querySelectorAll('button')) {
+                  if (candidate.dataset.requestId === request.id) candidate.disabled = candidate.dataset.reviewDisabled === 'true' || busy.has(request.id);
+                }
+              }
+              refresh();
+              try {
+                if (payload.decision === 'reroll' && !await confirmAction('Spend Heroic Inspiration?', 'Reroll die', 'The replacement die must be used, even if it is worse.')) return;
+                await run(type, { requestId: request.id, ...payload });
+              } finally { busy.delete(request.id); refresh(); }
             });
             card.append(button);
+          }
+          if (request.review) {
+            if (isDM || request.available) appendReviewControls(card, request.review, isDM,
+              (label, payload, disabled) => action(label, 'decideRequestedRoll', payload, disabled));
+            if (isDM) action('Cancel request', 'cancelRollRequest');
+          } else if (isDM) action('Cancel request', 'cancelRollRequest');
+          else if (request.available) {
+            action('Roll now', 'answerRollRequest', request.canReview ? { reviewInspiration: true } : {});
+            if (request.canReview) action('Roll without review', 'answerRollRequest');
           }
         }
         destination.append(card);

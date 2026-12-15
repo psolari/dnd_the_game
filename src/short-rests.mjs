@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { canReviewRoll, beginRollReview, resolveRollReview, rollReviewView } from './roll-reviews.mjs';
 
 // Derive maximums from class levels. Preserve the aggregate counter used by
 // older sheets; legacy spent dice are assigned in class order, never refunded.
@@ -40,7 +41,10 @@ export function reconcileHitDice(actor, classes) {
 }
 
 export function interruptShortRest(actor) {
-  if (actor.shortRest?.status === 'pending') actor.shortRest.status = 'cancelled';
+  if (actor.shortRest?.status === 'pending') {
+    actor.shortRest.status = 'cancelled';
+    delete actor.shortRest.pendingDie;
+  }
 }
 
 function accountFor(state, actor) {
@@ -62,7 +66,9 @@ export function shortRestView(state, session, full, rules, encounterAt) {
     .map(actor => ({
       actorId: actor.id, name: actor.name, hp: actor.hp, maxHp: actor.maxHp,
       pools: hitDicePools(actor, rules.catalog.classes), blocked: blockedReason(state, actor, encounterAt),
-      ...(actor.shortRest ? { rest: { ...actor.shortRest } } : {}),
+      ...(actor.shortRest ? { rest: { id: actor.shortRest.id, status: actor.shortRest.status, spent: actor.shortRest.spent, healed: actor.shortRest.healed } } : {}),
+      canReview: canReviewRoll(state, actor),
+      ...(actor.shortRest?.pendingDie ? { review: rollReviewView(actor.shortRest.pendingDie, { canSpend: actor.heroicInspiration === true && !actor.inspirationAwardPending }) } : {}),
       ...(actor.pactMagic ? { pact: { current: actor.pactMagic.current, max: actor.pactMagic.max } } : {}),
       resources: (actor.resources ?? []).filter(resource => ['all', 'one'].includes(resource.shortRestRecovery))
         .map(({ name, current, max, shortRestRecovery }) => ({ name, current, max, shortRestRecovery })),
@@ -105,25 +111,47 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
 
   function spendShortRestDie(state, session, data) {
     const actor = ownRest(state, session, data);
+    requireGame(!actor.shortRest.pendingDie, 'Resolve the pending Hit Die first.', 409);
+    if (data.reviewInspiration === true) requireGame(canReviewRoll(state, actor), 'Heroic Inspiration is unavailable for review.', 409);
     const pool = hitDicePools(actor, rules.catalog.classes).find(entry => entry.sides === data.sides);
     requireGame(pool && pool.remaining > 0, 'No Hit Dice of that size remain.', 409);
     requireGame(actor.hp < actor.maxHp, 'Your Hit Points are already full.', 409);
     const modifier = rules.abilityModifier(actor.abilities?.con);
     const notation = '1d' + pool.sides + (modifier > 0 ? '+' + modifier : modifier < 0 ? String(modifier) : '');
     const roll = rules.rollDice(notation);
-    const healed = Math.min(actor.maxHp - actor.hp, Math.max(1, roll.total));
+    const review = data.reviewInspiration === true ? beginRollReview(state, actor, roll, requireGame) : null;
     reconcileHitDice(actor, rules.catalog.classes);
     actor.hitDiceSpentBySize[pool.sides]++;
     actor.hitDiceUsed++;
-    actor.hp += healed;
     actor.shortRest.spent++;
+    if (review) { actor.shortRest.pendingDie = { ...review, sides: pool.sides }; return; }
+    applyHitDie(state, actor, pool.sides, roll);
+  }
+
+  function applyHitDie(state, actor, sides, roll, spent = false) {
+    const healed = Math.max(0, Math.min(actor.maxHp - actor.hp, Math.max(1, roll.total)));
+    actor.hp += healed;
     actor.shortRest.healed += healed;
-    tell(state, actor.name + ' spends a d' + pool.sides + ' Hit Die and regains ' + healed + ' HP.',
-      'dice', session.id, diceEvent(actor.name + ' · Hit Die', roll, { summary: '+' + healed + ' HP' }));
+    tell(state, actor.name + ' spends a d' + sides + ' Hit Die' + (spent ? ' with Heroic Inspiration' : '') + ' and regains ' + healed + ' HP.',
+      'dice', accountFor(state, actor)?.id, diceEvent(actor.name + ' · Hit Die', roll, { summary: '+' + healed + ' HP' }));
+  }
+
+  function decideShortRestDie(state, session, data) {
+    const actor = session.role === 'dm' ? state.actors.find(candidate => candidate.kind === 'player' && candidate.id === data.actorId)
+      : ownRest(state, session, data);
+    requireGame(actor?.shortRest?.status === 'pending' && actor.shortRest.id === data.restId && actor.shortRest.pendingDie,
+      'That Hit Die is no longer awaiting a decision.', 409);
+    requireGame(accountFor(state, actor), 'This character is unavailable.', 409);
+    eligible(state, actor);
+    const review = actor.shortRest.pendingDie;
+    const { roll, spent } = resolveRollReview(review, actor, session, data, rules, requireGame);
+    delete actor.shortRest.pendingDie;
+    applyHitDie(state, actor, review.sides, roll, spent);
   }
 
   function finishShortRest(state, session, data) {
     const actor = ownRest(state, session, data);
+    requireGame(!actor.shortRest.pendingDie, 'Resolve the pending Hit Die first.', 409);
     if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
     for (const resource of actor.resources ?? []) {
       if (resource.shortRestRecovery === 'all') resource.current = resource.max;
@@ -141,5 +169,5 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
     tell(state, actor.name + ' ends the short rest without further recovery.', 'system', accountFor(state, actor)?.id ?? session.id);
   }
 
-  return { dm: { grantShortRest, cancelShortRest }, player: { spendShortRestDie, finishShortRest } };
+  return { dm: { grantShortRest, cancelShortRest }, player: { spendShortRestDie, finishShortRest, decideShortRestDie } };
 }
