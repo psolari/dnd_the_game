@@ -72,7 +72,7 @@ function tavern(){
   const state={actors:[{id:'a',name:'A',kind:'player',hp:10,mapId:'m'},{id:'b',name:'B',kind:'player',hp:10,mapId:'m'}],playerAccounts:{one,two},tavernGames:[]};
   const validPair=(s,a,b)=>Boolean(a&&b&&a.mapId===b.mapId&&a.hp>0&&b.hp>0);
   const actions=tavernActions({requireGame,controlled:(s,u,id)=>{requireGame(u.characterId===id||u.role==='dm','Not owned',403);return s.actors.find(a=>a.id===id);},
-    targetFor:(s,u,a,id)=>s.actors.find(a=>a.id===id),validPair,canDrink:()=>true,rules:{abilityCheck:()=>({total:12})},draw:(a,b)=>a,makeId});
+    targetFor:(s,u,a,id)=>s.actors.find(a=>a.id===id),validPair,canDrink:()=>true,rules:{abilityCheck:(actor,{ability})=>({total:ability==='str'?(actor.id==='a'?15:12):ability==='con'?(actor.id==='a'?10:16):0})},draw:(a,b)=>a,makeId});
   const ids=new Set(['a','b']);
   const data=(g,extra={})=>({gameId:g.id,version:g.version,...extra});
   const invite=type=>{actions.inviteTavern(state,one,{actorId:'a',targetId:'b',gameType:type});return state.tavernGames.at(-1);};
@@ -106,20 +106,39 @@ test('card play requires consent and never projects the other player hand; revea
   assert.equal(g.status,'complete');assert.equal(g.hands,undefined);
 });
 
-test('dice and adjudicated contests change no character stats and cancel on separation',()=>{
+test('dice and player-resolved contests change no character stats and cancel on separation',()=>{
   const {state,one,two,dm,actions,data,invite,accept,validPair}=tavern();
   const original=structuredClone(state.actors);
   const dice=invite('dice');accept(dice);
   actions.playTavern(state,one,data(dice,{actorId:'a'}));actions.playTavern(state,two,data(dice,{actorId:'b'}));
   assert.deepEqual(dice.rounds[0].values,[2,2]);assert.equal(dice.rounds[0].winner,null);
   actions.cancelTavern(state,one,data(dice));assert.equal(dice.status,'cancelled');
-  const arm=invite('arm-wrestling');accept(arm);
+
+  const arm=invite('arm-wrestling');
+  assert.throws(()=>actions.playTavern(state,one,data(arm,{actorId:'a'})),{status:409});
+  accept(arm);
   assert.throws(()=>actions.adjudicateTavern(state,one,data(arm,{method:'check'})),{status:403});
-  actions.adjudicateTavern(state,dm,data(arm,{method:'check'}));assert.equal(arm.status,'complete');
+  assert.throws(()=>actions.adjudicateTavern(state,dm,data(arm,{method:'check'})),{status:403});
+  assert.throws(()=>actions.adjudicateTavern(state,dm,data(arm,{method:'declare',winner:'b'})),{status:403});
+  assert.throws(()=>actions.playTavern(state,one,data(arm,{actorId:'b'})),{status:403});
+  const first=data(arm,{actorId:'a'});
+  actions.playTavern(state,one,first);
+  assert.equal(arm.status,'active');assert.equal(arm.rounds.length,0);
+  assert.throws(()=>actions.playTavern(state,one,first),{status:409});
+  assert.throws(()=>actions.playTavern(state,one,data(arm,{actorId:'a'})),{status:409});
+  actions.playTavern(state,two,data(arm,{actorId:'b'}));
+  assert.equal(arm.status,'complete');assert.equal(arm.winner,'a');
+  assert.deepEqual(arm.rounds[0].values,[15,12]);assert.deepEqual(arm.scores,{a:1,b:0});
+
   const drink=invite('drinking');accept(drink);
-  assert.throws(()=>actions.adjudicateTavern(state,dm,data(drink,{method:'check'})),{status:400});
-  actions.adjudicateTavern(state,dm,data(drink,{method:'declare',winner:'a'}));
-  assert.equal(drink.winner,'a');assert.deepEqual(state.actors,original);
+  assert.throws(()=>actions.adjudicateTavern(state,dm,data(drink,{method:'check'})),{status:403});
+  assert.throws(()=>actions.adjudicateTavern(state,dm,data(drink,{method:'declare',winner:'a'})),{status:403});
+  actions.playTavern(state,two,data(drink,{actorId:'b'}));
+  assert.equal(drink.status,'active');assert.equal(drink.rounds.length,0);
+  actions.playTavern(state,one,data(drink,{actorId:'a'}));
+  assert.equal(drink.status,'complete');assert.equal(drink.winner,'b');
+  assert.deepEqual(drink.rounds[0].values,[10,16]);assert.deepEqual(drink.scores,{a:0,b:1});
+  assert.deepEqual(state.actors,original);
   const pending=invite('dice');state.actors[1].mapId='other';cleanTavernGames(state,validPair);
   assert.equal(pending.status,'cancelled');
 });
