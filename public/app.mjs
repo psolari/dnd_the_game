@@ -25,6 +25,7 @@ import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weathe
 import { createWeather } from './world-weather.mjs';
 import { movementPreviewEnabled } from './movement-preview.mjs';
 import { createAreaTargeting } from './area-targeting.mjs';
+import { createEmoteWheel } from './emote-wheel.mjs';
 import { fuelTimeLabel, itemLight, remainingLightMs } from './light-sources.mjs';
 import {
   itemUseLabel, objectUseLabel, propDistance, renderNearbyObjects, renderPropEditor, renderPropFocus, renderPropLibrary,
@@ -998,6 +999,7 @@ const spellAreaPanel = createAreaTargeting($('#area-targeting'), {
   },
   cancel: cancelPreparedSpell, redraw: renderMapControls, escape,
 });
+const emoteWheel = createEmoteWheel($('#emote-dialog'), $('#open-emotes'), run);
 
 function cancelPreparedSpell() {
   areaCasterId = null;
@@ -1092,6 +1094,7 @@ function renderMapControls(combatAnimations = []) {
   $('#roof-switch').setAttribute('aria-pressed', String(dmRoofs));
   const editing = inMapEditor();
   const director = isDM() && !preview;
+  emoteWheel.update(!preview && !editing && !travelling && !preparedSpell && actor?.mapId === map?.id ? actor : undefined);
   const canPreviewMovement = Boolean(combat && actor && !editing && !travelling && !preview && (!director || tool === 'select'));
   const previewToggle = $('#movement-preview-toggle');
   previewToggle.hidden = !canPreviewMovement;
@@ -1103,6 +1106,7 @@ function renderMapControls(combatAnimations = []) {
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
   world?.update({
     map, showInteriors: canSeeInside, director, drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
+    serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
     controlledId: editing ? undefined : actor?.id,
     selectedId,

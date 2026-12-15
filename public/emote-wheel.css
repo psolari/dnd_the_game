@@ -1,0 +1,64 @@
+.emote-opener { flex: 0 0 auto; }
+.emote-dialog {
+  width: min(320px, calc(100% - 20px), calc(100dvh - 24px));
+  padding: 8px;
+  border-radius: 50%;
+  border-color: #8a7a55;
+  background: #292719;
+  overflow: visible;
+}
+.emote-dialog::backdrop { background: #131410a8; }
+.emote-wheel {
+  position: relative;
+  aspect-ratio: 1;
+  border: 1px solid #8e7950;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, #343725 0 16%, transparent 16.4% 19%, #82775555 19.3% 19.8%, transparent 20.1%),
+    repeating-conic-gradient(from 22.5deg, #866e494d 0deg 1deg, #2b3629 1deg 45deg);
+}
+.emote-choice, .emote-wheel-close {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  gap: 3px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #8e7950;
+  border-radius: 50%;
+  aspect-ratio: 1;
+  background: #212820;
+  color: var(--text);
+  padding: 0;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.emote-choice { top: var(--y); left: var(--x); width: 21%; }
+.emote-choice span { font: 22px/1 system-ui, sans-serif; color: var(--gold-light); }
+.emote-wheel-close { top: 50%; left: 50%; width: 27%; background: #383426; }
+.emote-choice:enabled:hover, .emote-wheel-close:hover { background: #403b29; border-color: var(--gold-light); }
+.emote-choice:focus-visible, .emote-wheel-close:focus-visible { outline: 2px solid #f1cf8a; outline-offset: 2px; }
+.emote-choice:disabled { opacity: .5; cursor: default; }
+.emote-feedback {
+  position: absolute;
+  top: 100%;
+  left: 7%;
+  right: 7%;
+  margin-top: 5px;
+  border-radius: 5px;
+  padding: 5px;
+  background: #422820;
+  color: #fbd9be;
+  text-align: center;
+  font-size: 12px;
+}
+.emote-feedback:empty { display: none; }
+.actor-emote {
+  padding: 3px 7px;
+  border: 1px solid #bdab76;
+  border-radius: 10px;
+  background: #31392aef;
+  color: #f5dcaa;
+  font: 700 10px/1.1 system-ui, sans-serif;
+  box-shadow: 0 1px 6px #10161099;
+}

@@ -8,6 +8,7 @@
   <title>Tablebound</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%232a2821' stroke='%23c39f62' stroke-width='4' d='m32 3 28 16v26L32 61 4 45V19z'/%3E%3Cpath fill='none' stroke='%23e5c18b' stroke-width='3' d='m32 11 17 30H15zm0 0v42m0 0L15 41m17 12 17-12'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/emote-wheel.css">
   <link rel="stylesheet" href="/character-workbench.css">
   <link rel="stylesheet" href="/journal.css">
   <link rel="stylesheet" href="/sound.css">
@@ -117,6 +118,7 @@
         <div class="action-bar" id="action-bar">
           <div id="active-actor" class="active-actor"><span data-icon="compass" aria-hidden="true"></span><span>Campaign table</span></div>
           <div id="action-buttons" class="action-buttons"></div>
+          <button type="button" class="button ghost compact emote-opener" id="open-emotes" aria-haspopup="dialog" aria-controls="emote-dialog" hidden>Emotes</button>
         </div>
         <section class="reaction-prompt" id="reaction-prompt" aria-label="Combat reaction" hidden></section>
         <div class="play-footer">
@@ -168,5 +170,6 @@
     <div class="dialog-heading"><h2 id="dialog-title">Table session</h2><button type="button" id="close-session" class="icon-button" aria-label="Close session settings"><span data-icon="x" aria-hidden="true"></span></button></div>
     <div id="session-dialog-body"></div>
   </dialog>
+  <dialog id="emote-dialog" class="dialog emote-dialog" aria-labelledby="emote-wheel-title"></dialog>
 </body>
 </html>

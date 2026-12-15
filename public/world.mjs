@@ -13,6 +13,8 @@ import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
 import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
+import { emoteById } from './emotes.mjs';
+import { emotePose } from './emote-motion.mjs';
 import { footprintTiles, spellFootprint } from './spell-area.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
@@ -461,15 +463,18 @@ function actorLabel(overlay, actor) {
   const name = document.createElement('div');
   const health = document.createElement('div');
   const fill = document.createElement('div');
+  const gesture = document.createElement('div');
   wrapper.dataset.actorId = actor.id;
   wrapper.style.cssText = 'position:absolute;top:0;left:0;white-space:nowrap;display:grid;justify-items:center;gap:3px;pointer-events:none';
   name.style.cssText = 'padding:3px 6px;border:1px solid #c2a77748;background:#1c2119eb;border-radius:4px;color:#f0e4cc;font:600 10px/1.05 system-ui,sans-serif;box-shadow:0 2px 7px #0b100966';
   health.style.cssText = 'background:#151b17;width:27px;height:3px;border-radius:5px;overflow:hidden';
   fill.style.cssText = 'height:100%';
   health.append(fill);
-  wrapper.append(name, health);
+  gesture.className = 'actor-emote';
+  gesture.hidden = true;
+  wrapper.append(gesture, name, health);
   overlay.append(wrapper);
-  return { wrapper, name, health, fill, id: actor.id };
+  return { wrapper, name, health, fill, gesture, id: actor.id };
 }
 
 const clamp = (number, min, max) => Math.min(max, Math.max(min, number));
@@ -567,6 +572,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let movementClock = 0;
   let panClock;
   let drunkEndsAt = 0;
+  let serverClockOffset = 0;
   let disposed = false;
   const pose = new Map();
   const keyState = new Set();
@@ -796,6 +802,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     director = Boolean(state.director);
     hideRoofs = Boolean(state.hideRoofs);
     drunkEndsAt = state.drunkEndsAt ?? 0;
+    serverClockOffset = state.serverClockOffset ?? 0;
     selectedObjectId = state.selectedObjectId;
     showInteriors = Boolean(state.showInteriors);
     const liveIds = new Set(actors.map(actor => actor.id));
@@ -1220,12 +1227,15 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       position.seatBlend = reducedMotion.matches ? goal : mix(position.seatBlend, goal, .22);
       if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
       const reaction = activeCombat.reactions.get(actor.id);
+      const event = !traveling && !visual.moving && !attack && !drink && !reaction?.shock && actor.hp !== 0 ? actor.emote : null;
+      const poseForEmote = event && emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches);
+      if (poseForEmote) animations.active = true;
       const floor = visual.floor;
       const heightScale = miniatureHeight(actor.miniature) * sizeModelScale(actor.size);
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-        reducedMotion: reducedMotion.matches, action: attack, drink, reaction,
+        reducedMotion: reducedMotion.matches, action: attack, drink, reaction, emote: poseForEmote,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
       }) : { height: 1.1 * heightScale, radius: gridWidth(actor) * .37 };
       const modelCenter = model.center ?? [visual.x, floor + .63 * heightScale, visual.z];
@@ -1243,6 +1253,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.hidden = !onScreen;
       label.wrapper.style.display = onScreen ? 'grid' : 'none';
       if (!onScreen) continue;
+      const emote = poseForEmote && emoteById(event.id);
+      const gesture = emote ? `${emote.icon} ${emote.label}` : '';
+      if (label.gesture.textContent !== gesture) {
+        label.gesture.textContent = gesture;
+        label.gesture.hidden = !gesture;
+        label.width = undefined;
+      }
       label.wrapper.style.opacity = actor.hidden ? '0.61' : actor.hp === 0 ? '0.56' : '1';
       label.wrapper.style.zIndex = highlighted ? '3' : '0';
       if (label.name.textContent !== actor.name) {
@@ -1269,7 +1286,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const placed = [];
     for (const { label, modelTop } of seen) {
       label.width ??= label.wrapper.offsetWidth;
-      const height = label.health.hidden ? label.name.offsetHeight : label.name.offsetHeight + 6;
+      const height = label.wrapper.offsetHeight;
       const left = clamp(modelTop.x - label.width / 2, 1, Math.max(1, width - label.width - 1));
       const right = left + label.width;
       let top = modelTop.y - 4 - height;

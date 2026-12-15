@@ -26,6 +26,7 @@ import { canBeAffected, planSpellArea } from './spell-area.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import { isOffensiveSpell, needsAttackConfirmation } from '../public/targeting.mjs';
 import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
+import { canEmote, emoteById, EMOTE_COOLDOWN_MS } from '../public/emotes.mjs';
 import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
@@ -326,18 +327,19 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       })),
     } : {}),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
-    actors: actors.map((actor) => {
+    actors: actors.map(({ emote, ...actor }) => {
+      const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
-        ...actor, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
+        ...actor, ...activeEmote, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
-      } : { ...actor, creatureVisual, flySpeed: flightSpeed(actor) };
+      } : { ...actor, ...activeEmote, creatureVisual, flySpeed: flightSpeed(actor) };
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
         weaponId, armorId, shieldId, seatedAt, light, miniature, ancestryId, lineageId, altitude, size } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)));
       return {
-        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light, size,
+        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light, size, ...activeEmote,
         ...(isAirborne(actor) ? { altitude } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
@@ -437,6 +439,14 @@ function incapacitated(actor) {
 function liveActor(actor) {
   requireGame(actor.hp > 0, `${actor.name} is at 0 HP.`, 409);
   requireGame(!incapacitated(actor), `${actor.name} is incapacitated.`, 409);
+}
+
+function visibleEmote(state, actor, event, now) {
+  const emote = emoteById(event?.id);
+  if (!emote || !Number.isFinite(event.startedAt) || now - event.startedAt >= emote.duration || !canEmote(actor, emote)) return;
+  if (actor.mapId !== event.mapId || actor.x !== event.x || actor.y !== event.y || actor.altitude !== event.altitude
+    || actor.lastMove?.id !== event.moveId || state.maps.find(map => map.id === actor.mapId)?.travel?.startedAt != null) return;
+  return { emote: { id: event.id, startedAt: event.startedAt } };
 }
 
 const combatResources = {
@@ -1500,6 +1510,18 @@ const sharedActions = {
     requireGame(typeof data.enabled === 'boolean', 'Choose whether to walk during travel.');
     if ((actor.travelWalking !== false) === data.enabled) return false;
     actor.travelWalking = data.enabled;
+  },
+
+  playEmote(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    const emote = emoteById(data.emoteId);
+    requireGame(emote, 'Choose an emote from the wheel.');
+    requireGame(canEmote(actor), 'This character cannot emote right now.', 409);
+    requireGame(canEmote(actor, emote), 'Stand on the ground to use that emote.', 409);
+    requireGame(findMap(state, actor.mapId).travel?.startedAt == null, 'Pause the journey before using emotes.', 409);
+    const startedAt = Date.now();
+    requireGame(startedAt - (actor.emote?.startedAt ?? -Infinity) >= EMOTE_COOLDOWN_MS, 'Wait a moment before using another emote.', 409);
+    actor.emote = { id: emote.id, startedAt, mapId: actor.mapId, ...actorPosition(actor), moveId: actor.lastMove?.id };
   },
 
   createCharacter(state, session, data) {
