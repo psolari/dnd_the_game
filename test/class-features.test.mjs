@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { featureResources, setFeatureRemaining, recoverClassFeatures } from '../public/class-features.mjs';
+import { newCampaign, register, perform, viewFor } from '../src/game.mjs';
+test('fighter resources scale by class level and recover appropriately', () => {
+  const actor = {kind:'player',classId:'fighter',level:20,classLevels:[{classId:'fighter',level:4},{classId:'wizard',level:16}]};
+  let [wind,surge]=featureResources(actor);
+  assert.equal(wind.max,3);assert.equal(surge.max,1);assert.equal(wind.level,4);
+  setFeatureRemaining(actor,wind,0);setFeatureRemaining(actor,surge,0);
+  recoverClassFeatures(actor);assert.deepEqual(featureResources(actor).map(f=>f.remaining),[1,1]);
+  recoverClassFeatures(actor,true);assert.deepEqual(featureResources(actor).map(f=>f.remaining),[3,1]);
+  assert.deepEqual(featureResources({classId:'fighter',level:17}).map(f=>f.max),[4,2]);
+  assert.deepEqual(featureResources({classId:'wizard',level:20}),[]);
+  assert.deepEqual(featureResources({classId:'fighter',level:1}).map(f=>f.id),['second-wind']);
+});
+test('Second Wind is owner-authorized, capped, expends once and can be overridden only by DM', () => {
+  const state=newCampaign(),dm=register(state,'dm','Guide').session,one=register(state,'player','One').session,two=register(state,'player','Two').session;
+  perform(state,one,{type:'createCharacter',name:'Fighter',classId:'fighter'});
+  perform(state,two,{type:'createCharacter',name:'Wizard',classId:'wizard'});
+  const actor=state.actors.find(a=>a.id===one.characterId);actor.hp=actor.maxHp-1;
+  const action={type:'useClassFeature',actorId:actor.id,featureId:'second-wind',expectedRemaining:2};
+  assert.throws(()=>perform(state,two,action),{status:403});
+  perform(state,one,action);assert.equal(actor.hp,actor.maxHp);
+  assert.equal(featureResources(actor)[0].remaining,1);
+  actor.hp--;assert.throws(()=>perform(state,one,action),{status:409});
+  const override={type:'setClassFeatureRemaining',actorId:actor.id,featureId:'second-wind',remaining:0};
+  assert.throws(()=>perform(state,one,override),{status:403});perform(state,dm,override);
+  assert.equal(featureResources(actor)[0].remaining,0);
+  perform(state,dm,{type:'rest',actorId:actor.id});assert.equal(featureResources(actor)[0].remaining,2);
+  assert.equal(featureResources(viewFor(state,one).actors.find(a=>a.id===actor.id))[0].remaining,2);
+});

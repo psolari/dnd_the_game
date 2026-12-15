@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { recoverClassFeatures } from '../public/class-features.mjs';
 import { canReviewRoll, beginRollReview, resolveRollReview, rollReviewView } from './roll-reviews.mjs';
 
 // Derive maximums from class levels. Preserve the aggregate counter used by
@@ -152,6 +153,7 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
   function finishShortRest(state, session, data) {
     const actor = ownRest(state, session, data);
     requireGame(!actor.shortRest.pendingDie, 'Resolve the pending Hit Die first.', 409);
+    recoverClassFeatures(actor);
     if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
     for (const resource of actor.resources ?? []) {
       if (resource.shortRestRecovery === 'all') resource.current = resource.max;
