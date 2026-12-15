@@ -883,6 +883,8 @@ function renderSheet(actor) {
       </form>` : ''}
     </details>` : ''}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
+    ${player && actor.heroicInspiration ? '<p class="condition-text">★ Heroic Inspiration available</p>' : ''}
+    ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? action('Long rest', 'rest', { value: actor.id, icon: 'shield', disabled: Boolean(viewedCombat() || viewedMap()?.travel?.startedAt || actor.hp <= 0) }) : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
@@ -2199,7 +2201,7 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
-  if (command === 'rest') run('rest', { actorId: value });
+  if (command === 'rest' && !isDM() && value === view.characterId && await confirmAction('Complete a long rest?', 'Long rest', 'Restore your character’s rest resources. Only proceed when the table has agreed a long rest has elapsed.')) return run('rest', { actorId: value });
   if (command === 'end-turn') run('endTurn', { actorId: value, mapId: viewedMap()?.id });
   if (command === 'stand') run('stand', { actorId: currentActor()?.id });
   if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
