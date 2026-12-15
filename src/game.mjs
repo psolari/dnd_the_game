@@ -990,6 +990,7 @@ function prepareAreaCast(state, session, data) {
   requireGame(data.mapId === undefined || data.mapId === map.id, 'Choose a point on the caster’s map.', 409);
   requireGame(map.travel?.startedAt == null, 'Pause the journey before casting a spell.', 409);
   const combat = turnFor(state, actor, 'action');
+  requireGame(!combat?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
   requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
   const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
   let prepared;
@@ -1526,6 +1527,7 @@ const sharedActions = {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     requireGame(actor.kind === 'player', 'Choose a player character.');
+    requireGame(findMap(state, actor.mapId).travel?.startedAt == null, 'Pause the journey before using a class ability.', 409);
     const feature = featureResources(actor).find(entry => entry.id === data.featureId);
     requireGame(feature && feature.remaining > 0, 'This class feature is unavailable or expended.', 409);
     requireGame(data.expectedRemaining === feature.remaining, 'The feature uses changed. Refresh before continuing.', 409);

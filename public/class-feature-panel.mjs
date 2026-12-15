@@ -40,7 +40,7 @@ export function createClassFeaturePanel(root, { run }) {
           if (use.disabled || busy.has(key)) return;
           busy.add(key); use.disabled = true;
           try { await run('useClassFeature',{actorId:row.id,featureId:feature.id,expectedRemaining:feature.remaining}); }
-          finally { busy.delete(key); signature = null; }
+          finally { busy.delete(key); signature = null; if (use.isConnected) use.disabled = false; }
         });
         line.append(use);
         if (dm) {

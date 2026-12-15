@@ -29,3 +29,25 @@ test('Second Wind is owner-authorized, capped, expends once and can be overridde
   perform(state,dm,{type:'rest',actorId:actor.id});assert.equal(featureResources(actor)[0].remaining,2);
   assert.equal(featureResources(viewFor(state,one).actors.find(a=>a.id===actor.id))[0].remaining,2);
 });
+
+test('Action Surge restores one action, disallows Magic, and is limited to once per turn', () => {
+  const state=newCampaign(),dm=register(state,'dm','Guide').session,one=register(state,'player','One').session,two=register(state,'player','Two').session;
+  perform(state,one,{type:'createCharacter',name:'Fighter',classId:'fighter'});
+  perform(state,two,{type:'createCharacter',name:'Wizard',classId:'wizard'});
+  const actor=state.actors.find(a=>a.id===one.characterId);
+  actor.classLevels=[{classId:'fighter',level:17},{classId:'wizard',level:1}];actor.level=18;
+  actor.spellIds=['fire-bolt'];
+  const mapId=actor.mapId;
+  perform(state,dm,{type:'startCombat',mapId,actorIds:[one.characterId,two.characterId]});
+  if (viewFor(state,dm).combat.activeId!==actor.id) perform(state,two,{type:'endTurn',actorId:two.characterId});
+  const use={type:'useClassFeature',actorId:actor.id,featureId:'action-surge',expectedRemaining:2};
+  assert.throws(()=>perform(state,one,use),{status:409});
+  perform(state,one,{type:'combatAction',actorId:actor.id,action:'dodge'});
+  perform(state,one,use);
+  assert.equal(viewFor(state,dm).combat.action,true);
+  assert.equal(viewFor(state,dm).combat.surgeAction,true);
+  assert.throws(()=>perform(state,one,{type:'cast',actorId:actor.id,spellId:'fire-bolt',targetId:two.characterId}),/Action Surge/);
+  perform(state,one,{type:'combatAction',actorId:actor.id,action:'dash'});
+  assert.throws(()=>perform(state,one,{...use,expectedRemaining:1}),{status:409});
+  assert.equal(featureResources(actor).find(f=>f.id==='action-surge').remaining,1);
+});
