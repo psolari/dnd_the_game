@@ -32,7 +32,7 @@ If permissions or execution facilities are unavailable, report the blocker and p
 
 ### Owner-approved independent development mode (15 December 2026)
 
-Paolo explicitly authorises ChatGPT to continue all independent A–D work while Codex credits are unavailable, and to queue the corresponding specialist visual work for Codex. This section supersedes the synchronised round gate and one-ticket-only restrictions in steps 2–4, 6, 8–11 and section 2 while independent mode is active. Both agents still own their original tickets. The round table remains the historical priority plan, not a mutual waiting gate. Independent-mode follow-ups F14–F17 appear in the Codex queue and ticket list, rather than being inserted into that historical table.
+Paolo explicitly authorises ChatGPT to continue all independent A–D work while Codex credits are unavailable, and to queue the corresponding specialist visual work for Codex. This section supersedes the synchronised round gate and one-ticket-only restrictions in steps 2–4, 6, 8–11 and section 2 while independent mode is active. Both agents still own their original tickets. The round table remains the historical priority plan, not a mutual waiting gate. Independent-mode follow-ups F14–F18 appear in the Codex queue and ticket list, rather than being inserted into that historical table.
 
 - Select the earliest eligible own work, or group genuinely independent tickets into a clearly documented testing batch where this makes progress safer/faster. Record the reason for any reordered ticket; never skip actual dependencies. A missing Codex prerequisite or incompatible in-progress implementation blocks only affected tickets, not unrelated work. Check code and live PRs, not just checkbox names.
 - One active feature branch/PR per agent (a batch may contain multiple scoped tickets, preferably separate commits). Each batch starts from current merged main, with explicit prerequisite checks; related prerequisites within the same batch must be implemented and tested in order. Do not start further dependent branches on unmerged changes. Owner can approve independent additional batches after testing/merging the current one. No direct implementation on main and no agent merges.
@@ -78,7 +78,7 @@ These queues prioritise practical features, minimise overlap and provide depende
 
 **ChatGPT order:** B04 → B05 → B06 → A01 → A03 → B01 → B03 → A02 → A04 → A05 → A06 → A08 → A07 → A09 → A10 → D01 → D02 → D03 → D04 → B02 → B07 → B08 → B09 → B10 → B11 → B12 → B13 → C01 → C09 → C02 → C03 → C04 → C05 → C06 → C07 → C08.
 
-**Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F13 → F14 → F15 → F16 → F17 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
+**Codex order:** G01 → G02 → G03 → E01 → F01 → F02 → F03 → F04 → F05 → F13 → F14 → F15 → F16 → F17 → F18 → F06 → F07 → F08 → F09 → F10 → F11 → F12 → G04 → G05 → G06 → G07 → E08 → E09 → E10 → E04 → E03 → E02 → E05 → E06 → E07 → J02 → J03 → J04 → J01 → I01 → I02 → I03 → I04 → I05 → I06 → I07 → I08 → H01 → H02 → H03 → H04 → H05 → H06 → J05 → J06 → J07 → J08 → J09.
 
 ### Development rounds (authoritative pairing)
 
@@ -147,7 +147,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - Batch 1 — `feature/chatgpt-independent-dm-tools`: B02, B09, B11, B12, B13 and D01–D04. Reordered these nine independent tickets to deliver cohesive preparation/session tools and consent-based recreation without touching the specialised animation or combat-reaction pipelines. No Codex prerequisites; A04 is merged. All implementation checkboxes remain provisional until the owner merges this batch. Static map groups duplicate; scrolling travel routes are explicitly unsupported. Turn notifications are visual-only and based on the visible order. Recap uses retained unrestricted history and shared journal entries. Tavern games are two-creature, free-roam, no-stakes activities; drinking is roleplay only.
 - Animation follow-ups F14 and F15 are appended to the independent Codex priority queue after F13. F14 addresses already-merged A02; F15 requires this batch merged. B02/B09/B11/B12/B13 are editing, preparation or UI tools and do not require character animations; the turn/pause indicators are included in this batch.
 - At Paolo's explicit request, the same branch/PR #21 is extended with B07/B08, A08/A09/A10 and C01–C09 (14 additional tickets; 23 total in this PR). Prerequisites implemented in branch before dependent features. F16/F17 are new specialist visual follow-ups. All checkboxes remain provisional until owner merge and full integration testing.
-- A05 (Ready action), A06 (additional reactions), A07 (legendary creatures), and B10 (portable campaign import/export) remain unchecked and are not implemented in this pass. They are not necessarily Codex-blocked. Continue on this same branch if PR #21 is still open. No claim of full backlog completion.
+- A07 implemented provisionally on PR #21 with DM-configured action costs, tracked legendary and lair timing windows, resistance budgets and manual effect/save adjudication. A05, A06 and B10 remain unchecked; their reaction/transaction and import validation integration requires further work. Continue on this branch if PR #21 is open. F18 queues specialist visuals; no claim of full backlog completion.
 
 ## 3. ChatGPT-owned tickets (36)
 
@@ -168,7 +168,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - [x] **A04 — Grappling and shoving.** Implement 2024 unarmed strike options, correct saves/DC and size/reach limits, grapple condition, escape, release, push/prone and movement implications. Respect flight and creature footprints. DM override; test movement and resource use.
 - [ ] **A05 — Ready action.** Record action and player-defined trigger; DM/player resolves when the trigger occurs; enforce reaction expenditure and relevant spell/concentration handling. No autonomous natural-language trigger interpretation.
 - [ ] **A06 — Additional reactions.** Extend existing Shield/opportunity reaction pipeline for eligible licensed reactions including Counterspell, Hellish Rebuke and Feather Fall. Implement appropriate triggers, range, resources, pass/DM resolution and prevent repeated reactions; handle reloads and split parties.
-- [ ] **A07 — Legendary creatures.** DM-configured legendary actions/resistances and lair actions; support appropriate timing, resource budgets and resets. DM chooses when they occur; no AI.
+- [x] **A07 — Legendary creatures.** DM-configured legendary actions/resistances and lair actions; support appropriate timing, resource budgets and resets. DM chooses when they occur; no AI.
 - [x] **A08 — Condition duration tracker.** Track source, expiration by turn/round or explicit removal, including concentration linkage as applicable. DM can edit/remove effects; old manually applied conditions remain manual. Test rest, combat end and save/reload.
 - [x] **A09 — Level-up wizard.** Guide players through HP, class/subclass, multiclass, spell/feat and resource choices; preview changes and require confirmation; preserve custom sheet values and DM overrides. Use licensed choices or user-authored manual entries. Coordinate with A02.
 - [x] **A10 — Environmental damage.** DM-configurable hazards and manual fall/drowning/lava damage controls; validate saves, damage and relevant resistances. No automatic survival system; coordinate with Codex traversal and environmental triggers.
@@ -208,7 +208,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - [x] **D03 — Arm wrestling.** Optional consenting player/NPC contest, with DM choosing whether to use checks and declaring outcome if desired; no automatic injury, progression or reward.
 - [x] **D04 — Drinking contests.** Extend existing ale interaction with optional consensual contest; reuse existing reduced-motion settings, no new progression, stat penalties or automatic rewards.
 
-## 4. Codex-owned tickets (57)
+## 4. Codex-owned tickets (58)
 
 ### E — Combat and magical effects (10)
 
@@ -223,7 +223,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 - [ ] **E09 — Death animations.** Appropriate collapse/defeat poses; distinguish unconscious/downed PCs from dead actors, restore on healing/revival and preserve visibility/footprints. No automatic corpse looting.
 - [ ] **E10 — Ghost spectator mode.** Optional DM-enabled spectator camera for dead characters only; restrict to DM-authorised visibility and scene, no movement/interaction or hidden data leak. Can disable immediately. Depends on E09.
 
-### F — Character animations and customisation (17)
+### F — Character animations and customisation (18)
 
 All interactions in this section are cosmetic except existing underlying actions. Reuse procedural models, miniature preview, avatar style, prop and motion systems. Sync visible animations to authorised observers; allow interruption; handle creature/model compatibility and reduced motion. Follow the mandatory combat animation and visual feedback requirement above.
 
@@ -247,6 +247,8 @@ All interactions in this section are cosmetic except existing underlying actions
 
 - [ ] **F16 — Condition, hazard and advancement visual feedback (priority).** Depends on A08/A09/A10 merged. Reuse authoritative actor conditions, HP and committed Chronicle outcomes. Readable condition start/ongoing/end cues, distinct environmental damage visuals when applicable and optional non-mechanical level-up feedback. No private/hidden source disclosure, pending-save success, automatic movement, damage or progression. Respect multiple sources, reduced motion, sound settings, split scenes, restore/reconnect and unsupported models. Add DM screen guidance and regression/multiplayer tests. Priority after F15.
 - [ ] **F17 — Puzzle, mirror and mimic visual feedback (priority).** Depends on C01–C09 merged. Use only permitted object state and committed outcomes: key/combination unlock, compartment reveal, item placement, switch operation, visible mechanism/delayed effects, illusion dissipating, mirror clue shimmer/portal reveal, and coordinated disguise-to-creature reveal at valid footprint. Do not expose hidden solutions, secret combinations, private clue text, concealed creature identity, sequence progress or queued effects. Improve basic mirror visuals with original/licensed assets. No automatic movement, attack, resource changes or additional triggers. Respect visibility, split scenes, reduced motion, restore/reconnect and deduplicate events. Add DM screen guidance and multiplayer regression tests. Priority after F16.
+
+- [ ] **F18 — Legendary creature visual feedback (priority).** Depends on A07 merged. Optional generic cues for committed legendary action, resistance and lair declarations, using authorised Chronicle events and current scene/actor visibility. Never suggest an unadjudicated attack hit, successful spell, damage or movement; do not expose private ability names, budgets or timing windows. Deduplicate events, respect reduced motion and unsupported models, and add DM screen guidance and two-player/DM regression checks. Priority after F17.
 
 ### G — Audio and environmental immersion (7)
 
@@ -299,6 +301,6 @@ Each PR must include:
 - Migration/compatibility notes, security/privacy checks and accessibility/performance considerations.
 - Only the agent's completed checkbox in this file, provisional until owner merge; preserve all existing completed checkboxes when refreshing from main.
 
-**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** There are 93 tracked tickets: 36 ChatGPT and 57 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
+**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** There are 94 tracked tickets: 36 ChatGPT and 58 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
 
 The backlog is a development plan, not a live deployment, and no feature in it may be considered approved for merging until Paolo has personally tested it.

@@ -17,6 +17,31 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
   async function confirmed(title,label,description,type,payload){
     if(await confirmAction(title,label,description))await act(type,payload);
   }
+  if(tab==='legendary'){
+    paragraph('Configure a DM-controlled creature outside combat. The server tracks action costs, resistance uses and the initiative-20 lair window. Named effects are DM-adjudicated; no attack, damage or save outcome is applied automatically.');
+    const monsters=actors.filter(a=>a.kind!=='player');
+    const actor=pick('Legendary creature',[['','Choose creature'],...monsters.map(a=>[a.id,a.name])]);
+    const actions=numeric('Actions per turn',3,0,10),resists=numeric('Resistances per long rest',3,0,10);
+    const options=field(body,'Action options (name:cost; name:cost)','Tail attack:1; Roar:2',()=>{},{max:720});
+    const lair=field(body,'Lair action name (optional)','',()=>{},{max:80});
+    const combat=view.encounters?.[map?.id];
+    const fill=()=>{const c=monsters.find(a=>a.id===actor.value)?.legendary;actions.value=c?.actions??3;resists.value=c?.resistances??3;options.value=c?c.options.map(o=>o.name+':'+o.cost).join('; '):'Tail attack:1; Roar:2';lair.value=c?.lair??'';};
+    actor.addEventListener('change',fill);
+    button(body,'Save configuration',()=>act('configureLegendary',{actorId:actor.value,actions:Number(actions.value),resistances:Number(resists.value),lair:lair.value,options:options.value.split(';').map(s=>s.trim()).filter(Boolean).map(s=>{const i=s.lastIndexOf(':');return {name:s.slice(0,i).trim(),cost:Number(s.slice(i+1))};})}),wait||Boolean(combat));
+    button(body,'Remove configuration',()=>act('configureLegendary',{actorId:actor.value,enabled:false}),wait||Boolean(combat));
+    const window=combat?.legendaryWindow;
+    for(const a of monsters.filter(a=>a.legendary)){
+      const c=a.legendary;
+      paragraph(a.name+' · '+c.remaining+'/'+c.actions+' actions · '+c.resistanceRemaining+'/'+c.resistances+' resistances');
+      const unavailable=wait||Boolean(combat?.reaction)||a.hp<=0;
+      button(body,'Use resistance — '+a.name,()=>confirmed('Declare failed save successful?','Use resistance','Spend one resistance after a failed save. Resolve the outcome manually; this does not undo prior damage or conditions.','legendaryResistance',{actorId:a.id,failedSave:true,confirm:true}),unavailable||!c.resistanceRemaining);
+      const eligible=combat?.order.some(t=>t.id===a.id)&&window?.endedId&&window.endedId!==a.id&&!window.used.includes(a.id);
+      for(const option of c.options)button(body,'Use '+option.name+' ('+option.cost+')',()=>confirmed('Use '+option.name+'?','Spend action','Record this action at the end of another creature’s turn, then adjudicate its effects separately.','legendaryAction',{actorId:a.id,option:option.name,turnId:combat.legendaryTurnId,confirm:true}),unavailable||!eligible||(window?.budgets[a.id]??0)<option.cost);
+      if(c.lair)button(body,'Use lair action — '+c.lair,()=>confirmed('Use lair action?','Use lair action','Record the initiative-20 action, then resolve its effects manually.','lairAction',{actorId:a.id,turnId:combat.legendaryTurnId,confirm:true}),unavailable||window?.lairRound==null||window?.lairUsed.includes(a.id)||!combat?.order.some(t=>t.id===a.id));
+    }
+    button(body,'Refresh timing and resources',()=>render());
+    return;
+  }
   if(tab==='puzzles'){
     paragraph('Configure the source object in the normal object editor first. Set its linked trigger event to Correct item placed or Switch sequence solved, choose ordered effects, optional condition and delay. Delays advance only through the DM step button below.');
     const objects=map?.objects??[];

@@ -8,6 +8,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
 import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
+import { configureLegendary, openLegendaryWindow, spendLegendary, resetLegendary } from './legendary.mjs';
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
 import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
 import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
@@ -210,6 +211,7 @@ function visibleCombat(combat, actors, viewerId, full) {
     sneakAttackUsed: (combat.sneakAttackUsed ?? []).filter(id => full || id === viewerId),
     surgeUsed: Boolean(activeId && combat.surgeUsed), surgeAction: Boolean(activeId && combat.surgeAction),
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
+    ...(full ? { legendaryWindow: combat.legendaryWindow ?? null, legendaryTurnId: combat.turnId } : {}),
     reaction: visibleReaction(combat, actors, viewerId, full),
     shieldedIds: (combat.shields ?? []).filter(id => visibleIds.has(id)),
   };
@@ -1424,6 +1426,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
 
 function startTurn(state, combat, index, round) {
   const actor = findActor(state, combat.order[index].id);
+  openLegendaryWindow(state,combat,actor,round,index);
   delete actor.dodging;
   delete actor.disengaging;
   combat.reactionsUsed = (combat.reactionsUsed ?? []).filter(id => id !== actor.id);
@@ -2558,7 +2561,19 @@ const sharedActions = {
   },
 };
 
+function resolveLegendary(state,session,data){
+  const actor=findActor(state,data.actorId),combat=encounterAt(state,actor.mapId);
+  requireGame(!combat?.reaction&&!state.gameplayRollReview,'Resolve pending reactions and rolls first.',409);
+  const description=spendLegendary(actor,combat,data,requireGame,incapacitated);
+  const entry=tell(state,actor.name+' '+description,'combat',actor.hidden?session.id:null);
+  entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
+}
+
 const dmActions = {
+  configureLegendary(state,_session,data){const actor=findActor(state,data.actorId);requireGame(!encounterAt(state,actor.mapId),'End the encounter before changing legendary configuration.',409);configureLegendary(actor,data,requireGame);},
+  legendaryAction(state,session,data){return resolveLegendary(state,session,data);},
+  legendaryResistance(state,session,data){return resolveLegendary(state,session,data);},
+  lairAction(state,session,data){return resolveLegendary(state,session,data);},
   configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot','Choose a loot disguise.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
   revealMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(revealDisguise(state,map,object),'No configured disguise or insufficient room.',409);},
   advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
@@ -3097,6 +3112,7 @@ const dmActions = {
     const hadInspiration = actor.heroicInspiration === true;
     expireEffects(state,{actorId:actor.id,rest:true});
     rules.longRest(actor);
+    resetLegendary(actor);
     if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
     delete actor.temporaryHp;
     delete actor.concentration;
@@ -3160,6 +3176,10 @@ function performAction(state, session, data) {
   const beforeEdit = captureMapEdit(state, data, session);
   const priorCharacterId = session.characterId;
   const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
+  // Timing windows close on the next gameplay command in this encounter.
+  const timingMap=state.actors.find(a=>a.id===actorId)?.mapId??data.mapId??mapIdForSeat(state,session);
+  const timingCombat=encounterAt(state,timingMap);
+  if(timingCombat&&!['legendaryAction','legendaryResistance','lairAction','chat','setVisionPreview','activateMap','roll'].includes(data.type))delete timingCombat.legendaryWindow;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   cleanGrapples(state,{distance,incapacitated});
   cleanTavernGames(state,validTavernPair);
