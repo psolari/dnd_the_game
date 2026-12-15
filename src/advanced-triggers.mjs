@@ -7,7 +7,8 @@ export function conditionPasses(map,trigger){
 export function triggerReady(state,map,object,event){
   const t=object.trigger;
   return Boolean(t&&t.event===event&&!object.triggerFired&&conditionPasses(map,t)
-    &&!(state.triggerQueue??[]).some(q=>q.mapId===map.id&&q.sourceId===object.id));
+    &&!(state.triggerQueue??[]).some(q=>q.mapId===map.id&&q.sourceId===object.id)
+    &&(!t.effects.some(e=>e.delay>0)||(state.triggerQueue??[]).length<100));
 }
 export function executeTrigger(state,map,source,trigger,apply){
   let applied=false;

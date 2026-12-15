@@ -1150,7 +1150,7 @@ function renderMapControls(combatAnimations = []) {
 function navigateDmTool(key, dc) {
   if (!isDM() || isVisionPreview()) return;
   if (key === 'journal') return journalPanel.show();
-  if (['npc','copy','recap','checkpoints','conditions','hazards','locks','discoveries'].includes(key)) return preparationPanel.open(key);
+  if (['npc','copy','recap','checkpoints','conditions','hazards','locks','discoveries','puzzles'].includes(key)) return preparationPanel.open(key);
   if (key === 'pause') { $('#game-pause').focus(); return; }
   if (key === 'tavern') return tavernPanel.open();
   if (key === 'sound') { $('#open-sound').click(); return; }

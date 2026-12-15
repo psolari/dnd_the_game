@@ -16,6 +16,31 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
   async function confirmed(title,label,description,type,payload){
     if(await confirmAction(title,label,description))await act(type,payload);
   }
+  if(tab==='puzzles'){
+    paragraph('Configure the source object in the normal object editor first. Set its linked trigger event to Correct item placed or Switch sequence solved, choose ordered effects, optional condition and delay. Delays advance only through the DM step button below.');
+    const objects=map?.objects??[];
+    const sources=objects.filter(o=>['place','sequence'].includes(o.trigger?.event));
+    const source=pick('Puzzle source',[['','Choose configured source'],...sources.map(o=>[o.id,o.name])]);
+    const items=(view.actors??[]).flatMap(a=>a.inventory??[]);
+    const item=field(body,'Required equipment ID',items[0]??'',()=>{},{max:100});
+    paragraph('Use the equipment catalog ID (for example torch or rope). The server validates the ID.');
+    const check=el('input');check.type='checkbox';const wrap=el('label',null,'recap-choice');wrap.append(check,el('span','Consume the correct item'));body.append(wrap);
+    button(body,'Save item puzzle',()=>act('configurePlacementPuzzle',{mapId:map.id,objectId:source.value,itemId:item.value,consume:check.checked}),wait||!map);
+    const levers=objects.filter(o=>o.type==='lever');
+    const order=Array.from({length:8},(_,i)=>pick('Switch '+(i+1),[['','None'],...levers.map(o=>[o.id,o.name])]));
+    const failure=pick('Wrong sequence effect target',[['','None'],...objects.map(o=>[o.id,o.name])]);
+    const action=pick('Wrong sequence effect',[['close','Close'],['open','Open'],['toggle','Toggle'],['hide','Hide'],['reveal','Reveal'],['arm','Arm'],['disarm','Disarm'],['reset','Reset']],'reset');
+    source.addEventListener('change',()=>{const o=sources.find(o=>o.id===source.value);item.value=o?.placementPuzzle?.itemId??'';check.checked=o?.placementPuzzle?.consume??false;order.forEach((n,i)=>n.value=o?.switchPuzzle?.order[i]??'');failure.value=o?.switchPuzzle?.failureEffects?.[0]?.targetId??'';action.value=o?.switchPuzzle?.failureEffects?.[0]?.action??'reset';});
+    button(body,'Save switch sequence',()=>act('configureSwitchPuzzle',{mapId:map.id,objectId:source.value,order:order.map(n=>n.value).filter(Boolean),failureEffects:failure.value?[{targetId:failure.value,action:action.value}]:[]}),wait||!map);
+    button(body,'Reset selected puzzle',()=>act('resetPuzzle',{mapId:map.id,objectId:source.value}),wait||!map);
+    button(body,'Remove selected puzzle',()=>{const o=sources.find(o=>o.id===source.value);if(o)act(o.trigger.event==='place'?'configurePlacementPuzzle':'configureSwitchPuzzle',{mapId:map.id,objectId:o.id,enabled:false});},wait||!map);
+    for(const o of sources){const puzzle=o.placementPuzzle??o.switchPuzzle;if(puzzle)paragraph(o.name+' · '+(puzzle.completed?'Solved':puzzle.order?'Progress '+(puzzle.progress??0)+' / '+puzzle.order.length:'Awaiting placement'));}
+    const queued=(view.triggerQueue??[]).filter(q=>q.mapId===map?.id);
+    paragraph(queued.length+' delayed trigger(s) queued in this scene.');
+    button(body,'Advance delayed triggers one step',()=>act('advanceTriggers',{mapId:map.id}),wait||!map||!queued.length);
+    button(body,'Refresh puzzle state',()=>render());
+    return;
+  }
   if(tab==='locks'){
     paragraph('Configure a specific key or secret combination for a door or container. Keys are named character possessions, granted explicitly by the DM; they are not consumed. Normal lock checks can remain available.');
     const fixtures=(map?.objects??[]).filter(o=>['wood-door','stone-door','secret-door','iron-gate','cage','chest','ornate-chest'].includes(o.type)&&!o.illusion);

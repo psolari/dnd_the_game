@@ -50,6 +50,7 @@ export function clearTargetLinks(map, targetId) {
   for (const object of map.objects ?? []) {
     if (object.linkId === targetId) delete object.linkId;
     if(object.placementPuzzle&&object.id===targetId)delete object.placementPuzzle;
+    if(object.switchPuzzle?.failureEffects)object.switchPuzzle.failureEffects=object.switchPuzzle.failureEffects.filter(e=>e.targetId!==targetId);
     if(object.switchPuzzle?.order.includes(targetId)){delete object.switchPuzzle;if(object.trigger?.event==='sequence')delete object.trigger;}
     if (!object.trigger) continue;
     if(object.trigger.condition?.targetId===targetId){delete object.trigger;delete object.triggerFired;continue;}

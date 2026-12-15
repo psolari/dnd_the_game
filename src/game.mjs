@@ -2199,6 +2199,7 @@ const sharedActions = {
       requireGame(puzzle&&!puzzle.completed,'This placement puzzle is unavailable.',409);
       const index=actor.inventory?.indexOf(data.itemId)??-1;
       requireGame(index>=0,'You do not carry that item.',409);
+      requireGame(!puzzle.consume||data.itemId!==puzzle.itemId||![actor.weaponId,actor.armorId,actor.shieldId,actor.light?.itemId].includes(data.itemId),'Unequip the item before placing it.',409);
       useObjectAction(state,actor);
       if(data.itemId!==puzzle.itemId||!fireObjectTrigger(state,map,object,'place')){tell(state,actor.name+' tries an item. Nothing happens.','system',session.id);return;}
       if(puzzle.consume)actor.inventory.splice(index,1);
