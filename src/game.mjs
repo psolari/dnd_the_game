@@ -272,7 +272,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
         id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
-        ...lockView(object,viewer), ...(object.illusion&&!object.illusionRevealed?{concealedWall:true}:{}),
+        ...lockView(object,viewer), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use'),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
       };

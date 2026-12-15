@@ -13,8 +13,8 @@ export function createPreparationPanel(root,{run,confirmAction}) {
   async function act(type,payload,after){if(busy||!active)return;const epoch=generation;busy=true;try{const ok=await run(type,payload);if(ok&&active&&epoch===generation)after?.();}finally{if(epoch===generation){busy=false;render();}}}
   function render(){
     body.replaceChildren();if(!active)return;
-    const tabs=el('div',null,'dm-screen-tabs');for(const [key,label] of [['npc','NPC generator'],['copy','Duplicate scene'],['recap','Session recap'],['checkpoints','Checkpoints / undo'],['conditions','Condition durations'],['hazards','Environmental damage']]){const n=button(tabs,label,()=>{tab=key;render();});n.setAttribute('aria-pressed',String(key===tab));}body.append(tabs);
-    if(['checkpoints','conditions','hazards'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render});
+    const tabs=el('div',null,'dm-screen-tabs');for(const [key,label] of [['npc','NPC generator'],['copy','Duplicate scene'],['recap','Session recap'],['checkpoints','Checkpoints / undo'],['conditions','Condition durations'],['hazards','Environmental damage'],['locks','Keys and combinations'],['discoveries','Hidden discoveries']]){const n=button(tabs,label,()=>{tab=key;render();});n.setAttribute('aria-pressed',String(key===tab));}body.append(tabs);
+    if(['checkpoints','conditions','hazards','locks','discoveries'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render});
     if(tab==='npc'){
       body.append(el('p','Generate an original NPC idea, then edit it. Nothing is placed or saved without your approval.','empty'));
       button(body,draft?'Regenerate suggestion':'Generate NPC',()=>{draft=generateNpc();render();});

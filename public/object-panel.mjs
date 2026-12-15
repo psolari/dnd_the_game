@@ -20,7 +20,7 @@ export function itemUseLabel(item) {
 
 export function objectUseLabel(object, actor) {
   const definition = propType(object.type);
-  if(object.concealedWall||object.illusion&&!object.illusionRevealed||object.illusionRevealed)return [];
+  if(object.canUse===false||object.illusion)return [];
   const switchReady = object.canActivate || object.trigger?.event === 'use' && !object.triggerFired;
   switch (definition?.interaction) {
     case 'door': case 'loot':

@@ -16,6 +16,33 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
   async function confirmed(title,label,description,type,payload){
     if(await confirmAction(title,label,description))await act(type,payload);
   }
+  if(tab==='locks'){
+    paragraph('Configure a specific key or secret combination for a door or container. Keys are named character possessions, granted explicitly by the DM; they are not consumed. Normal lock checks can remain available.');
+    const fixtures=(map?.objects??[]).filter(o=>['wood-door','stone-door','secret-door','iron-gate','cage','chest','ornate-chest'].includes(o.type)&&!o.illusion);
+    const object=pick('Door or container',[['','Choose object'],...fixtures.map(o=>[o.id,o.name])]);
+    const mode=pick('Lock mode',[['none','Normal lock'],['key','Specific key'],['combination','Secret combination']],'key');
+    const label=field(body,'Key name','Iron key',()=>{},{max:60});
+    const code=field(body,'Secret combination','',()=>{},{max:64,type:'password'});code.autocomplete='off';
+    const check=el('input');check.type='checkbox';check.checked=true;const wrap=el('label',null,'recap-choice');wrap.append(check,el('span','Allow normal lock checks'));body.append(wrap);
+    object.addEventListener('change',()=>{const o=fixtures.find(o=>o.id===object.value);mode.value=o?.specialLock?.mode??'none';label.value=o?.specialLock?.label??'Iron key';code.value=o?.specialLock?.code??'';check.checked=o?.specialLock?.pickAllowed??true;});
+    button(body,'Save lock configuration',()=>act('configureSpecialLock',{mapId:map.id,objectId:object.value,mode:mode.value,label:label.value,code:code.value,pickAllowed:check.checked}),wait||!map);
+    const actor=pick('Give key to',actorOptions);
+    button(body,'Grant matching key',()=>act('grantLockKey',{mapId:map.id,objectId:object.value,actorId:actor.value}),wait||!map);
+    for(const a of actors.filter(a=>a.keys?.length))paragraph(a.name+' · '+a.keys.map(k=>k.label).join(', '));
+    return;
+  }
+  if(tab==='discoveries'){
+    paragraph('Conceal a loot container as a discoverable compartment, or configure a stone/secret door as an illusory wall. Existing object editor defines compartment contents. Players search nearby; a successful Perception check reveals the compartment or opens the illusion.');
+    const containers=(map?.objects??[]).filter(o=>['chest','ornate-chest','crate','barrel','sack','cabinet','bookshelf'].includes(o.type));
+    const container=pick('Compartment',[['','Choose container'],...containers.map(o=>[o.id,o.name])]);
+    const dc=numeric('Compartment discovery DC',13,1,40);
+    button(body,'Conceal compartment',()=>act('configureCompartment',{mapId:map.id,objectId:container.value,dc:Number(dc.value),enabled:true}),wait||!map);
+    button(body,'Reveal compartment',()=>act('configureCompartment',{mapId:map.id,objectId:container.value,dc:Number(dc.value),enabled:false}),wait||!map);
+    const wall=pick('Stone or secret door',[['','Choose wall'],...(map?.objects??[]).filter(o=>['stone-door','secret-door'].includes(o.type)).map(o=>[o.id,o.name])]);
+    const wallDc=numeric('Illusion discovery DC',13,1,40);
+    for(const [mode,name] of [['conceal','Conceal as illusory wall'],['reveal','Reveal illusion'],['remove','Remove illusion configuration']])button(body,name,()=>act('configureIllusion',{mapId:map.id,objectId:wall.value,dc:Number(wallDc.value),mode}),wait||!map);
+    return;
+  }
   if(tab==='checkpoints'){
     const data=view.checkpoints??{records:[]};
     paragraph('Named campaign snapshots and immediate combat undo. Restore creates a safety snapshot. Current browser credentials and account permissions are never restored from a snapshot.');
