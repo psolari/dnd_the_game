@@ -268,9 +268,11 @@ The calculator is advisory and local to the DM's current browser session. Its dr
 
 ### DM screen
 
-Use **DM screen** in the top toolbar to open the operational workspace without pausing the table. Drag its header to move it and resize using the lower corner on desktop. **Roll requests** and **Encounter calculator** contain the live controls rather than shortcuts. Player roll responses still appear in the player's own interface. Notes shows private journal entries and can create new ones. Session tools currently link to the existing checkpoint, damage, campaign transfer and pause controls; direct integration and pop-out are tracked in the beta feedback backlog. The screen closes on player preview or sign-out.
+Use **DM screen** in the top toolbar to open the operational workspace. Drag its header, resize it on desktop, or use **Pop out** to move the same live controls to a second browser window; **Dock** returns them to the main table. Tabs include roll requests, the encounter calculator, Apply damage, legendary actions, campaign management (checkpoints, undo, import/export), private notes and pause/resume. Confirmations and notices may appear in the main game window. Closing the parent session or switching to player preview closes the workspace.
 
-The Chronicle starts open. **Campaign settings** in the header opens a dialog for renaming the campaign. **Characters & Creatures** opens the scene roster; select a creature to show its details and use Back to return. DM notes are collapsed by default. Route preparation remains in Map editor; live journey controls are available under Scene while viewing a travel map.
+The Chronicle starts open. **Campaign settings** opens from the header. **Characters & Creatures** opens the scene roster; select a creature and use Back to return. DM notes are collapsed by default. The NPC generator is in the creature roster; legendary configuration is in creature details. Duplicate scene belongs in map management; locks, discoveries and puzzles appear in object editing. Route preparation is in Map editor and live journey controls are in Scene.
+
+Players can start and finish their own rests in Sheet, manage Heroic Inspiration there, and access class abilities, Ready, grapple/shove/escape under Actions. The left rail shows party, initiative and quick dice controls, including roll visibility and advantage/disadvantage. Eligible characters seated at the same table can use Offer a contest; both participants consent and play their turns. The DM can accept an NPC challenge without piloting it. Ordinary settings save on change/blur; creation, destructive operations and linked trigger/durability configurations still require deliberate confirmation or commit.
 
 ### Class abilities
 
