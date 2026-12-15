@@ -41,6 +41,10 @@ function translate(point, origin) {
 }
 
 function remapObjectReferences(object, ids, mapId) {
+  if(object.specialLock?.mode==='key')object.specialLock.keyId=randomUUID();
+  if(object.trigger?.condition){const targetId=ids.get(object.trigger.condition.targetId);if(!targetId)delete object.trigger;else object.trigger.condition.targetId=targetId;}
+  if(object.switchPuzzle){const order=object.switchPuzzle.order.map(id=>ids.get(id));if(order.some(id=>!id)){delete object.switchPuzzle;if(object.trigger?.event==='sequence')delete object.trigger;}else {object.switchPuzzle.order=order;object.switchPuzzle.progress=0;object.switchPuzzle.completed=false;object.switchPuzzle.failureEffects=(object.switchPuzzle.failureEffects??[]).filter(e=>ids.has(e.targetId)).map(e=>({...e,targetId:ids.get(e.targetId)}));}}
+  if(object.placementPuzzle)object.placementPuzzle.completed=false;
   if (object.linkId) {
     object.linkId = ids.get(object.linkId);
     if (!object.linkId) delete object.linkId;

@@ -11,6 +11,7 @@ import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs'
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
 import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
 import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
+import { triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
@@ -272,7 +273,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
         id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
-        ...lockView(object,viewer), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use'),
+        ...lockView(object,viewer), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
+        ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
       };
@@ -337,7 +339,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
-      ...presetView(state), encounters, checkpoints: checkpointView(state), timedConditions: state.timedConditions??[], hazards: state.hazards??[], hazardDefaults, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
+      ...presetView(state), encounters, checkpoints: checkpointView(state), triggerQueue:state.triggerQueue??[], timedConditions: state.timedConditions??[], hazards: state.hazards??[], hazardDefaults, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
@@ -592,10 +594,11 @@ function triggerEffect(state, map, { targetId, action }) {
   const target = fixture ?? state.actors.find(actor => actor.id === targetId && actor.mapId === map.id && actor.kind !== 'player');
   if (!target) return false;
   if (action === 'reveal' || action === 'hide') {
+    if(fixture?.illusion){if(action==='hide'&&!canCloseDoor(state,map,fixture))return false;fixture.illusionRevealed=action==='reveal';fixture.open=fixture.illusionRevealed;return true;}
     target.hidden = action === 'hide';
     return true;
   }
-  if (!fixture) return false;
+  if (!fixture||fixture.illusion) return false;
   const kind = propType(fixture.type)?.interaction;
   if (kind === 'door' || kind === 'loot') {
     if (action === 'unlock') fixture.locked = false;
@@ -618,9 +621,8 @@ function triggerEffect(state, map, { targetId, action }) {
 
 function fireObjectTrigger(state, map, object, event) {
   const trigger = object.trigger;
-  if (trigger?.event !== event || object.triggerFired || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
-  let activated = false;
-  for (const effect of trigger.effects) activated = triggerEffect(state, map, effect) || activated;
+  if (!triggerReady(state,map,object,event) || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
+  const activated=executeTrigger(state,map,object,trigger,triggerEffect);
   if (activated && trigger.reset !== 'auto') object.triggerFired = true;
   return activated;
 }
@@ -2185,13 +2187,23 @@ const sharedActions = {
     const object = visibleObject(state, map, session, data.objectId);
     const definition = propType(object.type);
     const type = definition?.interaction;
-    requireGame(type || object.trigger?.event === 'use', 'This object is scenery.', 409);
+    requireGame(type || object.trigger?.event === 'use'||object.placementPuzzle, 'This object is scenery.', 409);
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
     const action = data.action ?? 'use';
     requireGame(!object.illusion||object.illusionRevealed,'This appears to be a solid wall.',409);
     const privateTo = object.hidden || actor.hidden ? session.id : null;
     const fireTrigger = () => fireObjectTrigger(state, map, object, 'use');
+    if(action==='place-item'){
+      const puzzle=object.placementPuzzle;
+      requireGame(puzzle&&!puzzle.completed,'This placement puzzle is unavailable.',409);
+      const index=actor.inventory?.indexOf(data.itemId)??-1;
+      requireGame(index>=0,'You do not carry that item.',409);
+      useObjectAction(state,actor);
+      if(data.itemId!==puzzle.itemId||!fireObjectTrigger(state,map,object,'place')){tell(state,actor.name+' tries an item. Nothing happens.','system',session.id);return;}
+      if(puzzle.consume)actor.inventory.splice(index,1);
+      puzzle.completed=true;tell(state,actor.name+' activates '+object.name+'.','system',privateTo);return;
+    }
 
     if (type === 'read' && action === 'use') {
       if (!privateTo) tell(state, `${actor.name} inspects ${object.name}.`);
@@ -2362,6 +2374,7 @@ const sharedActions = {
       }
       const fired = fireTrigger();
       object.on = !object.on;
+      for(const anchor of map.objects??[]){const puzzle=anchor.switchPuzzle;if(!puzzle)continue;const result=advanceSequence(puzzle,object.id);if(result==='success'){if(fireObjectTrigger(state,map,anchor,'sequence'))puzzle.completed=true;}else if(result==='failure'){for(const effect of puzzle.failureEffects??[])triggerEffect(state,map,effect);}}
       tell(state, `${actor.name} pulls ${object.name}.${fixture || fired ? ' The mechanism clicks.' : ''}`, 'system', privateTo);
       return;
     }
@@ -2520,6 +2533,10 @@ const sharedActions = {
 };
 
 const dmActions = {
+  advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
+  configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
+  configureSwitchPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.switchPuzzle;return;}requireGame(object.trigger?.event==='sequence','Configure a sequence trigger first.',409);requireGame(Array.isArray(data.order)&&data.order.length>=2&&data.order.length<=8&&new Set(data.order).size===data.order.length&&data.order.every(id=>map.objects.some(o=>o.id===id&&propType(o.type)?.interaction==='lever')),'Choose 2–8 distinct levers.');const failureEffects=data.failureEffects?.length?configureTrigger(map,object,{event:'use',reset:'auto',effects:data.failureEffects},state.actors).effects:[];requireGame(failureEffects.every(e=>!e.delay),'Failure effects must be immediate.');object.switchPuzzle={order:[...data.order],progress:0,completed:false,failureEffects};object.triggerFired=false;},
+  resetPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.placementPuzzle||object.switchPuzzle,'Choose a puzzle.');if(object.placementPuzzle)object.placementPuzzle.completed=false;if(object.switchPuzzle){object.switchPuzzle.completed=false;object.switchPuzzle.progress=0;}object.triggerFired=false;state.triggerQueue=(state.triggerQueue??[]).filter(q=>q.mapId!==map.id||q.sourceId!==object.id);},
   configureSpecialLock(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(['door','loot'].includes(propType(object.type)?.interaction)&&!object.illusion,'Choose a door or container.');requireGame(data.mode==='none'||!object.open||propType(object.type)?.interaction!=='door'||canCloseDoor(state,map,object),'Clear the doorway first.',409);configureLock(object,data,requireGame);},
   grantLockKey(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId),actor=findActor(state,data.actorId);return grantKey(actor,object,requireGame);},
   configureCompartment(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(propType(object.type)?.interaction==='loot','Choose a container.');requireGame(typeof data.enabled==='boolean','Choose conceal or reveal.');object.hidden=data.enabled;object.discoverable=data.enabled;object.dc=integer(data.dc,1,40,'Discovery DC');if(data.enabled)object.open=false;},
@@ -2787,7 +2804,7 @@ const dmActions = {
     const id = randomUUID();
     const object = source ? { ...structuredClone(source), id, x, y, rotation }
       : standardObject(id, type, x, y, { rotation });
-    if (source) renewLock(object);
+    if (source) {renewLock(object);delete object.switchPuzzle;delete object.placementPuzzle;if(['place','sequence'].includes(object.trigger?.event))delete object.trigger;}
     if (object.targetStairId) {
       delete object.targetMapId;
       delete object.targetPoint;
@@ -2874,6 +2891,7 @@ const dmActions = {
     const object = objectAt(map, data.objectId);
     requireGame(object.trigger?.reset === 'manual', 'Only a manual trigger needs to be reset.', 409);
     object.triggerFired = false;
+    state.triggerQueue=(state.triggerQueue??[]).filter(q=>q.mapId!==map.id||q.sourceId!==object.id);
     object.on = false;
     if (propType(object.type)?.interaction === 'trap') object.armed = true;
   },
@@ -3118,6 +3136,7 @@ function performAction(state, session, data) {
   cleanGrapples(state,{distance,incapacitated});
   cleanTavernGames(state,validTavernPair);
   cleanEffects(state,encounterAt);
+  cleanTriggerQueue(state);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll

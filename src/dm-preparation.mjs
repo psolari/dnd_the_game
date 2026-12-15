@@ -25,6 +25,8 @@ export function duplicateScene(state, sourceId, name, requireGame, makeId = rand
     for (const object of map.objects ?? []) {
       object.id = objectIds.get(object.id);
       renewLock(object);
+      if(object.trigger?.condition){if(localIds.has(object.trigger.condition.targetId))object.trigger.condition.targetId=objectIds.get(object.trigger.condition.targetId);else delete object.trigger;}
+      if(object.switchPuzzle){if(object.switchPuzzle.order.every(id=>localIds.has(id))){object.switchPuzzle.order=object.switchPuzzle.order.map(id=>objectIds.get(id));object.switchPuzzle.failureEffects=(object.switchPuzzle.failureEffects??[]).filter(e=>localIds.has(e.targetId)).map(e=>({...e,targetId:objectIds.get(e.targetId)}));}else {delete object.switchPuzzle;if(object.trigger?.event==='sequence')delete object.trigger;}}
       if (object.linkId) {
         if (localIds.has(object.linkId)) object.linkId = objectIds.get(object.linkId);
         else delete object.linkId;

@@ -1544,6 +1544,7 @@ async function propUse(command, itemId) {
     await run('approachObject', { actorId: actor.id, objectId: object.id });
   } else {
     const code=command==='combination'?$('#lock-combination')?.value:undefined;
+    if(command==='place-item')itemId=$('#puzzle-item')?.value;
     await run('interactObject', { actorId: actor.id, objectId: object.id, action: command, itemId, code });
   }
 }
@@ -2210,8 +2211,10 @@ document.addEventListener('submit', async (event) => {
     if (fields.has('trigger-event')) {
       const event = get('trigger-event');
       const effects = fields.getAll('trigger-effect');
+      const delays=fields.getAll('trigger-delay');
+      const conditionTarget=get('trigger-condition-target');
       payload.trigger = event ? {
-        event, reset: get('trigger-reset'), effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index] })).filter(effect => effect.targetId),
+        event, reset: get('trigger-reset'), ...(conditionTarget?{condition:{targetId:conditionTarget,field:get('trigger-condition-field'),value:fields.has('trigger-condition-value')}}:{}),effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index],delay:Number(delays[index]??0) })).filter(effect => effect.targetId),
       } : null;
     }
     if (await run('updateObject', payload, form)) clearDraft(formName);

@@ -6,7 +6,7 @@ export function clearSeat(actor) {
   delete actor.lyingDown;
 }
 
-export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave']);
+export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave', 'place', 'sequence']);
 export const TRIGGER_RESETS = Object.freeze(['auto', 'once', 'manual']);
 
 const triggerActions = Object.freeze({
@@ -32,13 +32,16 @@ export function configureTrigger(map, source, input, actors) {
     || !Array.isArray(effects) || effects.length < 1 || effects.length > 8) {
     throw new Error('Choose a trigger event, reset mode, and one to eight effects.');
   }
+  let condition;
+  if(input.condition!=null){const c=input.condition;const target=map.objects?.find(o=>o.id===c.targetId);if(!target||!['open','locked','lit','armed','on','spent','hidden'].includes(c.field)||typeof c.value!=='boolean')throw new Error('Choose a valid trigger condition.');condition={targetId:c.targetId,field:c.field,value:c.value};}
   return {
-    event: input.event, reset: input.reset,
+    event: input.event, reset: input.reset, ...(condition?{condition}:{}),
     effects: effects.map(effect => {
       const target = [...(map.objects ?? []), ...actors.filter(actor => actor.mapId === map.id && actor.kind !== 'player')]
         .find(candidate => candidate.id === effect?.targetId && candidate.id !== source.id);
       if (!target || !triggerActionsFor(target).includes(effect.action)) throw new Error('Choose a valid target and effect for this trigger.');
-      return { targetId: target.id, action: effect.action };
+      const delay=effect.delay??0;if(!Number.isInteger(delay)||delay<0||delay>20)throw new Error('Use a delay of 0–20 DM steps.');
+      return { targetId: target.id, action: effect.action, ...(delay?{delay}:{}) };
     }),
   };
 }
@@ -46,7 +49,10 @@ export function configureTrigger(map, source, input, actors) {
 export function clearTargetLinks(map, targetId) {
   for (const object of map.objects ?? []) {
     if (object.linkId === targetId) delete object.linkId;
+    if(object.placementPuzzle&&object.id===targetId)delete object.placementPuzzle;
+    if(object.switchPuzzle?.order.includes(targetId)){delete object.switchPuzzle;if(object.trigger?.event==='sequence')delete object.trigger;}
     if (!object.trigger) continue;
+    if(object.trigger.condition?.targetId===targetId){delete object.trigger;delete object.triggerFired;continue;}
     object.trigger.effects = object.trigger.effects.filter(effect => effect.targetId !== targetId);
     if (!object.trigger.effects.length) {
       delete object.trigger;

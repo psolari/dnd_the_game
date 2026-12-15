@@ -79,12 +79,16 @@ function triggerEditor(object, map, actors, ui) {
         blank: 'None', value: effect?.targetId, category: target => propType(target.type)?.category ?? 'Creatures',
       })}
       ${field(`Effect ${index + 1}`, `<select name="trigger-effect">${effects.map(([id, name]) => option(id, name, effect?.action ?? 'toggle')).join('')}</select>`)}
+      ${field('Delay (DM steps)', `<input name="trigger-delay" type="number" min="0" max="20" value="${effect?.delay??0}">`)}
     </div>`;
   });
   return `<details${trigger ? ' open' : ''}><summary>Linked trigger${object.triggerFired ? ' · Fired' : ''}</summary>
     <div class="form-stack">
-      ${field('When it fires', `<select name="trigger-event">${[['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves']].map(([id, name]) => option(id, name, trigger?.event ?? '')).join('')}</select>`)}
+      ${field('When it fires', `<select name="trigger-event">${[['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves'], ['place','Correct item placed'], ['sequence','Switch sequence solved']].map(([id, name]) => option(id, name, trigger?.event ?? '')).join('')}</select>`)}
       ${field('Reset', `<select name="trigger-reset">${[['auto', 'Repeat automatically'], ['manual', 'DM resets after firing'], ['once', 'Fire once']].map(([id, name]) => option(id, name, trigger?.reset ?? 'auto')).join('')}</select>`)}
+      ${catalogField('Condition object','trigger-condition-target',map.objects??[],{blank:'None',value:trigger?.condition?.targetId})}
+      ${field('Condition property', `<select name="trigger-condition-field">${['open','locked','lit','armed','on','spent','hidden'].map(v=>option(v,v,trigger?.condition?.field??'open')).join('')}</select>`)}
+      ${checkbox('trigger-condition-value','Property must be true',trigger?.condition?.value??true)}
       ${formRows.slice(0, 2).join('')}
       <details${trigger?.effects?.length > 2 ? ' open' : ''}><summary>More effects</summary><div class="form-stack">${formRows.slice(2).join('')}</div></details>
       ${trigger?.reset === 'manual' && object.triggerFired ? action('Reset trigger', 'object-trigger-reset', { icon: 'rotate-left' }) : ''}
@@ -170,7 +174,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
 
 export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate) && !object.hidden && propDistance(actor, object, map) <= 20)
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace) && !object.hidden && propDistance(actor, object, map) <= 20)
     .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
@@ -200,6 +204,7 @@ export function renderPropFocus(object, actor, ui, map) {
   </div>
   <div class="object-focus-actions">
     ${distance > 5 ? action('Approach', 'object-approach', { icon: 'arrow', variant: 'primary' }) : ''}
+    ${usable && (object.canPlace||object.placementPuzzle&&!object.placementPuzzle.completed) ? `<label class="field"><span>Choose item to place</span><select id="puzzle-item">${[...new Set(actor.inventory??[])].map(id=>`<option value="${escape(id)}">${escape(lookupName('items',id))}</option>`).join('')}</select></label>${action('Place item','object-use',{value:'place-item'})}` : ''}
     ${usable && command==='combination' ? '<label class="field"><span>Combination</span><input id="lock-combination" type="password" maxlength="64" autocomplete="off"></label>' : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
     ${usable && object.locked && (object.lockMode||object.specialLock) && (object.canPickLock||object.specialLock?.pickAllowed) ? action('Try lock','object-use',{value:'unlock'}) : ''}
