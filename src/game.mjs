@@ -1993,7 +1993,7 @@ const sharedActions = {
   check(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     const dc = data.dc == null ? null : integer(data.dc, 1, 40, 'Difficulty Class');
-    const result = rules.abilityCheck(actor, { ...data, dc });
+    const result = rules.abilityCheck(actor, { ...data, dc: session.role === 'player' ? dc : undefined });
     const name = data.skill ? catalogEntry('skills', data.skill)?.name : catalogEntry('abilities', data.ability)?.name;
     const label = `${name ?? 'Ability'} ${data.save ? 'save' : 'check'}`;
     const passed = result.total >= dc;

@@ -38,6 +38,7 @@ export function rollRequestView(state, session, full) {
           canSpend: actor?.heroicInspiration === true && !actor.inspirationAwardPending && !actor.deathSaves?.dead }) } : {}),
         ...(secretResult === true ? { secretResult: true, resultRevealed: resultRevealed === true } : {}),
         ...(result && (secretResult !== true || resultRevealed === true) ? { result: { total: result.total, rolls: result.rolls, modifier: result.modifier,
+          ...(result.bardicBonus ? { bardicBonus: result.bardicBonus } : {}),
           ...(dc != null && !privateDc ? { passed: result.passed } : {}) } } : {}),
       };
     });
@@ -177,6 +178,7 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
   function completeRequest(state, request, roll, actorName, spent = false) {
     const passed = request.dc == null ? undefined : roll.total >= request.dc;
     request.result = { total: roll.total, rolls: roll.rolls, modifier: roll.modifier,
+      ...(roll.bardicBonus ? { bardicBonus: roll.bardicBonus } : {}),
       ...(passed === undefined ? {} : { passed }) };
     request.status = 'resolved';
     request.completedAt = Date.now();

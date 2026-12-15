@@ -69,5 +69,5 @@ export function sneakAttackDice(actor) { return Math.ceil(classLevel(actor, 'rog
 export function bardicDie(actor) { const level = classLevel(actor, 'bard'); return level >= 15 ? 12 : level >= 10 ? 10 : level >= 5 ? 8 : 6; }
 export function hasBardicInspiration(actor) { return [6,8,10,12].includes(actor?.bardicInspiration?.sides) && actor.bardicInspiration.turnsLeft > 0 && !actor.deathSaves?.dead; }
 export function addBardicDie(roll, face, sides) {
-  return { ...roll, total: roll.total + face, diceGroups: [...roll.diceGroups, { sides, faces: [face], label: 'Bardic Inspiration' }] };
+  return { ...roll, total: roll.total + face, bardicBonus: face, diceGroups: [...roll.diceGroups, { sides, faces: [face], label: 'Bardic Inspiration' }] };
 }

@@ -66,6 +66,11 @@ function attempt(state, pending, { execute, requireGame, tell }) {
       const actor = draft.actors.find(candidate => candidate.id === actorId);
       if (row) {
         requireGame(row.key === key && row.decision !== 'pending', 'The pending action no longer matches its recorded dice. Ask the DM to cancel it.', 409);
+        if (row.decision === 'bardic') {
+          requireGame(hasBardicInspiration(actor) && actor.bardicInspiration.id === row.grantId, 'Bardic Inspiration is no longer available. Ask the DM to cancel.', 409);
+          // Consume the canonical actor, even if the rule engine was passed a defense-adjusted copy.
+          delete actor.bardicInspiration;
+        }
         if (row.decision === 'reroll') {
           requireGame(actor?.heroicInspiration === true && !actor.inspirationAwardPending, 'Inspiration is no longer available. Ask the DM to cancel.', 409);
           actor.heroicInspiration = false;

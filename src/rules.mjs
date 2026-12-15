@@ -196,7 +196,7 @@ export function initiative(actor) {
 
 export function deathSaveRoll(actor) {
   const roll = d20(0, 'normal', actor, 'Death save');
-  return roll.natural === 1 ? roll : bardicTest(actor, roll, 10, 'Death save');
+  return [1,20].includes(roll.natural) ? roll : bardicTest(actor, roll, 10, 'Death save');
 }
 
 export function bardicTest(actor, roll, dc, label) {
