@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import { withGameplayDice } from './gameplay-dice.mjs';
 import { inspirationChoices, replaceInspiredDie, clearInspirationRoll } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
@@ -11,6 +11,15 @@ const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGamep
   && actor.heroicInspiration === true && !actor.deathSaves?.dead && accountFor(state, actor.id)
   && !hasPendingRollReview(state, actor.id);
 class SuspendRoll extends Error {}
+
+// Browser joins, chat, network revisions and extra-award redirection can
+// occur during review. Geometry, HP, inventory, turns and light changes
+// cannot silently alter the original action's meaning.
+function contextDigest(state) {
+  const actorData = ({ heroicInspiration, inspirationAwardPending, ...actor }) => actor;
+  return createHash('sha256').update(JSON.stringify([state.mapId, state.maps,
+    state.actors.map(actorData), (state.outOfPlay ?? []).map(actorData), state.encounters, state.combat])).digest('hex');
+}
 
 export function gameplayReviewView(state, session, full) {
   const pending = state.gameplayRollReview;
@@ -122,6 +131,7 @@ export function performWithGameplayReview(state, session, data, { execute, requi
     }
     const owner = session.role === 'player' && session.id === row.accountId && session.characterId === row.actorId;
     requireGame(owner || session.role === 'dm', 'That roll is unavailable to you.', 403);
+    requireGame(contextDigest(state) === pending.context, 'The gameplay context changed. The DM must cancel the pending action.', 409);
     requireGame(['keep', 'reroll'].includes(data.decision), 'Choose keep or reroll.');
     const next = structuredClone(pending);
     const chosen = next.tape.at(-1);
@@ -147,5 +157,5 @@ export function performWithGameplayReview(state, session, data, { execute, requi
   if (!ACTIONS.has(data?.type) || !candidates.some(actor => eligible(state, actor))) return execute(state, session, data);
   requireGame(!session.previewActorId, 'Exit player preview before making changes.', 409);
   const seat = { role: session.role, id: session.id, name: session.name, characterId: session.characterId };
-  return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell });
+  return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, context: contextDigest(state), seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell });
 }
