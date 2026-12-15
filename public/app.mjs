@@ -6,6 +6,7 @@ import { createInspirationPanel } from './heroic-inspiration.mjs';
 import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
 import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
 import { createDmScreen } from './dm-screen.mjs';
+import { createClassFeaturePanel } from './class-feature-panel.mjs';
 import { carryWeaponId } from './weapon-carry.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
@@ -48,6 +49,7 @@ const shortRestPanel = createShortRestPanel($('#short-rest-panel'), { run, confi
 const inspirationPanel = createInspirationPanel($('#inspiration-panel'), { run, confirmAction });
 const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'), { run, confirmAction });
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
+const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
@@ -1148,7 +1150,7 @@ function navigateDmTool(key, dc) {
   }
   const destinations = { rolls: ['#roll-request-panel','[data-dm]'], secret: ['#secret-roll-controls'],
     rests: ['#short-rest-panel','[data-rest-grant]'], inspiration: ['#inspiration-panel','[data-inspiration-dm]'],
-    encounters: ['#encounter-calculator','[data-encounter-details]'] };
+    encounters: ['#encounter-calculator','[data-encounter-details]'], classes: ['#class-feature-panel','[data-class-features]'] };
   const destination = destinations[key];
   if (!destination) return;
   const root = $(destination[0]);
@@ -1200,6 +1202,7 @@ function render(combatAnimations = []) {
   gameplayReviewPanel.update(view);
   encounterCalculator.update(view, map);
   dmScreen.update(view, map);
+  classFeaturePanel.update(view, map);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
@@ -1322,6 +1325,7 @@ function leave() {
   presetPanel.reset();
   encounterCalculator.reset();
   dmScreen.reset();
+  classFeaturePanel.update(null);
   playerCamera = 'follow';
   preparedSpell = null;
   spellQuery = '';

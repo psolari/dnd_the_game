@@ -1,4 +1,5 @@
 import { gameplayDie } from './gameplay-dice.mjs';
+import { recoverClassFeatures } from '../public/class-features.mjs';
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 import { homebrewCreatures } from './homebrew-creatures.mjs';
@@ -448,6 +449,7 @@ export function awardXp(actor, amount) {
 }
 
 export function longRest(actor) {
+  recoverClassFeatures(actor, true);
   actor.hp = actor.maxHp;
   actor.slots = { ...actor.maxSlots };
   if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
