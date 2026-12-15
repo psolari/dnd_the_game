@@ -15,3 +15,44 @@
 .dm-screen-pin { display: flex; align-items: center; gap: 5px; }
 .dm-screen-tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
 @media (max-width: 560px) { .dm-screen { right: 8px; bottom: 8px; width: calc(100vw - 16px); max-height: 65vh; } }
+
+/* Expanded, resizable operational workspace. */
+.dm-screen { width: min(720px, calc(100vw - 32px)); height: min(75vh, 620px); max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); min-width: min(320px, calc(100vw - 16px)); min-height: 220px; resize: both; overflow: hidden; }
+.dm-screen-heading { cursor: move; touch-action: none; user-select: none; }
+.dm-screen-body { flex: 1; align-content: start; font-size: 14px; }
+.dm-screen-live { min-height: 0; overflow: auto; }
+.dm-screen-live[hidden], .dm-screen-body[hidden] { display: none !important; }
+@media (max-width: 560px) { .dm-screen { width: calc(100vw - 16px); height: 65vh; resize: none; } }
+
+.dm-screen-live .dm-screen-inactive { display: none !important; }
+.dm-screen-live { flex: 1; }
+
+.dm-screen.dm-screen-popped { position: fixed; inset: 0 !important; width: 100% !important; height: 100% !important; max-width: none; max-height: none; min-width: 0; min-height: 0; box-sizing: border-box; border: 0; border-radius: 0; resize: none; }
+.dm-screen-popped .dm-screen-heading { cursor: default; }
+@media(max-width:560px) { .dm-screen:not(.dm-screen-popped) { left:8px !important; right:8px !important; top:auto !important; bottom:8px !important; width:auto !important; } }
+
+
+/* UAT visual polish: one continuous, borderless DM workspace, docked or popped out.
+   Keep native checkbox indicators and keyboard focus outlines intact. */
+#dm-screen,
+#dm-screen * {
+  border-color: transparent;
+}
+#dm-screen,
+#dm-screen :is(details, fieldset, .panel-section, .dm-screen-card, .dm-screen-dc,
+  .roll-request-card, .encounter-row, .encounter-estimate, .class-feature-card,
+  .button, .icon-button, input:not([type=checkbox]), select, textarea) {
+  border: 0;
+}
+#dm-screen :is(details, fieldset) {
+  background: transparent;
+  box-shadow: none;
+}
+#dm-screen .dm-screen-tabs button[aria-pressed="true"] {
+  background: var(--gold);
+  color: #201a10;
+}
+#dm-screen :focus-visible {
+  outline: 2px solid var(--gold-light);
+  outline-offset: 2px;
+}

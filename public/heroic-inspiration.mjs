@@ -39,8 +39,8 @@ export function createInspirationPanel(root, { run, confirmAction }) {
   return { update(view) {
     const role = view?.previewActorId ? null : view?.role ?? null;
     const rows = role ? view.inspiration ?? [] : [];
-    root.hidden = !role || (role !== 'dm' && !rows.length);
-    dm.hidden = role !== 'dm';
+    root.hidden = role !== 'player' || !rows.length;
+    dm.hidden = true;
     if (role !== previousRole) { dm.open = false; previousRole = role; signature = null; }
     const next = JSON.stringify([role, rows, Boolean(view?.gameplayReview?.waiting)]);
     if (next === signature) return;

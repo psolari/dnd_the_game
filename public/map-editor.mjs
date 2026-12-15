@@ -42,7 +42,7 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
     </form></details>
     ${map ? `<details><summary>Rename this map</summary><form data-form="rename-map" data-map-id="${escape(map.id)}" class="form-stack">
       ${field('Map name', `<input name="name" maxlength="64" value="${escape(map.name)}" required>`)}
-      <button class="button ghost compact" type="submit">Rename map</button>${feedback()}
+      <p class="empty">Changes save automatically.</p>${feedback()}
     </form></details>
     <details><summary>Resize this map</summary>${map.travel?.startedAt != null ? '<p class="empty">Pause the journey to resize this map.</p>' : `
       <form data-form="resize-map" data-map-id="${escape(map.id)}" class="form-stack">

@@ -58,13 +58,13 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
   }
   function checkVersion(game,data){requireGame(data.version===game.version,'The activity changed. Review the latest state.',409);}
   function validate(state,game){const actors=game.players.map(row=>state.actors.find(a=>a.id===row.actorId));
-    requireGame(actors.every(Boolean)&&validPair(state,...actors),'Participants must be nearby, visible, and outside combat.',409);return actors;}
+    requireGame(actors.every(Boolean)&&validPair(state,...actors),'Participants must be seated at the same table, visible, and outside combat.',409);return actors;}
   function complete(game,winner){game.winner=winner;game.status='complete';delete game.hands;game.plays={};}
   return {
     inviteTavern(state,session,data){
       requireGame(TAVERN_TYPES.includes(data.gameType),'Choose a tavern activity.');
       const source=controlled(state,session,data.actorId),target=targetFor(state,session,source,data.targetId);
-      requireGame(source.id!==target.id&&validPair(state,source,target),'Choose a nearby visible participant outside combat.',409);
+      requireGame(source.id!==target.id&&validPair(state,source,target),'Choose a visible participant seated at the same table.',409);
       requireGame(session.role==='player'||source.kind!=='player','Player characters must send their own invitations.',403);
       if(data.gameType==='drinking')requireGame(canDrink(state,source),'Have ale in your inventory or stand near an available tankard.',409);
       requireGame(!games(state).some(game=>live(game)&&game.players.some(row=>[source.id,target.id].includes(row.actorId))),'A participant is already in an activity.',409);
@@ -88,17 +88,25 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
     },
     playTavern(state,session,data){
       const game=find(state,data);const row=rowFor(state,session,game,data);checkVersion(game,data);
-      requireGame(game.status==='active'&&['dice','cards'].includes(game.type),'This activity does not accept that play.',409);
+      requireGame(game.status==='active'&&TAVERN_TYPES.includes(game.type),'This activity does not accept that play.',409);
       validate(state,game);requireGame(!Object.hasOwn(game.plays,row.actorId),'You have already played this round.',409);
       if(game.type==='dice')game.plays[row.actorId]=draw(1,7)+draw(1,7);
-      else{
+      else if(['arm-wrestling','drinking'].includes(game.type)) {
+        const actor=state.actors.find(a=>a.id===row.actorId);
+        game.plays[row.actorId]=rules.abilityCheck(actor,{ability:game.type==='arm-wrestling'?'str':'con'}).total;
+      } else{
         const hand=game.hands[row.actorId],index=hand.findIndex(c=>c.id===data.cardId);
         requireGame(index>=0,'Choose a card from your remaining hand.',409);
         game.plays[row.actorId]=hand.splice(index,1)[0];
       }
       if(game.players.every(p=>Object.hasOwn(game.plays,p.actorId))){
         const selected=game.players.map(p=>game.plays[p.actorId]);
-        resultRound(game,game.type==='cards'?selected.map(c=>c.rank):selected);
+        if(['arm-wrestling','drinking'].includes(game.type)) {
+          const winner=selected[0]===selected[1]?null:game.players[selected[0]>selected[1]?0:1].actorId;
+          game.rounds.push({round:1,values:selected,winner});
+          if(winner)game.scores[winner]++;
+          complete(game,winner);
+        } else resultRound(game,game.type==='cards'?selected.map(c=>c.rank):selected);
         if(game.type==='cards')game.rounds.at(-1).cards=selected;
         if(game.status==='complete')delete game.hands;
       }
@@ -108,6 +116,7 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
       requireGame(session.role==='dm','Only the DM adjudicates contests.',403);
       const game=find(state,data);checkVersion(game,data);
       requireGame(game.status==='active'&&['arm-wrestling','drinking'].includes(game.type),'Choose an active contest.',409);
+      requireGame(game.players.some(row=>!row.accountId),'Player-versus-player contests resolve without DM adjudication.',403);
       const actors=validate(state,game);
       requireGame(['declare','check'].includes(data.method),'Choose a ruling or check.');
       if(data.method==='check'){
