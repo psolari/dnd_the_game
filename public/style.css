@@ -664,3 +664,5 @@ fieldset.preset-member { border: 0; border-top: 1px solid var(--edge); border-ra
 fieldset.preset-member > legend { padding: 0 8px 0 0; }
 fieldset.preset-member .button-row { justify-content: space-between; }
 fieldset.preset-member .button-row > button { flex: 0 1 auto; }
+
+.context-prompts { display:grid; gap:6px; min-width:0; } .context-prompts:empty { display:none; } .context-prompts > section { background:var(--surface); border:1px solid var(--edge); border-radius:var(--radius); padding:8px; } .context-prompts > section[hidden] { display:none; } [data-sheet-actions], [data-sheet-rest] { display:grid; gap:10px; } .inspiration-status { color:var(--gold-light); font-weight:600; } #control-parking[hidden] {display:none !important;}
