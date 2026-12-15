@@ -96,7 +96,7 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
     requireGame(session.role === 'player' && session.characterId === data.actorId, 'You can only rest your own character.', 403);
     const actor = state.actors.find(candidate => candidate.id === session.characterId && candidate.kind === 'player');
     requireGame(actor && accountFor(state, actor)?.id === session.id, 'Your character is unavailable.', 409);
-    requireGame(actor.shortRest?.id === data.restId && actor.shortRest.status === 'pending', 'That short rest is no longer pending.', 409);
+    requireGame(actor.shortRest && actor.shortRest.id === data.restId && actor.shortRest.status === 'pending', 'That short rest is no longer pending.', 409);
     eligible(state, actor);
     // A retry or two simultaneous clicks must not expend an extra die.
     requireGame(data.expectedSpent === actor.shortRest.spent, 'The rest has changed. Refresh and try again.', 409);
@@ -136,7 +136,7 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
   function cancelShortRest(state, session, data) {
     requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master can cancel a short rest.', 403);
     const actor = state.actors.find(candidate => candidate.id === data.actorId && candidate.kind === 'player');
-    requireGame(actor && actor.shortRest?.id === data.restId && actor.shortRest.status === 'pending', 'That short rest is no longer pending.', 409);
+    requireGame(actor?.shortRest && actor.shortRest.id === data.restId && actor.shortRest.status === 'pending', 'That short rest is no longer pending.', 409);
     interruptShortRest(actor);
     tell(state, actor.name + ' ends the short rest without further recovery.', 'system', accountFor(state, actor)?.id ?? session.id);
   }

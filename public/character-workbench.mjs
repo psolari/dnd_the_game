@@ -572,6 +572,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const resources = draft.resources.map((resource, index) => `<div class="wb-class-row">
       ${field('Resource', text(`resources.${index}.name`, resource.name, 80, '', 'Rage, Focus Points, charges…'))}
       ${field('Remaining', number(`resources.${index}.current`, resource.current, 0, 1000))}
+      ${field('Rest recovery', choice(`resources.${index}.shortRestRecovery`, [{ id: 'manual', name: 'Manual' }, { id: 'one', name: 'Recover one per short rest' }, { id: 'all', name: 'Refill on short rest' }], resource.shortRestRecovery ?? 'manual'))}
       ${field('Maximum', number(`resources.${index}.max`, resource.max, 0, 1000))}
       ${button('Remove', 'remove-resource', index)}
     </div>`).join('');
@@ -587,7 +588,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         ${draft.overrideFeatures ? field('Class features', area('featureOverrides', draft.featureOverrides.join('\n'), 4000, 'One feature per line')) : ''}
         ${field('Additional features', area('customFeatures', draft.customFeatures.join('\n'), 4000, 'One feature or house rule per line'))}
         ${grid(field('Senses', text('senses', draft.senses, 250)) + field('Other movement speeds', text('movement', draft.movement, 250)))}`)
-      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign.')
+      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign. Counters are manual unless you choose a short-rest recovery rule; configured counters refill on a long rest.')
       + group('Notes', field('Character notes', area('characterNotes', draft.characterNotes, 5000)));
   }
 
