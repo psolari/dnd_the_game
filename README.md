@@ -304,14 +304,14 @@ Session recap builds an editable deterministic draft from selected retained unre
 
 ### Tavern activities
 
-Expand **Tavern activities**. Invite another nearby visible creature within 5 feet outside combat; player characters accept or decline their own invitation and the DM controls NPC participants. Both must consent before an activity begins. One active invitation or activity per character. Participants or the DM can cancel, and an active activity cancels when participants are no longer eligible (separation, combat, travel, incapacitation, removal or visibility loss). No automatic NPC decisions, rewards, wagers, item transfer or stat changes.
+Expand **Tavern activities** and invite a visible creature within 5 feet outside combat. The invitation shows the rules before the other participant accepts or declines. Each character can have one open invitation or activity. Use **Invite to rematch** to send a new invitation with the same activity rules. Participants and the DM can cancel open activities. Separation, combat, travel, incapacitation, removal, and loss of visibility can also end an activity.
 
-- Dice match: each participant rolls server-side 2d6 in each of three rounds, revealed after both play; higher total wins the round, draws allowed.
-- Card match: server securely shuffles a 52-card deck and deals three cards to each participant. Choose one private card per round; only after both choose are faces revealed and ranks compared. Player hands are not exposed to other participants or to the DM; DM sees only NPC hands they control. Best score after three rounds wins or draws.
-- Arm wrestling: the DM chooses an optional opposed Strength-check resolution or declares an outcome/draw.
-- Drinking contest: each participant needs ale in inventory or an available nearby tankard to join. The DM adjudicates the consensual roleplay outcome. Contest play itself never consumes ale, causes drunkenness or changes HP, resources or stats; normal Drink ale interaction remains separate.
+- **Dice match** runs for three rounds. Each participant rolls 2d6 and both totals appear after both play. The 3D dice settle on a shared tray before the miniatures react.
+- **Card match** deals three private cards per participant from a shuffled deck. Choose a card each round, then watch both cards turn over together and compare ranks. The other participant's hand stays private, including from the DM. The DM can see the hand of an NPC they control.
+- **Arm wrestling** between players resolves one opposed d20 Strength check on acceptance. For an NPC contest, the DM can use opposed checks or declare an outcome. The miniatures turn toward each other, grip, strain, and release.
+- **Drinking contest** requires ale or a nearby available tankard for both participants. Between players, acceptance rolls one opposed d20 Constitution check. The DM declares the roleplay outcome when an NPC participates. The miniatures raise tankards, drink, and react. **Drink ale** remains the separate action that can consume ale and apply drunkenness.
 
-Activities are persisted and private to participants (subject to scene visibility) and DM oversight. Old saves default to no games. Stale/duplicate play is rejected. Recent ended activities are bounded; game state is separate from combat. Specialised character animations are queued as F15; current controls show committed status, rounds and results. Existing class-ability visuals are queued as F14. Both follow F13 in the independent Codex priority queue.
+In player-versus-player arm wrestling and drinking, the server adds each character's ability modifier and shows both dice, modifiers, totals, and the result. High total wins and tied totals draw. Players can run all four activities without a DM connected. Tavern play is recreational and has no wagers, rewards, or character resource costs. Reduced motion uses steady poses and props. Reconnecting restores the activity for continued play. Old pending player-versus-player contests that used DM rulings require a fresh invitation.
 
 ### Checkpoints and combat undo
 

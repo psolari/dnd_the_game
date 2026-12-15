@@ -1872,9 +1872,11 @@ const inspirationActions = createInspirationActions({ rules, requireGame, tell, 
 function validTavernPair(state,source,target){
   if(!source||!target||source.hidden||target.hidden||source.hp<=0||target.hp<=0||incapacitated(source)||incapacitated(target)||source.mapId!==target.mapId||isAirborne(source)||isAirborne(target))return false;
   const map=state.maps.find(m=>m.id===source.mapId);
-  return Boolean(map&&!map.travel?.startedAt&&!encounterAt(state,map.id)&&distance(map,source,target)<=5
-    &&hasSpaceLineOfSight(map,source,target,{reach:5})
-    &&(!sceneVision(map).enabled||((source.kind!=='player'||visibleTo(state,map,source).canSee(target))&&(target.kind!=='player'||visibleTo(state,map,target).canSee(source)))));
+  if (!map || map.travel?.startedAt != null || encounterAt(state,map.id) || distance(map,source,target)>5
+    || !hasSpaceLineOfSight(map,source,target,{reach:5})) return false;
+  const limited = sceneVision(map).enabled;
+  return [source, target].every((observer, index) => observer.kind !== 'player'
+    || actorVisible(state, map, observer, index ? source : target, limited ? visibleTo(state, map, observer) : null));
 }
 function canRoleplayDrink(state,actor){
   if(actor.inventory?.includes('ale'))return true;

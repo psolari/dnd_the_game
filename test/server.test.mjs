@@ -161,6 +161,63 @@ function assertFaces(group, sides, count = group?.faces?.length) {
   assert.ok(group.faces.every(face => Number.isInteger(face) && face >= 1 && face <= sides));
 }
 
+test('two player sessions finish all four tavern activities without a DM event stream', { timeout: 12000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'tablebound-tavern-'));
+  const saveFile = join(temp, 'tavern.json');
+  const server = await startServer(saveFile);
+  t.after(async () => {
+    await server.stop();
+    await rm(temp, { recursive: true, force: true });
+  });
+  const guest = api(server.base);
+  const guides = await guest.join('dm', 'Tavern guide', dmCode);
+  const dm = api(server.base, guides.token);
+  const created = await dm.action('createMap', { name: 'Test tavern', width: 12, height: 12 });
+  const mapId = created.maps.find(map => map.name === 'Test tavern').id;
+  await dm.action('activateMap', { mapId });
+  await dm.action('setSpawn', { mapId, x: 2, y: 2 });
+  const first = await guest.join('player', 'First patron', playerCode);
+  const second = await guest.join('player', 'Second patron', playerCode);
+  const one = api(server.base, first.token), two = api(server.base, second.token);
+  const {characterId:a} = await one.action('createCharacter', { name:'Alder' });
+  const {characterId:b} = await two.action('createCharacter', { name:'Birch' });
+  await dm.action('updateActor', { actorId:a, x:5, y:5 });
+  await dm.action('updateActor', { actorId:b, x:5, y:6 });
+  for (const actorId of [a,b]) await dm.action('giveItem', { actorId, itemId:'ale' });
+  const recent=view=>view.tavernGames.at(-1);
+  const command=(game,actorId,extra)=>({gameId:game.id,version:game.version,actorId,...extra});
+  for (const type of ['dice','cards','arm-wrestling','drinking']) {
+    const prompt=recent(await one.action('inviteTavern',{actorId:a,targetId:b,gameType:type}));
+    assert.equal(recent(await two.state()).id,prompt.id);
+    await one.action('answerTavern',command(prompt,b,{accept:true}),[403]);
+    const accepted=recent(await two.action('answerTavern',command(prompt,b,{accept:true})));
+    assert.equal(accepted.playerLed,true);
+    if (type==='arm-wrestling'||type==='drinking') {
+      assert.equal(accepted.status,'complete');
+      assert.deepEqual(accepted.rounds[0].values,accepted.rounds[0].checks.map(check=>check.die+check.modifier));
+      await two.action('answerTavern',command(prompt,b,{accept:true}),[409]);
+      continue;
+    }
+    for (let round=1;round<=3;round++) {
+      const current=recent(await one.state());
+      const pick=type==='cards'?{cardId:current.hands[a][0].id}:undefined;
+      await one.action('playTavern',command(current,a,pick));
+      const pending=recent(await two.state());
+      assert.equal(pending.rounds.length,round-1);
+      assert.deepEqual(pending.playedIds,[a]);
+      if (type==='cards') assert.deepEqual(Object.keys(pending.hands),[b]);
+      const final=recent(await two.action('playTavern',command(pending,b,type==='cards'?{cardId:pending.hands[b][0].id}:undefined)));
+      assert.equal(final.rounds.length,round);
+      if (type==='cards') assert.equal(final.rounds.at(-1).cards.length,2);
+      else assert.ok(final.rounds.at(-1).dice.every(roll=>roll.length===2));
+    }
+    assert.equal(recent(await one.state()).status,'complete');
+  }
+  const view=await one.state();
+  assert.ok(actorIn(view,a).inventory.includes('ale'));
+  assert.equal(actorIn(view,a).drunkUntil,undefined);
+});
+
 test('players and the DM can prepare, explore, fight and resume a shared campaign', { timeout: 20000 }, async t => {
   const temp = await mkdtemp(join(tmpdir(), 'tablebound-'));
   const saveFile = join(temp, 'campaign.json');

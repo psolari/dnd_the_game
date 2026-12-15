@@ -14,6 +14,8 @@ import { actorLevel, isAirborne } from './flight.mjs';
 import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
 import { createMapPingMarkers } from './map-pings.mjs';
+import { createTavernTimeline } from './tavern-motion.mjs';
+import { drawTavernProps, tavernBlocking } from './world-tavern.mjs';
 import { emoteById } from './emotes.mjs';
 import { emotePose } from './emote-motion.mjs';
 import { carryWeaponId, drawsWeapon, weaponCarryBlend } from './weapon-carry.mjs';
@@ -500,6 +502,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   element.replaceChildren(canvas, labels);
   const movementPreview = createMovementPreview(element, onMovementPreview, schedule);
   const pingMarkers = createMapPingMarkers(labels, mapPingStatus);
+  const tavernTimeline = createTavernTimeline();
 
   let graphics;
   let context2d;
@@ -808,6 +811,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     serverClockOffset = state.serverClockOffset ?? 0;
     pingMarkers.update((state.mapPings ?? []).filter(ping => ping.mapId === nextMap.id
       && nextMap.travel?.startedAt == null), serverClockOffset);
+    tavernTimeline.update(state.tavernGames, nextMap.id, state.serverTime ?? Date.now());
     selectedObjectId = state.selectedObjectId;
     showInteriors = Boolean(state.showInteriors);
     const liveIds = new Set(actors.map(actor => actor.id));
@@ -1211,16 +1215,40 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     const anchors = new Map();
     const seen = [];
-    for (const actor of actors) {
+    const displayed = actors.map(actor => {
       const position = pose.get(actor.id);
       const visual = displayedPose(map, position, { actor, now, reducedMotion: reducedMotion.matches });
       const anchorOffset = (gridWidth(actor) - 1) / 2;
       const cells = spaceTiles({ ...actor, x: Math.floor(visual.x - anchorOffset), y: Math.floor(visual.z - anchorOffset) });
-      const airborne = visual.airborne;
+      const aboveRoom = visual.airborne && visual.floor >= visual.groundFloor + ROOM_CEILING_HEIGHT;
+      const visible = cells.some(({ x, y }) => (aboveRoom || !indoorsBlocked(x, y))
+        && (visual.airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId));
+      return { actor, position, visual, visible };
+    });
+    const tavern = new Map();
+    const stages = [];
+    const tavernScenes = traveling || combat ? [] : tavernTimeline.frame(now + serverClockOffset, reducedMotion.matches);
+    if (tavernScenes.length) {
+      const byId = new Map(displayed.map(entry => [entry.actor.id, entry]));
+      for (const scene of tavernScenes) {
+        const stage = tavernBlocking(scene, byId);
+        if (!stage) continue;
+        const { x, z } = stage.basis;
+        if (indoorsBlocked(Math.floor(x), Math.floor(z)) || visibilityAt(Math.floor(x), Math.floor(z)) < 2) continue;
+        if (['dice', 'cards'].includes(stage.game.type)) {
+          const table = sceneObjects.find(object => ['table','round-table','banquet-table'].includes(object.type)
+            && propCovers(object, Math.floor(x), Math.floor(z)));
+          if (table) stage.basis.y = Math.max(stage.basis.y, elevationAt(map, table.x, table.y) + propType(table.type).surface + .023);
+        }
+        stages.push(stage);
+        for (const cue of stage.performances) tavern.set(cue.actorId, cue);
+        animations.active ||= scene.active;
+      }
+    }
+    for (const { actor, position, visual, visible } of displayed) {
+      const { airborne } = visual;
       if (airborne && actor.hp !== 0 && !reducedMotion.matches) animations.active = true;
-      const aboveRoom = airborne && visual.floor >= visual.groundFloor + ROOM_CEILING_HEIGHT;
-      if (!cells.some(({ x, y }) => (aboveRoom || !indoorsBlocked(x, y))
-        && (airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId))) {
+      if (!visible) {
         const label = actorLabels.get(actor.id);
         if (label) {
           label.wrapper.hidden = true;
@@ -1230,12 +1258,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       const highlighted = actor.id === hover?.actor;
       const attack = activeCombat.attacks.get(actor.id);
+      const activity = tavern.get(actor.id);
       const carryId = carryWeaponId(actor);
       const carry = weaponCarryBlend(position, carryId, actor.weaponSheathed === true, now, {
         reducedMotion: reducedMotion.matches, attacking: drawsWeapon(attack),
       });
       animations.active ||= carry.active;
-      const drink = activeCombat.drinks.get(actor.id);
+      const drink = activity?.drink ?? activeCombat.drinks.get(actor.id);
       const meal = !traveling && !visual.climb && actor.hp !== 0 ? activeCombat.meals.get(actor.id) : null;
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
       const furniture = actor.seatedAt && propVisuals.get(actor.seatedAt);
@@ -1260,7 +1289,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       const sleeping = sleepingPose(position, sleepSurface, now, reducedMotion.matches);
       animations.active ||= sleeping.active;
-      const sleep = attack || drink || reaction?.shock ? null : sleeping.sleep;
+      const sleep = attack || drink || activity || reaction?.shock ? null : sleeping.sleep;
       const event = !sleep && !traveling && !visual.moving && !attack && !drink && !meal && !reaction?.shock && actor.hp !== 0 ? actor.emote : null;
       const poseForEmote = event && emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches);
       if (poseForEmote) animations.active = true;
@@ -1269,7 +1298,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-        reducedMotion: reducedMotion.matches, action: attack, drink, meal, reaction, emote: poseForEmote, sleep, weaponCarry: carry.blend,
+        reducedMotion: reducedMotion.matches, action: attack, drink, meal: activity ? null : meal, reaction,
+        emote: activity?.gesture ?? poseForEmote, sleep, tavern: activity, weaponCarry: carry.blend,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
       }) : { height: mix(1.1 * heightScale, (sleep?.y ?? floor) - floor + .3, sleep?.blend ?? 0),
         radius: gridWidth(actor) * .37 };
@@ -1289,7 +1319,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.display = onScreen ? 'grid' : 'none';
       if (!onScreen) continue;
       const emote = poseForEmote && emoteById(event.id);
-      const gesture = meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '';
+      const gesture = activity?.label ?? (meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '');
       if (label.gesture.textContent !== gesture) {
         label.gesture.textContent = gesture;
         label.gesture.hidden = !gesture;
@@ -1317,6 +1347,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         depth: feet.depth,
       });
     }
+    if (graphics) for (const stage of stages) drawTavernProps(effects, stage, anchors);
     seen.sort((first, second) => first.depth - second.depth);
     const placed = [];
     for (const { label, modelTop } of seen) {
@@ -1698,6 +1729,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     },
     clearCombatAnimations() {
       combatTimeline.clear();
+      tavernTimeline.clear();
       schedule();
     },
     rotate(amount) {

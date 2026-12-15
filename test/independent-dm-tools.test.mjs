@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { duplicateScene, recapHistory, pauseAllows } from '../src/dm-preparation.mjs';
 import { generateNpc, npcNotes, makeRecap, createTurnTracker } from '../public/dm-preparation.mjs';
 import { shuffledCards, tavernActions, tavernView, cleanTavernGames } from '../src/tavern-games.mjs';
+import { abilityModifier } from '../src/rules.mjs';
 import { newCampaign, register, perform, viewFor } from '../src/game.mjs';
 
 const requireGame = (ok, message, status=400) => { if (!ok) throw Object.assign(new Error(message), {status}); };
@@ -67,16 +68,17 @@ test('campaign pause is server-enforced and persisted, DM can resume and player 
   perform(state,player,{type:'roll',notation:'1d20'});
 });
 
-function tavern(){
+function tavern({ npc = false, draw = min => min, canDrink = () => true } = {}){
   const one={id:'one',role:'player',characterId:'a'},two={id:'two',role:'player',characterId:'b'},dm={id:'dm',role:'dm'};
   const state={actors:[{id:'a',name:'A',kind:'player',hp:10,mapId:'m'},{id:'b',name:'B',kind:'player',hp:10,mapId:'m'}],playerAccounts:{one,two},tavernGames:[]};
   const validPair=(s,a,b)=>Boolean(a&&b&&a.mapId===b.mapId&&a.hp>0&&b.hp>0);
+  if(npc){state.actors[1].kind='npc';delete state.playerAccounts.two;}
   const actions=tavernActions({requireGame,controlled:(s,u,id)=>{requireGame(u.characterId===id||u.role==='dm','Not owned',403);return s.actors.find(a=>a.id===id);},
-    targetFor:(s,u,a,id)=>s.actors.find(a=>a.id===id),validPair,canDrink:()=>true,rules:{abilityCheck:()=>({total:12})},draw:(a,b)=>a,makeId});
+    targetFor:(s,u,a,id)=>s.actors.find(a=>a.id===id),validPair,canDrink,rules:{abilityModifier,abilityCheck:()=>({total:12})},draw,makeId});
   const ids=new Set(['a','b']);
   const data=(g,extra={})=>({gameId:g.id,version:g.version,...extra});
   const invite=type=>{actions.inviteTavern(state,one,{actorId:'a',targetId:'b',gameType:type});return state.tavernGames.at(-1);};
-  const accept=g=>actions.answerTavern(state,two,data(g,{actorId:'b',accept:true}));
+  const accept=g=>actions.answerTavern(state,npc?dm:two,data(g,{actorId:'b',accept:true}));
   return {state,one,two,dm,actions,ids,data,invite,accept,validPair};
 }
 
@@ -107,10 +109,10 @@ test('card play requires consent and never projects the other player hand; revea
 });
 
 test('dice and adjudicated contests change no character stats and cancel on separation',()=>{
-  const {state,one,two,dm,actions,data,invite,accept,validPair}=tavern();
+  const {state,one,dm,actions,data,invite,accept,validPair}=tavern({npc:true});
   const original=structuredClone(state.actors);
   const dice=invite('dice');accept(dice);
-  actions.playTavern(state,one,data(dice,{actorId:'a'}));actions.playTavern(state,two,data(dice,{actorId:'b'}));
+  actions.playTavern(state,one,data(dice,{actorId:'a'}));actions.playTavern(state,dm,data(dice,{actorId:'b'}));
   assert.deepEqual(dice.rounds[0].values,[2,2]);assert.equal(dice.rounds[0].winner,null);
   actions.cancelTavern(state,one,data(dice));assert.equal(dice.status,'cancelled');
   const arm=invite('arm-wrestling');accept(arm);
@@ -122,4 +124,73 @@ test('dice and adjudicated contests change no character stats and cancel on sepa
   assert.equal(drink.winner,'a');assert.deepEqual(state.actors,original);
   const pending=invite('dice');state.actors[1].mapId='other';cleanTavernGames(state,validPair);
   assert.equal(pending.status,'cancelled');
+});
+
+test('player-led arm wrestling and drinking commit exactly once upon consent, including draws and rematches',()=>{
+  const faces=[11,14,13,10,5,20];
+  const {state,one,two,dm,actions,ids,data,invite,accept}=tavern({draw:(min,max)=>{
+    assert.deepEqual([min,max],[1,21]);return faces.shift();
+  }});
+  state.actors[0].abilities={str:16,con:8};
+  state.actors[1].abilities={str:10,con:14};
+  const original=structuredClone(state.actors);
+  const rejected=invite('arm-wrestling');
+  actions.answerTavern(state,two,data(rejected,{actorId:'b',accept:false}));
+  assert.equal(faces.length,6);
+  const arm=invite('arm-wrestling');
+  const request=data(arm,{actorId:'b',accept:true});
+  assert.equal(tavernView(state,two,false,ids).at(-1).motion,undefined);
+  assert.throws(()=>actions.answerTavern(state,dm,request),{status:403});
+  accept(arm);
+  assert.equal(arm.status,'complete');
+  assert.equal(arm.winner,null);
+  assert.deepEqual(arm.rounds[0].checks,[{die:11,modifier:3,total:14},{die:14,modifier:0,total:14}]);
+  assert.throws(()=>actions.answerTavern(state,two,request),{status:409});
+  assert.throws(()=>actions.adjudicateTavern(state,dm,data(arm,{method:'declare',winner:'a'})),{status:403});
+  const drink=invite('drinking');accept(drink);
+  assert.deepEqual(drink.rounds[0].values,[12,12]);
+  assert.equal(drink.rounds[0].ability,'con');
+  const rematch=invite('drinking');
+  assert.equal(rematch.status,'invited');
+  assert.notEqual(rematch.id,drink.id);
+  accept(rematch);
+  const loaded=JSON.parse(JSON.stringify(state));
+  assert.deepEqual(tavernView(loaded,two,false,ids).at(-1).rounds[0].checks,
+    [{die:5,modifier:-1,total:4},{die:20,modifier:2,total:22}]);
+  assert.equal(rematch.winner,'b');
+  assert.deepEqual(state.actors,original);
+});
+
+test('old pending PvP contests are cancelled and drinking rechecks both participants at acceptance',()=>{
+  const ale=new Set(['a','b']);
+  const {state,two,actions,ids,data,invite,accept,validPair}=tavern({canDrink:(_state,actor)=>ale.has(actor.id)});
+  const old=invite('arm-wrestling');
+  delete old.playerLed;
+  assert.equal(tavernView(state,two,false,ids).at(-1).cancelReason,'rules-updated');
+  assert.throws(()=>accept(old),/old invitation expired/);
+  cleanTavernGames(state,validPair);
+  assert.equal(old.status,'cancelled');
+  const drink=invite('drinking');
+  ale.delete('a');
+  assert.throws(()=>accept(drink),/Both participants need ale/);
+  assert.equal(drink.status,'invited');
+  actions.cancelTavern(state,two,data(drink));
+  assert.equal(drink.status,'cancelled');
+});
+
+test('legacy dice totals and active card selections continue without exposing new or saved plays early',()=>{
+  const {state,one,two,dm,actions,ids,data,invite,accept}=tavern();
+  const dice=invite('dice');accept(dice);
+  dice.plays.a=12;
+  assert.equal(tavernView(state,dm,true,ids).at(-1).rounds.length,0);
+  actions.playTavern(state,two,data(dice,{actorId:'b'}));
+  assert.deepEqual(dice.rounds[0].values,[12,2]);
+  assert.deepEqual(dice.rounds[0].dice,[null,[1,1]]);
+  actions.cancelTavern(state,one,data(dice));
+  const cards=invite('cards');accept(cards);
+  actions.playTavern(state,one,data(cards,{actorId:'a',cardId:cards.hands.a[0].id}));
+  const summary=tavernView(state,two,false,ids).at(-1);
+  assert.deepEqual(summary.playedIds,['a']);
+  assert.deepEqual(Object.keys(summary.hands),['b']);
+  assert.deepEqual(summary.rounds,[]);
 });
