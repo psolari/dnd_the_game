@@ -1,10 +1,10 @@
 import { generateNpc,npcNotes,createTurnTracker } from './dm-preparation.mjs';
 import { renderAdvancedDm } from './advanced-dm-panel.mjs';
-export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['npc','NPC generator']],heading='Preparation',getActorId=()=>null}) {
+export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['npc','NPC generator']],heading='Preparation',getActorId=()=>null,getObjectId=()=>null}) {
   root.innerHTML='<details data-prep-details><summary></summary><div data-prep-body class="class-feature-list"></div></details>'; root.querySelector('summary').textContent=heading;
   const details=root.querySelector('details'),body=root.querySelector('[data-prep-body]');
   const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n;};
-  let view,map,active=false,tab=tabs[0][0],draft=null,busy=false,generation=0;
+  let view,map,active=false,tab=tabs[0][0],draft=null,busy=false,generation=0,contextId=null;
   function clear(){generation++;active=false;view=map=null;tab=tabs[0][0];draft=null;busy=false;details.open=false;root.hidden=true;body.replaceChildren();}
   function button(parent,label,fn,disabled=false){const n=el('button',label,'button compact ghost');n.type='button';n.disabled=disabled||busy;n.addEventListener('click',()=>{if(active&&!busy&&!n.disabled)fn();});parent.append(n);return n;}
   function field(parent,label,value,change,{max=120,type='text'}={}){
@@ -14,7 +14,7 @@ export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['
   function render(){
     body.replaceChildren();if(!active)return;
     const nav=el('div',null,'dm-screen-tabs');for(const [key,label] of tabs){const n=button(nav,label,()=>{tab=key;render();});n.setAttribute('aria-pressed',String(key===tab));}if(tabs.length>1)body.append(nav);
-    if(['checkpoints','hazards','locks','discoveries','puzzles','legendary','legendary-actions','portable'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId:getActorId()});
+    if(['checkpoints','hazards','locks','discoveries','puzzles','legendary','legendary-actions','portable'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId:getActorId(),objectId:getObjectId()});
     if(tab==='npc'){
       body.append(el('p','Generate an original NPC idea, then edit it. Nothing is placed or saved without your approval.','empty'));
       button(body,draft?'Regenerate suggestion':'Generate NPC',()=>{draft=generateNpc();render();});
@@ -49,8 +49,8 @@ export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['
   }
   return {reset:clear,update(next,scene){
     if(next?.role!=='dm'||next.previewActorId){if(active)clear();else root.hidden=true;return;}
-    const was=active,changed=map?.id!==scene?.id;view=next;map=scene;active=true;root.hidden=false;
-    if(!was||changed||(['legendary','legendary-actions'].includes(tab)&&details.open&&!busy&&!body.contains(document.activeElement)))render();
+    const nextContext=getActorId()??getObjectId();const was=active,changed=map?.id!==scene?.id||contextId!==nextContext;contextId=nextContext;view=next;map=scene;active=true;root.hidden=false;
+    if(!was||changed||(['legendary','legendary-actions'].includes(tab)&&details.open&&!busy&&!body.contains(root.ownerDocument.activeElement)))render();
   },open(key){if(!active)return;if(key&&!tabs.some(([id])=>id===key))return;tab=key??tab;details.open=true;render();root.scrollIntoView({block:'nearest'});details.querySelector('summary').focus();}};
 }
 export function createTurnNotification(root){
