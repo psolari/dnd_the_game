@@ -111,7 +111,7 @@ While piloting, click a target to attack during free play or on the creature’s
 
 Bestiary creatures start at their listed size. Small and Medium creatures use one square, Large creatures use 2 × 2, Huge creatures use 3 × 3, and Gargantuan creatures use 4 × 4. Tiny creatures show a 2½-foot outline centered in a 5-foot tile. Click the top-left square when placing or relocating a creature. The full footprint must fit, and attack range is measured from the nearest occupied squares.
 
-To change size during play, open **Characters & Creatures**, select any creature or player character, choose **Size**, and click **Save actor**. To restore the original size after an effect like Enlarge/Reduce, select it again. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
+To change size during play, open **Characters & Creatures**, select any creature or player character, choose **Size**; the change applies automatically. To restore the original size after an effect like Enlarge/Reduce, select it again. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
 
 | Player workflow | What to do |
 | --- | --- |
@@ -122,7 +122,7 @@ To change size during play, open **Characters & Creatures**, select any creature
 | Check and roll | Use your sheet for ability checks, skill checks, and saving throws. For a quick roll, set **Quantity** in the left **Dice** panel and click a die. A quantity of 2 and the d4 button roll 2d4 together. The board shows the roll's purpose and result for several seconds. The attack die stays visible while damage rolls. |
 | Read and chat | Use a sign, noticeboard, or book to open its text. Reopen it later from **Journal**, or choose **Share with party**. Open **Chronicle** for table messages, or press **T** to start typing. |
 | Manage gear | Open **Items** to equip or unequip weapons, shields, and armor, or use an item with a game action such as **Drink**, **Light**, or **Stabilize**. Worn armor and shields appear on the character model and update Armor Class through the character's gear rules. |
-| Sheathe or draw a weapon | Use **Sheathe weapon** or **Draw weapon** below the map. Blades ride in a scabbard and bulkier weapons are carried on the back. The DM can use the same control while piloting a creature with a held weapon model. Attacks still use the equipped weapon and briefly show it in hand. |
+| Sheathe or draw a weapon | Use **Sheathe weapon** or **Draw weapon** below the map. Blades ride in a scabbard and bulkier weapons are carried on the back. The DM can use the same control while piloting a creature with a held weapon model. Attacks use an unarmed strike while the weapon is sheathed; draw it to use its attack profile again. |
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 | Emote | Open **Emotes** in the action bar and choose a gesture. Use Tab or the left and right arrow keys to move through the wheel, Enter to choose, or Escape to close. Characters who can see you see the gesture and a short label. Emotes spend no actions. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
@@ -321,8 +321,8 @@ Expand **Tavern activities**. Invite another nearby visible creature within 5 fe
 
 - Dice match: each participant rolls server-side 2d6 in each of three rounds, revealed after both play; higher total wins the round, draws allowed.
 - Card match: server securely shuffles a 52-card deck and deals three cards to each participant. Choose one private card per round; only after both choose are faces revealed and ranks compared. Player hands are not exposed to other participants or to the DM; DM sees only NPC hands they control. Best score after three rounds wins or draws.
-- Arm wrestling: the DM chooses an optional opposed Strength-check resolution or declares an outcome/draw.
-- Drinking contest: each participant needs ale in inventory or an available nearby tankard to join. The DM adjudicates the consensual roleplay outcome. Contest play itself never consumes ale, causes drunkenness or changes HP, resources or stats; normal Drink ale interaction remains separate.
+- Arm wrestling: both consenting participants roll Strength checks; the higher result wins or equal results draw.
+- Drinking contest: each participant needs ale in inventory or an available nearby tankard to join. Both consenting participants roll Constitution checks; the higher result wins or equal results draw. Contest play itself never consumes ale, causes drunkenness or changes HP, resources or stats; normal Drink ale interaction remains separate.
 
 Activities are persisted and private to participants (subject to scene visibility) and DM oversight. Old saves default to no games. Stale/duplicate play is rejected. Recent ended activities are bounded; game state is separate from combat. Specialised character animations are queued as F15; current controls show committed status, rounds and results. Existing class-ability visuals are queued as F14. Both follow F13 in the independent Codex priority queue.
 
