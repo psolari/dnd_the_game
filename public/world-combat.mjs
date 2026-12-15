@@ -163,6 +163,30 @@ function walkingToOrigin(item, visual, now) {
   return visual.path.some(point => point.x === x && point.z === z);
 }
 
+// Lightweight, procedural paired animations using the existing humanoid gesture rig.
+// The same event is delivered to all authorized scene viewers; no client rolls or timing decisions.
+export const INTERACTION_DURATION = 2100;
+export function interactionPose(activity, elapsed, target, outcome, reducedMotion=false) {
+  const t = reducedMotion ? .48 : Math.min(1,Math.max(0,elapsed/INTERACTION_DURATION));
+  const pulse = Math.sin(t * Math.PI);
+  const approach = smooth(t/.20) * (1-smooth((t-.70)/.30));
+  const effort = Math.sin(t * Math.PI*7)*.08*approach;
+  const result = smooth((t-.65)/.12)*(1-smooth((t-.92)/.08));
+  let pose;
+  switch(activity){
+    case 'dice': pose={right:[.19,.83,-.42-Math.max(0,effort)*2],left:[-.22,.66,-.22],bend:.19,twist:effort,prop:'dice'}; break;
+    case 'cards': pose={right:[.20,.80,-.34],left:[-.16,.78,-.36],bend:.14,headTilt:-.15,prop:'cards'}; break;
+    case 'arm-wrestling': pose={right:[.06+effort,.91,-.57],left:[-.25,.63,-.33],bend:.38,twist:effort*3}; break;
+    case 'grapple': pose=target?{right:[.23,.89,-.40],left:[-.23,.89,-.40],bend:-.12,twist:effort*2}:{right:[.20,.91,-.57],left:[-.20,.91,-.57],bend:.22,twist:effort}; break;
+    case 'push': case 'prone': pose=target?{right:[.38,1.09,-.20],left:[-.38,1.09,-.20],bend:-.27}:{right:[.17,.96,-.66],left:[-.17,.96,-.66],bend:.27}; break;
+    case 'escape': pose=target?{right:[.24,.83,-.39],left:[-.24,.83,-.39],twist:effort*2}:{right:[.39,1.04,-.20],left:[-.39,1.04,-.20],twist:effort*5,bend:.15}; break;
+    case 'release': pose={right:[.44,.80,.04],left:[-.44,.80,.04],bend:-.09}; break;
+    default: pose={right:[.30,.83,-.30],left:[-.30,.83,-.30],bend:.10};
+  }
+  if(outcome==='win' && result>.1) {pose.right=[.36,1.27+result*.13,-.16];pose.left=[-.36,1.15,-.16];pose.prop=null;pose.headTilt=.13;}
+  if(outcome==='loss' && result>.1) {pose.bend=.28;pose.headTilt=-.25;}
+  return {...pose,strength:reducedMotion?1:Math.max(pulse,approach)*.95};
+}
 export function createCombatTimeline() {
   const pending = [];
   const seen = new Set();
@@ -171,12 +195,13 @@ export function createCombatTimeline() {
       if (reset) pending.length = 0;
       for (const event of events ?? []) {
         if (!event?.id || seen.has(event.id) || event.mapId !== mapId) continue;
-        if (!['attack', 'spell', 'drink', 'eat'].includes(event.kind)) continue;
+        if (!['attack', 'spell', 'drink', 'eat','contest','manoeuvre'].includes(event.kind)) continue;
+        if (['contest','manoeuvre'].includes(event.kind) && Number.isFinite(event.startedAt) && serverNow-event.startedAt>=INTERACTION_DURATION+1500) continue;
         if (event.kind === 'eat' && serverNow - event.startedAt >= EAT_DURATION) continue;
         seen.add(event.id);
         if (seen.size > 240) seen.delete(seen.values().next().value);
         const clip = event.kind === 'drink' ? { duration: DRINK_DURATION }
-          : event.kind === 'eat' ? { duration: EAT_DURATION } : clipFor(event);
+          : event.kind === 'eat' ? { duration: EAT_DURATION } : ['contest','manoeuvre'].includes(event.kind)?{duration:INTERACTION_DURATION}:clipFor(event);
         pending.push({ ...clip, event, queued: now, start: null, launch: null, ready: !event.waitForRoll, blade: [] });
       }
     },
@@ -196,6 +221,7 @@ export function createCombatTimeline() {
       const drinks = new Map();
       const meals = new Map();
       const reactions = new Map();
+      const gestures = new Map();
       const occupied = new Set();
       for (let index = 0; index < pending.length;) {
         const item = pending[index];
@@ -226,6 +252,26 @@ export function createCombatTimeline() {
           meals.set(actorId, eatingPose(item.event.food, elapsed, reducedMotion));
           continue;
         }
+        if (['contest','manoeuvre'].includes(kind)) {
+          const {event}=item;
+          for(const [id,other,isTarget] of [[event.actorId,event.targetId,false],[event.targetId,event.actorId,true]]){
+            if(!poses.has(id))continue;
+            const mine=visualCenter(poses.get(id),isTarget?event.to:event.from),theirs=visualCenter(poses.get(other),isTarget?event.from:event.to);
+            const yaw=mine&&theirs?Math.atan2(theirs.x-mine.x,mine.z-theirs.z):undefined;
+            const outcome=kind==='contest'&&event.winner?(event.winner===id?'win':'loss'):null;
+            if(event.activity==='drinking'&&elapsed<DRINK_DURATION)drinks.set(id,{...drinkPose(reducedMotion?870:elapsed),yaw});
+            else {
+              const activity=event.activity==='drinking'?'drinking':event.activity;
+              gestures.set(id,{...interactionPose(activity,elapsed,isTarget,outcome,reducedMotion),yaw,label:kind==='contest'?event.activity.replaceAll('-',' '):event.activity});
+            }
+          }
+          if(kind==='manoeuvre'&&item.event.success&&['push','prone'].includes(item.event.activity)){
+            const phase=smooth((elapsed-300)/140)*(1-smooth((elapsed-620)/400));
+            const dx=item.event.to.x-item.event.from.x,dz=item.event.to.y-item.event.from.y,span=Math.hypot(dx,dz)||1;
+            reactions.set(item.event.targetId,{shock:phase,hit:true,offsetX:dx/span*phase*.20,offsetZ:dz/span*phase*.20});
+          }
+          continue;
+        }
         const frame = {
           ...item, elapsed, targetTiles: targetsFor(item.event),
           rememberLaunch(point) { item.launch ??= point; },
@@ -252,7 +298,7 @@ export function createCombatTimeline() {
         }
         frames.push(frame);
       }
-      return { frames, attacks, drinks, meals, reactions, active: pending.some(item => item.ready) };
+      return { frames, attacks, drinks, meals, reactions, gestures, active: pending.some(item => item.ready) };
     },
   };
 }
