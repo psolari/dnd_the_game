@@ -1248,7 +1248,21 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const goal = Number(Boolean(seated && !visual.moving));
       position.seatBlend = reducedMotion.matches ? goal : mix(position.seatBlend, goal, .22);
       if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
-      const reaction = activeCombat.reactions.get(actor.id);
+      const transientReaction = activeCombat.reactions.get(actor.id);
+      const prone = actor.conditions?.includes('prone') ? 1 : 0;
+      position.proneBlend ??= prone;
+      position.proneBlend = reducedMotion.matches ? prone : mix(position.proneBlend,prone,.22);
+      if(Math.abs(position.proneBlend-prone)>.012)animations.active=true;
+      const reaction=position.proneBlend>.012?{...transientReaction,fall:Math.max(transientReaction?.fall??0,position.proneBlend)}:transientReaction;
+      const interaction=activeCombat.gestures.get(actor.id);
+      const grapplePartner=actors.find(a=>a.id===actor.grapple?.sourceId||a.grapple?.sourceId===actor.id);
+      const partnerPosition=grapplePartner&&pose.get(grapplePartner.id);
+      const heldPose=partnerPosition&&!visual.moving&&!attack&&!drink&&!meal?{
+        strength:.82,right:[.22,.90,-.48],left:[-.22,.90,-.48],bend:actor.grapple?-.09:.20,
+        yaw:Math.atan2(partnerPosition.x-visual.x,visual.z-partnerPosition.z),label:actor.grapple?'Grappled':'Grappling'
+      }:null;
+      const activityPose=interaction??heldPose;
+      if((activityPose?.yaw??drink?.yaw)!=null&&!visual.moving)visual.yaw=activityPose?.yaw??drink.yaw;
       const bedding = furniture && actor.lyingDown && propType(furniture.object.type)?.sleepSurface;
       let sleepSurface;
       if (bedding && !visual.moving && !traveling && actor.hp !== 0) {
@@ -1262,15 +1276,15 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       animations.active ||= sleeping.active;
       const sleep = attack || drink || reaction?.shock ? null : sleeping.sleep;
       const event = !sleep && !traveling && !visual.moving && !attack && !drink && !meal && !reaction?.shock && actor.hp !== 0 ? actor.emote : null;
-      const poseForEmote = event && emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches);
-      if (poseForEmote) animations.active = true;
+      const poseForEmote = !sleep&&!attack&&!drink&&!meal&&actor.hp!==0?(activityPose??(event&&emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches))):null;
+      if (poseForEmote && (event || interaction)) animations.active = true;
       const floor = visual.floor;
       const heightScale = miniatureHeight(actor.miniature) * sizeModelScale(actor.size);
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
         reducedMotion: reducedMotion.matches, action: attack, drink, meal, reaction, emote: poseForEmote, sleep, weaponCarry: carry.blend,
-        seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
+        seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving || activityPose || drink?.yaw!=null ? visual.yaw : position.seatYaw } : null,
       }) : { height: mix(1.1 * heightScale, (sleep?.y ?? floor) - floor + .3, sleep?.blend ?? 0),
         radius: gridWidth(actor) * .37 };
       const modelCenter = model.center ?? [visual.x, floor + .63 * heightScale, visual.z];
@@ -1288,8 +1302,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.hidden = !onScreen;
       label.wrapper.style.display = onScreen ? 'grid' : 'none';
       if (!onScreen) continue;
-      const emote = poseForEmote && emoteById(event.id);
-      const gesture = meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '';
+      const emote = poseForEmote && event && emoteById(event.id);
+      const gesture = meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : activityPose?.label ?? (emote ? `${emote.icon} ${emote.label}` : '');
       if (label.gesture.textContent !== gesture) {
         label.gesture.textContent = gesture;
         label.gesture.hidden = !gesture;
