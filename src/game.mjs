@@ -2700,7 +2700,9 @@ const dmActions = {
 };
 
 export function perform(state, session, data) {
-  return performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice });
+  const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
+  if (changed !== false) resetVisibilityCache(state);
+  return changed;
 }
 
 function performAction(state, session, data) {

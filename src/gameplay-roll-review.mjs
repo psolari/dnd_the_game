@@ -5,6 +5,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 
 const ACTIONS = new Set(['attack', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
   'move', 'step', 'fly', 'approachObject', 'searchObjects', 'interactObject', 'useItem']);
+const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);
 const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGameplayDice === true
   && actor.heroicInspiration === true && !actor.deathSaves?.dead && accountFor(state, actor.id)
@@ -16,8 +17,7 @@ export function gameplayReviewView(state, session, full) {
   if (!pending) return null;
   const row = pending.tape.at(-1);
   const owner = session.role === 'player' && session.id === row.accountId && session.characterId === row.actorId;
-  const actor = state.actors.find(candidate => candidate.id === row.actorId)
-    ?? (state.outOfPlay ?? []).find(candidate => candidate.id === row.actorId);
+  const actor = character(state, row.actorId);
   if (!full && !owner) return { waiting: true };
   return { waiting: true, id: pending.id, decisionId: row.id, ...(full ? { actorName: actor?.name ?? 'Player', director: true } : {}),
     label: row.label, total: row.roll.total, choices: inspirationChoices(row.roll),
@@ -36,9 +36,13 @@ function originalSeat(draft, pending, requireGame) {
 // every generated roll (including NPC rolls) until the next decision. A
 // subsequent pass consumes recorded results instead of drawing random dice
 // again. Only the final uninterrupted draft is committed, exactly once.
-function attempt(state, pending, { execute, requireGame }) {
+function attempt(state, pending, { execute, requireGame, tell }) {
   const draft = structuredClone(state);
   delete draft.gameplayRollReview;
+  // Publishing a pending decision increments the network revision, not the
+  // geometry the original area-spell confirmation referred to.
+  const currentRevision = state.revision;
+  draft.revision = pending.revision;
   const seat = originalSeat(draft, pending, requireGame);
   let cursor = 0;
   const tape = pending.tape;
@@ -72,7 +76,17 @@ function attempt(state, pending, { execute, requireGame }) {
       return roll;
     }, pending.startedAt, () => execute(draft, seat, pending.data));
     requireGame(cursor >= replayLength, 'The pending action changed before resolution. Ask the DM to cancel.', 409);
-    if (changed === false) return false;
+    if (changed === false) {
+      requireGame(!replayLength, 'The pending action is no longer valid. Ask the DM to cancel it.', 409);
+      return false;
+    }
+    draft.revision = currentRevision;
+    for (const row of tape.filter(entry => entry.decision === 'reroll')) {
+      if (row.replacement && tell) {
+        const { sides, before, after } = row.replacement;
+        tell(draft, 'Heroic Inspiration spent: d' + sides + ' ' + before + ' → ' + after + '.', 'system', row.accountId).playerPrivateRoll = true;
+      }
+    }
     // Never commit a partial action. Preserve object identity of the campaign
     // root so the existing HTTP save/publish transaction continues to work.
     for (const key of Object.keys(state)) if (!Object.hasOwn(draft, key)) delete state[key];
@@ -85,7 +99,7 @@ function attempt(state, pending, { execute, requireGame }) {
   }
 }
 
-export function performWithGameplayReview(state, session, data, { execute, requireGame, rollDice }) {
+export function performWithGameplayReview(state, session, data, { execute, requireGame, rollDice, tell }) {
   const pending = state.gameplayRollReview;
   if (data?.type === 'setGameplayReviewPreference') {
     requireGame(!pending, 'Finish or cancel the pending gameplay roll first.', 409);
@@ -113,22 +127,25 @@ export function performWithGameplayReview(state, session, data, { execute, requi
     const chosen = next.tape.at(-1);
     chosen.decision = data.decision;
     if (data.decision === 'reroll') {
-      const actor = state.actors.find(candidate => candidate.id === row.actorId);
+      const actor = character(state, row.actorId);
       requireGame(owner && actor?.heroicInspiration === true && !actor.deathSaves?.dead && !actor.inspirationAwardPending,
         'Heroic Inspiration is unavailable. Resolve any extra award first.', 409);
       const die = inspirationChoices(row.roll).find(choice => choice.group === data.group && choice.index === data.index);
       requireGame(die, 'Choose one eligible die.');
-      chosen.roll = replaceInspiredDie(row.roll, die, rollDice('1d' + die.sides).rolls[0]);
+      const face = rollDice('1d' + die.sides).rolls[0];
+      chosen.roll = replaceInspiredDie(row.roll, die, face);
+      chosen.replacement = { sides: die.sides, before: die.face, after: face };
     }
-    return attempt(state, next, { execute, requireGame });
+    return attempt(state, next, { execute, requireGame, tell });
   }
   if (pending) {
     requireGame(['chat', 'redirectInspiration', 'setVisionPreview'].includes(data?.type),
       'A gameplay roll awaits an Inspiration decision. The DM can keep the roll or cancel the action.', 409);
     return execute(state, session, data);
   }
-  if (!ACTIONS.has(data?.type) || !state.actors.some(actor => eligible(state, actor))) return execute(state, session, data);
+  const candidates = data?.type === 'setCharacterPresence' ? [...state.actors, ...(state.outOfPlay ?? [])] : state.actors;
+  if (!ACTIONS.has(data?.type) || !candidates.some(actor => eligible(state, actor))) return execute(state, session, data);
   requireGame(!session.previewActorId, 'Exit player preview before making changes.', 409);
   const seat = { role: session.role, id: session.id, name: session.name, characterId: session.characterId };
-  return attempt(state, { id: randomUUID(), startedAt: Date.now(), seat, data: structuredClone(data), tape: [] }, { execute, requireGame });
+  return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell });
 }

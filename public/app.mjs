@@ -3,6 +3,7 @@ import { createRollRequestPanel } from './roll-requests.mjs';
 import { createSecretRollPanel } from './secret-rolls.mjs';
 import { createShortRestPanel } from './short-rests.mjs';
 import { createInspirationPanel } from './heroic-inspiration.mjs';
+import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -42,6 +43,7 @@ const rollRequestPanel = createRollRequestPanel($('#roll-request-panel'), { cata
 const secretRollPanel = createSecretRollPanel($('#secret-roll-controls'), { run, confirmAction });
 const shortRestPanel = createShortRestPanel($('#short-rest-panel'), { run, confirmAction });
 const inspirationPanel = createInspirationPanel($('#inspiration-panel'), { run, confirmAction });
+const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'), { run, confirmAction });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
@@ -1141,7 +1143,7 @@ function render(combatAnimations = []) {
   $('#map-editor-switch').innerHTML = `${icon(editing ? 'arrow' : 'map')}<span>${editing ? 'Back to table' : 'Map editor'}</span>`;
   $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
   $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : editing || preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview' : editing ? 'Map editor'
-    : travelling ? 'Travelling' : preparing ? 'DM preparation' : combat?.reaction ? 'Reaction pending' : combat ? 'Turn based' : 'Free roam'}</span>`;
+    : travelling ? 'Travelling' : preparing ? 'DM preparation' : view?.gameplayReview?.waiting ? 'Dice decision pending' : combat?.reaction ? 'Reaction pending' : combat ? 'Turn based' : 'Free roam'}</span>`;
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
@@ -1160,6 +1162,7 @@ function render(combatAnimations = []) {
   secretRollPanel.update(view);
   shortRestPanel.update(view);
   inspirationPanel.update(view);
+  gameplayReviewPanel.update(view);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
