@@ -5,6 +5,7 @@ import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
 import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
+import { featureResources, setFeatureRemaining } from '../public/class-features.mjs';
 import { gameplayTime } from './gameplay-dice.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
@@ -196,6 +197,7 @@ function visibleCombat(combat, actors, viewerId, full) {
     round: combat.round, activeId, order, movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
     ...(full && active && flightSpeed(active) ? { flightMovement: remainingMovement(active, combat, true) } : {}),
     action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
+    surgeUsed: Boolean(activeId && combat.surgeUsed), surgeAction: Boolean(activeId && combat.surgeAction),
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
     reaction: visibleReaction(combat, actors, viewerId, full),
     shieldedIds: (combat.shields ?? []).filter(id => visibleIds.has(id)),
@@ -988,6 +990,7 @@ function prepareAreaCast(state, session, data) {
   requireGame(data.mapId === undefined || data.mapId === map.id, 'Choose a point on the caster’s map.', 409);
   requireGame(map.travel?.startedAt == null, 'Pause the journey before casting a spell.', 409);
   const combat = turnFor(state, actor, 'action');
+  requireGame(!combat?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
   requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
   const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
   let prepared;
@@ -1381,6 +1384,8 @@ function startTurn(state, combat, index, round) {
   combat.bonus = actor.hp > 0;
   combat.attacksRemaining = 0;
   combat.spellSlotSpent = false;
+  combat.surgeUsed = false;
+  combat.surgeAction = false;
   combat.deathSaveRolled = false;
   combat.weaponEquipped = false;
   combat.objectInteraction = false;
@@ -1517,6 +1522,38 @@ const sharedActions = {
   ...shortRestActions.player,
   ...inspirationActions.player,
   ...journalActions({ requireGame }),
+
+  useClassFeature(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(actor.kind === 'player', 'Choose a player character.');
+    requireGame(findMap(state, actor.mapId).travel?.startedAt == null, 'Pause the journey before using a class ability.', 409);
+    const feature = featureResources(actor).find(entry => entry.id === data.featureId);
+    requireGame(feature && feature.remaining > 0, 'This class feature is unavailable or expended.', 409);
+    requireGame(data.expectedRemaining === feature.remaining, 'The feature uses changed. Refresh before continuing.', 409);
+    if (feature.id === 'second-wind') {
+      const combat = turnFor(state, actor, 'bonus');
+      requireGame(actor.hp < actor.maxHp, 'Your Hit Points are already full.', 409);
+      const roll = rules.rollDice('1d10+' + feature.level, { label: 'Second Wind', roller: actor });
+      const amount = Math.min(actor.maxHp - actor.hp, Math.max(0, roll.total));
+      setFeatureRemaining(actor, feature, feature.remaining - 1);
+      spend(combat, 'bonus');
+      heal(state, actor, amount);
+      tell(state, actor.name + ' uses Second Wind and regains ' + amount + ' HP.', 'dice', actor.hidden ? session.id : null,
+        diceEvent(actor.name + ' · Second Wind', roll, { summary: '+' + amount + ' HP' }));
+      return;
+    }
+    if (feature.id === 'action-surge') {
+      const combat = turnFor(state, actor);
+      requireGame(combat, 'Action Surge is available during an encounter.', 409);
+      requireGame(!combat.surgeUsed && !combat.action && !combat.attacksRemaining, 'Finish your normal action first; Action Surge is limited to once per turn.', 409);
+      setFeatureRemaining(actor, feature, feature.remaining - 1);
+      combat.surgeUsed = true;
+      combat.surgeAction = true;
+      combat.action = true;
+      tell(state, actor.name + ' uses Action Surge for one additional non-Magic action.', 'combat', actor.hidden ? session.id : null);
+    }
+  },
 
   setTravelWalking(state, session, data) {
     const actor = controlled(state, session, data.actorId);
@@ -1676,6 +1713,8 @@ const sharedActions = {
     liveActor(actor);
     const spell = catalogEntry('spells', data.spellId);
     requireGame(spell, 'Choose a spell from the catalog.', 404);
+    const bonusSpell = (spell.castingTime ?? '').toLowerCase().includes('bonus action');
+    requireGame(bonusSpell || !encounterAt(state, actor.mapId)?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
     if (spell.type === 'area-save') return castAreaSpell(state, session, data, actor, spell);
     requireGame(data.point === undefined && data.targetOverrides === undefined, 'This spell targets a creature.');
     const target = spell.target === 'self' || !data.targetId
@@ -2237,6 +2276,13 @@ const sharedActions = {
 const dmActions = {
   ...rollRequestActions.dm,
   ...shortRestActions.dm,
+  setClassFeatureRemaining(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    const feature = featureResources(actor).find(entry => entry.id === data.featureId);
+    requireGame(feature, 'That character does not have this class feature.', 409);
+    const remaining = integer(data.remaining, 0, feature.max, 'Remaining uses');
+    setFeatureRemaining(actor, feature, remaining);
+  },
   ...inspirationActions.dm,
   ...createSecretRollActions({ requireGame, tell }),
   fly(state, session, data) {

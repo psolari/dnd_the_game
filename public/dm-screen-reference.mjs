@@ -23,6 +23,8 @@ export const RULES = [
   ['Short rest', 'At least one hour of downtime, starting with at least 1 HP. Spend Hit Dice individually, add Constitution modifier (minimum 1 HP per die); eligible features and Pact Magic recover. DM decides when the rest occurs.'],
   ['Long rest', 'At least eight hours, including at least six hours of sleep, with at least 1 HP at the start. Regain HP and spent Hit Dice; recover eligible resources and reduce exhaustion by one. No automatic game clock.'],
   ['Heroic Inspiration', 'Hold one use. Replace one die you just rolled and use the new result. If you already have Inspiration when awarded more, you can give the new award to another eligible player character.'],
+  ['Second Wind (Fighter)', 'Automated: bonus action, heal 1d10 + Fighter level; two uses at level 1, three at 4, four at 10. Recover one on a short rest, all on a long rest. Tactical Mind and Tactical Shift remain manual.'],
+  ['Action Surge (Fighter)', 'Automated in encounters: from Fighter level 2, one extra non-Magic action after finishing your normal action. One use per rest, two from level 17, at most once per turn. The DM can adjust remaining uses in Class abilities.'],
   ['Encounter difficulty', 'Sum each character’s level-based 2024 XP budget and compare the enemy XP total. No monster-count multiplier. Use the encounter calculator and consider terrain and resources.'],
 ];
 export const CONDITIONS = [

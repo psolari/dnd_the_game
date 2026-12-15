@@ -271,6 +271,12 @@ Use **DM screen** in the top toolbar to open a compact non-modal reference besid
 
 Notes lists editable, unshared campaign journal entries. Save a private note directly, optionally linking it to the currently viewed scene; the existing server-side journal permissions and persistence apply. Open a note in the journal to edit, delete or explicitly reveal it. Tools brings the existing roll request, secret dice, short rest, Inspiration, encounter calculator, journal, sound and encounter controls into focus. Shortcuts never execute gameplay actions automatically. The screen stays open during ordinary play and refreshes notes from the current DM view; it closes and clears private content on entering player preview or leaving the session. No new save schema or player-facing private data is introduced.
 
+### Class abilities
+
+The **Class abilities** panel displays level-based resource counters for automated class features. Fighter Second Wind uses a bonus action in combat, heals 1d10 plus Fighter (not total character) level up to maximum HP, and recovers one use per short rest or all on a long rest. Uses scale at Fighter levels 1, 4 and 10. Action Surge unlocks at Fighter level 2, recovers all uses on either rest, and increases to two uses at Fighter level 17. In combat, finish the normal action (including any remaining Extra Attack strikes), then activate Action Surge for one extra non-Magic action, once per turn. Outside combat the DM adjudicates Action Surge manually. Opted-in Heroic Inspiration reviews can pause Second Wind healing before commitment. DM can adjust remaining uses directly. Missing counters in older saves start full; maximums derive from class levels, not total level. Do not duplicate these counters in manual sheet resources.
+
+Tactical Mind, Tactical Shift and other Fighter features remain manual; Rage, Sneak Attack, Bardic Inspiration and broader class features are outstanding A02 subtasks. See the DM screen for current rules and tool shortcuts.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.
