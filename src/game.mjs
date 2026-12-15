@@ -7,6 +7,7 @@ import { createInspirationActions, inspirationView, rememberInspirationRoll, cle
 import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
+import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
@@ -196,7 +197,7 @@ function visibleCombat(combat, actors, viewerId, full) {
   const activeId = visibleIds.has(combat.activeId) ? combat.activeId : null;
   const active = activeId ? actors.find(actor => actor.id === activeId) : null;
   return {
-    round: combat.round, activeId, order, movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
+    round: combat.round, activeId, order, ...(activeId ? { turnId: combat.turnId ?? null } : {}), movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
     ...(full && active && flightSpeed(active) ? { flightMovement: remainingMovement(active, combat, true) } : {}),
     action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
     initiativeRecovery: (combat.initiativeRecovery ?? []).filter(id => visibleIds.has(id)),
@@ -331,11 +332,12 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
-      ...presetView(state), encounters, musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
+      ...presetView(state), encounters, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
     } : {}),
+    gamePaused: state.gamePaused === true,
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
@@ -955,6 +957,7 @@ function planMove(state, map, actor, destination, { directStep = false, remainin
 }
 
 export function previewMovement(state, session, data, { now = Date.now() } = {}) {
+  requireGame(pauseAllows(session,state.gamePaused===true,'previewMovement'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview to plan movement.', 409);
   const actor = controlled(state, session, data.actorId);
   const map = findMap(state, actor.mapId);
@@ -1019,6 +1022,7 @@ function prepareAreaCast(state, session, data) {
 }
 
 export function previewAreaSpell(state, session, data) {
+  requireGame(pauseAllows(session,state.gamePaused===true,'previewAreaSpell'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview before casting a spell.', 409);
   const plan = prepareAreaCast(state, session, data);
   const { actor, spell, field, reason, shape, outOfSight } = plan;
@@ -1408,6 +1412,7 @@ function startTurn(state, combat, index, round) {
   effects.vex = effects.vex.filter(({ source, futureTurn }) => source !== actor.id || futureTurn)
     .map((effect) => effect.source === actor.id ? { ...effect, futureTurn: false } : effect);
   combat.index = index;
+  combat.turnId = randomUUID();
   combat.activeId = actor.id;
   combat.round = round;
   combat.movementSpent = 0;
@@ -2484,6 +2489,10 @@ const sharedActions = {
 };
 
 const dmActions = {
+  duplicateScene(state,_session,data) {
+    const copy = duplicateScene(state,data.mapId,data.name,requireGame);
+    tell(state, 'Scene duplicated (' + copy.count + ' map(s)).', 'system', _session.id).dmOnly = true;
+  },
   clearGrapple(state,_session,data) {
     const actor=findActor(state,data.actorId);
     requireGame(clearGrapple(actor),'No tracked grapple to clear.',409);
@@ -2998,6 +3007,15 @@ const dmActions = {
 };
 
 export function perform(state, session, data) {
+  requireGame(pauseAllows(session,state.gamePaused===true,data?.type), 'The DM has paused gameplay. Chat remains available.', 409);
+  if (data?.type === 'setGamePause') {
+    requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master outside player preview can pause or resume.', 403);
+    requireGame(typeof data.paused === 'boolean', 'Choose pause or resume.');
+    if (Boolean(state.gamePaused) === data.paused) return false;
+    state.gamePaused = data.paused;
+    tell(state,data.paused?'The DM pauses gameplay.':'The DM resumes gameplay.','system');
+    return true;
+  }
   const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
   if (changed !== false) resetVisibilityCache(state);
   return changed;
