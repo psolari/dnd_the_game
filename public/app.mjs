@@ -7,6 +7,7 @@ import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
 import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
 import { createDmScreen } from './dm-screen.mjs';
 import { createClassFeaturePanel } from './class-feature-panel.mjs';
+import { carryWeaponId } from './weapon-carry.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -1082,6 +1083,11 @@ function renderMapControls(combatAnimations = []) {
       ${action('Descend 5 ft', 'fly', { value: '-1', disabled: blocked || !isAirborne(actor) })}
     </div>`);
   }
+  if (actor?.hp > 0 && actor.mapId === map?.id && !inMapEditor() && carryWeaponId(actor)) {
+    buttons.push(action(actor.weaponSheathed ? 'Draw weapon' : 'Sheathe weapon', 'weapon-carry', {
+      icon: 'swords', value: actor.weaponSheathed ? 'draw' : 'sheathe',
+    }));
+  }
   if (actor?.seatedAt) buttons.push(action(actor.lyingDown ? 'Get up' : 'Stand up', 'object-stand', { icon: 'arrow' }));
   if (actor) buttons.push(action('Nearby', 'show-nearby', { icon: 'compass' }));
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
@@ -2039,6 +2045,7 @@ document.addEventListener('click', async (event) => {
   if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
   if (command === 'combat-action') run('combatAction', { actorId: currentActor()?.id, action: value });
   if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value, secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
+  if (command === 'weapon-carry') run('setWeaponSheathed', { actorId: currentActor()?.id, sheathed: value === 'sheathe' });
   if (command === 'equip' || command === 'unequip') run('equip', { actorId: displayActor()?.id, itemId: value, remove: command === 'unequip' });
   if (command === 'adjust-spell-slot') {
     const [level, delta] = value.split(':');

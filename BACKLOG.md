@@ -208,7 +208,7 @@ All interactions in this section are cosmetic except existing underlying actions
 - [x] **F01 — Emote wheel.** Player-selectable wave, bow, dance, kneel, laugh, point, cheer and salute; visible to others who can see the actor.
 - [x] **F02 — Sleeping animation.** Lie down/get up on beds or bedrolls; no automatic rests, recovery or time skip.
 - [x] **F03 — Eating animation.** Visibly eat at suitable props; no nutrition or hunger mechanic; preserve existing DM/item handling.
-- [ ] **F04 — Sheathe/draw weapons.** Visual weapon visibility toggle and animation; preserve actual equipment/stats and applicable existing action rules.
+- [x] **F04 — Sheathe/draw weapons.** Visual weapon visibility toggle and animation; preserve actual equipment/stats and applicable existing action rules.
 - [ ] **F05 — Cosmetic backpacks.** Optional backpack styles in miniature customisation and preview; saved independently of actual inventory, capacity or equipment.
 - [ ] **F06 — Magical weapon appearances.** DM/player-configurable cosmetic glow, particles and elemental appearance; never change damage or grant enchantments.
 - [ ] **F07 — Facial expressions.** Optional selectable happy/angry/scared/confused expressions for supported models; neutral/reset and safe fallback.

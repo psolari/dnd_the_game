@@ -172,7 +172,7 @@ const namedColors = {
   'steam-mephit': ['#a7aaa7', '#e1d1bd'], 'red-dragon': dragonColors.red,
 };
 
-const knownWeapon = /(?:^|-)(?:dagger|sword|longsword|shortsword|greatsword|rapier|scimitar|sickle|blade|bow|shortbow|longbow|crossbow|staff|quarterstaff|spear|javelin|trident|glaive|halberd|pike|blowgun|axe|handaxe|battleaxe|greataxe|hammer|warhammer|maul|mace|club|greatclub|pick|flail|whip|sling|net|pistol|musket)$/;
+const knownWeapon = /(?:^|-)(?:dagger|sword|longsword|shortsword|greatsword|rapier|scimitar|sickle|blade|bow|shortbow|longbow|crossbow|staff|quarterstaff|spear|javelin|trident|glaive|halberd|pike|blowgun|dart|lance|axe|handaxe|battleaxe|greataxe|hammer|warhammer|maul|mace|morningstar|club|greatclub|pick|flail|whip|sling|net|pistol|musket)$/;
 export const isVisualWeapon = id => typeof id === 'string' && knownWeapon.test(id);
 
 function inferredSize(name, model, variant) {
