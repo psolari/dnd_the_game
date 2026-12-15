@@ -441,6 +441,10 @@ export function longRest(actor) {
   actor.slots = { ...actor.maxSlots };
   if (actor.pactMagic) actor.pactMagic.current = actor.pactMagic.max;
   actor.hitDiceUsed = 0;
+  delete actor.hitDiceSpentBySize;
+  for (const resource of actor.resources ?? []) {
+    if (['all', 'one'].includes(resource.shortRestRecovery)) resource.current = resource.max;
+  }
   if (actor.exhaustion > 0) {
     actor.exhaustion -= 1;
     if (byId.classes.has(actor.classId)) recalculateGear(actor);

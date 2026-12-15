@@ -1,5 +1,6 @@
 import { abilityModifier, catalog, makeCharacter, refreshProgression, standardArray } from './rules.mjs';
 import { pruneCarriedLights } from './scene-objects.mjs';
+import { reconcileHitDice } from './short-rests.mjs';
 import { normalizeMiniature, validMiniatureField } from '../public/miniature.mjs';
 
 const lookups = Object.fromEntries(['abilities', 'skills', 'classes', 'ancestries', 'backgrounds', 'feats', 'items', 'weapons', 'armor', 'spells', 'conditions']
@@ -247,7 +248,10 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
       const name = fieldText(resource.name, 80);
       ensure(name, 'Enter a name for each resource.');
       const max = int(resource.max, 0, 1000, 'Maximum uses');
-      return { name, max, current: int(resource.current, 0, max, 'Remaining uses') };
+      const recovery = resource.shortRestRecovery ?? 'manual';
+      ensure(['manual', 'all', 'one'].includes(recovery), 'Choose a valid short-rest recovery rule.');
+      return { name, max, current: int(resource.current, 0, max, 'Remaining uses'),
+        ...(recovery === 'manual' ? {} : { shortRestRecovery: recovery }) };
     });
   }
   if (present(input.overrides)) {
@@ -283,6 +287,7 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
     const dead = Boolean(input.deathSaves.dead) || failures === 3;
     deathSaves = { successes, failures, dead, stable: !dead && (Boolean(input.deathSaves.stable) || successes === 3) };
   }
+  reconcileHitDice(actor, catalog.classes);
   return { hp, deathSaves };
 }
 
