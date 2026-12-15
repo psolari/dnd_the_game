@@ -205,6 +205,10 @@ Choose a destination under **Scene → Scene to view**. Open **Split the party**
 
 To let players split themselves, select a linked stairway or portal in **Objects**, set its **Destination**, then choose **Who travels → Only the character who uses it**. Existing group passages bring the characters on the same map. Pause journeys and finish any encounter involving the characters before transferring them.
 
+### Eat at the table
+
+Select a placed **Food platter** within reach, then choose **Eat** or press **E**. You can also choose **Eat** on **Rations** under **Items**. Characters can eat while seated, and the DM can use the same controls while piloting a creature. Nearby characters with visibility see the animation. The platter becomes empty or one ration is used. Eating adds no hunger, nutrition, or recovery mechanic.
+
 ### Drink tavern ale
 
 Use **Drink ale** on a placed tankard or a mug in your inventory. Anyone who can see your character will see them raise and sip from a tankard. For one real-time minute, the drinker’s camera rocks and drifts in and out of focus, and their movement staggers. During the first 30 seconds, text across the drinker’s interface blurs and shows scrambled letters. Reduced-motion mode uses a steady map tint, a static text effect, and a still drinking pose.

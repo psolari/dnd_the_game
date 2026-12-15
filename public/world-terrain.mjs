@@ -9,6 +9,7 @@ import { apeShape, beastShape, birdShape, dragonShape, reptileShape } from './wo
 import { aquaticShape, arthropodShape, elementalShape, serpentShape, tentacledShape } from './world-creature-forms.mjs';
 import { specialCreatureShape, humanoidDetails } from './world-creature-special.mjs';
 import { drinkingGrip, heldTankard } from './world-tankard.mjs';
+import { eatingGrip, heldFood } from './world-food.mjs';
 import { sizeModelScale, spaceWidth } from './creature-size.mjs';
 
 const PALETTE = {
@@ -463,6 +464,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat, emote, sleep } = flags;
   const drink = climbing ? null : flags.drink;
+  const meal = climbing ? null : flags.meal;
   const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
   const z = state.z + (flags.reducedMotion ? 0 : reaction?.offsetZ ?? 0);
   const heading = action?.yaw ?? seat?.yaw ?? state.yaw;
@@ -530,7 +532,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const sit = seat?.blend ?? 0;
   const fall = flags.reducedMotion ? 0 : (reaction?.fall ?? 0);
   const posture = action?.stance;
-  const lean = (posture?.[6] ?? 0) * (flags.reducedMotion ? .35 : 1);
+  const lean = (posture?.[6] ?? (meal?.reach ?? 0) * .11) * (flags.reducedMotion ? .35 : 1);
   const gesture = emote?.strength ?? 0;
   const crouch = (posture?.[7] ?? 0) + gesture * (emote?.crouch ?? 0);
   const torsoTwist = (posture?.[5] ?? 0) + gesture * (emote?.twist ?? 0);
@@ -570,12 +572,20 @@ export function actorMesh(mesh, actor, state, flags) {
   const geometry = creatureGeometry(mesh, point);
   if (shape) {
     const anchors = shape(geometry, { ...visual, body: bodyColor, trim: trimColor, stride, lift,
-      phase: airborne || !moving ? motion : phase, airborne, strike: attack });
+      phase: airborne || !moving ? motion : phase, airborne, strike: attack + (meal?.nod ?? 0) * .7 });
     if (drink) {
       const [mouthX, mouthY, mouthZ] = anchors.tip ?? anchors.head;
       const mouth = [mouthX, mouthY - .04, mouthZ - .035];
       const rest = [mouthX + .22, mouthY - .27, mouthZ - .045];
       heldTankard(mesh, point, drinkingGrip(rest, mouth, drink), drink);
+    }
+    if (meal) {
+      const head = anchors.head;
+      const mouthAtTip = anchors.tip && Math.hypot(...head.map((axis, index) => axis - anchors.hand[index])) < .26;
+      const [mx, my, mz] = mouthAtTip ? anchors.tip : [head[0], head[1] - .09, head[2] - .12];
+      const mouth = [mx, my - .035, mz - .04];
+      const restsBelow = [mx, my - .24, mz - .15];
+      heldFood(mesh, point, eatingGrip(restsBelow, mouth, meal), mouth, meal);
     }
     return {
       ...Object.fromEntries(Object.entries(anchors).map(([key, value]) => [key, point(...value)])),
@@ -619,7 +629,7 @@ export function actorMesh(mesh, actor, state, flags) {
   if (!['skeleton', 'construct'].includes(visual?.model)) miniatureClothing(mesh, point, design.outfit, trimColor, brass, { phase, gait, sit });
   const humanoidWeapon = action?.event.weaponId || visual?.weaponId || actor.weaponId || 'unarmed-strike';
   const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
-  const headTilt = (drink?.headTilt ?? 0) + gesture * (emote?.headTilt ?? 0);
+  const headTilt = (drink?.headTilt ?? 0) - (meal?.nod ?? 0) + gesture * (emote?.headTilt ?? 0);
   const tiltCos = Math.cos(headTilt);
   const tiltSin = Math.sin(headTilt);
   // Rock the head around the neck and aim the lip of the cup at the tilted mouth.
@@ -631,8 +641,8 @@ export function actorMesh(mesh, actor, state, flags) {
   } : { box, pillar, limb };
   const mouth = tiltHead(.014, 1.035, ancestry === 'dragonborn' ? -.294 : -.158);
   const blendGrip = (rest, raised) => raised ? rest.map((value, index) => mix(value, raised[index], gesture)) : rest;
-  const hand = drink ? drinkingGrip(idleHand, mouth, drink) : posture ? [posture[0], posture[1] * scale, posture[2]]
-    : blendGrip(idleHand, emote?.right);
+  const hand = meal ? eatingGrip(idleHand, mouth, meal) : drink ? drinkingGrip(idleHand, mouth, drink)
+    : posture ? [posture[0], posture[1] * scale, posture[2]] : blendGrip(idleHand, emote?.right);
   let offHand;
   for (const side of [-1, 1]) {
     const shoulder = [side * .27, .86 * scale, 0];
@@ -640,7 +650,7 @@ export function actorMesh(mesh, actor, state, flags) {
     const emptyHand = [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
     let grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19]
       : side === 1 ? hand : blendGrip(emptyHand, emote?.left);
-    if (sleep) grip = [mix(grip[0], side * .16, recline), mix(grip[1], .60, recline), mix(grip[2], -.16, recline)];
+    if (sleep && (side < 0 || !meal)) grip = [mix(grip[0], side * .16, recline), mix(grip[1], .60, recline), mix(grip[2], -.16, recline)];
     const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
     const shoulderWidth = outfit?.shoulder ?? .127;
     pillar(side * .255, .80 * scale, 0, shoulderWidth * .82, shoulderWidth, .13, shoulders, 5, .93);
@@ -696,7 +706,8 @@ export function actorMesh(mesh, actor, state, flags) {
   const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
   const spellHand = point(...hand);
   if (drink) heldTankard(mesh, point, hand, drink);
-  const weapon = climbing || drink || emote || recline >= .5 ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
+  if (meal) heldFood(mesh, point, hand, mouth, meal);
+  const weapon = climbing || drink || meal || emote || recline >= .5 ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
   return { ...weapon, ...creatureBounds(mesh, origin, bedX, bedZ, floorHeight),

@@ -446,7 +446,7 @@ function dungeon(g, id, object) {
   }
 }
 
-function decor(g, id) {
+function decor(g, id, spent) {
   if (id === 'rug' || id === 'bedroll') {
     const rug = id === 'rug';
     const width = rug ? 1.72 : .48;
@@ -471,7 +471,7 @@ function decor(g, id) {
     }
   } else if (id === 'feast') {
     g.pillar(0, 0, 0, .24, .27, .04, shade(BRASS, 1.15), 10);
-    for (let index = 0; index < 7; index++) {
+    for (let index = 0; !spent && index < 7; index++) {
       const angle = index * TAU / 7;
       g.pillar(Math.cos(angle) * .13, .035, Math.sin(angle) * .13, .062, .052, .07, index % 2 ? [.67, .41, .26] : [.67, .49, .22], 5);
     }
@@ -564,7 +564,7 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
   else if (['signpost', 'noticeboard', 'banner'].includes(type)) sign(g, type);
   else if (['tent', 'cart', 'well', 'market-stall', 'fountain'].includes(type)) camp(g, type);
   else if (['pillar', 'statue', 'shrine', 'altar', 'gravestone', 'lever', 'pressure-plate', 'spike-trap', 'bear-trap', 'rune-trap'].includes(type)) dungeon(g, type, object);
-  else decor(g, type);
+  else decor(g, type, object.spent);
 }
 
 export function propGlow(mesh, object, now, elevation, reducedMotion) {
