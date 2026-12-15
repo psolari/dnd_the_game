@@ -510,15 +510,32 @@ function distance(map, actor, target) {
   return Math.max(...spaceGap(actor, target), height) * 5;
 }
 
-function checkRange(state, actor, target, range, attack = false) {
+function checkRange(state, actor, target, range, effect) {
   const map = findMap(state, actor.mapId);
   requireGame(distance(map, actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
-  if (attack) {
+  if (effect) {
     const cover = attackCover(map, actor, target, state.actors, range);
-    requireGame(cover !== 'total', 'Total cover blocks this attack.', 409);
+    requireGame(cover !== 'total', effect === 'spell' ? 'Total cover blocks this spell.' : 'Total cover blocks this attack.', 409);
     return cover;
   }
   requireGame(hasSpaceLineOfSight(map, actor, target, { reach: range }), 'Terrain blocks line of sight.', 409);
+}
+
+function targetedSpellCover(state, actor, target, spell) {
+  if (actor.id === target.id) return {};
+  const roll = spell.type === 'attack';
+  const dexterity = spell.type === 'save' && spell.save === 'dex';
+  const level = checkRange(state, actor, target, spell.range ?? 5, roll ? 'attack' : dexterity ? 'spell' : undefined);
+  return roll ? { cover: level } : dexterity && !spell.ignoresPartialCover ? { saveCover: level } : {};
+}
+
+function knownCoverGeometry(state, map, actor, session, field) {
+  if (session.role === 'dm') return { map, actors: state.actors.filter(candidate => candidate.mapId === map.id) };
+  const objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
+  const perceived = field ? projectVision(state, { ...map, objects }, actor, field) : { ...map, objects };
+  const actors = state.actors.filter(candidate => candidate.mapId === map.id && canSee(candidate, session)
+    && (candidate.id === actor.id || !field || field.canSee(candidate)));
+  return { map: perceived, actors };
 }
 
 export function previewAttackCover(state, session, data) {
@@ -530,18 +547,18 @@ export function previewAttackCover(state, session, data) {
   const map = findMap(state, actor.mapId);
   requireGame(map.travel?.startedAt == null, 'Pause the journey before checking cover.', 409);
   const spell = data.spellId && catalogEntry('spells', data.spellId);
-  requireGame(!data.spellId || (spell?.type === 'attack' && actor.spellIds?.includes(spell.id)), 'Choose an available attack spell.');
+  const dexterity = spell?.type === 'save' && spell.save === 'dex';
+  requireGame(!data.spellId || ((spell?.type === 'attack' || dexterity) && actor.spellIds?.includes(spell.id)),
+    'Choose an available attack or Dexterity-save spell.');
   const profile = spell || rules.getAttackProfile(actor, { attackId: data.attackId });
   const range = profile.longRange ?? profile.range ?? 5;
   if (distance(map, actor, target) > range) return { range };
-  if (session.role === 'dm') return { cover: attackCover(map, actor, target, state.actors, range) };
-
-  // Preview disclosed terrain, props and creatures. Hidden blockers are resolved during the attack.
-  const field = sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
-  const objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
-  const perceived = field ? projectVision(state, { ...map, objects }, actor, field) : { ...map, objects };
-  const observers = state.actors.filter(candidate => !candidate.hidden && (!field || field.canSee(candidate)));
-  return { cover: attackCover(perceived, actor, target, observers, range) };
+  // Resolve the full geometry only when the player commits the action.
+  const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+  const known = knownCoverGeometry(state, map, actor, session, field);
+  const cover = attackCover(known.map, actor, target, known.actors, range);
+  const ignored = Boolean(spell?.ignoresPartialCover && COVER_BONUSES[cover]);
+  return dexterity ? { cover, dexterity, ignored } : { cover };
 }
 
 function animationLocation(kind, actor, target) {
@@ -1075,21 +1092,28 @@ function prepareAreaCast(state, session, data) {
   const plan = planSpellArea(map, actor, spell, point);
   const outOfSight = !spell.area.direction && field && !field.canSee(point);
   const reason = outOfSight && plan.reason ? 'The spell cannot reach that point.' : plan.reason;
-  return { ...plan, actor, spell, map, combat, prepared, field, reason, outOfSight };
+  return { ...plan, actor, spell, map, combat, prepared, field, point, reason, outOfSight };
 }
 
 export function previewAreaSpell(state, session, data) {
   requireGame(pauseAllows(session,state.gamePaused===true,'previewAreaSpell'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview before casting a spell.', 409);
   const plan = prepareAreaCast(state, session, data);
-  const { actor, spell, field, reason, shape, outOfSight } = plan;
+  const { actor, spell, map, field, point, reason, shape, outOfSight } = plan;
   const common = { revision: state.revision, range: shape?.range ?? (spell.area.direction ? spell.area.size : spell.range),
     distance: outOfSight ? null : shape?.distance ?? null };
   if (reason) return { ...common, reason, tiles: [], targets: [] };
-  const targets = state.actors.filter(other => plan.affects(other)
-    && canSee(other, session) && (other.id === actor.id || !field || field.canSee(other)));
-  return { ...common, tiles: plan.tiles().filter(tile => !field || field.canSee(tile)),
-    targets: targets.map(other => ({ id: other.id, name: other.name, friendly: isAlly(actor, other) })) };
+  const known = knownCoverGeometry(state, map, actor, session, field);
+  const preview = known.map === map ? plan : planSpellArea(known.map, actor, spell, point);
+  const targets = [], blocked = [];
+  for (const other of known.actors) {
+    const cover = preview.cover?.(other, known.actors);
+    if (cover == null) continue;
+    const candidate = { id: other.id, name: other.name, friendly: isAlly(actor, other) };
+    if (cover === 'total') blocked.push(candidate);
+    else targets.push(spell.save === 'dex' && COVER_BONUSES[cover] ? { ...candidate, cover } : candidate);
+  }
+  return { ...common, tiles: (preview.tiles?.() ?? []).filter(tile => !field || field.canSee(tile)), targets, blocked };
 }
 
 function pushFromArea(state, map, actor, source, fallback, feet) {
@@ -1111,18 +1135,23 @@ function castAreaSpell(state, session, data, actor, spell) {
   const plan = prepareAreaCast(state, session, target ? { ...data, point: target } : data);
   requireGame(!plan.reason, plan.reason, 409);
   const { map, combat, prepared, field, shape } = plan;
-  let targets = state.actors.filter(plan.affects);
-  if (data.targetOverrides !== undefined) {
+  const forced = data.targetOverrides !== undefined;
+  let candidates = state.actors;
+  if (forced) {
     const ids = data.targetOverrides;
     requireGame(Array.isArray(ids) && ids.length <= state.actors.length && new Set(ids).size === ids.length, 'Choose distinct creatures to affect.');
-    targets = ids.map(id => {
+    candidates = ids.map(id => {
       const other = state.actors.find(candidate => candidate.id === id && candidate.mapId === map.id && canBeAffected(candidate));
       requireGame(other, 'Choose only creatures in this scene.', 404);
       return other;
     });
   }
+  const targets = candidates.flatMap(other => {
+    const cover = plan.cover(other, state.actors, forced);
+    return cover != null && (forced || cover !== 'total') ? [{ other, cover }] : [];
+  });
   if (legacy) {
-    for (const other of targets) {
+    for (const { other } of targets) {
       if (canSee(other, session) && (!field || field.canSee(other))) confirmAttack(session, actor, other, data);
     }
   } else requireGame(data.confirmArea === true, 'Preview and confirm the spell before casting.', 409);
@@ -1133,7 +1162,13 @@ function castAreaSpell(state, session, data, actor, spell) {
   rules.spendPreparedSlot(actor, prepared);
   spend(combat, 'action');
   if (combat && spell.level > 0) combat.spellSlotSpent = true;
-  const strike={mode:'area',actorId:actor.id,targetId:actor.id,spellId:spell.id,prepared,shape:{origin:shape.origin,direction:shape.direction},cells:plan.tiles(),targetIds:targets.map(t=>t.id)};
+  const strike = {
+    mode: 'area', actorId: actor.id, targetId: actor.id, spellId: spell.id, prepared,
+    shape: { origin: shape.origin, direction: shape.direction }, cells: plan.tiles(),
+    targetIds: targets.map(({ other }) => other.id),
+    targetCovers: Object.fromEntries(targets.filter(({ cover }) => spell.save === 'dex' && COVER_BONUSES[cover])
+      .map(({ other, cover }) => [other.id, cover])),
+  };
   if(offerCounterspell(state,combat,spell,strike))return;
   finishAreaCast(state,combat,strike);
 }
@@ -1145,7 +1180,8 @@ function finishAreaCast(state,combat,strike){
   const limited = sceneVision(map).enabled;
   const viewers = state.actors.filter(other => other.kind === 'player' && other.mapId === map.id)
     .map(other => ({ id: other.id, sight: limited ? visibleTo(state, map, other) : null }));
-  const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets });
+  const targetCovers = new Map(Object.entries(strike.targetCovers ?? {}));
+  const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets, targetCovers });
 
   const outcomes = result.targetResults.map((outcome, index) => {
     const creature = targets[index];
@@ -1162,8 +1198,8 @@ function finishAreaCast(state,combat,strike){
       id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
     })),
   };
-  const savingDice = outcomes.flatMap(({ id, creature, diceGroups }) =>
-    diceGroups.map(group => ({ ...group, label: `${creature.name} · ${group.label}`, actorId: id })));
+  const savingDice = outcomes.flatMap(({ id, creature, diceGroups, cover }) =>
+    diceGroups.map(group => ({ ...group, label: `${creature.name} · ${group.label}${coverCaption(cover, 'DEX save')}`, actorId: id })));
   const dice = diceEvent(`${actor.name} · ${spell.name}`, { diceGroups: [...result.damageDiceGroups, ...savingDice] });
   const entry = tell(state, result.text, 'magic', null, dice, animation);
   entry.areaResults = outcomes.map(({ id, passed, damage, seenBy }) => ({ id, passed, damage, seenBy }));
@@ -1289,7 +1325,7 @@ function finishSpell(state, combat, strike) {
   const spell = catalogEntry('spells', strike.spellId);
   const targets = strike.targetIds?.map(id => findActor(state, id));
   const result = rules.resolveSpell(actor, defenseFor(target, combat, strike.cover), spell.id, {
-    prepared, targets, absorbMissiles: combat?.shields?.includes(target.id),
+    prepared, targets, saveCover: strike.saveCover, absorbMissiles: combat?.shields?.includes(target.id),
   });
   const total = result.save?.total ?? result.damage ?? result.healing ?? result.temporaryHp;
   let summary;
@@ -1297,7 +1333,7 @@ function finishSpell(state, combat, strike) {
     const passed = result.targetResults.filter(save => save.save >= save.dc).length;
     summary = `${passed} passed · ${result.targetResults.length - passed} failed`;
   } else if (result.save) {
-    summary = `${target.name} ${result.save.passed ? 'passed' : 'failed'} · DC ${result.save.dc} · ${result.damage} damage`;
+    summary = `${target.name} ${result.save.passed ? 'passed' : 'failed'} · DC ${result.save.dc} · ${result.damage} damage${coverCaption(result.save.cover, 'DEX save')}`;
   } else if (result.temporaryHp != null) {
     summary = 'Temporary HP';
   } else if (result.healing != null) {
@@ -1331,7 +1367,7 @@ function finishSpell(state, combat, strike) {
         : `${result.critical ? 'Critical hit' : result.hit ? 'Hit' : 'Miss'} vs ${target.name}`) + coverCaption(strike.cover),
     };
   }
-  tell(state, result.text + coverCaption(strike.cover), 'magic', privateTo, dice, animation);
+  tell(state, result.text + coverCaption(strike.cover) + coverCaption(result.save?.cover, 'DEX save'), 'magic', privateTo, dice, animation);
   if (affected) {
     for (const { creature, damage } of affected) hurt(state, creature, damage, false, privateTo);
   } else {
@@ -1355,7 +1391,8 @@ function eligibleReactionSpell(state,combat,actor,source,kind) {
   if(actor.conditions?.includes('blinded')||(source.hidden&&actor.kind==='player'))return false;
   const map=findMap(state,actor.mapId);
   return distance(map,actor,source)<=60&&hasSpaceLineOfSight(map,actor,source,{reach:60})
-    &&(sceneVision(map).enabled?visibleTo(state,map,actor).canSee(source):!source.conditions?.includes('invisible'));
+    &&(sceneVision(map).enabled?visibleTo(state,map,actor).canSee(source):!source.conditions?.includes('invisible'))
+    && (kind !== 'hellish-rebuke' || attackCover(map, actor, source, state.actors, 60) !== 'total');
 }
 function offerExtraReaction(state,combat,kind,strike,ids) {
   if(!combat)return false;
@@ -1424,11 +1461,16 @@ function resolveExtraReaction(state,combat,session,data,reaction,responder){
       }
       reactionLog(state,responder,source,responder.name+' casts Counterspell: '+(stop?'spell interrupted; original slot not spent.':'caster succeeds; spell continues.'),diceEvent('Counterspell · Constitution save',check,{summary:'DC '+prepared.saveDc+' · '+(stop?'Interrupted':'Resisted')}));
     }else if(kind==='hellish-rebuke'){
-      const check=source.conditions?.some(c=>['paralyzed','petrified','stunned','unconscious'].includes(c))?null:rules.abilityCheck(source,{ability:'dex',save:true,dc:prepared.saveDc,advantage:source.conditions?.includes('restrained')?'disadvantage':'normal'});
+      const map = findMap(state, responder.mapId);
+      const cover = attackCover(map, responder, source, state.actors, 60);
+      const check = rules.spellSavingThrow(source, 'dex', prepared.saveDc, { cover });
       const roll=rules.rollDice(rebukeDice(prepared.slot),{label:'Hellish Rebuke',roller:responder});
       const passed=check&&check.total>=prepared.saveDc;
       const damage=rules.applyDamageDefenses(source,'fire',rebukeRaw(roll.total,passed),true);
-      reactionLog(state,responder,source,responder.name+' casts Hellish Rebuke: '+damage+' fire damage.',diceEvent('Hellish Rebuke',{...roll,diceGroups:[...(check?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed · half damage':'Save failed'}));
+      const caption = check ? coverCaption(cover, 'DEX save') : '';
+      const summary = (passed ? 'Save passed · half damage' : 'Save failed') + caption;
+      reactionLog(state, responder, source, `${responder.name} casts Hellish Rebuke: ${damage} fire damage.${caption}`,
+        diceEvent('Hellish Rebuke', { ...roll, diceGroups: [...(check?.diceGroups ?? []), ...roll.diceGroups] }, { total: damage, summary }));
       hurt(state,source,damage,false,responder.hidden||source.hidden?session.id:null);
     }else{
       stop=true;reactionLog(state,responder,source,responder.name+' casts Feather Fall: '+source.name+' takes no damage from this fall.');
@@ -1451,9 +1493,9 @@ function defenseFor(actor, combat, cover) {
   return bonus ? { ...actor, ac: actor.ac + bonus } : actor;
 }
 
-function coverCaption(cover) {
+function coverCaption(cover, defense = 'AC') {
   const bonus = COVER_BONUSES[cover];
-  return bonus ? ` · ${COVER_LABELS[cover]} (+${bonus} AC)` : '';
+  return bonus ? ` · ${COVER_LABELS[cover]} (+${bonus} ${defense})` : '';
 }
 
 function offerShield(combat, target, strike, checkTotal) {
@@ -2110,7 +2152,7 @@ const sharedActions = {
     const profile = rules.getAttackProfile(actor, { attackId: data.attackId, unarmedOnly: data.unarmed === true });
     requireGame(!heldCreature(state,actor) || !catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'), 'Release the grapple before using a two-handed weapon.',409);
     const range = profile.longRange ?? profile.range ?? 5;
-    const cover = checkRange(state, actor, target, range, true);
+    const cover = checkRange(state, actor, target, range, 'attack');
     if (combat) {
       if (combat.action) combat.attacksRemaining = actor.attacksPerAction ?? 1;
       combat.action = false;
@@ -2134,7 +2176,7 @@ const sharedActions = {
     requireGame(spell.target !== 'enemy' || actor.id !== target.id, 'Choose another creature to target.');
     if (isOffensiveSpell(spell)) confirmAttack(session, actor, target, data);
     requireGame(spell.target !== 'ally' || isAlly(actor, target), 'Choose yourself or an ally.');
-    const cover = target.id !== actor.id && checkRange(state, actor, target, spell.range ?? 5, spell.type === 'attack');
+    const { cover, saveCover } = targetedSpellCover(state, actor, target, spell);
     const resource = (spell.castingTime ?? '').toLowerCase().includes('bonus action') ? 'bonus' : 'action';
     const combat = turnFor(state, actor, resource);
     requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
@@ -2149,7 +2191,7 @@ const sharedActions = {
     rules.spendPreparedSlot(actor, prepared);
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
-    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, advantage:data.advantage,
+    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, saveCover, advantage:data.advantage,
       privateTo: actor.hidden || target.hidden ? session.id : null };
     if(offerCounterspell(state,combat,spell,strike))return;
     resumeCast(state,combat,strike);
@@ -2249,7 +2291,7 @@ const sharedActions = {
       confirmAttack(session,actor,target,data);
       const profile=rules.getAttackProfile(actor,{attackId:data.attackId,unarmedOnly:data.unarmed===true});
       requireGame(!heldCreature(state,actor)||!catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'),'Release the grapple first.',409);
-      const cover = checkRange(state, actor, target, profile.longRange ?? profile.range ?? 5, true);
+      const cover = checkRange(state, actor, target, profile.longRange ?? profile.range ?? 5, 'attack');
       consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile,undefined,cover);return;
     }
     if(r.kind==='spell'){
@@ -2260,12 +2302,12 @@ const sharedActions = {
         requireGame(spell.target!=='enemy'||actor.id!==target.id,'Choose another target.');
         requireGame(spell.target!=='ally'||isAlly(actor,target),'Choose an ally.');
         if(isOffensiveSpell(spell))confirmAttack(session,actor,target,data);
-        const cover = target.id !== actor.id && checkRange(state, actor, target, spell.range ?? 5, spell.type === 'attack');
+        const { cover, saveCover } = targetedSpellCover(state, actor, target, spell);
         if(spell.type==='heal'||spell.type==='healing')requireGame(!target.deathSaves?.dead,'That creature has died.',409);
         const map=findMap(state,actor.mapId);
         const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,cover),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
         consumeReady(combat,actor,r,requireGame,canReact);
-        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,privateTo:actor.hidden||target.hidden?session.id:null};
+        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,saveCover,privateTo:actor.hidden||target.hidden?session.id:null};
         const hit=prepared.attackRolls?.findLast(x=>x.hit);
         if((hit||spell.id==='magic-missile'&&!combat.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
         finishSpell(state,combat,strike);return;

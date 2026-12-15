@@ -674,7 +674,7 @@ function renderActors() {
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
       ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}
       ${field('Size', `<select name="size">${SIZE_CATEGORIES.map(size => option(size, sizeLabel(size), actor.size ?? 'Medium')).join('')}</select>`)}</div>
-      ${field('Attack cover override', `<select name="coverOverride" aria-label="Attack cover override">${option('auto', 'Automatic', actor.coverOverride ?? 'auto')}
+      ${field('Cover override', `<select name="coverOverride" aria-label="Cover override">${option('auto', 'Automatic', actor.coverOverride ?? 'auto')}
         ${COVER_LEVELS.map(level => option(level, COVER_LABELS[level], actor.coverOverride)).join('')}</select>`)}
       ${actor.kind !== 'player' ? `<label class="field check-field"><input name="hidden" type="checkbox"${actor.hidden ? ' checked' : ''}> Hidden from players</label>` : ''}
       <details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ` (${actor.conditions.length})` : ''}</summary>
@@ -1147,7 +1147,7 @@ function renderMapControls(combatAnimations = []) {
   }
 
   coverPreview.update(actor?.hp > 0 && actor.mapId === map?.id && !preview && !travelling && !inMapEditor()
-    && (!preparedSpell || spell?.type === 'attack') ? {
+    && (!preparedSpell || spell?.type === 'attack' || (spell?.type === 'save' && spell.save === 'dex')) ? {
       actorId: actor.id, spellId: preparedSpell, revision: view.revision,
       attackId: actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined,
       targets: view.actors.filter(target => target.id !== actor.id && target.mapId === map.id

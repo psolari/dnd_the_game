@@ -42,6 +42,7 @@ export function spellFootprint(map, caster, spell, { x, y }) {
   };
   return {
     range: size, distance: null, origin, contains, direction: { x: fx, y: fy },
+    originX: startX, originY: startY,
     minX: Math.min(startX, endX) - spread, maxX: Math.max(startX, endX) + spread,
     minY: Math.min(startY, endY) - spread, maxY: Math.max(startY, endY) + spread,
   };
