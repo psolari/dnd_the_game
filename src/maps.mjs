@@ -313,6 +313,8 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
   return [];
 }
 
+export const sightObstacleHeight = tile => tile === 'wall' ? 1.05 : tile === 'tree' ? 2.35 : 0;
+
 export function hasLineOfSight(map, from, to, {
   ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight, airspace, checkRoofs = false,
 } = {}) {
@@ -331,7 +333,7 @@ export function hasLineOfSight(map, from, to, {
     if (allowOpaqueTarget && !toAir && x === to.x && y === to.y) return false;
     const terrainHeight = elevationAt(map, x, y);
     const eye = eyeAt(progress);
-    const wallHeight = tile === 'wall' ? 1.05 : tile === 'tree' ? 2.35 : 0;
+    const wallHeight = sightObstacleHeight(tile);
     if (wallHeight && (endpoint || eye < terrainHeight + wallHeight)) return true;
     if (eye < terrainHeight) return true;
     return !(fromSeat && x === from.x && y === from.y) && (endpoint || eye < terrainHeight + 1.55)

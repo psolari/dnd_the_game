@@ -1,5 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import { COVER_BONUSES, COVER_LABELS, COVER_LEVELS } from '../public/cover.mjs';
+import { attackCover } from './cover.mjs';
 import {eligibleReactionResource,refundInterruptedSpell,rebukeDice,rebukeRaw} from './additional-reactions.mjs';
 import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
@@ -508,10 +510,38 @@ function distance(map, actor, target) {
   return Math.max(...spaceGap(actor, target), height) * 5;
 }
 
-function checkRange(state, actor, target, range) {
+function checkRange(state, actor, target, range, attack = false) {
   const map = findMap(state, actor.mapId);
   requireGame(distance(map, actor, target) <= range, `${target.name} is out of range (${range} ft).`, 409);
+  if (attack) {
+    const cover = attackCover(map, actor, target, state.actors, range);
+    requireGame(cover !== 'total', 'Total cover blocks this attack.', 409);
+    return cover;
+  }
   requireGame(hasSpaceLineOfSight(map, actor, target, { reach: range }), 'Terrain blocks line of sight.', 409);
+}
+
+export function previewAttackCover(state, session, data) {
+  requireGame(!session.previewActorId, 'Exit player preview before checking cover.', 409);
+  const actor = controlled(state, session, data.actorId);
+  liveActor(actor);
+  const target = targetFor(state, session, actor, data.targetId);
+  requireGame(actor.id !== target.id, 'Choose another creature.');
+  const map = findMap(state, actor.mapId);
+  requireGame(map.travel?.startedAt == null, 'Pause the journey before checking cover.', 409);
+  const spell = data.spellId && catalogEntry('spells', data.spellId);
+  requireGame(!data.spellId || (spell?.type === 'attack' && actor.spellIds?.includes(spell.id)), 'Choose an available attack spell.');
+  const profile = spell || rules.getAttackProfile(actor, { attackId: data.attackId });
+  const range = profile.longRange ?? profile.range ?? 5;
+  if (distance(map, actor, target) > range) return { range };
+  if (session.role === 'dm') return { cover: attackCover(map, actor, target, state.actors, range) };
+
+  // Preview disclosed terrain, props and creatures. Hidden blockers are resolved during the attack.
+  const field = sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+  const objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
+  const perceived = field ? projectVision(state, { ...map, objects }, actor, field) : { ...map, objects };
+  const observers = state.actors.filter(candidate => !candidate.hidden && (!field || field.canSee(candidate)));
+  return { cover: attackCover(perceived, actor, target, observers, range) };
 }
 
 function animationLocation(kind, actor, target) {
@@ -1229,16 +1259,16 @@ function finishAttack(state, combat, strike) {
   const sneakDice = combat && actor.sneakAttackEnabled === true && profile.sneakWeapon
     && !combat.sneakAttackUsed?.includes(actor.id) && roll.inspirationMode >= 0
     && (roll.inspirationMode > 0 || adjacentAlly) ? sneakAttackDice(actor) : 0;
-  const result = rules.resolveAttack(actor, defenseFor(target, combat), { profile, roll, sneakDice });
+  const result = rules.resolveAttack(actor, defenseFor(target, combat, strike.cover), { profile, roll, sneakDice });
   if (result.sneakUsed) (combat.sneakAttackUsed ??= []).push(actor.id);
   const outcome = result.critical ? 'Critical hit' : result.hit ? 'Hit' : result.damage > 0 ? 'Graze' : 'Miss';
   const damage = result.hit || result.damage > 0 ? ` · ${result.damage} damage` : '';
   const dice = diceEvent(`${actor.name} · ${profile.name}`, result, {
-    total: result.roll.total, summary: `${outcome} vs ${target.name}${damage}`,
+    total: result.roll.total, summary: `${outcome} vs ${target.name}${damage}${coverCaption(strike.cover)}`,
   });
   if (dice) dice.attack = {
     hit: result.hit, checkTotal: result.roll.total, damage: result.damage,
-    verdict: `${outcome} vs ${target.name}${!result.hit && result.damage ? ` · ${result.damage} damage` : ''}`,
+    verdict: `${outcome} vs ${target.name}${!result.hit && result.damage ? ` · ${result.damage} damage` : ''}${coverCaption(strike.cover)}`,
   };
   const animation = {
     ...animationLocation('attack', actor, target),
@@ -1246,7 +1276,7 @@ function finishAttack(state, combat, strike) {
     hit: result.hit, grazed: !result.hit && result.damage > 0,
     critical: result.critical, defeated: defeatedBy(target, result.damage),
   };
-  tell(state, result.text, 'combat', privateTo, dice, animation);
+  tell(state, result.text + coverCaption(strike.cover), 'combat', privateTo, dice, animation);
   hurt(state, target, result.damage, result.critical, privateTo);
   applyMastery(state, combat, profile, actor, target, result, privateTo);
   offerRebuke(state,combat,actor,[{creature:target,damage:result.damage}]);
@@ -1258,7 +1288,7 @@ function finishSpell(state, combat, strike) {
   const target = findActor(state, strike.targetId);
   const spell = catalogEntry('spells', strike.spellId);
   const targets = strike.targetIds?.map(id => findActor(state, id));
-  const result = rules.resolveSpell(actor, defenseFor(target, combat), spell.id, {
+  const result = rules.resolveSpell(actor, defenseFor(target, combat, strike.cover), spell.id, {
     prepared, targets, absorbMissiles: combat?.shields?.includes(target.id),
   });
   const total = result.save?.total ?? result.damage ?? result.healing ?? result.temporaryHp;
@@ -1297,11 +1327,11 @@ function finishSpell(state, combat, strike) {
     dice.attack = {
       hit: result.hit, damage: result.damage,
       checkTotal: checks.length === 1 ? check.faces[check.kept ?? 0] + (check.modifier ?? 0) : undefined,
-      verdict: result.strikes?.length > 1 ? `${result.strikes.filter(Boolean).length}/${result.strikes.length} beams hit`
-        : `${result.critical ? 'Critical hit' : result.hit ? 'Hit' : 'Miss'} vs ${target.name}`,
+      verdict: (result.strikes?.length > 1 ? `${result.strikes.filter(Boolean).length}/${result.strikes.length} beams hit`
+        : `${result.critical ? 'Critical hit' : result.hit ? 'Hit' : 'Miss'} vs ${target.name}`) + coverCaption(strike.cover),
     };
   }
-  tell(state, result.text, 'magic', privateTo, dice, animation);
+  tell(state, result.text + coverCaption(strike.cover), 'magic', privateTo, dice, animation);
   if (affected) {
     for (const { creature, damage } of affected) hurt(state, creature, damage, false, privateTo);
   } else {
@@ -1353,7 +1383,7 @@ function resumeCast(state,combat,strike){
   if(strike.mode==='ready')return;
   if(strike.mode==='area')return finishAreaCast(state,combat,strike);
   const actor=findActor(state,strike.actorId),target=findActor(state,strike.targetId),spell=catalogEntry('spells',strike.spellId);
-  strike.prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat),spell.id,strike.prepared,{
+  strike.prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,strike.cover),spell.id,strike.prepared,{
     distance:distance(findMap(state,actor.mapId),actor,target),context:attackAdvantage(state,actor,target,strike.advantage,spell.attackMode!=='ranged')
   });
   const hit=strike.prepared.attackRolls?.findLast(x=>x.hit);
@@ -1416,8 +1446,14 @@ function canUseShield(combat, actor) {
     && !(combat.activeId === actor.id && combat.spellSlotSpent) && rules.canCastSpell(actor, 'shield');
 }
 
-function defenseFor(actor, combat) {
-  return combat?.shields?.includes(actor.id) ? { ...actor, ac: actor.ac + 5 } : actor;
+function defenseFor(actor, combat, cover) {
+  const bonus = (combat?.shields?.includes(actor.id) ? 5 : 0) + (COVER_BONUSES[cover] ?? 0);
+  return bonus ? { ...actor, ac: actor.ac + bonus } : actor;
+}
+
+function coverCaption(cover) {
+  const bonus = COVER_BONUSES[cover];
+  return bonus ? ` · ${COVER_LABELS[cover]} (+${bonus} AC)` : '';
 }
 
 function offerShield(combat, target, strike, checkTotal) {
@@ -1426,14 +1462,14 @@ function offerShield(combat, target, strike, checkTotal) {
   return true;
 }
 
-function beginAttack(state, combat, session, actor, target, profile, advantage) {
+function beginAttack(state, combat, session, actor, target, profile, advantage, cover) {
   const effects = masteryEffects(combat);
   const mastery = {
     advantage: effects?.vex.some(({ source, target: marked }) => source === actor.id && marked === target.id),
     disadvantage: effects?.sap.some(({ target }) => target === actor.id),
   };
   if (rules.isRaging(actor) && combat?.activeId === actor.id && !isAlly(actor, target)) extendRage(actor);
-  const roll = rules.rollAttackCheck(actor, defenseFor(target, combat), profile, {
+  const roll = rules.rollAttackCheck(actor, defenseFor(target, combat, cover), profile, {
     distance: distance(findMap(state, actor.mapId), actor, target),
     context: attackAdvantage(state, actor, target, advantage, profile.mode !== 'ranged', mastery),
   });
@@ -1441,7 +1477,7 @@ function beginAttack(state, combat, session, actor, target, profile, advantage) 
     effects.vex = effects.vex.filter(({ source, target: marked }) => source !== actor.id || marked !== target.id);
     effects.sap = effects.sap.filter(({ target }) => target !== actor.id);
   }
-  const strike = { actorId: actor.id, targetId: target.id, profile, roll, privateTo: actor.hidden || target.hidden ? session.id : null };
+  const strike = { actorId: actor.id, targetId: target.id, profile, roll, cover, privateTo: actor.hidden || target.hidden ? session.id : null };
   if (roll.hit && offerShield(combat, target, strike, roll.total)) return;
   finishAttack(state, combat, strike);
 }
@@ -1459,8 +1495,8 @@ function opportunityRequests(state, combat, map, mover, destination) {
       || actor.conditions?.includes('blinded') || (mover.hidden && actor.kind === 'player')) return [];
     const profile = opportunityProfile(actor);
     const reach = profile.reach ?? profile.range ?? 5;
-    if (distance(map, actor, { ...destination, size: mover.size }) <= reach
-      || !hasSpaceLineOfSight(map, actor, mover, { reach })) return [];
+    if (distance(map, actor, mover) > reach || distance(map, actor, { ...destination, size: mover.size }) <= reach
+      || attackCover(map, actor, mover, state.actors, reach) === 'total') return [];
     const visible = sceneVision(map).enabled ? visibleTo(state, map, actor).canSee(mover) : !mover.conditions?.includes('invisible');
     return visible ? [{ responderId: actor.id, profile }] : [];
   });
@@ -2074,13 +2110,13 @@ const sharedActions = {
     const profile = rules.getAttackProfile(actor, { attackId: data.attackId, unarmedOnly: data.unarmed === true });
     requireGame(!heldCreature(state,actor) || !catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'), 'Release the grapple before using a two-handed weapon.',409);
     const range = profile.longRange ?? profile.range ?? 5;
-    checkRange(state, actor, target, range);
+    const cover = checkRange(state, actor, target, range, true);
     if (combat) {
       if (combat.action) combat.attacksRemaining = actor.attacksPerAction ?? 1;
       combat.action = false;
       combat.attacksRemaining -= 1;
     }
-    beginAttack(state, combat, session, actor, target, profile, data.advantage);
+    beginAttack(state, combat, session, actor, target, profile, data.advantage, cover);
   },
 
   cast(state, session, data) {
@@ -2098,7 +2134,7 @@ const sharedActions = {
     requireGame(spell.target !== 'enemy' || actor.id !== target.id, 'Choose another creature to target.');
     if (isOffensiveSpell(spell)) confirmAttack(session, actor, target, data);
     requireGame(spell.target !== 'ally' || isAlly(actor, target), 'Choose yourself or an ally.');
-    if (target.id !== actor.id) checkRange(state, actor, target, spell.range ?? 5);
+    const cover = target.id !== actor.id && checkRange(state, actor, target, spell.range ?? 5, spell.type === 'attack');
     const resource = (spell.castingTime ?? '').toLowerCase().includes('bonus action') ? 'bonus' : 'action';
     const combat = turnFor(state, actor, resource);
     requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
@@ -2113,7 +2149,7 @@ const sharedActions = {
     rules.spendPreparedSlot(actor, prepared);
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
-    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, advantage:data.advantage,
+    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, advantage:data.advantage,
       privateTo: actor.hidden || target.hidden ? session.id : null };
     if(offerCounterspell(state,combat,spell,strike))return;
     resumeCast(state,combat,strike);
@@ -2132,6 +2168,7 @@ const sharedActions = {
       if(!combat.reaction)continueInterruptedMove(state,combat,map);
       return;
     }
+    let opportunityCover;
     if (data.choice === 'use') {
       requireGame(canReact(combat, responder), 'This reaction is unavailable. Choose Pass to continue.', 409);
       if (reaction.kind === 'shield') {
@@ -2144,8 +2181,11 @@ const sharedActions = {
           responder.hidden ? session.id : null, undefined, animation);
       } else {
         const mover = findActor(state, combat.interruptedMove.actorId);
-        requireGame(mover.hp > 0 && hasSpaceLineOfSight(map, responder, mover, { reach: reaction.profile.reach ?? reaction.profile.range ?? 5 }),
+        const reach = reaction.profile.reach ?? reaction.profile.range ?? 5;
+        requireGame(mover.hp > 0 && distance(map, responder, mover) <= reach,
           'The creature is out of reach. Choose Pass to continue.', 409);
+        opportunityCover = attackCover(map, responder, mover, state.actors, reach);
+        requireGame(opportunityCover !== 'total', 'Total cover blocks this attack. Choose Pass to continue.', 409);
       }
       (combat.reactionsUsed ??= []).push(responder.id);
     }
@@ -2155,7 +2195,7 @@ const sharedActions = {
       else finishAttack(state, combat, reaction.strike);
     } else if (data.choice === 'use') {
       const mover = findActor(state, combat.interruptedMove.actorId);
-      beginAttack(state, combat, session, responder, mover, reaction.profile);
+      beginAttack(state, combat, session, responder, mover, reaction.profile, undefined, opportunityCover);
     }
     if (!combat.reaction) continueInterruptedMove(state, combat, map);
   },
@@ -2209,8 +2249,8 @@ const sharedActions = {
       confirmAttack(session,actor,target,data);
       const profile=rules.getAttackProfile(actor,{attackId:data.attackId,unarmedOnly:data.unarmed===true});
       requireGame(!heldCreature(state,actor)||!catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'),'Release the grapple first.',409);
-      checkRange(state,actor,target,profile.longRange??profile.range??5);
-      consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile);return;
+      const cover = checkRange(state, actor, target, profile.longRange ?? profile.range ?? 5, true);
+      consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile,undefined,cover);return;
     }
     if(r.kind==='spell'){
       const spell=catalogEntry('spells',r.spellId);
@@ -2220,12 +2260,12 @@ const sharedActions = {
         requireGame(spell.target!=='enemy'||actor.id!==target.id,'Choose another target.');
         requireGame(spell.target!=='ally'||isAlly(actor,target),'Choose an ally.');
         if(isOffensiveSpell(spell))confirmAttack(session,actor,target,data);
-        if(target.id!==actor.id)checkRange(state,actor,target,spell.range??5);
+        const cover = target.id !== actor.id && checkRange(state, actor, target, spell.range ?? 5, spell.type === 'attack');
         if(spell.type==='heal'||spell.type==='healing')requireGame(!target.deathSaves?.dead,'That creature has died.',409);
         const map=findMap(state,actor.mapId);
-        const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
+        const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,cover),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
         consumeReady(combat,actor,r,requireGame,canReact);
-        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,privateTo:actor.hidden||target.hidden?session.id:null};
+        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,privateTo:actor.hidden||target.hidden?session.id:null};
         const hit=prepared.attackRolls?.findLast(x=>x.hit);
         if((hit||spell.id==='magic-missile'&&!combat.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
         finishSpell(state,combat,strike);return;
@@ -3196,6 +3236,10 @@ const dmActions = {
       requireGame(groundSpaceOpen(state, map, { x, y, size: nextSize }, actor.id), 'Choose open terrain for the entire creature.', 409);
       Object.assign(next, { x, y, mapId: map.id });
     }
+    if (data.coverOverride !== undefined) {
+      requireGame(data.coverOverride === 'auto' || COVER_LEVELS.includes(data.coverOverride), 'Choose a valid cover override.');
+      next.coverOverride = data.coverOverride === 'auto' ? undefined : data.coverOverride;
+    }
     const relocated = next.x !== actor.x || next.y !== actor.y || next.mapId !== actor.mapId;
     if (!relocated && data.size !== undefined) validateSizeChange(state, findMap(state, actor.mapId), actor, nextSize);
     const hp = data.hp === undefined ? Math.min(next.hp, next.maxHp) : integer(data.hp, 0, next.maxHp, 'Current HP');
@@ -3355,11 +3399,14 @@ function performAction(state, session, data) {
   const beforeEdit = captureMapEdit(state, data, session);
   const priorCharacterId = session.characterId;
   const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
-  // Timing windows close on the next gameplay command in this encounter.
-  const timingMap=state.actors.find(a=>a.id===actorId)?.mapId??data.mapId??mapIdForSeat(state,session);
-  const timingCombat=encounterAt(state,timingMap);
-  if(timingCombat&&!['legendaryAction','legendaryResistance','lairAction','chat','setVisionPreview','activateMap','roll'].includes(data.type))delete timingCombat.legendaryWindow;
+  // Only a committed gameplay command closes the current timing window.
+  const timingMap = state.actors.find(actor => actor.id === actorId)?.mapId ?? data.mapId ?? mapIdForSeat(state, session);
+  const timingCombat = encounterAt(state, timingMap);
+  const previousWindow = timingCombat?.legendaryWindow;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
+  if (changed !== false && previousWindow && timingCombat.legendaryWindow === previousWindow
+    && !['legendaryAction', 'legendaryResistance', 'lairAction', 'chat', 'setVisionPreview', 'activateMap', 'roll',
+      'setWeaponSheathed', 'editCreature', 'updateActor'].includes(data.type)) delete timingCombat.legendaryWindow;
   cleanGrapples(state,{distance,incapacitated});
   cleanTavernGames(state,validTavernPair);
   cleanReady(state,incapacitated);
