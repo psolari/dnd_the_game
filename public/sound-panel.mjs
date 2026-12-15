@@ -1,5 +1,6 @@
 import { createSceneAudio } from './scene-audio.mjs';
 import { AMBIENT_SOUNDS, weatherSoundLevels } from './soundscape.mjs';
+import { SOUND_RANGE_FT } from './spatial-audio.mjs';
 
 const preferenceKey = 'tablebound.audio';
 const defaults = { volume: 72, ambience: 78, music: 70, muted: false };
@@ -116,6 +117,22 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     </li>`).join('');
   }
 
+  function positionForm(id, name, position, open) {
+    const label = position ? `Column ${position.x + 1}, row ${position.y + 1}` : 'Scene-wide';
+    return `<details class="sound-position" data-track="${escape(id)}" ${open ? 'open' : ''}>
+      <summary aria-label="Position ${escape(name)}">${label}</summary>
+      <form data-sound-position="${escape(id)}">
+        <p>Place at a map tile. Audible within ${SOUND_RANGE_FT} ft.</p>
+        <label class="field">Column <input type="number" name="x" required min="1" max="${scene.width}" value="${(position?.x ?? scene.spawn?.x ?? 0) + 1}"></label>
+        <label class="field">Row <input type="number" name="y" required min="1" max="${scene.height}" value="${(position?.y ?? scene.spawn?.y ?? 0) + 1}"></label>
+        <div class="sound-buttons">
+          <button type="submit" class="button compact">Set position</button>
+          ${position ? `<button type="button" class="button ghost compact" data-sound-command="clear-position" data-track="${escape(id)}">Play scene-wide</button>` : ''}
+        </div>
+      </form>
+    </details>`;
+  }
+
   function renderScene(sounds, weather) {
     const director = Boolean(scene && isDirector());
     const inMix = new Set(sounds.map(sound => sound.id));
@@ -126,10 +143,15 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     weatherToggle.closest('label').hidden = !director;
     const weatherLabel = weather.thunder ? 'Rain and thunder' : weather.rain ? 'Rain' : weather.wind ? 'Winter wind' : '';
     query('[data-sound-weather-label]').textContent = weatherLabel || (director && !weatherToggle.checked ? 'Off for this scene' : '');
-    query('[data-sound-layers]').innerHTML = sounds.length ? sounds.map(({ id, name, volume }) => `<li>
-      <span class="sound-layer-name">${escape(name)}</span>
-      ${director ? range('Level', `data-sound-level="${escape(id)}"`, volume, `${escape(name)} level`) : ''}
-      ${director ? `<button type="button" class="button ghost compact" data-sound-command="stop" data-track="${escape(id)}" aria-label="Stop ${escape(name)}">Stop</button>` : ''}
+    const layers = query('[data-sound-layers]');
+    const openPositions = new Set(Array.from(layers.querySelectorAll('.sound-position[open]'), details => details.dataset.track));
+    layers.innerHTML = sounds.length ? sounds.map(({ id, name, volume, position }) => `<li class="sound-layer">
+      <div class="sound-layer-controls">
+        <span class="sound-layer-name">${escape(name)}</span>
+        ${director ? range('Level', `data-sound-level="${escape(id)}"`, volume, `${escape(name)} level`) : ''}
+        ${director ? `<button type="button" class="button ghost compact" data-sound-command="stop" data-track="${escape(id)}" aria-label="Stop ${escape(name)}">Stop</button>` : ''}
+      </div>
+      ${director ? positionForm(id, name, position, openPositions.has(id)) : ''}
     </li>`).join('') : `<li class="empty">${weatherLabel ? 'Only weather audio is playing.' : 'No sounds are playing in this scene.'}</li>`;
     if (director) {
       query('[data-sound-ambience]').innerHTML = libraryRows(AMBIENT_SOUNDS, inMix);
@@ -144,9 +166,10 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     const sounds = scene?.soundscape?.layers ?? [];
     const weather = weatherSoundLevels(scene?.weather, scene?.soundscape?.weatherEnabled ?? true);
     audible = Boolean(sounds.length || weather.rain || weather.wind);
-    audio.update(scene, view?.serverTime);
+    const seat = view && (view.previewActorId ?? view.characterId ?? view.role);
+    audio.update(scene, view?.serverTime, view?.log, seat);
     syncStatus();
-    const key = JSON.stringify([scene?.id, scene?.name, scene?.soundscape, weather, isDirector(), view?.musicLibrary]);
+    const key = JSON.stringify([scene?.id, scene?.name, scene?.width, scene?.height, scene?.soundscape, weather, isDirector(), view?.musicLibrary]);
     if (key === snapshot) return;
     snapshot = key;
     renderScene(sounds, weather);
@@ -183,9 +206,28 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     setStatus('');
     button.disabled = true;
     try {
-      await run('setSceneSound', { mapId: scene.id, trackId: button.dataset.track, playing: command === 'play' }, statusScope);
+      const change = command === 'clear-position' ? { position: null } : { playing: command === 'play' };
+      await run('setSceneSound', { mapId: scene.id, trackId: button.dataset.track, ...change }, statusScope);
     } finally {
       button.disabled = false;
+    }
+  });
+
+  dialog.addEventListener('submit', async event => {
+    const form = event.target;
+    const trackId = form.dataset.soundPosition;
+    if (!trackId) return;
+    event.preventDefault();
+    if (!isDirector() || !scene) return;
+    setStatus('');
+    const x = form.elements.x.valueAsNumber - 1;
+    const y = form.elements.y.valueAsNumber - 1;
+    const button = event.submitter;
+    if (button) button.disabled = true;
+    try {
+      await run('setSceneSound', { mapId: scene.id, trackId, position: { x, y } }, statusScope);
+    } finally {
+      if (button) button.disabled = false;
     }
   });
 
@@ -240,5 +282,5 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     }
   });
 
-  return { update, close: () => { if (dialog.open) dialog.close(); } };
+  return { update, listen: audio.listen, close: () => { if (dialog.open) dialog.close(); } };
 }

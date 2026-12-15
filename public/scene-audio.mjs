@@ -1,11 +1,16 @@
 import { THUNDER_CLIPS, weatherSoundLevels } from './soundscape.mjs';
+import { elevationAt } from './map-geometry.mjs';
+import { spatialMix } from './spatial-audio.mjs';
 
 const FADE_SECONDS = .09;
 
 export function createSceneAudio({ getToken, onStatus, onError }) {
   const playing = new Map();
+  const cues = new Set();
   const thunderBuffers = new Map();
   let scene;
+  let listener;
+  let heard = new Set();
   let clock;
   let playback;
   let preferences = { volume: 72, ambience: 78, music: 70, muted: false };
@@ -17,6 +22,50 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
 
   const fade = (gain, value) => gain.gain.setTargetAtTime(value, playback.context.currentTime, FADE_SECONDS);
   const needsGesture = () => playback?.context.state !== 'running' || [...playing.values()].some(track => track.blocked);
+
+  function mixChannel(channel) {
+    const { gain, pan } = spatialMix(listener, channel.point);
+    const level = channel.volume / 100 * gain;
+    const { context } = playback;
+    if (channel.level === undefined || level === 0 && channel.level !== 0 || Math.abs(level - channel.level) >= .002) {
+      channel.level = level;
+      channel.gain.gain.cancelScheduledValues(context.currentTime);
+      fade(channel.gain, level);
+    }
+    if (channel.panner && Math.abs(pan - channel.pan) >= .005) {
+      channel.pan = pan;
+      channel.panner.pan.cancelScheduledValues(context.currentTime);
+      channel.panner.pan.setTargetAtTime(pan, context.currentTime, FADE_SECONDS);
+    }
+  }
+
+  function routeChannel(channel, point) {
+    if (channel.level === undefined || Boolean(point) !== Boolean(channel.point)) {
+      channel.gain.disconnect();
+      channel.panner?.disconnect();
+      channel.panner = point && playback.context.createStereoPanner?.();
+      channel.pan = 0;
+      if (channel.panner) channel.gain.connect(channel.panner).connect(playback[channel.kind]);
+      else channel.gain.connect(playback[channel.kind]);
+    }
+    channel.point = point;
+    mixChannel(channel);
+  }
+
+  function listen(nextListener) {
+    listener = nextListener;
+    if (!playback) return;
+    for (const track of playing.values()) if (track.point) mixChannel(track);
+    for (const cue of cues) mixChannel(cue);
+  }
+
+  function createChannel(kind, volume, point) {
+    const gain = playback.context.createGain();
+    gain.gain.value = 0;
+    const channel = { kind, volume, gain };
+    routeChannel(channel, point);
+    return channel;
+  }
 
   function applyVolume() {
     if (!playback) return;
@@ -52,10 +101,9 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     audio.loop = true;
     audio.preload = 'auto';
     const source = context.createMediaElementSource(audio);
-    const gain = context.createGain();
-    gain.gain.value = 0;
-    source.connect(gain).connect(playback[layer.kind]);
-    const track = { ...layer, audio, source, gain };
+    const channel = createChannel(layer.kind, layer.volume, layer.point);
+    const track = { ...layer, ...channel, audio, source };
+    source.connect(track.gain);
     playing.set(key, track);
     audio.addEventListener('loadedmetadata', () => {
       if (!track.disposed) seek(track);
@@ -63,7 +111,6 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     audio.src = layer.kind === 'music'
       ? `/api/music/${encodeURIComponent(layer.id)}?${new URLSearchParams({ token: getToken() })}`
       : `/audio/${layer.id}.mp3`;
-    fade(gain, layer.volume / 100);
     play(track);
   }
 
@@ -77,6 +124,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
       track.audio.load();
       track.source.disconnect();
       track.gain.disconnect();
+      track.panner?.disconnect();
     }, 360);
   }
 
@@ -89,10 +137,39 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     for (const [key, layer] of layers) {
       const track = playing.get(key);
       if (!track) startLayer(layer, key);
-      else if (track.volume !== layer.volume) {
+      else {
         track.volume = layer.volume;
-        fade(track.gain, layer.volume / 100);
+        routeChannel(track, layer.point);
       }
+    }
+  }
+
+  function playBell(point) {
+    const { context } = playback;
+    const start = context.currentTime;
+    const channel = createChannel('ambience', 65, point);
+    const { gain } = channel;
+    cues.add(channel);
+    const partials = [[784, .18, .52], [1318, .085, .39], [2352, .045, .23]];
+    let remaining = partials.length;
+    for (const [frequency, amplitude, duration] of partials) {
+      const tone = context.createOscillator();
+      const envelope = context.createGain();
+      tone.frequency.value = frequency;
+      envelope.gain.setValueAtTime(.0001, start);
+      envelope.gain.exponentialRampToValueAtTime(amplitude, start + .012);
+      envelope.gain.exponentialRampToValueAtTime(.0001, start + duration);
+      tone.connect(envelope).connect(gain);
+      tone.onended = () => {
+        tone.disconnect();
+        envelope.disconnect();
+        if (--remaining) return;
+        cues.delete(channel);
+        gain.disconnect();
+        channel.panner?.disconnect();
+      };
+      tone.start(start);
+      tone.stop(start + duration);
     }
   }
 
@@ -148,23 +225,39 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     }
   }
 
-  function update(map, serverTime) {
+  function update(map, serverTime, log = [], seat) {
     if (Number.isFinite(serverTime) && clock?.time !== serverTime) clock = { time: serverTime, receivedAt: performance.now() };
     const weather = weatherSoundLevels(map?.weather, map?.soundscape?.weatherEnabled ?? true);
-    const layers = [...(map?.soundscape?.layers ?? [])];
-    if (weather.rain && !layers.some(layer => layer.id === 'rain')) {
+    const layers = (map?.soundscape?.layers ?? []).map(layer => {
+      if (!layer.position) return layer;
+      const { x, y } = layer.position;
+      return { ...layer, point: { mapId: map.id, x: x + .5, y: elevationAt(map, x, y) + .6, z: y + .5 } };
+    });
+    if (weather.rain && !layers.some(layer => layer.id === 'rain' && !layer.point)) {
       layers.push({ id: 'rain', name: 'Rainfall', kind: 'ambience', volume: weather.rain });
     }
-    if (weather.wind && !layers.some(layer => layer.id === 'wind')) {
+    if (weather.wind && !layers.some(layer => layer.id === 'wind' && !layer.point)) {
       layers.push({ id: 'wind', name: 'Winter wind', kind: 'ambience', volume: weather.wind });
     }
-    const changedStorm = scene?.id !== map?.id || Boolean(thunder) !== Boolean(weather.thunder);
+    const changedScene = scene?.id !== map?.id || scene?.seat !== seat;
+    const changedStorm = changedScene || Boolean(thunder) !== Boolean(weather.thunder);
+    if (changedScene) {
+      listen(undefined);
+      cues.clear();
+      heard.clear();
+    }
     if (changedStorm) stopThunder();
     if (playback && thunder !== weather.thunder) fade(playback.thunder, weather.thunder / 100);
     thunder = weather.thunder;
-    scene = map && { id: map.id, layers };
+    scene = map && { id: map.id, layers, seat };
     syncLayers();
     if (changedStorm) scheduleThunder(true);
+    for (const { id, audioCue } of log) {
+      if (audioCue?.kind !== 'bell' || audioCue.mapId !== map?.id || heard.has(id)) continue;
+      heard.add(id);
+      if (!changedScene && playback?.context.state === 'running' && serverTime - audioCue.startedAt <= 1500) playBell(audioCue);
+    }
+    if (heard.size > 300) heard = new Set(log.filter(entry => entry.audioCue).map(entry => entry.id));
   }
 
   function initializePlayback() {
@@ -203,7 +296,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
   }
 
   return {
-    enable, update, needsGesture,
+    enable, update, listen, needsGesture,
     volume(next) {
       preferences = next;
       applyVolume();

@@ -1,4 +1,5 @@
 import { AMBIENT_BY_ID } from '../public/soundscape.mjs';
+import { containsTile } from './map-resize.mjs';
 
 export function musicTrack(state, id) {
   return state.musicLibrary?.find(track => track.id === id);
@@ -15,13 +16,13 @@ function soundFromLibrary(state, id) {
   return music && { id, name: music.name, volume: 57, kind: 'music' };
 }
 
-export function sceneSoundscapeView(state, map) {
+export function sceneSoundscapeView(state, map, positionKnown = () => true) {
   const { weatherEnabled = true, layers = [] } = map.soundscape ?? {};
   return {
     weatherEnabled,
     layers: layers.flatMap(layer => {
       const sound = soundFromLibrary(state, layer.id);
-      return sound ? [{ ...sound, ...layer }] : [];
+      return sound && (!layer.position || positionKnown(layer.position)) ? [{ ...sound, ...layer }] : [];
     }),
   };
 }
@@ -46,12 +47,21 @@ export function soundscapeActions({ requireGame, findMap, integer }) {
       const current = layers[index];
       requireGame(playing || current, 'Start the sound before adjusting the mix.', 409);
       const volume = data.volume === undefined ? current?.volume ?? sound.volume : integer(data.volume, 0, 100, 'Volume');
+      let position = current?.position;
+      if (data.position === null) position = undefined;
+      else if (data.position !== undefined) {
+        const { x, y } = data.position;
+        requireGame(containsTile(map, { x, y }), 'Choose a sound position inside the map.');
+        position = { x, y };
+      }
       if (current) {
-        if (current.volume === volume) return false;
+        if (current.volume === volume && current.position?.x === position?.x && current.position?.y === position?.y) return false;
         current.volume = volume;
+        if (position) current.position = position;
+        else delete current.position;
         return;
       }
-      layers.push({ id: trackId, volume, startedAt: Date.now() });
+      layers.push({ id: trackId, volume, startedAt: Date.now(), ...(position ? { position } : {}) });
     },
 
     setWeatherSound(state, _session, data) {
