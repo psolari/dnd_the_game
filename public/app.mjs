@@ -87,7 +87,7 @@ function mountContextControls() {
   mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
   if (!fullDM) mount('roll-request-panel',player ? prompts : null);
   mount('map-preparation',fullDM && inMapEditor() && panel==='maps' ? detail.querySelector('.detail-content') : null);
-  mount('object-preparation',fullDM && inMapEditor() && panel==='objects' ? detail.querySelector('.detail-content') : null);
+  mount('object-preparation',fullDM && inMapEditor() && panel==='objects' && selectedObject() ? detail.querySelector('.detail-content') : null);
   mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' && !selectedActor() ? detail.querySelector('.detail-content') : null);
   mount('legendary-configuration',fullDM && !inMapEditor() && panel==='actors' && selectedActor()?.kind && selectedActor().kind!=='player' ? detail.querySelector('.detail-content') : null);
 }
@@ -1361,9 +1361,9 @@ const automaticForms = new Set(['scene-weather','scene-vision','party-roofs','as
 function autosaveField(event) {
   const input=event.target, form=input.form, key=form?.dataset.form, name=input.name;
   if(!view || !isDM() || isVisionPreview() || !name || !automaticForms.has(key))return;
-  if(!input.checkValidity()) {input.reportValidity();return;}
+  if(!input.checkValidity() || (input.type==='number'&&input.value==='')) {input.reportValidity();notice('Enter a valid value before saving.',true);return;}
   const value=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;
-  const mapId=form.dataset.mapId||viewedMap()?.id, actorId=selectedId, objectId=selectedObjectId, sessionToken=token;
+  const mapId=form.dataset.mapId||viewedMap()?.id, actorId=form.dataset.actorId||selectedId, objectId=selectedObjectId, sessionToken=token;
   const contextMatches=()=>token===sessionToken && isDM()&&!isVisionPreview()
     && (key==='campaign-name'||key==='party-roofs'||viewedMap()?.id===mapId)
     && (!['update-actor','assign-companion'].includes(key)||selectedId===actorId)
@@ -2462,7 +2462,11 @@ document.addEventListener('submit', async (event) => {
       }
       return;
     }
-    if (await run('updateObject', payload, form)) clearDraft(formName);
+    await autosaveQueue.catch(()=>{});
+    const atomic = {mapId:payload.mapId,objectId:payload.objectId};
+    if(payload.durability!==undefined)atomic.durability=payload.durability;
+    if(payload.trigger!==undefined)atomic.trigger=payload.trigger;
+    if (await run('updateObject', atomic, form)) clearDraft(formName);
   }
   if (formName === 'award-xp') run('awardXp', { actorId: selectedId, amount: number('amount') }, form);
   if (formName === 'give-item') run('giveItem', { actorId: selectedId, itemId: get('itemId') }, form);
