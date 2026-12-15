@@ -15,7 +15,9 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     + '<label class="field"><span>Result visibility</span><select name="secretResult"><option value="shared">DM and rolling player</option><option value="blind">DM only (blind roll)</option></select></label>'
     + '<p class="empty">Other players never receive private requested results. Custom dice use normal rolls.</p>'
     + '<button class="button compact" type="submit">Send request</button><p class="form-feedback" data-form-feedback role="status"></p></form></details>'
-    + '<div data-requests class="roll-request-list" aria-live="polite"></div>';
+    + '<div data-requests class="roll-request-list" aria-live="polite"></div>'
+    + '<details data-request-history hidden><summary>Roll request history <span class="section-count" data-history-count></span></summary>'
+    + '<div data-history-list class="roll-request-list"></div></details>';
 
   const find = selector => root.querySelector(selector);
   const dmControls = find('[data-dm]');
@@ -23,6 +25,9 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
   const input = name => form.elements.namedItem(name);
   const recipients = find('[data-recipients]');
   const list = find('[data-requests]');
+  const history = find('[data-request-history]');
+  const historyList = find('[data-history-list]');
+  const historyCount = find('[data-history-count]');
   let recipientSnapshot = null;
   let optionSnapshot = null;
   let listSnapshot = null;
@@ -109,8 +114,13 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     if (signature === listSnapshot) return;
     listSnapshot = signature;
     list.replaceChildren();
+    historyList.replaceChildren();
+    history.hidden = !isDM;
+    historyCount.textContent = recent.length ? recent.length + ' recent' : '';
     find('[data-count]').textContent = pending.length ? pending.length + ' pending' : '';
-    if (!pending.length && !recent.length) list.append(el('p', 'No roll requests.', 'empty'));
+    if (isDM && !pending.length) list.append(el('p', 'No pending roll requests.', 'empty'));
+    if (isDM && !recent.length) historyList.append(el('p', 'No completed or cancelled requests.', 'empty'));
+    if (!isDM && !pending.length && !recent.length) list.append(el('p', 'No roll requests.', 'empty'));
     for (const request of [...pending, ...recent]) {
       const card = el('div', null, 'roll-request-card');
       card.append(el('strong', (isDM ? request.actorName + ' · ' : '') + request.label));
@@ -143,7 +153,7 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
               busy.delete(request.id);
               button.disabled = false;
               listSnapshot = null;
-              for (const candidate of list.querySelectorAll('button')) {
+              for (const candidate of root.querySelectorAll('button')) {
                 if (candidate.dataset.requestId === request.id) candidate.disabled = false;
               }
             }
@@ -168,7 +178,7 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
           card.append(button);
         }
       }
-      list.append(card);
+      (isDM && request.status !== 'pending' ? historyList : list).append(card);
     }
   }
 
@@ -180,6 +190,7 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
       if (previousRole !== role) {
         form.reset();
         dmControls.open = false;
+        history.open = false;
         find('[data-form-feedback]').textContent = '';
         recipients.replaceChildren();
         recipientSnapshot = optionSnapshot = listSnapshot = null;
