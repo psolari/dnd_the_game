@@ -3409,7 +3409,7 @@ const dmActions = {
       }
     }
     if (data.movable !== undefined) {
-      requireGame(typeof data.movable === 'boolean' && (!data.movable || canMoveProp(next)), 'Only eligible furniture and storage can be made moveable.');
+      requireGame(typeof data.movable === 'boolean' && (!data.movable || next.destroyed || canMoveProp(next)), 'Only eligible furniture and storage can be made moveable.');
       next.movable = data.movable;
     }
     if (data.name !== undefined) next.name = text(data.name, 60, 'an object name');
