@@ -1904,13 +1904,7 @@ const sharedActions = {
   },
 
 
-  ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules,
-    animate(state,game,winner){
-      const [actor,target]=game.players.map(p=>state.actors.find(a=>a.id===p.actorId));
-      if(!actor||!target)return;
-      tell(state,actor.name+' and '+target.name+' finish a contest round.','system',null,undefined,
-        {...animationLocation('contest',actor,target),activity:game.type,winner,startedAt:gameplayTime()});
-    }}),
+  ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules}),
   ...rollRequestActions.player,
   ...shortRestActions.player,
   ...inspirationActions.player,
@@ -2275,8 +2269,7 @@ const sharedActions = {
       else outcome = 'fails the save, but terrain blocks the push';
     }
     const entry = tell(state, actor.name + ' attempts ' + data.option + ': ' + target.name + ' ' + outcome + '.', 'combat',
-      actor.hidden || target.hidden ? session.id : null, roll ? diceEvent('Unarmed manoeuvre · '+ability.toUpperCase()+' save',roll,{summary:'DC '+dc+' · '+outcome}) : undefined,
-      {...animationLocation('manoeuvre',actor,target),activity:data.option,success:failed&&(data.option!=='push'||outcome==='is pushed 5 ft'),startedAt:gameplayTime()});
+      actor.hidden || target.hidden ? session.id : null, roll ? diceEvent('Unarmed manoeuvre · '+ability.toUpperCase()+' save',roll,{summary:'DC '+dc+' · '+outcome}) : undefined);
     entry.sightActors = [actor.id,target.id];
   },
 
@@ -2287,7 +2280,6 @@ const sharedActions = {
     requireGame(['athletics','acrobatics'].includes(data.skill), 'Choose Athletics or Acrobatics.');
     const combat = turnFor(state,actor,'action');
     const dc = actor.grapple.dc;
-    const source = state.actors.find(a=>a.id===actor.grapple.sourceId);
     const roll = rules.abilityCheck(actor,{skill:data.skill,dc});
     spend(combat,'action');
     const passed = roll.total>=dc;
@@ -2296,8 +2288,6 @@ const sharedActions = {
     const entry = tell(state, actor.name + (passed?' escapes the grapple.':' fails to escape the grapple.'), 'combat', account?.id ?? session.id,
       diceEvent('Escape grapple',roll,{summary:passed?'Escaped':'Still grappled'}));
     entry.playerPrivateRoll = true;
-    if(source)tell(state,actor.name+(passed?' breaks free.':' struggles against a grapple.'),'combat',actor.hidden||source.hidden?session.id:null,undefined,
-      {...animationLocation('manoeuvre',actor,source),activity:'escape',success:passed,startedAt:gameplayTime()});
   },
 
   releaseGrapple(state,session,data) {
@@ -2306,8 +2296,7 @@ const sharedActions = {
     requireGame(target,'No tracked grapple to release.',409);
     requireGame(!encounterAt(state,actor.mapId)?.reaction,'Resolve the pending reaction first.',409);
     clearGrapple(target);
-    const entry=tell(state,actor.name+' releases '+target.name+'.','combat',actor.hidden||target.hidden?session.id:null,undefined,
-      {...animationLocation('manoeuvre',actor,target),activity:'release',success:true,startedAt:gameplayTime()});
+    const entry=tell(state,actor.name+' releases '+target.name+'.','combat',actor.hidden||target.hidden?session.id:null);
     entry.sightActors=[actor.id,target.id];
   },
 
