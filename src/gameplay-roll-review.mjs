@@ -2,9 +2,10 @@ import { randomUUID, createHash } from 'node:crypto';
 import { withGameplayDice } from './gameplay-dice.mjs';
 import { inspirationChoices, replaceInspiredDie, clearInspirationRoll } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
+import { hasBardicInspiration } from '../public/class-features.mjs';
 
 const ACTIONS = new Set(['attack', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
-  'move', 'step', 'fly', 'approachObject', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature']);
+  'move', 'step', 'fly', 'approachObject', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check']);
 const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);
 const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGameplayDice === true
@@ -29,7 +30,8 @@ export function gameplayReviewView(state, session, full) {
   const actor = character(state, row.actorId);
   if (!full && !owner) return { waiting: true };
   return { waiting: true, id: pending.id, decisionId: row.id, ...(full ? { actorName: actor?.name ?? 'Player', director: true } : {}),
-    label: row.label, total: row.roll.total, choices: inspirationChoices(row.roll),
+    label: row.label, total: row.bardic ? row.testTotal : row.roll.total, choices: row.bardic ? [] : inspirationChoices(row.roll),
+    ...(row.bardic ? { bardic: row.sides, canBardic: owner && hasBardicInspiration(actor) && actor.bardicInspiration.id === row.grantId } : {}),
     canSpend: owner && actor?.heroicInspiration === true && !actor.inspirationAwardPending && !actor.deathSaves?.dead };
 }
 
@@ -64,6 +66,11 @@ function attempt(state, pending, { execute, requireGame, tell }) {
       const actor = draft.actors.find(candidate => candidate.id === actorId);
       if (row) {
         requireGame(row.key === key && row.decision !== 'pending', 'The pending action no longer matches its recorded dice. Ask the DM to cancel it.', 409);
+        if (row.decision === 'bardic') {
+          requireGame(hasBardicInspiration(actor) && actor.bardicInspiration.id === row.grantId, 'Bardic Inspiration is no longer available. Ask the DM to cancel.', 409);
+          // Consume the canonical actor, even if the rule engine was passed a defense-adjusted copy.
+          delete actor.bardicInspiration;
+        }
         if (row.decision === 'reroll') {
           requireGame(actor?.heroicInspiration === true && !actor.inspirationAwardPending, 'Inspiration is no longer available. Ask the DM to cancel.', 409);
           actor.heroicInspiration = false;
@@ -75,7 +82,10 @@ function attempt(state, pending, { execute, requireGame, tell }) {
       const roll = generate();
       const record = { key, actorId, roll: structuredClone(roll), decision: 'keep' };
       tape.push(record);
-      if (eligible(draft, actor) && inspirationChoices(roll).length) {
+      const bardic = signature[0] === 'bardic' && hasBardicInspiration(actor) && accountFor(draft, actorId) && !hasPendingRollReview(draft, actorId);
+      // Sheet checks retain the existing voluntary Heroic review rather than opening a second prompt.
+      if (bardic || (pending.data.type !== 'check' && eligible(draft, actor) && inspirationChoices(roll).length)) {
+        if (bardic) Object.assign(record, { bardic: true, grantId: signature[1], sides: signature[2], testTotal: signature[3] });
         record.id = randomUUID();
         record.accountId = accountFor(draft, actorId).id;
         record.label = label;
@@ -132,10 +142,15 @@ export function performWithGameplayReview(state, session, data, { execute, requi
     const owner = session.role === 'player' && session.id === row.accountId && session.characterId === row.actorId;
     requireGame(owner || session.role === 'dm', 'That roll is unavailable to you.', 403);
     requireGame(contextDigest(state) === pending.context, 'The gameplay context changed. The DM must cancel the pending action.', 409);
-    requireGame(['keep', 'reroll'].includes(data.decision), 'Choose keep or reroll.');
+    requireGame(row.bardic ? ['keep','bardic'].includes(data.decision) : ['keep','reroll'].includes(data.decision), 'Choose a valid roll decision.');
     const next = structuredClone(pending);
     const chosen = next.tape.at(-1);
     chosen.decision = data.decision;
+    if (data.decision === 'bardic') {
+      const actor = character(state, row.actorId);
+      requireGame(owner && hasBardicInspiration(actor) && actor.bardicInspiration.id === row.grantId, 'Bardic Inspiration is unavailable.', 409);
+      chosen.roll = rollDice('1d' + row.sides);
+    }
     if (data.decision === 'reroll') {
       const actor = character(state, row.actorId);
       requireGame(owner && actor?.heroicInspiration === true && !actor.deathSaves?.dead && !actor.inspirationAwardPending,
@@ -154,7 +169,7 @@ export function performWithGameplayReview(state, session, data, { execute, requi
     return execute(state, session, data);
   }
   const candidates = data?.type === 'setCharacterPresence' ? [...state.actors, ...(state.outOfPlay ?? [])] : state.actors;
-  if (!ACTIONS.has(data?.type) || !candidates.some(actor => eligible(state, actor))) return execute(state, session, data);
+  if (!ACTIONS.has(data?.type) || !candidates.some(actor => eligible(state, actor) || (hasBardicInspiration(actor) && accountFor(state, actor.id)))) return execute(state, session, data);
   requireGame(!session.previewActorId, 'Exit player preview before making changes.', 409);
   const seat = { role: session.role, id: session.id, name: session.name, characterId: session.characterId };
   return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, context: contextDigest(state), seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell });

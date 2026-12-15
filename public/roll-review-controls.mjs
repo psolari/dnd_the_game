@@ -1,5 +1,13 @@
 // The server projects only eligible dice; a blind request never contains faces or total.
 export function appendReviewControls(card, review, isDM, button) {
+  if (review.bardic) {
+    const line = document.createElement('p'); line.className = 'empty';
+    const sides = typeof review.bardic === 'number' ? review.bardic : review.sides;
+    line.textContent = 'Failed D20 Test · Add Bardic Inspiration d' + sides + '?'; card.append(line);
+    button(isDM ? 'Keep original for player' : 'Keep original', { decision: 'keep', reviewId: review.id }, false);
+    if (!isDM) button('Spend Bardic Inspiration (d' + sides + ')', { decision: 'bardic', reviewId: review.id }, !review.canBardic);
+    return;
+  }
   const line = document.createElement('p');
   line.className = 'empty';
   const total = review.total ?? (isDM ? review.roll?.total : undefined);

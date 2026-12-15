@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
+const bardicEligible = (request, actor) => request.kind !== 'dice' && request.dc != null && !request.privateDc && !request.secretResult && hasBardicInspiration(actor);
+const bardicPending = (request, actor, roll) => bardicEligible(request, actor) && roll.total < request.dc;
 import { parseDice } from '../public/dice-notation.mjs';
 import { requestGroupIndex, pruneRollRequests } from './group-checks.mjs';
 import { canReviewRoll, beginRollReview, rollReviewView, resolveRollReview } from './roll-reviews.mjs';
@@ -30,11 +33,12 @@ export function rollRequestView(state, session, full) {
         ...(group ? { groupRequest: true, ...(group.sharedOutcome ? { groupOutcome: group.sharedOutcome } : {}) } : {}),
         ...(dc != null && !privateDc ? { dc } : {}),
         available: Boolean(actor),
-        ...(status === 'pending' && !request.review && canReviewRoll(state, actor) ? { canReview: true } : {}),
-        ...(request.review ? { review: rollReviewView(request.review, { blind: secretResult === true,
+        ...(status === 'pending' && !request.review && (canReviewRoll(state, actor) || bardicEligible(request, actor)) ? { canReview: true } : {}),
+        ...(request.review?.bardic ? { review: { id: request.review.id, total: request.review.roll.total, bardic: request.review.sides, canBardic: hasBardicInspiration(actor) && actor.bardicInspiration.id === request.review.grantId, choices: [] } } : request.review ? { review: rollReviewView(request.review, { blind: secretResult === true,
           canSpend: actor?.heroicInspiration === true && !actor.inspirationAwardPending && !actor.deathSaves?.dead }) } : {}),
         ...(secretResult === true ? { secretResult: true, resultRevealed: resultRevealed === true } : {}),
         ...(result && (secretResult !== true || resultRevealed === true) ? { result: { total: result.total, rolls: result.rolls, modifier: result.modifier,
+          ...(result.bardicBonus ? { bardicBonus: result.bardicBonus } : {}),
           ...(dc != null && !privateDc ? { passed: result.passed } : {}) } } : {}),
       };
     });
@@ -126,13 +130,17 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     const actor = activeCharacter(state, request);
     requireGame(actor, 'This character is not currently in play.', 409);
     requireGame(!request.review, 'That roll is awaiting an Inspiration decision.', 409);
-    if (data.reviewInspiration === true) requireGame(canReviewRoll(state, actor), 'Heroic Inspiration is not available for review.', 409);
+    if (data.reviewInspiration === true) requireGame(canReviewRoll(state, actor) || bardicEligible(request, actor), 'Heroic Inspiration is not available for review.', 409);
     // All roll parameters come from the persisted DM request, not the player's submission.
     const roll = request.kind === 'dice' ? rules.rollDice(request.notation)
       : rules.abilityCheck(actor, { ability: request.ability, skill: request.skill,
         save: request.kind === 'save', advantage: request.advantage });
-    if (data.reviewInspiration === true) {
+    if (data.reviewInspiration === true && canReviewRoll(state, actor)) {
       request.review = beginRollReview(state, actor, roll, requireGame);
+      return;
+    }
+    if (bardicPending(request, actor, roll)) {
+      request.review = { id: randomUUID(), roll, bardic: true, sides: actor.bardicInspiration.sides, grantId: actor.bardicInspiration.id };
       return;
     }
     completeRequest(state, request, roll, actor.name);
@@ -145,7 +153,24 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     requireGame(request.status === 'pending' && request.review, 'That roll is no longer awaiting a decision.', 409);
     const actor = activeCharacter(state, request);
     requireGame(session.role === 'dm' || actor, 'This character is not currently in play.', 409);
+    if (request.review.bardic) {
+      const review = request.review;
+      requireGame(review.id === data.reviewId && ['keep','bardic'].includes(data.decision), 'That roll decision is unavailable.', 409);
+      let roll = review.roll;
+      if (data.decision === 'bardic') {
+        requireGame(session.role === 'player' && bardicEligible(request, actor) && actor.bardicInspiration.id === review.grantId, 'Bardic Inspiration is unavailable.', 409);
+        roll = addBardicDie(roll, rules.rollDice('1d' + review.sides).total, review.sides);
+        delete actor.bardicInspiration;
+      }
+      delete request.review;
+      completeRequest(state, request, roll, actor?.name ?? request.actorName, Boolean(review.spent));
+      return;
+    }
     const { roll, spent } = resolveRollReview(request.review, actor, session, data, rules, requireGame);
+    if (bardicPending(request, actor, roll)) {
+      request.review = { id: randomUUID(), roll, bardic: true, sides: actor.bardicInspiration.sides, grantId: actor.bardicInspiration.id, spent };
+      return;
+    }
     delete request.review;
     completeRequest(state, request, roll, actor?.name ?? request.actorName, spent);
   }
@@ -153,6 +178,7 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
   function completeRequest(state, request, roll, actorName, spent = false) {
     const passed = request.dc == null ? undefined : roll.total >= request.dc;
     request.result = { total: roll.total, rolls: roll.rolls, modifier: roll.modifier,
+      ...(roll.bardicBonus ? { bardicBonus: roll.bardicBonus } : {}),
       ...(passed === undefined ? {} : { passed }) };
     request.status = 'resolved';
     request.completedAt = Date.now();

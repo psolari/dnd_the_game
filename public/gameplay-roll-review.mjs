@@ -17,7 +17,7 @@ export function createGameplayReviewPanel(root, { run, confirmAction }) {
     signature = next;
     root.replaceChildren();
     if (!review?.waiting) return;
-    root.append(el('strong', 'Heroic Inspiration · Roll decision'));
+    root.append(el('strong', review.bardic ? 'Bardic Inspiration · Failed D20 Test' : 'Inspiration · Roll decision'));
     if (!review.id) {
       root.append(el('p', 'Waiting for a player to finish a dice decision. The DM can keep the roll or cancel the action.', 'empty'));
       return;
@@ -52,12 +52,13 @@ export function createGameplayReviewPanel(root, { run, confirmAction }) {
       button('Cancel action', 'cancelGameplayRoll', {},
         ['Cancel pending action?', 'Cancel action', 'The uncommitted action, its rolls and any uncommitted Inspiration expenditure will be discarded.']);
     } else {
+      if (review.bardic) button('Spend Bardic Inspiration (d' + review.bardic + ')', 'decideGameplayRoll', { decision: 'bardic' }, ['Spend Bardic Inspiration?', 'Roll die', 'Add this die to the failed D20 Test.'], !review.canBardic);
       for (const die of review.choices) {
         button('Reroll d' + die.sides + ': ' + die.face + ' · die ' + (die.index + 1),
           'decideGameplayRoll', { decision: 'reroll', group: die.group, index: die.index },
           ['Spend Heroic Inspiration?', 'Reroll die', 'The new face replaces the original, even if worse.'], !review.canSpend);
       }
-      if (!review.canSpend) root.append(el('p', 'You can keep this roll, or resolve any extra Inspiration award in the side panel first.', 'empty'));
+      if (!review.bardic && !review.canSpend) root.append(el('p', 'You can keep this roll, or resolve any extra Inspiration award in the side panel first.', 'empty'));
     }
     root.append(choices);
   }};
