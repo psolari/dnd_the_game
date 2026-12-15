@@ -547,6 +547,7 @@ function weaponProficiency(actor, weapon) {
 }
 
 export function getAttackProfile(actor, { attackId, twoHanded = false, thrown = false, unarmedOnly = false } = {}) {
+  unarmedOnly ||= actor.weaponSheathed === true;
   const attacks = unarmedOnly ? [] : actor.attacks ?? [];
   const monsterAttack = attacks.find(attack => attack.id === (attackId ?? actor.attackId)) ?? attacks[0];
   if (monsterAttack) return monsterAttack;
