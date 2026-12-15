@@ -145,7 +145,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 
 ### B — DM tools (13)
 
-- [ ] **B01 — Encounter difficulty calculator.** Use 2024 encounter XP budgets for selected party levels and chosen enemy groups; clearly label estimates and manual adjustments. No random generation.
+- [x] **B01 — Encounter difficulty calculator.** Use 2024 encounter XP budgets for selected party levels and chosen enemy groups; clearly label estimates and manual adjustments. No random generation.
 - [ ] **B02 — NPC generator.** Generate editable suggested names, appearances, occupations, personalities and characteristics from original/licensed data; preview before DM saves/places anything. No automatic NPC placement or behaviour.
 - [ ] **B03 — DM screen.** Dedicated quick-reference panel for licensed rules, campaign notes, DCs, conditions and frequent controls; accessible during play without disclosing DM-only information.
 - [x] **B04 — Request a roll.** DM selects player(s), ability/skill/save/custom dice, advantage/disadvantage and optional private DC; player receives actionable prompt, server resolves dice and reports result to intended recipients. Prevent duplicate submissions, handle reconnects and permit cancellation. Foundation for B05/B06.

@@ -4,6 +4,7 @@ import { createSecretRollPanel } from './secret-rolls.mjs';
 import { createShortRestPanel } from './short-rests.mjs';
 import { createInspirationPanel } from './heroic-inspiration.mjs';
 import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
+import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -44,6 +45,7 @@ const secretRollPanel = createSecretRollPanel($('#secret-roll-controls'), { run,
 const shortRestPanel = createShortRestPanel($('#short-rest-panel'), { run, confirmAction });
 const inspirationPanel = createInspirationPanel($('#inspiration-panel'), { run, confirmAction });
 const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'), { run, confirmAction });
+const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
@@ -1163,6 +1165,7 @@ function render(combatAnimations = []) {
   shortRestPanel.update(view);
   inspirationPanel.update(view);
   gameplayReviewPanel.update(view);
+  encounterCalculator.update(view, map);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
@@ -1283,6 +1286,7 @@ function leave() {
   tool = 'select';
   mapAnchor = null;
   presetPanel.reset();
+  encounterCalculator.reset();
   playerCamera = 'follow';
   preparedSpell = null;
   spellQuery = '';
