@@ -393,8 +393,8 @@ async function run(type, payload = {}, form) {
   }
 }
 
-async function saveCharacter(actor, sheet, form) {
-  if (actor) return run('editCharacter', { actorId: actor.id, sheet }, form);
+async function saveCharacter(actor, sheet, form, options={}) {
+  if (actor) return run(options.levelUp?'levelUpCharacter':'editCharacter', { actorId: actor.id, sheet,...(options.levelUp?{expectedRevision:options.revision,confirm:true}:{}) }, form);
   const alreadyPlaying = Boolean(view?.characterId);
   const saved = await run('createCharacter', { ...sheet, buildSheet: true }, form);
   if (saved && alreadyPlaying && workbenchDialog.open) {
@@ -819,7 +819,7 @@ function renderSheet(actor) {
   ];
   return `<div class="detail-content">
     <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
-    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
+    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
@@ -1967,6 +1967,9 @@ document.addEventListener('click', async (event) => {
     } finally {
       button.disabled = false;
     }
+  }
+  if(command==='level-up'){
+    const actor=actorBy(value);if(actor?.kind==='player'&&actor.level<20&&!viewedCombat()&&(isDM()||actor.id===view.characterId))workbench.show(actor,'origins',{levelUp:true,revision:view.revision});
   }
   if (['edit-sheet', 'edit-health', 'edit-appearance'].includes(command)) {
     const actor = actorBy(value);

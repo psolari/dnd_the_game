@@ -12,6 +12,7 @@ import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } f
 import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
 import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
 import { triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
+import { levelGain } from '../public/level-up.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
@@ -1803,6 +1804,14 @@ const sharedActions = {
     tell(state, `${next.name} is now in play.`).mapId = destination.id;
   },
 
+  levelUpCharacter(state,session,data){
+    const actor=controlled(state,session,data.actorId);
+    requireGame(actor.kind==='player'&&actor.level<20&&!encounterAt(state,actor.mapId)&&findMap(state,actor.mapId).travel?.startedAt==null&&actor.shortRest?.status!=='pending','Level up outside combat, travel and pending rests.',409);
+    requireGame(data.confirm===true&&data.expectedRevision===state.revision,'The campaign changed; reopen the level-up wizard and review again.',409);
+    requireGame(levelGain(actor,data.sheet?.classLevels),'Add exactly one level without replacing existing classes or subclasses.',409);
+    const previous=actor.level;const {hp,deathSaves}=applyCharacterSheet(actor,data.sheet);requireGame(actor.level===previous+1,'Choose exactly one new level.',409);updateHp(state,actor,hp);if(deathSaves)actor.deathSaves=deathSaves;
+    tell(state,actor.name+' advances to level '+actor.level+'.','system',actor.hidden?session.id:null);
+  },
   editCharacter(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     requireGame(actor.kind === 'player', 'Only a player character has a character sheet.', 409);
