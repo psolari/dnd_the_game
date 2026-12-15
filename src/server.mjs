@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -305,6 +305,16 @@ const server = createServer(async (request, response) => {
       const point = { x: Number(query.get('x') ?? NaN), y: Number(query.get('y') ?? NaN) };
       sendJson(response, 200, previewAreaSpell(campaign, session, { actorId: query.get('actorId'), spellId: query.get('spellId'),
         mapId: query.get('mapId') ?? undefined, slotLevel: query.get('slotLevel'), point }));
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/attack-cover') {
+      const session = sessionFor(bearer(request));
+      rateLimit(movementQueries, session.id, 120, 10_000);
+      const query = url.searchParams;
+      sendJson(response, 200, previewAttackCover(campaign, session, {
+        actorId: query.get('actorId'), targetId: query.get('targetId'),
+        attackId: query.get('attackId') ?? undefined, spellId: query.get('spellId') ?? undefined,
+      }));
       return;
     }
     if (request.method === 'GET' && pathname === '/api/movement-preview') {

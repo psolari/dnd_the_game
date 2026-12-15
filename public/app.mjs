@@ -12,6 +12,8 @@ import { createGrapplePanel } from './grapple-panel.mjs';
 import { createPreparationPanel, createTurnNotification } from './dm-preparation-panel.mjs';
 import { createTavernPanel } from './tavern-panel.mjs';
 import { carryWeaponId } from './weapon-carry.mjs';
+import { createCoverPreview } from './cover-preview.mjs';
+import { COVER_LABELS, COVER_LEVELS } from './cover.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -58,6 +60,7 @@ const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmActio
 const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, catalog });
 const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction, transfer: transferCampaign });
 const turnNotification = createTurnNotification($('#turn-notifications'));
+const coverPreview = createCoverPreview($('#attack-cover'), (path, init) => requestCampaign(path, token, init));
 const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
 $('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
 const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
@@ -671,6 +674,8 @@ function renderActors() {
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
       ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}
       ${field('Size', `<select name="size">${SIZE_CATEGORIES.map(size => option(size, sizeLabel(size), actor.size ?? 'Medium')).join('')}</select>`)}</div>
+      ${field('Attack cover override', `<select name="coverOverride" aria-label="Attack cover override">${option('auto', 'Automatic', actor.coverOverride ?? 'auto')}
+        ${COVER_LEVELS.map(level => option(level, COVER_LABELS[level], actor.coverOverride)).join('')}</select>`)}
       ${actor.kind !== 'player' ? `<label class="field check-field"><input name="hidden" type="checkbox"${actor.hidden ? ' checked' : ''}> Hidden from players</label>` : ''}
       <details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ` (${actor.conditions.length})` : ''}</summary>
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
@@ -1141,6 +1146,14 @@ function renderMapControls(combatAnimations = []) {
     $('#action-buttons').innerHTML = markup;
   }
 
+  coverPreview.update(actor?.hp > 0 && actor.mapId === map?.id && !preview && !travelling && !inMapEditor()
+    && (!preparedSpell || spell?.type === 'attack') ? {
+      actorId: actor.id, spellId: preparedSpell, revision: view.revision,
+      attackId: actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined,
+      targets: view.actors.filter(target => target.id !== actor.id && target.mapId === map.id
+        && (target.hp > 0 || (target.kind === 'player' && !target.deathSaves?.dead)))
+        .map(({ id, name }) => ({ id, name })),
+    } : undefined);
   renderObjectFocus(preview || travelling || inMapEditor() ? null : actor);
   renderReactionPrompt(preview ? null : combat?.reaction);
   weatherLayer?.update(map?.weather);
@@ -2231,7 +2244,7 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'update-actor') {
     const conditions = fields.getAll('conditions');
-    const payload = { actorId: selectedId, name: get('name'), hp: number('hp'), maxHp: number('maxHp'), ac: number('ac'), size: get('size'), notes: get('notes'), conditions };
+    const payload = { actorId: selectedId, name: get('name'), hp: number('hp'), maxHp: number('maxHp'), ac: number('ac'), size: get('size'), notes: get('notes'), coverOverride: get('coverOverride'), conditions };
     if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
     if (await run('updateActor', payload, form)) clearDraft(formName);
   }

@@ -226,6 +226,10 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .action-notice { max-width: min(360px, 70%); margin-left: auto; font-size: 12px; line-height: 1.4; }
 .action-notice.error { color: #ffd3c6; background: #492b22ee; border-color: #916355; }
 .action-bar { min-height: 47px; padding: 7px 8px; display: flex; align-items: center; gap: 8px; }
+.attack-cover { padding: 8px 12px; border: 1px solid var(--edge); border-radius: var(--radius); background: var(--surface); }
+.attack-cover summary { cursor: pointer; color: var(--gold-light); font-weight: 650; }
+.attack-cover label { display: inline-grid; width: min(18rem, 100%); margin: 8px 12px 0 0; vertical-align: middle; }
+.attack-cover output { color: var(--gold-light); vertical-align: middle; }
 .reaction-prompt { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid #755941; border-radius: var(--radius); background: #31251e; }
 .reaction-copy { flex: 1 1 190px; }
 .reaction-copy h2 { margin-bottom: 3px; color: var(--gold-light); font: 600 17px/1.22 var(--serif); }
