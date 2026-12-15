@@ -1,3 +1,4 @@
+import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
 import { createRollRequestPanel } from './roll-requests.mjs';
 import { createSecretRollPanel } from './secret-rolls.mjs';
@@ -2330,6 +2331,17 @@ document.addEventListener('submit', async (event) => {
       payload.trigger = event ? {
         event, reset: get('trigger-reset'), ...(conditionTarget?{condition:{targetId:conditionTarget,field:get('trigger-condition-field'),value:fields.has('trigger-condition-value')}}:{}),effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index],delay:Number(delays[index]??0) })).filter(effect => effect.targetId),
       } : null;
+    }
+    if (event.submitter?.name === 'preview-trigger') {
+      const output = form.querySelector('[data-trigger-preview]');
+      if (!output || !isDM()) return;
+      try {
+        const map = viewedMap();
+        output.textContent = previewTrigger(map, selectedObject(), payload.trigger ?? null, view.actors).lines.join('\n');
+      } catch (error) {
+        output.textContent = 'Invalid trigger: ' + error.message;
+      }
+      return;
     }
     if (await run('updateObject', payload, form)) clearDraft(formName);
   }
