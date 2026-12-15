@@ -217,6 +217,8 @@ The DM can enable **Secret rolls → DM-only dice and sheet checks** to roll fro
 
 For a requested roll, choose **Result visibility → DM only (blind roll)** to let a player initiate the roll but hide its faces, total, modifier, outcome and dice presentation from all players until the DM chooses **Reveal to rolling player**. The reveal is limited to the original account and still respects the private DC setting. A public DC can be seen before rolling, but the outcome stays hidden until sharing. The default remains DM and rolling player only. Pending requests, blind results and reveal state survive save/reload; completed requests follow the existing 100-request history limit.
 
+Players can also select **Private rolls (you and the DM)** in the Dice panel. This applies to voluntary quick dice, ability/skill checks and saving throws from the character sheet. Only the rolling account and full DM view receive the result, including the dice animation; the chronicle labels these rolls Private. Turn the switch off to resume normal public rolls. It defaults to public and resets when leaving the table. This setting does not change combat, death saves, or DM-requested roll visibility. Private player rolls cannot be published by the DM's secret-roll reveal action.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.

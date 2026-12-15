@@ -58,6 +58,10 @@
         </section>
         <section id="dice-panel" class="panel-section dice-section" hidden>
           <div class="section-heading"><span data-icon="die" aria-hidden="true"></span><h2>Dice</h2></div>
+          <div id="player-roll-controls" hidden>
+            <label class="roll-request-checkbox"><input type="checkbox" id="player-roll-mode" autocomplete="off"> Private rolls (you and the DM)</label>
+            <p class="empty">Unchecked: public dice and sheet checks. Requested rolls use the DM’s settings.</p>
+          </div>
           <label class="dice-quantity"><span>Quantity</span><input id="dice-quantity" type="number" min="1" max="100" value="1" inputmode="numeric"></label>
           <div class="dice-grid" aria-label="Roll dice">
             <button class="die-button" type="button" data-roll="d4">d4</button><button class="die-button" type="button" data-roll="d6">d6</button><button class="die-button" type="button" data-roll="d8">d8</button><button class="die-button" type="button" data-roll="d10">d10</button><button class="die-button" type="button" data-roll="d12">d12</button><button class="die-button" type="button" data-roll="d20">d20</button>

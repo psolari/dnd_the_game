@@ -115,3 +115,36 @@ test('blind public-DC rolls reveal outcome only on sharing; ordinary requests re
   assert.equal(viewFor(state, player).rollRequests.at(-1).result.passed, true);
   assert.throws(() => perform(state, dm, { type: 'revealRequestedRoll', requestId: id }), { status: 404 });
 });
+
+
+test('players can make voluntary private dice and sheet checks without exposing them to other players', () => {
+  const { state, dm, player, other } = table();
+  const actions = [
+    { type: 'roll', notation: '2d6+3', label: 'Private player roll' },
+    { type: 'check', actorId: player.characterId, skill: 'perception', dc: 15 },
+    { type: 'check', actorId: player.characterId, ability: 'wis', save: true },
+  ];
+  for (const action of actions) {
+    perform(state, player, { ...action, privateRoll: true });
+    const entry = viewFor(state, player).log.at(-1);
+    assert.equal(entry.playerPrivateRoll, true);
+    assert(entry.dice);
+    assert.deepEqual(viewFor(state, dm).log.at(-1), entry);
+    assert(!viewFor(state, other).log.some(item => item.id === entry.id));
+    assert.throws(() => perform(state, dm, { type: 'revealSecretRoll', entryId: entry.id }), { status: 404 });
+    const saved = json(state);
+    const rejoined = register(saved, 'player', 'One').session;
+    assert.equal(viewFor(saved, rejoined).log.at(-1).id, entry.id);
+    assert(!viewFor(saved, saved.playerAccounts[other.id]).log.some(item => item.id === entry.id));
+    perform(state, player, { ...action, privateRoll: false });
+    const publicEntry = viewFor(state, player).log.at(-1);
+    assert.equal(publicEntry.playerPrivateRoll, undefined);
+    assert(viewFor(state, other).log.some(item => item.id === publicEntry.id));
+  }
+  // Player visibility cannot override a DM-requested blind result.
+  perform(state, dm, { type: 'requestRoll', actorIds: [player.characterId], kind: 'dice',
+    notation: 'd20', secretResult: true });
+  const id = state.rollRequests.at(-1).id;
+  perform(state, player, { type: 'answerRollRequest', requestId: id, privateRoll: false });
+  assert.equal(viewFor(state, player).rollRequests.at(-1).result, undefined);
+});
