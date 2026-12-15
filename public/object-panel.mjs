@@ -179,7 +179,8 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
         ${catalogField('Add equipment', 'addItem', items, { blank: 'Choose item', category: equipmentCategory })}
         ${action('Add to container', 'object-add-loot', { icon: 'plus' })}
       </div>` : ''}
-      <button type="submit" class="button compact">Save object</button>
+      <p class="empty">Ordinary settings save automatically.</p>
+      <button type="submit" class="button compact">Apply linked trigger / durability</button>
       ${feedback()}
     </form>
   </div>`;
