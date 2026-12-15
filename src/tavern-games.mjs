@@ -27,7 +27,7 @@ export function tavernView(state, session, full, visibleIds) {
   return (state.tavernGames??[]).filter(game=>full||(session.role==='player'&&game.players.some(row=>owns(state,session,row))
     &&game.players.every(row=>visibleIds.has(row.actorId)))).map(game=>{
     const mine=game.players.find(row=>owns(state,session,row));
-    const hands=game.type==='cards'&&game.hands?Object.fromEntries(game.players.filter(row=>full||owns(state,session,row))
+    const hands=game.type==='cards'&&game.hands?Object.fromEntries(game.players.filter(row=>owns(state,session,row))
       .map(row=>[row.actorId,game.hands[row.actorId]])):undefined;
     return {id:game.id,mapId:game.mapId,type:game.type,status:game.status,round:game.round,
       players:game.players.map(({actorId,name,accepted,accountId})=>({actorId,name,accepted,npc:!accountId})),

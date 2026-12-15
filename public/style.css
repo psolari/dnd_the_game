@@ -626,3 +626,5 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 }
 
 #game-paused-banner{background:var(--raised);border:1px solid var(--gold);border-radius:7px;padding:8px 12px;color:var(--gold-light);font-weight:600}#game-paused-banner[hidden],#dm-preparation-panel[hidden],#turn-notifications[hidden]{display:none!important}#dm-preparation-panel summary{cursor:pointer;color:var(--gold-light);font-weight:650}#dm-preparation-panel textarea{width:100%;background:var(--input);color:var(--text);border:1px solid var(--edge);padding:7px;resize:vertical}#dm-preparation-panel details details{max-height:260px;overflow:auto} .recap-choice{display:flex;align-items:flex-start;gap:6px;font-size:12px;overflow-wrap:anywhere;margin:5px 0}.recap-choice input{flex:0 0 auto}#turn-notifications [data-turn-label]{font-weight:650;color:var(--gold-light)}
+
+#tavern-panel[hidden]{display:none!important}#tavern-panel summary{cursor:pointer;color:var(--gold-light);font-weight:650}#tavern-panel select{width:100%;min-width:0}#tavern-panel button{white-space:normal}

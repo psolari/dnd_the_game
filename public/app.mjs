@@ -9,6 +9,7 @@ import { createDmScreen } from './dm-screen.mjs';
 import { createClassFeaturePanel } from './class-feature-panel.mjs';
 import { createGrapplePanel } from './grapple-panel.mjs';
 import { createPreparationPanel, createTurnNotification } from './dm-preparation-panel.mjs';
+import { createTavernPanel } from './tavern-panel.mjs';
 import { carryWeaponId } from './weapon-carry.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
@@ -55,6 +56,7 @@ const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { r
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
 const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction });
 const turnNotification = createTurnNotification($('#turn-notifications'));
+const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
 $('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
 const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
@@ -1150,6 +1152,7 @@ function navigateDmTool(key, dc) {
   if (key === 'journal') return journalPanel.show();
   if (['npc','copy','recap'].includes(key)) return preparationPanel.open(key);
   if (key === 'pause') { $('#game-pause').focus(); return; }
+  if (key === 'tavern') return tavernPanel.open();
   if (key === 'sound') { $('#open-sound').click(); return; }
   if (key === 'combat') {
     const control = $('#mode-switch');
@@ -1195,6 +1198,7 @@ function render(combatAnimations = []) {
   $('#game-paused-banner').hidden = !view?.gamePaused;
   turnNotification.update(view,notice);
   preparationPanel.update(view,map);
+  tavernPanel.update(view,map,currentActor()||selectedActor(),combat);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
@@ -1344,6 +1348,7 @@ function leave() {
   grapplePanel.update(null);
   preparationPanel.reset();
   turnNotification.reset();
+  tavernPanel.update(null);
   playerCamera = 'follow';
   preparedSpell = null;
   spellQuery = '';

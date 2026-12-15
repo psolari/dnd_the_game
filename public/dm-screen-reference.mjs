@@ -34,6 +34,7 @@ export const RULES = [
   ['Pause gameplay', 'DM pause freezes player action submissions across all scenes; chat and DM tools remain available, including pending decision resolution. Resume explicitly. This does not pause existing wall-clock audio, light or travel effects.'],
   ['Turn notifications', 'Current and next visible turn indicators follow the permitted initiative order. Optional messages are local and do not repeat on reconnect. Hidden initiative positions are not exposed.'],
   ['Session recap', 'Select retained unrestricted Chronicle events and shared journal entries, then edit the deterministic draft. Save privately to the journal and review before sharing. Private rolls, notes and audience-limited events are excluded.'],
+  ['Tavern activities', 'Optional consensual two-creature recreation outside combat. Dice: three rounds of 2d6, higher wins. Cards: three private cards each, choose simultaneously, compare ranks after both play. Arm wrestling: DM rules or Strength checks. Drinking: requires ale or a tankard, DM roleplay ruling only. No wagers, rewards, item consumption or mechanical penalties. Activities cancel if participants leave reach, visibility or free roam. DM controls NPCs; players accept their own invitations.'],
   ['Encounter difficulty', 'Sum each character’s level-based 2024 XP budget and compare the enemy XP total. No monster-count multiplier. Use the encounter calculator and consider terrain and resources.'],
 ];
 export const TABLE_GUIDE = [

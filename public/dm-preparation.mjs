@@ -23,9 +23,11 @@ export function makeRecap(events,entries) {
 }
 export function turnStatus(view) {
   const c=view?.combat;
-  if(view?.role!=='player'||!view.characterId||!c||!c.activeId||view.characterOutOfPlay)return null;
+  if(view?.role!=='player'||!view.characterId||view.characterOutOfPlay)return null;
+  const context={mapId:view.mapId,actorId:view.characterId};
+  if(!c||!c.activeId)return {...context,key:null,status:null};
   const i=c.order.findIndex(row=>row.id===c.activeId);
-  if(i<0)return null;
+  if(i<0)return {...context,key:null,status:null};
   const upcoming=c.order.length>1&&c.order[(i+1)%c.order.length]?.id===view.characterId;
   return {key:[view.mapId,c.turnId??c.round+':'+c.activeId,view.characterId].join('/'),
     status:c.activeId===view.characterId?'now':upcoming?'next':null, mapId:view.mapId,actorId:view.characterId};

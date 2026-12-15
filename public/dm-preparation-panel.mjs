@@ -51,7 +51,8 @@ export function createPreparationPanel(root,{run,confirmAction}) {
       for(const row of rows){const l=el('label',null,'recap-choice'),n=el('input');n.type='checkbox';n.checked=ids.has(row.id);n.addEventListener('change',()=>n.checked?ids.add(row.id):ids.delete(row.id));l.append(n,el('span',format(row)));list.append(l);}body.append(list);
     }
     pick(events,selection,'Chronicle events',row=>row.text);pick(entries,journalSelection,'Shared journal entries',row=>row.title);
-    button(body,'Build draft',()=>{recap=makeRecap(events.filter(e=>selection.has(e.id)),entries.filter(e=>journalSelection.has(e.id)));render();});
+    button(body,'Refresh available events',()=>render());
+    button(body,'Build draft',()=>{recap=makeRecap((view.recapHistory??[]).filter(e=>selection.has(e.id)),(view.journal??[]).filter(e=>e.shared===true&&journalSelection.has(e.id)));render();});
     const draftBox=el('textarea');draftBox.rows=8;draftBox.maxLength=4000;draftBox.value=recap;draftBox.setAttribute('aria-label','Editable recap');draftBox.addEventListener('input',()=>recap=draftBox.value);body.append(draftBox);
     button(body,'Save private recap to journal',()=>{if(recap.trim())act('saveJournalEntry',{category:'note',title:'Session recap',body:recap.trim(),location:null},()=>{recap='';selection.clear();journalSelection.clear();});});
   }
