@@ -976,3 +976,65 @@ test('editable sheets and map lighting survive a restart and respect seat permis
   assert.equal(mapIn(saved, mapId).lighting, 'dusk');
   assert.deepEqual(mapIn(saved, mapId).roofOverrides, { '3,4': 'cover' });
 });
+
+
+test('secret dice and blind requests are filtered from HTTP and SSE until explicitly revealed', { timeout: 20000 }, async t => {
+  const temp = await mkdtemp(join(tmpdir(), 'tablebound-secret-rolls-'));
+  const saveFile = join(temp, 'campaign.json');
+  let server;
+  let events;
+  t.after(async () => {
+    await events?.close();
+    await server?.stop();
+    await rm(temp, { recursive: true, force: true });
+  });
+  server = await startServer(saveFile);
+  const anon = api(server.base);
+  const dmSession = await anon.join('dm', 'Guide', dmCode);
+  const playerSession = await anon.join('player', 'One', playerCode);
+  const otherSession = await anon.join('player', 'Two', playerCode);
+  let dm = api(server.base, dmSession.token);
+  let player = api(server.base, playerSession.token);
+  let other = api(server.base, otherSession.token);
+  const created = await player.action('createCharacter', { name: 'Mira', classId: 'wizard' });
+  await other.action('createCharacter', { name: 'Pip', classId: 'fighter' });
+  events = await openEvents(server.base, playerSession.token);
+  await events.next();
+  const secret = (await dm.action('roll', { notation: '2d6+3', label: 'Sentry secret', secret: true })).log.at(-1);
+  assert.equal(secret.secretRoll.revealed, false);
+  assert(!(await events.next()).log.some(entry => entry.id === secret.id));
+  assert(!(await player.state()).log.some(entry => entry.id === secret.id));
+  const request = (await dm.action('requestRoll', { actorIds: [created.characterId], kind: 'dice', notation: '1d2+14', dc: 15,
+    privateDc: true, secretResult: true })).rollRequests.at(-1);
+  assert.equal((await events.next()).rollRequests.at(-1).status, 'pending');
+  const resolved = await player.action('answerRollRequest', { requestId: request.id });
+  assert.equal(resolved.rollRequests.at(-1).status, 'resolved');
+  assert.equal(resolved.rollRequests.at(-1).result, undefined);
+  const streamed = await events.next();
+  assert.equal(streamed.rollRequests.at(-1).result, undefined);
+  const privateEvent = (await dm.state()).log.at(-1);
+  assert(!streamed.log.some(entry => entry.id === privateEvent.id));
+  assert(!(await other.state()).log.some(entry => entry.id === privateEvent.id));
+  await events.close();
+  events = undefined;
+  await server.stop();
+  server = await startServer(saveFile);
+  dm = api(server.base, dmSession.token);
+  player = api(server.base, playerSession.token);
+  other = api(server.base, otherSession.token);
+  assert.equal((await player.state()).rollRequests.at(-1).result, undefined);
+  assert(!(await player.state()).log.some(entry => entry.id === secret.id || entry.id === privateEvent.id));
+  events = await openEvents(server.base, playerSession.token);
+  await events.next();
+  await dm.action('revealSecretRoll', { entryId: secret.id });
+  const revealed = (await events.next()).log.at(-1);
+  assert.deepEqual(revealed.dice, secret.dice);
+  assert((await other.state()).log.some(entry => entry.id === revealed.id));
+  await dm.action('revealRequestedRoll', { requestId: request.id });
+  const last = await events.next();
+  assert([15, 16].includes(last.rollRequests.at(-1).result.total));
+  assert.equal(last.rollRequests.at(-1).result.passed, undefined);
+  assert.equal(last.log.at(-1).dice.summary, undefined);
+  assert(!(await other.state()).log.some(entry => entry.id === last.log.at(-1).id));
+  await dm.action('revealRequestedRoll', { requestId: request.id }, [409]);
+});
