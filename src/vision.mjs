@@ -88,6 +88,62 @@ function prepareSight(map, actors) {
   return { options, obstacles, sources, ambient, airspace, ...lightField(map, sources, ambient, obstacles, airspace) };
 }
 
+// Stealth uses physical lighting even when the DM shows the full board.
+export function creaturePerception(map, actors) {
+  const { light, ambient, obstacles, revealing, sources } = prepareSight(map, actors);
+  const airspace = describeAirspace(map);
+  return {
+    obscured(actor) {
+      return spaceTiles(actor).every(tile => {
+        if (!isAirborne(actor)) return light[index(map, tile.x, tile.y)] === SIGHT.unseen;
+        const point = { ...tile, altitude: actor.altitude };
+        return ambient === SIGHT.unseen && !sources.some(source => source.dim > 0
+          && rangeBetween(map, source, point) <= source.dim && inLightCone(source, tile.x, tile.y)
+          && trace(map, obstacles, source, point, airspace));
+      });
+    },
+    observe(observer, actor) {
+      const sight = characterVision(observer);
+      if (sight.unconscious) return SIGHT.unseen;
+      let best = SIGHT.unseen;
+      for (const tile of spaceTiles(actor)) {
+        if (!within(map, tile.x, tile.y)) continue;
+        const target = { ...tile, altitude: actor.altitude };
+        let reach = Infinity;
+        for (const origin of spaceTiles(observer)) {
+          const from = { ...origin, altitude: observer.altitude, seatedAt: observer.seatedAt };
+          const distance = rangeBetween(map, from, target);
+          if (distance < reach && trace(map, obstacles, from, target, airspace)) reach = distance;
+        }
+        if (!Number.isFinite(reach)) continue;
+        if ((sight.blindsight > 0 && reach <= sight.blindsight) || (!sight.blinded && sight.truesight > 0 && reach <= sight.truesight)) {
+          return SIGHT.bright;
+        }
+        if (sight.blinded) continue;
+        const at = index(map, tile.x, tile.y);
+        let illumination = light[at], exposed = revealing[at];
+        if (isAirborne(actor)) {
+          illumination = ambient;
+          exposed = false;
+          for (const source of sources) {
+            const distance = rangeBetween(map, source, target);
+            if (distance > source.dim || !inLightCone(source, tile.x, tile.y) || !trace(map, obstacles, source, target, airspace)) continue;
+            const bright = distance <= source.bright && source.bright > 0;
+            illumination = Math.max(illumination, bright ? SIGHT.bright : SIGHT.dim);
+            exposed ||= bright && source.revealsInvisible;
+          }
+        }
+        if (actor.conditions?.includes('invisible') && !exposed) continue;
+        const darkvision = sight.darkvision > 0 && reach <= sight.darkvision;
+        const quality = darkvision ? (illumination ? SIGHT.bright : SIGHT.dim) : illumination;
+        best = Math.max(best, quality);
+        if (best === SIGHT.bright) break;
+      }
+      return best;
+    },
+  };
+}
+
 export function computeVisibility(map, actor, actors = [], scene = prepareSight(map, actors)) {
   const { options, obstacles, light, revealing, sources, ambient } = scene;
   const levels = new Uint8Array(map.width * map.height);

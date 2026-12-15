@@ -239,6 +239,7 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .active-actor { display: flex; align-items: center; gap: 7px; margin-right: auto; padding-inline: 3px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .active-actor strong { color: var(--text); }
 .active-actor svg { color: var(--gold); }
+.stealth-status { border: 1px solid #6d5c83; border-radius: 12px; padding: 2px 7px; color: #e4d5f6; white-space: nowrap; }
 .action-buttons { display: flex; justify-content: end; gap: 4px; flex-wrap: wrap; }
 .action-buttons .button.compact { padding: 4px 7px; min-height: 26px; font-size: 10px; }
 .action-buttons .button svg { width: 13px; height: 13px; }

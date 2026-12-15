@@ -189,7 +189,8 @@ function d20(modifier, advantage = 'normal', actor, label) {
 export function initiativeRoll(actor) {
   const alert = actor.originFeatId === 'alert' ? actor.proficiency : 0;
   const modifier = actor.sheetOverrides?.initiative ?? modifierFor(actor, 'dex') + alert;
-  return d20(modifier, 'normal', actor, 'Initiative');
+  const advantage = actor.stealth || actor.conditions?.includes('invisible') ? 'advantage' : 'normal';
+  return d20(modifier, advantage, actor, 'Initiative');
 }
 
 export function initiative(actor) {
@@ -226,22 +227,31 @@ export function heavyArmor(actor) { return byId.armor.get(actor.armorId)?.group 
 export function isRaging(actor) { return rageActive(actor, heavyArmor(actor)); }
 export function canRage(actor) { return rageAllowed(actor, heavyArmor(actor)); }
 
+function checkModifier(actor, id, skill, save) {
+  const explicit = save ? actor.saveBonuses?.[id] : actor.skillBonuses?.[skill];
+  if (Number.isFinite(explicit)) return explicit;
+  const trained = save ? actor.saveIds?.includes(id) : actor.skillIds?.includes(skill);
+  const expert = !save && actor.expertiseIds?.includes(skill);
+  const bonus = expert ? actor.proficiency * 2 : trained ? actor.proficiency : 0;
+  return modifierFor(actor, id) + (bonus || 0);
+}
+
+export function passivePerception(actor, dim) {
+  return 10 + checkModifier(actor, 'wis', 'perception', false) - (dim ? 5 : 0);
+}
+
 export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal', dc } = {}, { cover, disadvantage } = {}) {
   const relevantSkill = byId.skills.get(skill);
   const id = String(relevantSkill?.ability ?? ability ?? 'str').toLowerCase();
   if ((skill && !relevantSkill) || !byId.abilities.has(id)) throw new Error('Choose a valid ability or skill.');
 
-  const explicit = save ? actor.saveBonuses?.[id] : actor.skillBonuses?.[skill];
-  const trained = save ? actor.saveIds?.includes(id) : actor.skillIds?.includes(skill);
-  const expert = !save && actor.expertiseIds?.includes(skill);
-  const bonus = expert ? actor.proficiency * 2 : trained ? actor.proficiency : 0;
   const impediment = (skill === 'stealth' && byId.armor.get(actor.armorId)?.stealthDisadvantage)
     || (['str', 'dex'].includes(id) && impairedByArmor(actor));
   const positive = advantageValue(advantage) > 0 || (id === 'str' && isRaging(actor));
   const negative = Boolean(disadvantage || impediment) || advantageValue(advantage) < 0;
   const adjusted = Number(positive) - Number(negative);
   const label = save ? `${id.toUpperCase()} save` : relevantSkill?.name ?? `${id.toUpperCase()} check`;
-  const base = Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0);
+  const base = checkModifier(actor, id, skill, save);
   const coverBonus = save && id === 'dex' ? (COVER_BONUSES[cover] ?? 0) : 0;
   return bardicTest(actor, d20(base + coverBonus, adjusted, actor, label), dc, label);
 }

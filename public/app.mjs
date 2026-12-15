@@ -690,8 +690,11 @@ function renderActors() {
     <div class="button-row">
       ${action('Relocate', 'map-tool', { value: 'relocate', active: tool === 'relocate', icon: 'compass' })}
       ${action('Long rest', 'rest', { value: actor.id, icon: 'shield' })}
+      ${actor.stealth ? action('End hiding', 'reveal-stealth', { value: actor.id, icon: 'eye' })
+        : actor.hp > 0 ? action('Allow Hide attempt', 'allow-hide', { value: actor.id, icon: 'eye' }) : ''}
       ${actor.kind !== 'player' ? action('Remove', 'delete-actor', { value: actor.id, variant: 'danger' }) : ''}
     </div>
+    ${actor.stealth ? `<p class="empty">Hiding · Search DC ${escape(actor.stealth.dc)}</p>` : ''}
     ${actor.kind === 'player' ? `<form data-form="award-xp" class="form-stack">${field('Award XP', '<input name="amount" type="number" min="1" max="100000" required value="100">')}<button class="button ghost compact" type="submit">Award experience</button>${feedback()}</form>` : ''}
     <form data-form="give-item" class="form-stack">${catalogField('Give item', 'itemId', items, { blank: 'Choose item', category: equipmentCategory })}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
     ${renderOutOfPlayCharacters()}
@@ -1112,9 +1115,18 @@ function renderMapControls(combatAnimations = []) {
   else if (combat) hud.innerHTML = `${icon('swords')}<span><strong>Encounter</strong> · Waiting for your turn</span>`;
   else if (actor) hud.innerHTML = `${actorIcon(actor)}<span><strong>${escape(actor.name)}</strong> · ${isDM() ? 'Piloting' : 'Free roam'}</span>`;
   else hud.innerHTML = `${icon('compass')}<span>${isDM() ? 'Dungeon Master' : 'Campaign table'}</span>`;
+  if (actor?.stealth && !preview && !travelling) {
+    hud.insertAdjacentHTML('beforeend', `<span class="stealth-status">Hiding · DC ${escape(actor.stealth.dc)}</span>`);
+  }
 
   const buttons = [];
   if (ownTurn && actor.hp > 0) for (const combatAction of ['dash', 'disengage', 'dodge']) buttons.push(action(title(combatAction), 'combat-action', { value: combatAction, disabled: !combat.action }));
+  if (actor?.hp > 0 && actor.mapId === map?.id && !inMapEditor()) {
+    const disabled = Boolean(combat && (!ownTurn || !combat.action || combat.reaction));
+    buttons.push(actor.stealth ? action('Reveal yourself', 'reveal-stealth', { value: actor.id, icon: 'eye' })
+      : action('Hide', 'hide', { icon: 'eye', disabled }));
+    buttons.push(action('Search', 'object-survey', { icon: 'eye', disabled }));
+  }
   if (actor?.conditions?.includes('prone') && (!combat || ownTurn) && actor.hp > 0) buttons.push(action('Stand', 'stand'));
   if (ownTurn && actor.hp === 0 && !actor.deathSaves?.dead && !actor.deathSaves?.stable) buttons.push(action('Death save', 'death-save', { icon: 'die' }));
   if (isDM() && actor?.attacks?.length > 1) buttons.push(`<select id="attack-choice" aria-label="Attack">${actor.attacks.map((attack) => option(attack.id, attack.name, selectedAttack || actor.attacks[0].id)).join('')}</select>`);
@@ -2070,6 +2082,8 @@ document.addEventListener('click', async (event) => {
   if (command === 'object-approach') propUse('use');
   if (command === 'object-take-one') propUse('take', value);
   if (command === 'object-survey') run('searchObjects', { actorId: currentActor()?.id });
+  if (command === 'hide' || command === 'allow-hide') run('hide', { actorId: value || currentActor()?.id, override: command === 'allow-hide' });
+  if (command === 'reveal-stealth') run('revealStealth', { actorId: value });
   if (command === 'object-stand') run('standFromSeat', { actorId: currentActor()?.id });
   if (command === 'show-nearby') {
     if (isDM()) notice('Click an object on the map while piloting.');
