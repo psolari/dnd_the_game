@@ -26,7 +26,7 @@ import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurnin
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
 import { endHiding, HIDE_DC, stealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
-import { canMoveProp, propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
+import { canDamageProp, canMoveProp, propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
@@ -329,7 +329,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
         id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
-        ...lockView(object,viewer), ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
+        ...lockView(object,viewer), ...(object.destroyed === true ? { destroyed: true } : {}), ...(object.durability && !object.destroyed ? { damaged: object.durability.hp < object.durability.maxHp } : {}), ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}), canUse: !object.destroyed && !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
         ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
@@ -2651,6 +2651,7 @@ const sharedActions = {
     const object = visibleObject(state, map, session, data.objectId);
     const definition = propType(object.type);
     const type = definition?.interaction;
+    requireGame(!object.destroyed, 'This object is destroyed.', 409);
     requireGame(type || object.trigger?.event === 'use'||object.placementPuzzle, 'This object is scenery.', 409);
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
@@ -3335,6 +3336,20 @@ const dmActions = {
       Object.assign(next, coordinates(map, data.x ?? object.x, data.y ?? object.y));
       next.rotation = integer(data.rotation ?? object.rotation, 0, 3, 'Rotation');
     }
+    if (data.durability !== undefined) {
+      requireGame(data.durability === null || canDamageProp(object), 'Only ordinary solid scenery without special interactions can be destructible.');
+      if (data.durability === null) {
+        delete next.durability;
+        delete next.destroyed;
+      } else {
+        const maxHp = integer(data.durability.maxHp, 1, 1000, 'Object maximum HP');
+        const hp = integer(data.durability.hp, 0, maxHp, 'Object current HP');
+        const ac = integer(data.durability.ac, 1, 40, 'Object Armor Class');
+        requireGame(hp > 0 || !state.actors.some(actor => actor.seatedAt === object.id), 'Clear the occupant before destroying the object.', 409);
+        next.durability = { hp, maxHp, ac };
+        next.destroyed = hp === 0;
+      }
+    }
     if (data.movable !== undefined) {
       requireGame(typeof data.movable === 'boolean' && (!data.movable || canMoveProp(object)), 'Only eligible furniture and storage can be made moveable.');
       next.movable = data.movable;
@@ -3372,6 +3387,7 @@ const dmActions = {
       requireGame(['party', 'actor'].includes(data.travelScope), 'Choose who can travel through this passage.');
       next.travelScope = data.travelScope;
     }
+    requireGame(!next.durability || canDamageProp(next), 'Disable destructibility before configuring a puzzle or trigger on this object.');
     if (next.locked) next.open = false;
     if (next.light && (changesPosition || next.lit !== object.lit)) {
       next.light = { ...next.light, rotation: next.rotation };
