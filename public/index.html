@@ -37,6 +37,7 @@
       <button type="button" id="open-journal" class="button ghost compact" aria-label="Campaign journal" hidden><span data-icon="book" aria-hidden="true"></span> Journal</button>
       <button type="button" id="open-dm-screen" class="button ghost compact" aria-controls="dm-screen" aria-expanded="false" hidden>DM screen</button>
       <button type="button" id="open-sound" class="button ghost compact" aria-haspopup="dialog" hidden>Sound</button>
+      <button type="button" id="open-campaign-settings" class="button ghost compact" aria-haspopup="dialog" hidden>Campaign settings</button>
       <a id="open-accounts" class="button ghost compact" href="/admin" hidden>Accounts</a>
       <button type="button" id="session-control" class="button ghost compact"><span data-icon="users" aria-hidden="true"></span> <span id="session-label">Join table</span></button>
     </div>
@@ -144,7 +145,7 @@
         </details>
         <section class="reaction-prompt" id="reaction-prompt" aria-label="Combat reaction" hidden></section>
         <div class="play-footer">
-          <details id="chronicle" class="chronicle">
+          <details id="chronicle" class="chronicle" open>
             <summary><span data-icon="book" aria-hidden="true"></span> Chronicle <span id="chat-unread" class="chat-unread" hidden></span></summary>
             <div id="log" class="log" role="log" aria-live="polite"><p class="empty">Session actions and chat appear here.</p></div>
             <form id="chat-form" class="chat-form" hidden>
@@ -167,6 +168,15 @@
       <div class="button-row"><button type="button" class="button ghost compact" id="reading-journal">View in journal</button><button type="button" class="button compact" id="share-reading">Share with party</button></div>
       <span data-form-feedback role="status"></span>
     </footer>
+  </dialog>
+  <dialog id="campaign-settings-dialog" class="dialog" aria-labelledby="campaign-settings-title">
+    <div class="dialog-heading"><h2 id="campaign-settings-title">Campaign settings</h2>
+      <form method="dialog"><button type="submit" class="icon-button" aria-label="Close campaign settings"><span data-icon="x" aria-hidden="true"></span></button></form></div>
+    <form data-form="campaign-name" class="form-stack">
+      <label class="field"><span>Campaign name</span><input name="name" maxlength="50" required></label>
+      <button type="submit" class="button compact">Rename campaign</button>
+      <p class="form-feedback" data-form-feedback role="status"></p>
+    </form>
   </dialog>
   <dialog id="journal-dialog" class="dialog journal-dialog" aria-labelledby="journal-title"></dialog>
   <dialog id="sound-dialog" class="dialog sound-dialog" aria-labelledby="sound-title"></dialog>
