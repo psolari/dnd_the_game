@@ -63,6 +63,15 @@
             <button class="die-button" type="button" data-roll="d4">d4</button><button class="die-button" type="button" data-roll="d6">d6</button><button class="die-button" type="button" data-roll="d8">d8</button><button class="die-button" type="button" data-roll="d10">d10</button><button class="die-button" type="button" data-roll="d12">d12</button><button class="die-button" type="button" data-roll="d20">d20</button>
           </div>
         </section>
+        <section id="secret-roll-controls" class="panel-section" aria-label="Secret rolls" hidden>
+          <div class="section-heading"><h2>Secret rolls</h2></div>
+          <label class="roll-request-checkbox"><input type="checkbox" id="secret-roll-mode" autocomplete="off"> DM-only dice and sheet checks</label>
+          <p class="empty">Turn off to roll publicly. Reveal recorded rolls from the recent history.</p>
+          <details data-secret-history>
+            <summary>Secret roll history <span class="section-count" data-secret-count></span></summary>
+            <div data-secret-list class="roll-request-list"></div>
+          </details>
+        </section>
         <section id="roll-request-panel" class="panel-section" aria-label="Roll requests" hidden></section>
       </aside>
       <section class="play-column" aria-label="Map and action bar">

@@ -11,3 +11,9 @@
 .roll-request-card strong { color: var(--gold-light); }
 .roll-request-card p { margin: 0; }
 .roll-request-result { color: var(--green); font-weight: 650; }
+
+#secret-roll-controls[hidden] { display: none !important; }
+#secret-roll-controls details { margin-top: 8px; }
+#secret-roll-controls summary { cursor: pointer; color: var(--gold-light); font-size: 12px; font-weight: 650; }
+#secret-roll-controls [data-secret-list] { max-height: 19rem; overflow-y: auto; }
+#secret-roll-controls [data-secret-count] { display: inline-block; margin-left: 4px; font-weight: 400; }
