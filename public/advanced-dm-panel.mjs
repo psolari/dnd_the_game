@@ -2,7 +2,7 @@ import { propType } from './prop-catalog.mjs';
 const conditions=['blinded','charmed','deafened','frightened','incapacitated','invisible','paralyzed','petrified','poisoned','prone','restrained','stunned','unconscious'];
 const types=['acid','bludgeoning','cold','fire','force','lightning','necrotic','piercing','poison','psychic','radiant','slashing','thunder','untyped'];
 const abilities=['str','dex','con','int','wis','cha'];
-export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId}){
+export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId,objectId}){
   const paragraph=s=>body.append(el('p',s,'empty'));
   const pick=(label,rows,value='')=>{
     const wrap=el('label',null,'field');wrap.append(el('span',label));const n=el('select');
@@ -69,7 +69,7 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
     const order=Array.from({length:8},(_,i)=>pick('Switch '+(i+1),[['','None'],...levers.map(o=>[o.id,o.name])]));
     const failure=pick('Wrong sequence effect target',[['','None'],...objects.map(o=>[o.id,o.name])]);
     const action=pick('Wrong sequence effect',[['close','Close'],['open','Open'],['toggle','Toggle'],['hide','Hide'],['reveal','Reveal'],['arm','Arm'],['disarm','Disarm'],['reset','Reset']],'reset');
-    source.addEventListener('change',()=>{const o=sources.find(o=>o.id===source.value);item.value=o?.placementPuzzle?.itemId??'';check.checked=o?.placementPuzzle?.consume??false;order.forEach((n,i)=>n.value=o?.switchPuzzle?.order[i]??'');failure.value=o?.switchPuzzle?.failureEffects?.[0]?.targetId??'';action.value=o?.switchPuzzle?.failureEffects?.[0]?.action??'reset';});
+    const fillSource=()=>{const o=sources.find(o=>o.id===source.value);item.value=o?.placementPuzzle?.itemId??'';check.checked=o?.placementPuzzle?.consume??false;order.forEach((n,i)=>n.value=o?.switchPuzzle?.order[i]??'');failure.value=o?.switchPuzzle?.failureEffects?.[0]?.targetId??'';action.value=o?.switchPuzzle?.failureEffects?.[0]?.action??'reset';};source.addEventListener('change',fillSource);if(sources.some(o=>o.id===objectId)){source.value=objectId;fillSource();}
     button(body,'Save switch sequence',()=>act('configureSwitchPuzzle',{mapId:map.id,objectId:source.value,order:order.map(n=>n.value).filter(Boolean),failureEffects:failure.value?[{targetId:failure.value,action:action.value}]:[]}),wait||!map);
     button(body,'Reset selected puzzle',()=>act('resetPuzzle',{mapId:map.id,objectId:source.value}),wait||!map);
     button(body,'Remove selected puzzle',()=>{const o=sources.find(o=>o.id===source.value);if(o)act(o.trigger.event==='place'?'configurePlacementPuzzle':'configureSwitchPuzzle',{mapId:map.id,objectId:o.id,enabled:false});},wait||!map);
@@ -88,7 +88,7 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
     const label=field(body,'Key name','Iron key',()=>{},{max:60});
     const code=field(body,'Secret combination','',()=>{},{max:64,type:'password'});code.autocomplete='off';
     const check=el('input');check.type='checkbox';check.checked=true;const wrap=el('label',null,'recap-choice');wrap.append(check,el('span','Allow normal lock checks'));body.append(wrap);
-    object.addEventListener('change',()=>{const o=fixtures.find(o=>o.id===object.value);mode.value=o?.specialLock?.mode??'none';label.value=o?.specialLock?.label??'Iron key';code.value=o?.specialLock?.code??'';check.checked=o?.specialLock?.pickAllowed??true;});
+    const fillLock=()=>{const o=fixtures.find(o=>o.id===object.value);mode.value=o?.specialLock?.mode??'none';label.value=o?.specialLock?.label??'Iron key';code.value=o?.specialLock?.code??'';check.checked=o?.specialLock?.pickAllowed??true;};object.addEventListener('change',fillLock);if(fixtures.some(o=>o.id===objectId)){object.value=objectId;fillLock();}
     button(body,'Save lock configuration',()=>act('configureSpecialLock',{mapId:map.id,objectId:object.value,mode:mode.value,label:label.value,code:code.value,pickAllowed:check.checked}),wait||!map);
     const actor=pick('Give key to',actorOptions);
     button(body,'Grant matching key',()=>act('grantLockKey',{mapId:map.id,objectId:object.value,actorId:actor.value}),wait||!map);
@@ -103,18 +103,18 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
     const monster=field(body,'Creature catalog ID','mimic',()=>{},{max:100});
     const mimicName=field(body,'Creature name (optional)','',()=>{},{max:48});
     const event=pick('Reveal event',[['use','When interacted with'],['manual','Linked trigger or DM reveal']],'use');
-    disguise.addEventListener('change',()=>{const m=disguises.find(o=>o.id===disguise.value)?.mimic;monster.value=m?.monsterId??'mimic';mimicName.value=m?.name??'';event.value=m?.event??'use';});
+    const fillDisguise=()=>{const m=disguises.find(o=>o.id===disguise.value)?.mimic;monster.value=m?.monsterId??'mimic';mimicName.value=m?.name??'';event.value=m?.event??'use';};disguise.addEventListener('change',fillDisguise);if(disguises.some(o=>o.id===objectId)){disguise.value=objectId;fillDisguise();}
     button(body,'Configure disguised creature',()=>act('configureMimic',{mapId:map.id,objectId:disguise.value,monsterId:monster.value,name:mimicName.value,event:event.value}),wait||!map);
     button(body,'Remove disguise configuration',()=>act('configureMimic',{mapId:map.id,objectId:disguise.value,enabled:false}),wait||!map);
     button(body,'Reveal creature now',()=>confirmed('Reveal disguised creature?','Reveal','Replace this empty container with the configured creature. No automatic attack or loot.', 'revealMimic',{mapId:map.id,objectId:disguise.value}),wait||!map);
     paragraph('Conceal a loot container as a discoverable compartment, or configure a stone/secret door as an illusory wall. Existing object editor defines compartment contents. Players search nearby; a successful Perception check reveals the compartment or opens the illusion.');
     const containers=(map?.objects??[]).filter(o=>propType(o.type)?.interaction==='loot');
     const container=pick('Compartment',[['','Choose container'],...containers.map(o=>[o.id,o.name])]);
-    const dc=numeric('Compartment discovery DC',13,1,40);
+    const dc=numeric('Compartment discovery DC',13,1,40);if(containers.some(o=>o.id===objectId))container.value=objectId;
     button(body,'Conceal compartment',()=>act('configureCompartment',{mapId:map.id,objectId:container.value,dc:Number(dc.value),enabled:true}),wait||!map);
     button(body,'Reveal compartment',()=>act('configureCompartment',{mapId:map.id,objectId:container.value,dc:Number(dc.value),enabled:false}),wait||!map);
     const wall=pick('Stone or secret door',[['','Choose wall'],...(map?.objects??[]).filter(o=>['stone-door','secret-door'].includes(o.type)).map(o=>[o.id,o.name])]);
-    const wallDc=numeric('Illusion discovery DC',13,1,40);
+    const wallDc=numeric('Illusion discovery DC',13,1,40);if([...wall.options].some(o=>o.value===objectId))wall.value=objectId;
     for(const [mode,name] of [['conceal','Conceal as illusory wall'],['reveal','Reveal illusion'],['remove','Remove illusion configuration']])button(body,name,()=>act('configureIllusion',{mapId:map.id,objectId:wall.value,dc:Number(wallDc.value),mode}),wait||!map);
     return;
   }
