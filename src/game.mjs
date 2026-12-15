@@ -10,6 +10,7 @@ import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
 import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
 import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
+import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
@@ -270,7 +271,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
-        id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on,
+        id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
+        ...lockView(object,viewer), ...(object.illusion&&!object.illusionRevealed?{concealedWall:true}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
       };
@@ -2168,9 +2170,9 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     useObjectAction(state, actor);
     const roll = rules.abilityCheck(actor, { skill: 'perception' });
-    const discovered = (map.objects ?? []).filter(object => object.hidden && object.discoverable
+    const discovered = (map.objects ?? []).filter(object => ((object.hidden && object.discoverable)||(object.illusion&&!object.illusionRevealed))
       && canReachObject(map, actor, object, 10) && propTiles(object).some(tile => playerCanSee(state, session, map, tile)) && roll.total >= object.dc);
-    for (const object of discovered) object.hidden = false;
+    for (const object of discovered) {object.hidden=false;if(object.illusion){object.illusionRevealed=true;object.open=true;object.locked=false;}}
     const summary = discovered.length ? `Found ${discovered.map(object => object.name).join(', ')}.` : 'Found nothing concealed nearby.';
     tell(state, `${actor.name} searches nearby. ${summary}`, 'dice', actor.hidden ? session.id : null,
       diceEvent(`${actor.name} · Search`, roll, { summary }));
@@ -2187,6 +2189,7 @@ const sharedActions = {
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
     const action = data.action ?? 'use';
+    requireGame(!object.illusion||object.illusionRevealed,'This appears to be a solid wall.',409);
     const privateTo = object.hidden || actor.hidden ? session.id : null;
     const fireTrigger = () => fireObjectTrigger(state, map, object, 'use');
 
@@ -2289,7 +2292,14 @@ const sharedActions = {
     }
 
     useObjectAction(state, actor);
+    if (['door','loot'].includes(type)&&['use-key','combination'].includes(action)) {
+      const success=trySpecialLock(actor,object,action,data.code,requireGame);
+      if(success)object.locked=false;
+      const entry=tell(state,success?actor.name+' unlocks '+object.name+'.':actor.name+' cannot unlock '+object.name+'.','system',privateTo);entry.sightActors=[actor.id];
+      return;
+    }
     if (['door', 'loot'].includes(type) && action === 'unlock') {
+      requireGame(!object.specialLock||object.specialLock.pickAllowed,'This lock requires its key or combination.',409);
       requireGame(object.locked, 'This object is already unlocked.', 409);
       const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand', dc: object.dc });
       const success = roll.total >= object.dc;
@@ -2299,6 +2309,7 @@ const sharedActions = {
       return;
     }
     if (['door', 'loot'].includes(type) && action === 'use') {
+      requireGame(!object.illusion,'The illusion has dissipated.',409);
       requireGame(!object.locked || object.open, 'It is locked. Try to unlock it first.', 409);
       const open = !object.open;
       if (type === 'door') toggleDoor(state, map, object, open);
@@ -2509,6 +2520,10 @@ const sharedActions = {
 };
 
 const dmActions = {
+  configureSpecialLock(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(['door','loot'].includes(propType(object.type)?.interaction)&&!object.illusion,'Choose a door or container.');requireGame(data.mode==='none'||!object.open||propType(object.type)?.interaction!=='door'||canCloseDoor(state,map,object),'Clear the doorway first.',409);configureLock(object,data,requireGame);},
+  grantLockKey(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId),actor=findActor(state,data.actorId);return grantKey(actor,object,requireGame);},
+  configureCompartment(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(propType(object.type)?.interaction==='loot','Choose a container.');requireGame(typeof data.enabled==='boolean','Choose conceal or reveal.');object.hidden=data.enabled;object.discoverable=data.enabled;object.dc=integer(data.dc,1,40,'Discovery DC');if(data.enabled)object.open=false;},
+  configureIllusion(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.type==='secret-door'||object.type==='stone-door','Choose a stone or secret door.');requireGame(['conceal','reveal','remove'].includes(data.mode),'Choose an illusion mode.');if(data.mode==='remove'){delete object.illusion;delete object.illusionRevealed;return;}requireGame(data.mode==='reveal'||canCloseDoor(state,map,object),'Clear the wall footprint first.',409);object.illusion=true;object.illusionRevealed=data.mode==='reveal';object.hidden=false;object.open=object.illusionRevealed;object.locked=false;delete object.specialLock;object.dc=integer(data.dc,1,40,'Discovery DC');},
   addTimedCondition(state,_session,data){addEffect(state,data,{requireGame,conditions:CONDITIONS,encounterAt});},
   editTimedCondition(state,_session,data){const row=state.timedConditions?.find(e=>e.id===data.effectId);requireGame(row&&['turn','round'].includes(row.duration),'Choose a timed condition.',404);row.remaining=integer(data.count,1,100,'Remaining duration');},
   removeTimedCondition(state,_session,data){requireGame(removeEffect(state,data.effectId),'Condition effect not found.',404);},
@@ -2772,6 +2787,7 @@ const dmActions = {
     const id = randomUUID();
     const object = source ? { ...structuredClone(source), id, x, y, rotation }
       : standardObject(id, type, x, y, { rotation });
+    if (source) renewLock(object);
     if (object.targetStairId) {
       delete object.targetMapId;
       delete object.targetPoint;

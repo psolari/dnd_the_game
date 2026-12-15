@@ -1543,7 +1543,8 @@ async function propUse(command, itemId) {
   } else if (propDistance(actor, object, viewedMap()) > 5) {
     await run('approachObject', { actorId: actor.id, objectId: object.id });
   } else {
-    await run('interactObject', { actorId: actor.id, objectId: object.id, action: command, itemId });
+    const code=command==='combination'?$('#lock-combination')?.value:undefined;
+    await run('interactObject', { actorId: actor.id, objectId: object.id, action: command, itemId, code });
   }
 }
 

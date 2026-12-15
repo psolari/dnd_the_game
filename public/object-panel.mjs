@@ -20,9 +20,12 @@ export function itemUseLabel(item) {
 
 export function objectUseLabel(object, actor) {
   const definition = propType(object.type);
+  if(object.concealedWall||object.illusion&&!object.illusionRevealed||object.illusionRevealed)return [];
   const switchReady = object.canActivate || object.trigger?.event === 'use' && !object.triggerFired;
   switch (definition?.interaction) {
     case 'door': case 'loot':
+      if(object.locked&&(object.lockMode==='key'||object.specialLock?.mode==='key'))return ['Use key','use-key'];
+      if(object.locked&&(object.lockMode==='combination'||object.specialLock?.mode==='combination'))return ['Enter combination','combination'];
       return object.locked ? ['Try lock', 'unlock'] : [object.open ? 'Close' : 'Open', 'use'];
     case 'seat':
       if (actor?.seatedAt === object.id && (actor.lyingDown || !definition.sleepSurface)) {
@@ -197,7 +200,9 @@ export function renderPropFocus(object, actor, ui, map) {
   </div>
   <div class="object-focus-actions">
     ${distance > 5 ? action('Approach', 'object-approach', { icon: 'arrow', variant: 'primary' }) : ''}
+    ${usable && command==='combination' ? '<label class="field"><span>Combination</span><input id="lock-combination" type="password" maxlength="64" autocomplete="off"></label>' : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
+    ${usable && object.locked && (object.lockMode||object.specialLock) && (object.canPickLock||object.specialLock?.pickAllowed) ? action('Try lock','object-use',{value:'unlock'}) : ''}
     ${usable && verb ? '<kbd>E</kbd>' : ''}
     ${usable && definition.sleepSurface && actor.seatedAt !== object.id ? action('Sit', 'object-use', { value: 'use' }) : ''}
     ${usable && command === 'lie-down' && actor.seatedAt === object.id ? action('Stand up', 'object-use', { value: 'stand' }) : ''}

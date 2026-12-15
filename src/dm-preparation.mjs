@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { storeyOf, storeysOf } from '../public/storeys.mjs';
+import { renewLock } from './special-locks.mjs';
 
 // Copy a static floor group without actors, exploration, journal, combat or undo history.
 export function duplicateScene(state, sourceId, name, requireGame, makeId = randomUUID) {
@@ -23,6 +24,7 @@ export function duplicateScene(state, sourceId, name, requireGame, makeId = rand
     const localIds = new Set((original.objects ?? []).map(object => object.id));
     for (const object of map.objects ?? []) {
       object.id = objectIds.get(object.id);
+      renewLock(object);
       if (object.linkId) {
         if (localIds.has(object.linkId)) object.linkId = objectIds.get(object.linkId);
         else delete object.linkId;
