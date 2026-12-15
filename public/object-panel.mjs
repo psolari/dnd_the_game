@@ -1,4 +1,4 @@
-import { PROP_CATALOG, PROP_CATEGORIES, canMoveProp, propSize, propTiles, propType } from './prop-catalog.mjs';
+import { PROP_CATALOG, PROP_CATEGORIES, canDamageProp, canMoveProp, propSize, propTiles, propType } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
@@ -20,7 +20,7 @@ export function itemUseLabel(item) {
 
 export function objectUseLabel(object, actor) {
   const definition = propType(object.type);
-  if(object.canUse===false||object.illusion)return [];
+  if(object.destroyed||object.canUse===false||object.illusion)return [];
   const switchReady = object.canActivate || object.trigger?.event === 'use' && !object.triggerFired;
   switch (definition?.interaction) {
     case 'door': case 'loot':
@@ -44,6 +44,8 @@ export function objectUseLabel(object, actor) {
 }
 
 function statusLabel(object) {
+  if (object.destroyed) return 'Destroyed · no longer blocks';
+  if (object.damaged || object.durability?.hp < object.durability?.maxHp) return 'Damaged';
   switch (propType(object.type)?.interaction) {
     case 'door': case 'loot': return object.locked ? 'Locked' : object.open ? 'Open' : 'Closed';
     case 'light': return object.lit ? (object.light?.hooded ?? object.hooded) ? 'Hood lowered' : 'Lit' : 'Unlit';
@@ -154,6 +156,13 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
       ${type === 'read' ? field('Text players can read', `<textarea name="text" maxlength="1200">${escape(object.text)}</textarea>`) : ''}
       ${checkbox('hidden', 'Hidden from players', object.hidden)}
       ${checkbox('discoverable', 'Can be found by searching', object.discoverable)}
+      ${canDamageProp(object) || object.durability ? `<details${object.durability ? ' open' : ''}><summary>Destructible scenery</summary>
+        ${checkbox('destructible', 'Enable destructibility (DM resolves damage manually)', Boolean(object.durability))}
+        <div class="form-grid">
+          ${field('Maximum HP', `<input name="object-max-hp" type="number" min="1" max="1000" value="${object.durability?.maxHp ?? 10}">`)}
+          ${field('Current HP (0 destroys)', `<input name="object-hp" type="number" min="0" max="1000" value="${object.durability?.hp ?? 10}">`)}
+          ${field('Armor Class', `<input name="object-ac" type="number" min="1" max="40" value="${object.durability?.ac ?? 10}">`)}
+        </div><p class="empty">At 0 HP this object stops blocking movement and sight. Repair by increasing current HP; the destination must be clear. Model damage effects are pending.</p></details>` : ''}
       ${canMoveProp(object) ? checkbox('movable', 'Players may shift this object (free roam)', object.movable === true) : ''}
       ${lockable ? `<div class="form-grid">${checkbox('open', 'Open', object.open)}${checkbox('locked', 'Locked', object.locked)}</div>` : ''}
       ${type === 'light' ? checkbox('lit', 'Lit', object.lit) : ''}
@@ -178,7 +187,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
 
 export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable) && !object.hidden && propDistance(actor, object, map) <= 20)
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable || object.destroyed || object.damaged) && !object.hidden && propDistance(actor, object, map) <= 20)
     .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
@@ -194,7 +203,7 @@ export function renderPropFocus(object, actor, ui, map) {
   const definition = propType(object.type);
   if (!definition) return '';
   const distance = propDistance(actor, object, map);
-  const usable = distance <= 5 && actor.hp > 0;
+  const usable = !object.destroyed && distance <= 5 && actor.hp > 0;
   const [verb, command] = objectUseLabel(object, actor);
   const status = statusLabel(object);
   const loot = definition.interaction === 'loot' && object.open && usable;
