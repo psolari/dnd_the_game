@@ -1,0 +1,7 @@
+#inspiration-panel[hidden], #inspiration-panel [hidden] { display: none !important; }
+#inspiration-panel summary { cursor: pointer; color: var(--gold-light); font-size: 12px; font-weight: 650; }
+.inspiration-list { display: grid; gap: 6px; margin-top: 8px; }
+.inspiration-card { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: var(--input); font-size: 12px; overflow-wrap: anywhere; }
+.inspiration-card strong, .inspiration-status { color: var(--gold-light); }
+.inspiration-card p { margin: 0; }
+.inspiration-choices { display: flex; flex-wrap: wrap; gap: 5px; max-height: 14rem; overflow-y: auto; }
