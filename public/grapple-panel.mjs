@@ -14,16 +14,18 @@ export function createGrapplePanel(root,{run,confirmAction}) {
     if(!targets.some(a=>a.id===chosen))chosen='';
     root.hidden=!actor;
     const held=targets.find(a=>a.grapple?.sourceId===actor?.id);
+    const holding=Boolean(held||actor?.holdingGrapple);
     const waiting=Boolean(view?.gameplayReview?.waiting);
-    const key=JSON.stringify([role,actor?.id,actor?.hp,actor?.conditions,actor?.grapple,actor?.weaponId,actor?.shieldId,actor?.altitude,targets.map(a=>[a.id,a.name,a.kind,a.grapple,a.altitude]),combat,waiting,busy,map?.travel?.startedAt]);
+    const key=JSON.stringify([role,actor?.id,actor?.hp,actor?.conditions,actor?.grapple,holding,actor?.weaponId,actor?.shieldId,actor?.altitude,targets.map(a=>[a.id,a.name,a.kind,a.grapple,a.altitude]),combat,waiting,busy,map?.travel?.startedAt]);
     if(key===signature)return;signature=key;body.replaceChildren();if(!actor)return;
     const available=actor.hp>0&&!actor.conditions?.some(c=>['incapacitated','paralyzed','petrified','stunned','unconscious'].includes(c))&&!waiting&&!combat?.reaction&&map?.travel?.startedAt==null&&(!combat||combat.activeId===actor.id);
     const hasAttack=!combat||combat.action||combat.attacksRemaining>0;
     function button(label,type,payload,disabled=false,ask=null) {
       const n=el('button',label,'button compact ghost');n.type='button';n.disabled=disabled||busy;
-      n.addEventListener('click',async()=>{if(n.disabled||busy)return;if(ask&&!await confirmAction(...ask))return;
+      n.addEventListener('click',async()=>{if(n.disabled||busy)return;
+        const fields=typeof payload==='function'?payload():payload;
         busy=true;n.disabled=true;
-        try{await run(type,{actorId:actor.id,...(typeof payload==='function'?payload():payload)});}
+        try{if(ask&&!await confirmAction(...ask))return;await run(type,{actorId:actor.id,...fields});}
         finally{busy=false;signature=null;render(...latest);}
       });body.append(n);return n;
     }
@@ -39,10 +41,10 @@ export function createGrapplePanel(root,{run,confirmAction}) {
     controls.push(['damage',button('Unarmed damage','attack',()=>({unarmed:true,targetId:chosen,confirmNonHostile:true}),true,['Make an unarmed attack?','Attack','This uses one attack.'])]);
     function enable(){
       const target=targets.find(a=>a.id===chosen);
-      for(const [option,n] of controls)n.disabled=busy||!available||!hasAttack||!target||(option!=='damage'&&(Number.isInteger(actor.altitude)||Number.isInteger(target.altitude)))||(option==='grapple'&&(Boolean(held)||Boolean(actor.grapple)||Boolean(actor.shieldId&&actor.weaponId&&actor.weaponId!=='unarmed-strike')));
+      for(const [option,n] of controls)n.disabled=busy||!available||!hasAttack||!target||(option!=='damage'&&(Number.isInteger(actor.altitude)||Number.isInteger(target.altitude)))||(option==='grapple'&&(holding||Boolean(actor.grapple)||Boolean(actor.shieldId&&actor.weaponId&&actor.weaponId!=='unarmed-strike')));
     }
     select.addEventListener('change',()=>{chosen=select.value;enable();});enable();
-    if(held){body.append(el('p','Holding '+held.name+' · dragging may cost extra movement.','empty'));button('Release grapple','releaseGrapple',{},waiting||Boolean(combat?.reaction));}
+    if(holding){body.append(el('p','Holding '+(held?.name??'a creature')+' · dragging may cost extra movement.','empty'));button('Release grapple','releaseGrapple',{},waiting||Boolean(combat?.reaction));}
     if(actor.grapple){
       body.append(el('strong','Grappled · Speed 0'));
       for(const skill of ['athletics','acrobatics'])button('Escape · '+skill,'escapeGrapple',{skill},!available||Boolean(combat&&!combat.action));

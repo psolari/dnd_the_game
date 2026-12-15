@@ -340,7 +340,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
-      if (!full && actor.grapple && !actors.some(other => other.id === actor.grapple.sourceId)) actor = { ...actor, grapple: { dc: actor.grapple.dc } };
+      if (!full && actor.grapple && !actors.some(other => other.id === actor.grapple.sourceId)) actor = { ...actor, grapple: {} };
+      if (full || actor.id === viewerId) actor = { ...actor, holdingGrapple: Boolean(heldCreature(state,actor)) };
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
         ...actor, ...activeEmote, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
@@ -1850,8 +1851,8 @@ const sharedActions = {
     const dc = grappleDC(actor);
     const better = ['str','dex'].sort((a,b) => (target.saveBonuses?.[b] ?? rules.abilityModifier(target.abilities?.[b]) + (target.saveIds?.includes(b) ? target.proficiency ?? 2 : 0))
       - (target.saveBonuses?.[a] ?? rules.abilityModifier(target.abilities?.[a]) + (target.saveIds?.includes(a) ? target.proficiency ?? 2 : 0)))[0];
-    const ability = gameplayDie(target, 'Choose a saving throw against an unarmed manoeuvre', ['grapple-save-choice',better], () => ({ ability: better })).ability;
     const autoFail = target.conditions?.some(c => ['paralyzed','petrified','stunned','unconscious'].includes(c));
+    const ability = autoFail ? better : gameplayDie(target, 'Choose a saving throw against an unarmed manoeuvre', ['grapple-save-choice',better], () => ({ ability: better })).ability;
     const roll = autoFail ? null : rules.abilityCheck(target, { ability, save: true, dc,
       advantage: ability === 'dex' && target.conditions?.includes('restrained') ? 'disadvantage' : ability === 'dex' && target.dodging ? 'advantage' : 'normal' });
     const failed = !roll || roll.total < dc;
@@ -1875,7 +1876,6 @@ const sharedActions = {
     requireGame(['athletics','acrobatics'].includes(data.skill), 'Choose Athletics or Acrobatics.');
     const combat = turnFor(state,actor,'action');
     const dc = actor.grapple.dc;
-    const source = state.actors.find(other=>other.id===actor.grapple.sourceId);
     const roll = rules.abilityCheck(actor,{skill:data.skill,dc});
     spend(combat,'action');
     const passed = roll.total>=dc;

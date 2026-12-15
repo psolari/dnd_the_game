@@ -169,7 +169,7 @@ export function performWithGameplayReview(state, session, data, { execute, requi
   }
   if (pending) {
     requireGame(['chat', 'redirectInspiration', 'setVisionPreview'].includes(data?.type),
-      'A gameplay roll awaits an Inspiration decision. The DM can keep the roll or cancel the action.', 409);
+      'A gameplay roll awaits a decision. The DM can resolve or cancel the action.', 409);
     return execute(state, session, data);
   }
   const candidates = data?.type === 'setCharacterPresence' ? [...state.actors, ...(state.outOfPlay ?? [])] : state.actors;

@@ -19,7 +19,7 @@ export function createGameplayReviewPanel(root, { run, confirmAction }) {
     if (!review?.waiting) return;
     root.append(el('strong', review.saveChoice ? 'Unarmed manoeuvre · Saving throw' : review.bardic ? 'Bardic Inspiration · Failed D20 Test' : 'Inspiration · Roll decision'));
     if (!review.id) {
-      root.append(el('p', 'Waiting for a player to finish a dice decision. The DM can keep the roll or cancel the action.', 'empty'));
+      root.append(el('p', 'Waiting for a player to finish a dice decision. The DM can resolve or cancel the action.', 'empty'));
       return;
     }
     root.append(el('p', (review.actorName ? review.actorName + ' · ' : '') + review.label + (review.saveChoice ? '' : ' · ' + review.total)));
