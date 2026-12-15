@@ -19,11 +19,12 @@ export function rollRequestView(state, session, full) {
   if (session.role !== 'player') return [];
   return all.filter(request => request.accountId === session.id && request.actorId === session.characterId)
     .map(request => {
-      const { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt, dc, privateDc, result } = request;
+      const { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt, dc, privateDc, result, secretResult, resultRevealed } = request;
       return { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt,
         ...(dc != null && !privateDc ? { dc } : {}),
         available: Boolean(activeCharacter(state, request)),
-        ...(result ? { result: { total: result.total, rolls: result.rolls, modifier: result.modifier,
+        ...(secretResult === true ? { secretResult: true, resultRevealed: resultRevealed === true } : {}),
+        ...(result && (secretResult !== true || resultRevealed === true) ? { result: { total: result.total, rolls: result.rolls, modifier: result.modifier,
           ...(dc != null && !privateDc ? { passed: result.passed } : {}) } } : {}),
       };
     });
@@ -44,7 +45,9 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     const dc = data.dc == null ? null : data.dc;
     requireGame(dc === null || (Number.isInteger(dc) && dc >= 1 && dc <= 40), 'Difficulty Class must be a whole number from 1 to 40.');
     requireGame(data.privateDc === undefined || typeof data.privateDc === 'boolean', 'Choose whether the Difficulty Class is private.');
-    const shared = { kind: data.kind, advantage, dc, privateDc: data.privateDc !== false };
+    requireGame(data.secretResult === undefined || typeof data.secretResult === 'boolean', 'Choose who can see the result.');
+    const shared = { kind: data.kind, advantage, dc, privateDc: data.privateDc !== false,
+      ...(data.secretResult === true ? { secretResult: true } : {}) };
     if (data.kind === 'dice') {
       requireGame(advantage === 'normal', 'Custom dice use normal rolls; use an ability, skill or save for advantage.');
       const parsed = parseDice(data.notation);
@@ -111,18 +114,39 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
       ...(passed === undefined ? {} : { passed }) };
     request.status = 'resolved';
     request.completedAt = Date.now();
-    // Private-to-account logs are visible to the recipient and full DM view only.
-    // A private DC must not leak via the dice animation, summary, log or success flag.
-    const disclose = request.dc != null && !request.privateDc;
-    const summary = disclose ? 'DC ' + request.dc + ' · ' + (passed ? 'Success' : 'Failure') : undefined;
-    const message = actor.name + ' rolls ' + request.label + ': ' + roll.total
-      + (summary ? ' · ' + summary : '') + ' [' + roll.rolls.join(', ') + ']';
-    tell(state, message, 'dice', request.accountId,
-      diceEvent(actor.name + ' · ' + request.label, roll, {
-        summary, outcome: disclose ? (passed ? 'success' : 'failure') : undefined,
-      }));
+    // Keep original dice for an optional reveal. The player projection excludes these.
+    if (request.secretResult === true) {
+      request.resultDice = roll.diceGroups;
+      request.resultActorName = actor.name;
+    }
+    publishResult(state, request, roll, actor.name, { dmOnly: request.secretResult === true });
     prune(state);
   }
 
-  return { dm: { requestRoll, cancelRollRequest }, player: { answerRollRequest } };
+  function publishResult(state, request, roll, actorName, { dmOnly = false, revealed = false } = {}) {
+    const disclose = request.dc != null && (dmOnly || !request.privateDc);
+    const passed = request.result.passed;
+    const summary = disclose ? 'DC ' + request.dc + ' · ' + (passed ? 'Success' : 'Failure') : undefined;
+    const message = (revealed ? 'DM reveals: ' : '') + actorName + ' rolls ' + request.label + ': ' + roll.total
+      + (summary ? ' · ' + summary : '') + ' [' + roll.rolls.join(', ') + ']';
+    const entry = tell(state, message, 'dice', dmOnly ? null : request.accountId,
+      diceEvent(actorName + ' · ' + request.label, roll, {
+        summary, outcome: disclose ? (passed ? 'success' : 'failure') : undefined,
+      }));
+    if (dmOnly) entry.dmOnly = true;
+  }
+
+  function revealRequestedRoll(state, session, data) {
+    requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master can reveal a requested roll.', 403);
+    const request = lookup(state, data.requestId);
+    requireGame(request && request.secretResult === true && request.status === 'resolved'
+      && request.result && request.resultDice, 'That blind roll is unavailable.', 404);
+    requireGame(request.resultRevealed !== true, 'That roll has already been revealed.', 409);
+    request.resultRevealed = true;
+    // Reveal to the original account only, still respecting privateDc.
+    publishResult(state, request, { ...request.result, diceGroups: request.resultDice },
+      request.resultActorName ?? request.actorName, { revealed: true });
+  }
+
+  return { dm: { requestRoll, cancelRollRequest, revealRequestedRoll }, player: { answerRollRequest } };
 }

@@ -1,5 +1,6 @@
 import { createDiceTray } from './dice.mjs';
 import { createRollRequestPanel } from './roll-requests.mjs';
+import { createSecretRollPanel } from './secret-rolls.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -33,7 +34,9 @@ const dialog = $('#session-dialog');
 const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack });
 const pendingAttacks = new Map();
 const catalog = {};
-const rollRequestPanel = createRollRequestPanel($('#roll-request-panel'), { catalog, run });
+const rollRequestPanel = createRollRequestPanel($('#roll-request-panel'), { catalog, run, confirmAction });
+const secretRollPanel = createSecretRollPanel($('#secret-roll-controls'), { run, confirmAction });
+const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
 const showDrunkText = createDrunkText(document.body);
@@ -475,7 +478,7 @@ function renderChronicle() {
   logSnapshot = snapshot;
   const node = $('#log');
   const atBottom = node.scrollTop + node.clientHeight + 20 >= node.scrollHeight;
-  node.innerHTML = visibleLog.length ? visibleLog.map((entry) => `<p class="log-entry ${escape(entry.kind)}">${escape(entry.text)}</p>`).join('') : '<p class="empty">Session actions and chat appear here.</p>';
+  node.innerHTML = visibleLog.length ? visibleLog.map((entry) => `<p class="log-entry ${escape(entry.kind)}">${entry.secretRoll ? '<strong>Secret · </strong>' : entry.playerPrivateRoll ? '<strong>Private · </strong>' : ''}${escape(entry.text)}</p>`).join('') : '<p class="empty">Session actions and chat appear here.</p>';
   if (atBottom) node.scrollTop = node.scrollHeight;
 }
 
@@ -657,6 +660,7 @@ function renderChecks(actor) {
       ${field('Roll type', '<select name="advantage"><option value="normal">Normal</option><option value="advantage">Advantage</option><option value="disadvantage">Disadvantage</option></select>')}
       ${field('DC (optional)', '<input name="dc" type="number" min="1" max="40" placeholder="—">')}
     </div>
+    ${isDM() ? '<p class="empty">The Secret rolls switch below the Dice panel also applies to sheet checks.</p>' : '<p class="empty">Roll visibility in the Dice panel also applies to sheet checks.</p>'}
     <button type="submit" class="button ghost compact">${icon('die')} Roll check</button>
     ${feedback()}
   </form>`;
@@ -1121,6 +1125,9 @@ function render(combatAnimations = []) {
   $('#chronicle').hidden = !view;
   $('#dice-panel').hidden = !view || preview;
   rollRequestPanel.update(view);
+  secretRollPanel.update(view);
+  $('#player-roll-controls').hidden = view?.role !== 'player';
+  if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
   $('#camera-switch').hidden = !currentActor() || editing;
   renderRoster();
@@ -1762,7 +1769,7 @@ document.addEventListener('click', async (event) => {
   if (!button || button.disabled) return;
   if (button.dataset.roll) {
     const count = diceQuantity();
-    run('roll', { notation: count === 1 ? button.dataset.roll : `${count}${button.dataset.roll}` });
+    run('roll', { notation: count === 1 ? button.dataset.roll : `${count}${button.dataset.roll}`, secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
     return;
   }
   const command = button.dataset.action;
@@ -1947,7 +1954,7 @@ document.addEventListener('click', async (event) => {
   if (command === 'stand') run('stand', { actorId: currentActor()?.id });
   if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
   if (command === 'combat-action') run('combatAction', { actorId: currentActor()?.id, action: value });
-  if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value });
+  if (command === 'ability-roll') run('check', { actorId: displayActor()?.id, ability: value, secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll() });
   if (command === 'equip' || command === 'unequip') run('equip', { actorId: displayActor()?.id, itemId: value, remove: command === 'unequip' });
   if (command === 'adjust-spell-slot') {
     const [level, delta] = value.split(':');
@@ -2104,6 +2111,7 @@ document.addEventListener('submit', async (event) => {
       save: kind === 'save',
       advantage: get('advantage'),
       dc: number('dc'),
+      secret: isDM() && secretRollPanel.enabled(), privateRoll: playerPrivateRoll(),
     }, form);
   }
 });

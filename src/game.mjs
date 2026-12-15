@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
 import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
+import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
@@ -263,7 +264,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
-    if (!full && entry.privateTo && entry.privateTo !== viewerSessionId) return [];
+    if (!full && (entry.dmOnly === true || (entry.privateTo && entry.privateTo !== viewerSessionId))) return [];
     const eventMapId = entry.mapId ?? animation?.mapId;
     if (!full && eventMapId && eventMapId !== mapId) return [];
     if (!full && audience && !audience.includes(viewerId)) return [];
@@ -278,6 +279,8 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       publicDice = { ...publicDice, groups: publicDice.groups.filter(group => group.label?.startsWith('Damage')), summary: 'Area damage' };
     }
     return [{ id, text, kind, dice: publicDice, animation: targets ? { ...animation, targets } : animation,
+      ...(full && entry.secretRoll ? { secretRoll: { ...entry.secretRoll } } : {}),
+      ...(entry.playerPrivateRoll === true ? { playerPrivateRoll: true } : {}),
       ...(audioCue ? { audioCue } : {}), ...(readerId === viewerSessionId ? { reading, journalEntryId } : {}) }];
   });
   const combat = visibleCombat(encounterAt(state, mapId), actors, viewerId, full);
@@ -1646,9 +1649,11 @@ const sharedActions = {
     const notation = text(data.notation, 32, 'a dice expression');
     const result = rules.rollDice(notation);
     const label = data.label ? text(data.label, 60, 'a roll label') : null;
-    tell(state, `${session.name} rolls ${notation}${label ? ` · ${label}` : ''}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
-      session.role === 'dm' && data.secret ? session.id : null,
+    const entry = tell(state, `${session.name} rolls ${notation}${label ? ` · ${label}` : ''}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
+      (session.role === 'dm' && data.secret === true) || (session.role === 'player' && data.privateRoll === true) ? session.id : null,
       diceEvent(`${session.name} · ${label ?? notation}`, result, { summary: label ? notation : undefined }));
+    markSecretRoll(entry, session, data.secret);
+    if (session.role === 'player' && data.privateRoll === true) entry.playerPrivateRoll = true;
   },
 
   check(state, session, data) {
@@ -1660,9 +1665,11 @@ const sharedActions = {
     const passed = result.total >= dc;
     const outcome = dc == null ? '' : ` vs DC ${dc} · ${passed ? 'success' : 'failure'}`;
     const summary = dc == null ? undefined : `DC ${dc} · ${passed ? 'Success' : 'Failure'}`;
-    tell(state, `${actor.name} rolls a ${label}: ${result.total}${outcome} [${result.rolls.join(', ')}]`, 'dice',
-      actor.hidden || (session.role === 'dm' && data.secret) ? session.id : null,
+    const entry = tell(state, `${actor.name} rolls a ${label}: ${result.total}${outcome} [${result.rolls.join(', ')}]`, 'dice',
+      actor.hidden || (session.role === 'dm' && data.secret === true) || (session.role === 'player' && data.privateRoll === true) ? session.id : null,
       diceEvent(`${actor.name} · ${label}`, result, { summary, outcome: dc == null ? undefined : passed ? 'success' : 'failure' }));
+    markSecretRoll(entry, session, data.secret);
+    if (session.role === 'player' && data.privateRoll === true) entry.playerPrivateRoll = true;
   },
 
   approachObject(state, session, data) {
@@ -2025,6 +2032,7 @@ const sharedActions = {
 
 const dmActions = {
   ...rollRequestActions.dm,
+  ...createSecretRollActions({ requireGame, tell }),
   fly(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -2532,7 +2540,7 @@ export function perform(state, session, data) {
     const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]
       : actor && ['combat', 'magic'].includes(entry.kind) ? [actor.id, targetId].filter(Boolean) : []);
     delete entry.sightActors;
-    if (entry.kind !== 'chat' && !['roll', 'answerRollRequest'].includes(data.type)) {
+    if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll'].includes(data.type)) {
       entry.mapId ??= entry.animation?.mapId ?? reactionMapId ?? actor?.mapId ?? data.mapId;
     }
     if (!participants.length) continue;

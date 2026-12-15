@@ -1,6 +1,6 @@
 // DM-requested rolls use the existing campaign API and dice tray. User-provided
 // names and results are written as text, never inserted into markup.
-export function createRollRequestPanel(root, { catalog, run }) {
+export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
   root.innerHTML = '<div class="section-heading"><h2>Roll requests</h2><span class="section-count" data-count></span></div>'
     + '<details data-dm hidden><summary>Request a roll</summary><form class="roll-request-form">'
     + '<fieldset><legend>Players</legend><div data-recipients></div></fieldset>'
@@ -12,9 +12,12 @@ export function createRollRequestPanel(root, { catalog, run }) {
     + '<option value="advantage">Advantage</option><option value="disadvantage">Disadvantage</option></select></label>'
     + '<label class="field"><span>DC (optional)</span><input name="dc" type="number" min="1" max="40" step="1"></label>'
     + '<label class="roll-request-checkbox"><input type="checkbox" name="privateDc" checked> Keep DC and outcome private</label>'
-    + '<p class="empty">Results are shown to the DM and the rolling player. Custom dice use normal rolls.</p>'
+    + '<label class="field"><span>Result visibility</span><select name="secretResult"><option value="shared">DM and rolling player</option><option value="blind">DM only (blind roll)</option></select></label>'
+    + '<p class="empty">Other players never receive private requested results. Custom dice use normal rolls.</p>'
     + '<button class="button compact" type="submit">Send request</button><p class="form-feedback" data-form-feedback role="status"></p></form></details>'
-    + '<div data-requests class="roll-request-list" aria-live="polite"></div>';
+    + '<div data-requests class="roll-request-list" aria-live="polite"></div>'
+    + '<details data-request-history hidden><summary>Roll request history <span class="section-count" data-history-count></span></summary>'
+    + '<div data-history-list class="roll-request-list"></div></details>';
 
   const find = selector => root.querySelector(selector);
   const dmControls = find('[data-dm]');
@@ -22,6 +25,9 @@ export function createRollRequestPanel(root, { catalog, run }) {
   const input = name => form.elements.namedItem(name);
   const recipients = find('[data-recipients]');
   const list = find('[data-requests]');
+  const history = find('[data-request-history]');
+  const historyList = find('[data-history-list]');
+  const historyCount = find('[data-history-count]');
   let recipientSnapshot = null;
   let optionSnapshot = null;
   let listSnapshot = null;
@@ -91,7 +97,7 @@ export function createRollRequestPanel(root, { catalog, run }) {
     const kind = input('kind').value;
     const value = input('selection').value;
     const dc = input('dc').value;
-    const payload = { actorIds, kind, advantage: input('advantage').value, privateDc: input('privateDc').checked,
+    const payload = { actorIds, kind, advantage: input('advantage').value, privateDc: input('privateDc').checked, secretResult: input('secretResult').value === 'blind',
       ...(dc !== '' ? { dc: Number(dc) } : {}),
       ...(kind === 'dice' ? { notation: input('notation').value } : kind === 'skill' ? { skill: value } : { ability: value }),
     };
@@ -108,18 +114,52 @@ export function createRollRequestPanel(root, { catalog, run }) {
     if (signature === listSnapshot) return;
     listSnapshot = signature;
     list.replaceChildren();
+    historyList.replaceChildren();
+    history.hidden = !isDM;
+    historyCount.textContent = recent.length ? recent.length + ' recent' : '';
     find('[data-count]').textContent = pending.length ? pending.length + ' pending' : '';
-    if (!pending.length && !recent.length) list.append(el('p', 'No roll requests.', 'empty'));
+    if (isDM && !pending.length) list.append(el('p', 'No pending roll requests.', 'empty'));
+    if (isDM && !recent.length) historyList.append(el('p', 'No completed or cancelled requests.', 'empty'));
+    if (!isDM && !pending.length && !recent.length) list.append(el('p', 'No roll requests.', 'empty'));
     for (const request of [...pending, ...recent]) {
       const card = el('div', null, 'roll-request-card');
       card.append(el('strong', (isDM ? request.actorName + ' · ' : '') + request.label));
       const mode = request.advantage === 'advantage' ? 'Advantage'
         : request.advantage === 'disadvantage' ? 'Disadvantage' : 'Normal';
       card.append(el('p', mode + (request.dc != null ? ' · DC ' + request.dc : ''), 'empty'));
+      if (request.secretResult) card.append(el('p', request.resultRevealed ? 'Blind result revealed to rolling player.' : 'Blind roll · DM only', 'empty'));
       if (request.status === 'resolved') {
         const result = request.result;
-        const outcome = result.passed === undefined ? '' : result.passed ? ' · Success' : ' · Failure';
-        card.append(el('p', 'Result: ' + result.total + outcome, 'roll-request-result'));
+        if (result) {
+          const outcome = result.passed === undefined ? '' : result.passed ? ' · Success' : ' · Failure';
+          card.append(el('p', 'Result: ' + result.total + outcome, 'roll-request-result'));
+        } else {
+          card.append(el('p', 'Rolled. Waiting for the DM to share the result.', 'empty'));
+        }
+        if (isDM && request.secretResult && !request.resultRevealed) {
+          const button = el('button', 'Reveal to rolling player', 'button ghost compact');
+          button.type = 'button';
+          button.dataset.requestId = request.id;
+          button.disabled = busy.has(request.id);
+          button.addEventListener('click', async () => {
+            if (busy.has(request.id)) return;
+            busy.add(request.id);
+            button.disabled = true;
+            try {
+              if (await confirmAction('Reveal blind roll?', 'Reveal', 'The original rolling player will receive the recorded result. Private DCs stay hidden.')) {
+                await run('revealRequestedRoll', { requestId: request.id });
+              }
+            } finally {
+              busy.delete(request.id);
+              button.disabled = false;
+              listSnapshot = null;
+              for (const candidate of root.querySelectorAll('button')) {
+                if (candidate.dataset.requestId === request.id) candidate.disabled = false;
+              }
+            }
+          });
+          card.append(button);
+        }
       } else if (request.status === 'cancelled') {
         card.append(el('p', 'Cancelled by the DM.', 'empty'));
       } else {
@@ -138,7 +178,7 @@ export function createRollRequestPanel(root, { catalog, run }) {
           card.append(button);
         }
       }
-      list.append(card);
+      (isDM && request.status !== 'pending' ? historyList : list).append(card);
     }
   }
 
@@ -150,6 +190,7 @@ export function createRollRequestPanel(root, { catalog, run }) {
       if (previousRole !== role) {
         form.reset();
         dmControls.open = false;
+        history.open = false;
         find('[data-form-feedback]').textContent = '';
         recipients.replaceChildren();
         recipientSnapshot = optionSnapshot = listSnapshot = null;
