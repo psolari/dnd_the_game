@@ -229,7 +229,7 @@ function visibleReaction(combat, actors, viewerId, full) {
   return {
     id: reaction.id, kind: reaction.kind, responderId: reaction.responderId, responderName: responder?.name,
     targetName: actors.find(actor => actor.id === targetId)?.name,
-    weaponName: reaction.profile?.name, spellId: reaction.strike?.spellId, checkTotal: reaction.checkTotal, canChoose,
+    weaponName: reaction.profile?.name, spellId: reaction.kind==='counterspell'&&!full?undefined:reaction.strike?.spellId, checkTotal: reaction.checkTotal, canChoose,
   };
 }
 
@@ -1099,13 +1099,22 @@ function castAreaSpell(state, session, data, actor, spell) {
     requireGame(data.previewRevision === state.revision, 'The map changed. Review the updated spell area before casting.', 409);
   }
 
+  rules.spendPreparedSlot(actor, prepared);
+  spend(combat, 'action');
+  if (combat && spell.level > 0) combat.spellSlotSpent = true;
+  const strike={mode:'area',actorId:actor.id,targetId:actor.id,spellId:spell.id,prepared,shape:{origin:shape.origin,direction:shape.direction},cells:plan.tiles(),targetIds:targets.map(t=>t.id)};
+  if(offerCounterspell(state,combat,spell,strike))return;
+  finishAreaCast(state,combat,strike);
+}
+
+function finishAreaCast(state,combat,strike){
+  const actor=findActor(state,strike.actorId),map=findMap(state,actor.mapId),spell=catalogEntry('spells',strike.spellId);
+  const {prepared,shape}=strike;
+  const targets=strike.targetIds.map(id=>state.actors.find(a=>a.id===id&&a.mapId===map.id)).filter(Boolean);
   const limited = sceneVision(map).enabled;
   const viewers = state.actors.filter(other => other.kind === 'player' && other.mapId === map.id)
     .map(other => ({ id: other.id, sight: limited ? visibleTo(state, map, other) : null }));
   const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets });
-  rules.spendPreparedSlot(actor, prepared);
-  spend(combat, 'action');
-  if (combat && spell.level > 0) combat.spellSlotSpent = true;
 
   const outcomes = result.targetResults.map((outcome, index) => {
     const creature = targets[index];
@@ -1116,7 +1125,7 @@ function castAreaSpell(state, session, data, actor, spell) {
     ...animationLocation('spell', actor, actor),
     targetId: undefined,
     to: spell.area.direction ? shape.origin : shape.origin,
-    bearing: shape.direction, cells: plan.tiles(), spellId: spell.id, school: spell.school,
+    bearing: shape.direction, cells: strike.cells, spellId: spell.id, school: spell.school,
     spellType: spell.type, area: spell.area, mode: spell.area.direction ? 'melee' : 'ranged', damageType: spell.damageType ?? 'fire',
     targets: outcomes.map(({ creature, damage }) => ({
       id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
@@ -1139,6 +1148,7 @@ function castAreaSpell(state, session, data, actor, spell) {
       if (creature.hidden) followup.dmOnly = true;
     }
   }
+  offerRebuke(state,combat,actor,outcomes);
 }
 
 function validateSizeChange(state, map, actor, size) {
@@ -1238,6 +1248,7 @@ function finishAttack(state, combat, strike) {
   tell(state, result.text, 'combat', privateTo, dice, animation);
   hurt(state, target, result.damage, result.critical, privateTo);
   applyMastery(state, combat, profile, actor, target, result, privateTo);
+  offerRebuke(state,combat,actor,[{creature:target,damage:result.damage}]);
 }
 
 function finishSpell(state, combat, strike) {
@@ -1298,11 +1309,110 @@ function finishSpell(state, combat, strike) {
   if (result.healing) heal(state, target, result.healing);
   if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
   if (spell.concentration) { actor.concentration = spell.name; actor.concentrationId = randomUUID(); }
+  offerRebuke(state,combat,actor,affected??[{creature:target,damage:result.damage}]);
 }
 
 function canReact(combat, actor) {
   return actor.hp > 0 && !incapacitated(actor) && !combat.reactionsUsed?.includes(actor.id)
     && combat.order.some(turn => turn.id === actor.id);
+}
+
+// Persisted reaction transactions. Candidates are rechecked at decision time.
+function eligibleReactionSpell(state,combat,actor,source,kind) {
+  if(!combat||!actor||!source||actor.mapId!==source.mapId||!canReact(combat,actor)
+    ||(combat.activeId===actor.id&&combat.spellSlotSpent)||!rules.canCastSpell(actor,kind))return false;
+  if(actor.id===source.id)return kind==='feather-fall';
+  if(actor.conditions?.includes('blinded')||(source.hidden&&actor.kind==='player'))return false;
+  const map=findMap(state,actor.mapId);
+  return distance(map,actor,source)<=60&&hasSpaceLineOfSight(map,actor,source,{reach:60})
+    &&(sceneVision(map).enabled?visibleTo(state,map,actor).canSee(source):!source.conditions?.includes('invisible'));
+}
+function offerExtraReaction(state,combat,kind,strike,ids) {
+  if(!combat)return false;
+  const source=state.actors.find(a=>a.id===strike.actorId);
+  const remaining=[...ids];
+  while(remaining.length){
+    const id=remaining.shift(),actor=state.actors.find(a=>a.id===id);
+    if(!eligibleReactionSpell(state,combat,actor,source,kind))continue;
+    combat.reaction={id:randomUUID(),kind,responderId:id,strike,remaining};
+    return true;
+  }
+  return false;
+}
+function reactionOrder(combat){return combat?.order.map(t=>t.id)??[];}
+function offerCounterspell(state,combat,spell,strike){
+  if(!combat||!spell.components?.some(c=>['V','S','M'].includes(c)))return false;
+  return offerExtraReaction(state,combat,'counterspell',strike,reactionOrder(combat));
+}
+function offerRebuke(state,combat,source,affected){
+  if(!combat||combat.reaction)return;
+  const damaged=new Set(affected.filter(x=>x.damage>0).map(x=>x.creature.id));
+  offerExtraReaction(state,combat,'hellish-rebuke',{actorId:source.id,targetId:source.id},reactionOrder(combat).filter(id=>damaged.has(id)));
+}
+function resumeCast(state,combat,strike){
+  if(strike.mode==='ready')return;
+  if(strike.mode==='area')return finishAreaCast(state,combat,strike);
+  const actor=findActor(state,strike.actorId),target=findActor(state,strike.targetId),spell=catalogEntry('spells',strike.spellId);
+  strike.prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat),spell.id,strike.prepared,{
+    distance:distance(findMap(state,actor.mapId),actor,target),context:attackAdvantage(state,actor,target,strike.advantage,spell.attackMode!=='ranged')
+  });
+  const hit=strike.prepared.attackRolls?.findLast(x=>x.hit);
+  if((hit||spell.id==='magic-missile'&&!combat?.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
+  finishSpell(state,combat,strike);
+}
+function refundInterruptedSpell(actor,prepared){
+  if(prepared.pact)actor.pactMagic.current+=1;
+  else if(prepared.slot>0)actor.slots[prepared.slot]+=1;
+}
+function reactionLog(state,source,target,message,dice){
+  const entry=tell(state,message,'magic',null,dice);
+  entry.mapId=source.mapId;entry.sightActors=[...new Set([source.id,target.id])];
+  if(source.hidden||target.hidden)entry.dmOnly=true;
+}
+function finishHazard(state,actor,h,privateTo){
+  const save=h.save?rules.abilityCheck(actor,{ability:h.save.ability,save:true,dc:h.save.dc}):null;
+  const roll=rules.rollDice(h.dice,{label:h.name});const passed=save&&save.total>=h.save.dc;
+  const raw=passed?(h.save.success==='half'?Math.floor(roll.total/2):0):roll.total;
+  const damage=rules.applyDamageDefenses(actor,h.type,raw);
+  const entry=tell(state,actor.name+' suffers '+damage+' '+h.type+' damage from '+h.name+'.','combat',privateTo,diceEvent(h.name,{...roll,diceGroups:[...(save?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed':'Environmental damage'}));
+  entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
+  hurt(state,actor,damage,false,privateTo);
+}
+function resolveExtraReaction(state,combat,session,data,reaction,responder){
+  const {kind,strike,remaining=[]}=reaction;
+  const source=findActor(state,strike.actorId);
+  let stop=false;
+  if(data.choice==='use'){
+    requireGame(eligibleReactionSpell(state,combat,responder,source,kind),'Reaction no longer available. Choose Pass.',409);
+    const prepared=rules.prepareSpell(responder,responder,kind,{slotLevel:data.slotLevel});
+    rules.spendPreparedSlot(responder,prepared);
+    (combat.reactionsUsed??=[]).push(responder.id);
+    if(combat.activeId===responder.id)combat.spellSlotSpent=true;
+    if(kind==='counterspell'){
+      const check=rules.abilityCheck(source,{ability:'con',save:true,dc:prepared.saveDc});
+      stop=check.total<prepared.saveDc;
+      if(stop){
+        refundInterruptedSpell(source,strike.prepared);
+        if(combat.activeId===source.id&&strike.prepared.slot>0)combat.spellSlotSpent=false;
+        if(strike.mode==='ready')clearReady(combat,source);
+      }
+      reactionLog(state,responder,source,responder.name+' casts Counterspell: '+(stop?'spell interrupted; original slot not spent.':'caster succeeds; spell continues.'),diceEvent('Counterspell · Constitution save',check,{summary:'DC '+prepared.saveDc+' · '+(stop?'Interrupted':'Resisted')}));
+    }else if(kind==='hellish-rebuke'){
+      const check=source.conditions?.some(c=>['paralyzed','petrified','stunned','unconscious'].includes(c))?null:rules.abilityCheck(source,{ability:'dex',save:true,dc:prepared.saveDc});
+      const roll=rules.rollDice((prepared.slot+1)+'d10',{label:'Hellish Rebuke',roller:responder});
+      const passed=check&&check.total>=prepared.saveDc;
+      const damage=rules.applyDamageDefenses(source,'fire',passed?Math.floor(roll.total/2):roll.total);
+      reactionLog(state,responder,source,responder.name+' casts Hellish Rebuke: '+damage+' fire damage.',diceEvent('Hellish Rebuke',{...roll,diceGroups:[...(check?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed · half damage':'Save failed'}));
+      hurt(state,source,damage,false,responder.hidden||source.hidden?session.id:null);
+    }else{
+      stop=true;reactionLog(state,responder,source,responder.name+' casts Feather Fall: '+source.name+' takes no damage from this fall.');
+    }
+  }
+  delete combat.reaction;
+  if(stop)return;
+  if(offerExtraReaction(state,combat,kind,strike,remaining))return;
+  if(kind==='counterspell')resumeCast(state,combat,strike);
+  if(kind==='feather-fall')finishHazard(state,source,strike.hazard,strike.privateTo);
 }
 
 function canUseShield(combat, actor) {
@@ -1999,20 +2109,18 @@ const sharedActions = {
     if (spell.type === 'heal' || spell.type === 'healing') requireGame(!target.deathSaves?.dead, 'That creature has died.', 409);
     const map = findMap(state, actor.mapId);
 
-    requireGame(!combat || spell.id !== 'shield', 'Shield is cast from its reaction prompt during an encounter.', 409);
+    requireGame(!combat || !['shield','counterspell','hellish-rebuke','feather-fall'].includes(spell.id), 'Cast this spell from its reaction prompt during an encounter.', 409);
     const prepared = rules.prepareSpell(actor, defenseFor(target, combat), spell.id, {
-      slotLevel: data.slotLevel, distance: distance(map, actor, target),
+      slotLevel: data.slotLevel, holdOnly:true, distance: distance(map, actor, target),
       context: attackAdvantage(state, actor, target, data.advantage, spell.attackMode !== 'ranged'),
     });
     rules.spendPreparedSlot(actor, prepared);
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
-    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared,
+    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, advantage:data.advantage,
       privateTo: actor.hidden || target.hidden ? session.id : null };
-    const triggeringRoll = prepared.attackRolls?.findLast(roll => roll.hit);
-    const incomingMissiles = spell.id === 'magic-missile' && !combat?.shields?.includes(target.id);
-    if ((triggeringRoll || incomingMissiles) && offerShield(combat, target, strike, triggeringRoll?.total)) return;
-    finishSpell(state, combat, strike);
+    if(offerCounterspell(state,combat,spell,strike))return;
+    resumeCast(state,combat,strike);
   },
 
   resolveReaction(state, session, data) {
@@ -2023,6 +2131,11 @@ const sharedActions = {
     requireGame(session.role === 'dm' || session.characterId === reaction.responderId, 'You do not control this reaction.', 403);
     requireGame(data.choice === 'use' || data.choice === 'pass', 'Choose to use the reaction or pass.');
     const responder = findActor(state, reaction.responderId);
+    if(['counterspell','hellish-rebuke','feather-fall'].includes(reaction.kind)){
+      resolveExtraReaction(state,combat,session,data,reaction,responder);
+      if(!combat.reaction)continueInterruptedMove(state,combat,map);
+      return;
+    }
     if (data.choice === 'use') {
       requireGame(canReact(combat, responder), 'This reaction is unavailable. Choose Pass to continue.', 409);
       if (reaction.kind === 'shield') {
@@ -2083,6 +2196,7 @@ const sharedActions = {
     }
     (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
     const e=tell(state,actor.name+' readies an action.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
+    if(r.kind==='spell')offerCounterspell(state,combat,catalogEntry('spells',r.spellId),{mode:'ready',actorId:actor.id,targetId:actor.id,spellId:r.spellId,prepared:r.prepared});
   },
   resolveReady(state,session,data){
     const actor=controlled(state,session,data.actorId),combat=encounterAt(state,actor.mapId);
@@ -2673,12 +2787,9 @@ const dmActions = {
     requireGame(data.confirm===true,'Confirm environmental damage.',409);
     const saved=[...hazardDefaults,...(state.hazards??[])].find(h=>h.id===data.hazardId);
     const h=saved??validateHazard(data,requireGame);
-    const save=h.save?rules.abilityCheck(actor,{ability:h.save.ability,save:true,dc:h.save.dc}):null;
-    const roll=rules.rollDice(h.dice,{label:h.name});const passed=save&&save.total>=h.save.dc;
-    const raw=passed?(h.save.success==='half'?Math.floor(roll.total/2):0):roll.total;
-    const damage=rules.applyDamageDefenses(actor,h.type,raw);
-    const entry=tell(state,actor.name+' suffers '+damage+' '+h.type+' damage from '+h.name+'.','combat',actor.hidden?session.id:null,diceEvent(h.name,{...roll,diceGroups:[...(save?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed':'Environmental damage'}));
-    entry.sightActors=[actor.id];hurt(state,actor,damage,false,actor.hidden?session.id:null);
+    const combat=encounterAt(state,map.id),privateTo=actor.hidden?session.id:null;
+    if(h.id==='fall'&&offerExtraReaction(state,combat,'feather-fall',{actorId:actor.id,targetId:actor.id,hazard:h,privateTo},reactionOrder(combat)))return;
+    finishHazard(state,actor,h,privateTo);
   },
   duplicateScene(state,_session,data) {
     const copy = duplicateScene(state,data.mapId,data.name,requireGame);

@@ -996,19 +996,24 @@ function renderReactionPrompt(reaction) {
   const box = $('#reaction-prompt');
   box.hidden = !reaction;
   if (!reaction) return;
-  const heading = reaction.kind === 'shield' ? 'Cast Shield?' : reaction.kind === 'opportunity' ? 'Opportunity attack' : 'Reaction pending';
+  const extraNames={'counterspell':'Counterspell','hellish-rebuke':'Hellish Rebuke','feather-fall':'Feather Fall'};
+  const extra=extraNames[reaction.kind];
+  const heading = extra ? 'Cast '+extra+'?' : reaction.kind === 'shield' ? 'Cast Shield?' : reaction.kind === 'opportunity' ? 'Opportunity attack' : 'Reaction pending';
   let description;
   if (!reaction.canChoose) {
     description = reaction.responderName ? `Waiting for ${reaction.responderName} to choose.` : 'Waiting for a reaction to resolve.';
   } else if (reaction.kind === 'shield') {
     const trigger = reaction.spellId === 'magic-missile' ? 'Magic Missile is incoming.' : `An attack hits${reaction.checkTotal == null ? '' : ` with a roll of ${reaction.checkTotal}`}.`;
     description = `${trigger} Shield costs one spell slot and grants +5 AC until the start of the caster’s next turn.`;
+  } else if(extra) {
+    const target=reaction.targetName??'A creature';
+    description=reaction.kind==='counterspell'?target+' is casting a spell. Use a slot to try to interrupt it.':reaction.kind==='hellish-rebuke'?target+' just dealt damage to you. Retaliate with fire damage.':target+' is falling. Use a slot to prevent damage from this fall.';
   } else {
     description = `${reaction.targetName ?? 'A creature'} is about to leave reach. Make an attack with ${reaction.weaponName ?? 'a melee strike'} or let it move.`;
   }
   const markup = `<div class="reaction-copy" role="status"><h2>${heading}${reaction.canChoose && isDM() ? ` · ${escape(reaction.responderName)}` : ''}</h2><p>${escape(description)}</p></div>
     ${reaction.canChoose ? `<div class="button-row">
-      ${action(reaction.kind === 'shield' ? 'Cast Shield' : 'Take attack', 'reaction-use', { value: reaction.id, variant: 'primary', icon: reaction.kind === 'shield' ? 'shield' : 'swords' })}
+      ${action(extra ? 'Cast '+extra : reaction.kind === 'shield' ? 'Cast Shield' : 'Take attack', 'reaction-use', { value: reaction.id, variant: 'primary', icon: reaction.kind === 'shield' ? 'shield' : 'swords' })}
       ${action(isDM() ? 'Pass for creature' : 'Pass', 'reaction-pass', { value: reaction.id })}
     </div>` : ''}`;
   if (box.dataset.prompt !== markup) {
