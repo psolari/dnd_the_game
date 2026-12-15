@@ -5,7 +5,7 @@ import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
 import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
 import { hasPendingRollReview } from './roll-reviews.mjs';
-import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn } from '../public/class-features.mjs';
+import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime } from './gameplay-dice.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
@@ -198,6 +198,8 @@ function visibleCombat(combat, actors, viewerId, full) {
     round: combat.round, activeId, order, movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
     ...(full && active && flightSpeed(active) ? { flightMovement: remainingMovement(active, combat, true) } : {}),
     action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
+    initiativeRecovery: (combat.initiativeRecovery ?? []).filter(id => visibleIds.has(id)),
+    sneakAttackUsed: (combat.sneakAttackUsed ?? []).filter(id => full || id === viewerId),
     surgeUsed: Boolean(activeId && combat.surgeUsed), surgeAction: Boolean(activeId && combat.surgeAction),
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
     reaction: visibleReaction(combat, actors, viewerId, full),
@@ -348,6 +350,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
         ...(actor.weaponSheathed === true ? { weaponSheathed: true } : {}),
+        ...(rules.isRaging(actor) ? { raging: true } : {}),
         ...(isAirborne(actor) ? { altitude } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
@@ -726,11 +729,11 @@ function triggerTraps(state, map, actor, previousPoint) {
     if (!inside || propType(object.type)?.interaction !== 'trap' || !object.armed) continue;
     object.hidden = false;
     object.armed = false;
-    const save = rules.abilityCheck(actor, { ability: 'dex', save: true });
+    const save = rules.abilityCheck(actor, { ability: 'dex', save: true, dc: object.dc });
     const passed = save.total >= object.dc;
     const label = `${actor.name} · ${object.name}`;
     const roll = passed ? null : rules.rollDice(propType(object.type).damage, { label: 'Trap damage' });
-    const damage = roll?.total ?? 0;
+    const damage = rules.applyDamageDefenses(actor, ({'pressure-plate':'bludgeoning','spike-trap':'piercing','bear-trap':'piercing'})[object.type] ?? 'untyped', roll?.total ?? 0);
     tell(state, `${actor.name} triggers ${object.name}: ${save.total} vs DC ${object.dc}. ${passed ? 'Avoids the trap.' : `${damage} damage.`}`,
       'combat', null, diceEvent(label, { ...save, diceGroups: [...save.diceGroups, ...(roll?.diceGroups ?? [])] }, {
         summary: passed ? `DC ${object.dc} · Trap avoided` : `DC ${object.dc} · ${damage} damage`,
@@ -863,8 +866,8 @@ function hurt(state, target, amount, critical = false, privateTo = null) {
     tell(state, `${target.name} dies.`, 'combat');
   }
   if (target.concentration) {
-    const dc = Math.max(10, Math.floor(net / 2));
-    const check = target.hp > 0 ? rules.abilityCheck(target, { ability: 'con', save: true }) : null;
+    const dc = Math.min(30, Math.max(10, Math.floor(net / 2)));
+    const check = target.hp > 0 ? rules.abilityCheck(target, { ability: 'con', save: true, dc }) : null;
     const passed = check && check.total >= dc;
     const dice = check && diceEvent(`${target.name} · Concentration`, check, {
       summary: `DC ${dc} · ${passed ? 'Maintained' : 'Lost'}`,
@@ -1161,7 +1164,7 @@ function applyMastery(state, combat, profile, actor, target, result, privateTo) 
   }
   if (profile.mastery === 'topple' && !target.conditionImmunities?.includes('prone')) {
     const dc = 8 + actor.proficiency + profile.ability;
-    const save = rules.abilityCheck(target, { ability: 'con', save: true });
+    const save = rules.abilityCheck(target, { ability: 'con', save: true, dc });
     if (save.total < dc) target.conditions = [...new Set([...(target.conditions ?? []), 'prone'])];
     const fell = save.total < dc;
     message = `Topple · ${target.name} rolls ${save.total} against DC ${dc}${fell ? ' and falls prone' : ''}.`;
@@ -1174,7 +1177,14 @@ function finishAttack(state, combat, strike) {
   const { profile, roll, privateTo } = strike;
   const actor = findActor(state, strike.actorId);
   const target = findActor(state, strike.targetId);
-  const result = rules.resolveAttack(actor, defenseFor(target, combat), { profile, roll });
+  const adjacentAlly = state.actors.some(other => other.id !== actor.id && other.id !== target.id && other.mapId === actor.mapId
+    && !other.hidden && other.hp > 0 && !incapacitated(other) && !isAlly(other, target)
+    && distance(findMap(state, actor.mapId), other, target) <= 5);
+  const sneakDice = combat && actor.sneakAttackEnabled === true && profile.sneakWeapon
+    && !combat.sneakAttackUsed?.includes(actor.id) && roll.inspirationMode >= 0
+    && (roll.inspirationMode > 0 || adjacentAlly) ? sneakAttackDice(actor) : 0;
+  const result = rules.resolveAttack(actor, defenseFor(target, combat), { profile, roll, sneakDice });
+  if (result.sneakUsed) (combat.sneakAttackUsed ??= []).push(actor.id);
   const outcome = result.critical ? 'Critical hit' : result.hit ? 'Hit' : result.damage > 0 ? 'Graze' : 'Miss';
   const damage = result.hit || result.damage > 0 ? ` · ${result.damage} damage` : '';
   const dice = diceEvent(`${actor.name} · ${profile.name}`, result, {
@@ -1389,6 +1399,7 @@ function startTurn(state, combat, index, round) {
   combat.bonus = actor.hp > 0;
   combat.attacksRemaining = 0;
   combat.spellSlotSpent = false;
+  combat.sneakAttackUsed = [];
   combat.surgeUsed = false;
   combat.surgeAction = false;
   combat.deathSaveRolled = false;
@@ -1413,6 +1424,8 @@ function endCombat(state, mapId) {
 function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
   const previous = state.actors.find(actor => actor.id === combat.activeId);
   if (previous?.rage) finishRageTurn(previous);
+  if (previous?.bardicInspiration && --previous.bardicInspiration.turnsLeft <= 0) delete previous.bardicInspiration;
+  if (previous && combat.initiativeRecovery) combat.initiativeRecovery = combat.initiativeRecovery.filter(id => id !== previous.id);
   let round = combat.round;
   for (let checked = 0; checked < combat.order.length; checked += 1, nextIndex += 1) {
     if (nextIndex === combat.order.length) {
@@ -1539,6 +1552,29 @@ const sharedActions = {
     const feature = featureResources(actor).find(entry => entry.id === data.featureId);
     requireGame(feature && feature.remaining > 0, 'This class feature is unavailable or expended.', 409);
     requireGame(data.expectedRemaining === feature.remaining, 'The feature uses changed. Refresh before continuing.', 409);
+    if (feature.id === 'persistent-rage') {
+      const combat = turnFor(state, actor);
+      requireGame(combat && combat.round === 1 && combat.initiativeRecovery?.includes(actor.id), 'Use Persistent Rage recovery when you first roll initiative.', 409);
+      const rage = featureResources(actor).find(f => f.id === 'rage');
+      setFeatureRemaining(actor, rage, rage.max);
+      setFeatureRemaining(actor, feature, feature.remaining - 1);
+      combat.initiativeRecovery = combat.initiativeRecovery.filter(id => id !== actor.id);
+      tell(state, actor.name + ' recovers Rage uses with Persistent Rage.', 'combat', actor.hidden ? session.id : null);
+      return;
+    }
+    if (feature.id === 'bardic-inspiration') {
+      const combat = turnFor(state, actor, 'bonus');
+      const target = targetFor(state, session, actor, data.targetId);
+      requireGame(target.id !== actor.id && target.kind === 'player' && !target.deathSaves?.dead && !hasBardicInspiration(target), 'Choose another player character without Bardic Inspiration.', 409);
+      const map = findMap(state, actor.mapId);
+      requireGame(distance(map, actor, target) <= 60, 'Choose a creature within 60 feet.', 409);
+      requireGame(!target.conditions?.includes('deafened') || (!target.conditions?.includes('blinded') && hasSpaceLineOfSight(map, target, actor, { reach: 60 })), 'The target must be able to see or hear you.', 409);
+      setFeatureRemaining(actor, feature, feature.remaining - 1);
+      spend(combat, 'bonus');
+      target.bardicInspiration = { id: randomUUID(), sides: bardicDie(actor), turnsLeft: 600 };
+      tell(state, actor.name + ' grants ' + target.name + ' Bardic Inspiration (d' + target.bardicInspiration.sides + ').', 'combat', actor.hidden || target.hidden ? session.id : null);
+      return;
+    }
     if (feature.id === 'rage') {
       const combat = turnFor(state, actor, 'bonus');
       requireGame(!rules.isRaging(actor) && rules.canRage(actor), 'Rage is already active or unavailable (including Heavy armor).', 409);
@@ -1571,6 +1607,35 @@ const sharedActions = {
       combat.action = true;
       tell(state, actor.name + ' uses Action Surge for one additional non-Magic action.', 'combat', actor.hidden ? session.id : null);
     }
+  },
+
+  setSneakAttack(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(sneakAttackDice(actor) > 0 && typeof data.enabled === 'boolean', 'Choose a Rogue and an enabled state.');
+    actor.sneakAttackEnabled = data.enabled;
+  },
+
+  recoverBardicUse(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const feature = featureResources(actor).find(f => f.id === 'bardic-inspiration');
+    requireGame(feature?.level >= 5 && feature.remaining < feature.max, 'Font of Inspiration is unavailable.', 409);
+    const level = integer(data.slotLevel, 1, 9, 'Spell slot level');
+    requireGame(actor.slots?.[level] > 0, 'That spell slot is unavailable.', 409);
+    turnFor(state, actor);
+    requireGame(data.expectedRemaining === feature.remaining && data.expectedSlots === actor.slots[level], 'Resources changed. Refresh before continuing.', 409);
+    actor.slots[level]--;
+    setFeatureRemaining(actor, feature, feature.remaining + 1);
+    tell(state, actor.name + ' expends a spell slot to regain one Bardic Inspiration use.', 'system', actor.hidden ? session.id : null);
+  },
+
+  spendManualBardic(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(hasBardicInspiration(actor) && data.grantId === actor.bardicInspiration.id && data.confirmFailed === true, 'Confirm a failed D20 Test with the DM.', 409);
+    const die = rules.rollDice('1d' + actor.bardicInspiration.sides);
+    delete actor.bardicInspiration;
+    const account = playerAccountForCharacter(state, actor.id);
+    tell(state, actor.name + ' adds Bardic Inspiration: +' + die.total + ' (DM adjudicates the corrected result).', 'dice', account?.id ?? session.id, diceEvent('Bardic Inspiration', die)).playerPrivateRoll = true;
   },
 
   maintainRage(state, session, data) {
@@ -1764,6 +1829,7 @@ const sharedActions = {
     requireGame(spell, 'Choose a spell from the catalog.', 404);
     const bonusSpell = (spell.castingTime ?? '').toLowerCase().includes('bonus action');
     requireGame(bonusSpell || !encounterAt(state, actor.mapId)?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
+    requireGame(!rules.isRaging(actor), 'You cannot cast spells while raging.', 409);
     if (spell.type === 'area-save') return castAreaSpell(state, session, data, actor, spell);
     requireGame(data.point === undefined && data.targetOverrides === undefined, 'This spell targets a creature.');
     const target = spell.target === 'self' || !data.targetId
@@ -1927,7 +1993,7 @@ const sharedActions = {
   check(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     const dc = data.dc == null ? null : integer(data.dc, 1, 40, 'Difficulty Class');
-    const result = rules.abilityCheck(actor, data);
+    const result = rules.abilityCheck(actor, { ...data, dc });
     const name = data.skill ? catalogEntry('skills', data.skill)?.name : catalogEntry('abilities', data.ability)?.name;
     const label = `${name ?? 'Ability'} ${data.save ? 'save' : 'check'}`;
     const passed = result.total >= dc;
@@ -1938,7 +2004,7 @@ const sharedActions = {
       diceEvent(`${actor.name} · ${label}`, result, { summary, outcome: dc == null ? undefined : passed ? 'success' : 'failure' }));
     markSecretRoll(entry, session, data.secret);
     if (session.role === 'player' && data.privateRoll === true) entry.playerPrivateRoll = true;
-    if (session.role === 'player') rememberInspirationRoll(state, actor, session, result,
+    if (session.role === 'player' && !result.diceGroups.some(group => group.label === 'Bardic Inspiration')) rememberInspirationRoll(state, actor, session, result,
       { label, dc, privateRoll: data.privateRoll === true || actor.hidden, mapId: data.privateRoll === true ? undefined : actor.mapId });
   },
 
@@ -2105,7 +2171,7 @@ const sharedActions = {
     useObjectAction(state, actor);
     if (['door', 'loot'].includes(type) && action === 'unlock') {
       requireGame(object.locked, 'This object is already unlocked.', 409);
-      const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand' });
+      const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand', dc: object.dc });
       const success = roll.total >= object.dc;
       if (success) object.locked = false;
       tell(state, `${actor.name} ${success ? 'unlocks' : 'fails to unlock'} ${object.name}.`, 'dice', privateTo,
@@ -2175,7 +2241,7 @@ const sharedActions = {
         return;
       }
       requireGame(object.armed, 'The trap is already disarmed.', 409);
-      const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand' });
+      const roll = rules.abilityCheck(actor, { skill: 'sleight-of-hand', dc: object.dc });
       const success = roll.total >= object.dc;
       if (success) object.armed = false;
       tell(state, `${actor.name} ${success ? 'disarms' : 'fails to disarm'} ${object.name}.`, 'dice', privateTo,
@@ -2325,6 +2391,11 @@ const sharedActions = {
 const dmActions = {
   ...rollRequestActions.dm,
   ...shortRestActions.dm,
+  expireBardicInspiration(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(hasBardicInspiration(actor), 'No Bardic Inspiration is active.', 409);
+    delete actor.bardicInspiration;
+  },
   setClassFeatureRemaining(state, _session, data) {
     const actor = findActor(state, data.actorId);
     const feature = featureResources(actor).find(entry => entry.id === data.featureId);
@@ -2760,7 +2831,11 @@ const dmActions = {
     requireGame(participants.length >= 2, 'Place or reveal at least two participants on this map.', 409);
     const rolls = participants.map(rollInitiative);
     const order = rolls.map(({ turn }) => turn).sort(compareInitiative);
-    const combat = { order, index: 0 };
+    const combat = { order, index: 0, initiativeRecovery: participants.filter(actor => classLevel(actor,'barbarian') >= 15).map(actor => actor.id) };
+    for (const actor of participants) {
+      const feature = featureResources(actor).find(f => f.id === 'bardic-inspiration');
+      if (feature?.level >= 18 && feature.remaining < Math.min(2, feature.max)) setFeatureRemaining(actor, feature, Math.min(2, feature.max));
+    }
     setEncounter(state, map.id, combat);
     for (const actor of state.actors.filter(actor => actor.mapId === map.id)) {
       interruptShortRest(actor);
