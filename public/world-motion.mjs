@@ -10,6 +10,22 @@ const isTile = tile => Number.isInteger(tile?.x) && Number.isInteger(tile?.y);
 const pointHeight = (map, point) => point.altitude ?? (map ? surfaceAt(map, point.x, point.z) : 0);
 const WAYPOINT_EPSILON = 0.00001;
 const GAIT_PER_TILE = 2 * Math.PI / 1.9;
+export const SLEEP_TRANSITION_MS = 540;
+
+export function sleepingPose(pose, surface, now, reducedMotion) {
+  const goal = Number(Boolean(surface));
+  const motion = pose.sleepMotion ??= { goal, from: goal, startedAt: now };
+  const progress = reducedMotion ? 1 : Math.min(1, (now - motion.startedAt) / SLEEP_TRANSITION_MS);
+  const ease = progress * progress * (3 - 2 * progress);
+  const blend = motion.from + (motion.goal - motion.from) * ease;
+  if (motion.goal !== goal) Object.assign(motion, { goal, from: blend, startedAt: now });
+  if (surface) motion.surface = surface;
+  const amount = reducedMotion ? goal : blend;
+  return {
+    active: amount !== goal,
+    sleep: amount > 0 ? { ...motion.surface, blend: amount } : null,
+  };
+}
 
 function moveId(actor) {
   return typeof actor.lastMove?.id === 'string' ? actor.lastMove.id : null;
@@ -114,6 +130,7 @@ export function updatePose(pose, actor, now, map) {
 
 export function advancePose(pose, now) {
   if (pose.time === null) return false;
+  if (now < pose.time) return true;
   const elapsed = Math.max(0, (now - pose.time) / 1000);
   // Animation frames pause in background tabs. Catch up to current state on return.
   if (elapsed > 1.2) {

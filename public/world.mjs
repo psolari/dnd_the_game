@@ -1,5 +1,5 @@
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
-import { advancePose, createPose, displayedPose, updatePose } from './world-motion.mjs';
+import { advancePose, createPose, displayedPose, sleepingPose, SLEEP_TRANSITION_MS, updatePose } from './world-motion.mjs';
 import { createCombatTimeline, tileCenter } from './world-combat.mjs';
 import { bakeLighting, describeRooms, makeRoofs, roofView, ROOM_CEILING_HEIGHT } from './world-lighting.mjs';
 import { drawCombatEffect } from './world-effects.mjs';
@@ -832,10 +832,19 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const visual = pose.get(actor.id);
       if (!visual) {
         pose.set(actor.id, createPose(actor, -yaw));
-      } else if (updatePose(visual, actor, now, map) && actor.id === controlledId) {
-        followX = undefined;
-        followZ = undefined;
-        followFloor = undefined;
+        continue;
+      }
+      const leavingBed = visual.sleepMotion?.goal === 1 && !actor.lyingDown;
+      const snapped = updatePose(visual, actor, now, map);
+      if (snapped) {
+        delete visual.sleepMotion;
+        if (actor.id === controlledId) {
+          followX = undefined;
+          followZ = undefined;
+          followFloor = undefined;
+        }
+      } else if (leavingBed && visual.time === now && !reducedMotion.matches) {
+        visual.time += SLEEP_TRANSITION_MS;
       }
     }
     schedule();
@@ -1217,8 +1226,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const attack = activeCombat.attacks.get(actor.id);
       const drink = activeCombat.drinks.get(actor.id);
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
-      position.seatBlend ??= actor.seatedAt ? 1 : 0;
-      const seated = actor.seatedAt && propVisuals.get(actor.seatedAt)?.object;
+      const furniture = actor.seatedAt && propVisuals.get(actor.seatedAt);
+      const seated = furniture && !actor.lyingDown ? furniture.object : null;
+      position.seatBlend ??= seated ? 1 : 0;
       if (seated) {
         position.seatHeight = propType(seated.type)?.seatHeight ?? .37;
         position.seatYaw = (seated.rotation ?? 0) * Math.PI / 2;
@@ -1227,7 +1237,19 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       position.seatBlend = reducedMotion.matches ? goal : mix(position.seatBlend, goal, .22);
       if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
       const reaction = activeCombat.reactions.get(actor.id);
-      const event = !traveling && !visual.moving && !attack && !drink && !reaction?.shock && actor.hp !== 0 ? actor.emote : null;
+      const bedding = furniture && actor.lyingDown && propType(furniture.object.type)?.sleepSurface;
+      let sleepSurface;
+      if (bedding && !visual.moving && !traveling && actor.hp !== 0) {
+        const { x, z } = propAnchor(furniture.object);
+        sleepSurface = {
+          x, z, y: furniture.elevation + bedding.height, length: bedding.length,
+          yaw: ((furniture.object.rotation ?? 0) + (bedding.reverse ? 2 : 0)) * Math.PI / 2,
+        };
+      }
+      const sleeping = sleepingPose(position, sleepSurface, now, reducedMotion.matches);
+      animations.active ||= sleeping.active;
+      const sleep = attack || drink || reaction?.shock ? null : sleeping.sleep;
+      const event = !sleep && !traveling && !visual.moving && !attack && !drink && !reaction?.shock && actor.hp !== 0 ? actor.emote : null;
       const poseForEmote = event && emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches);
       if (poseForEmote) animations.active = true;
       const floor = visual.floor;
@@ -1235,9 +1257,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-        reducedMotion: reducedMotion.matches, action: attack, drink, reaction, emote: poseForEmote,
+        reducedMotion: reducedMotion.matches, action: attack, drink, reaction, emote: poseForEmote, sleep,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
-      }) : { height: 1.1 * heightScale, radius: gridWidth(actor) * .37 };
+      }) : { height: mix(1.1 * heightScale, (sleep?.y ?? floor) - floor + .3, sleep?.blend ?? 0),
+        radius: gridWidth(actor) * .37 };
       const modelCenter = model.center ?? [visual.x, floor + .63 * heightScale, visual.z];
       anchors.set(actor.id, { ...model, center: modelCenter, ground: model.ground ?? [visual.x, floor + .05, visual.z] });
       const feet = project(camera, [visual.x, floor + .10, visual.z], width, height);
@@ -1254,7 +1277,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.display = onScreen ? 'grid' : 'none';
       if (!onScreen) continue;
       const emote = poseForEmote && emoteById(event.id);
-      const gesture = emote ? `${emote.icon} ${emote.label}` : '';
+      const gesture = sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '';
       if (label.gesture.textContent !== gesture) {
         label.gesture.textContent = gesture;
         label.gesture.hidden = !gesture;
@@ -1274,7 +1297,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.fill.style.background = actor.kind === 'enemy' || health < 0.35 ? '#d48364' : '#98b886';
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
-        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink, visual,
+        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink, sleep, visual,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
         top: Math.min(modelTop.y - 18, feet.y - 12),
@@ -1405,6 +1428,24 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
             context2d.closePath();
             context2d.strokeStyle = entry.actor.color ?? '#bcaa80';
             context2d.stroke();
+          }
+        }
+        if (entry.sleep) {
+          const { blend, length, yaw, x: cx, y: surface, z } = entry.sleep;
+          const end = (sign) => project(camera, [
+            cx - sign * Math.sin(yaw) * length * .4, surface + .17, z + sign * Math.cos(yaw) * length * .4,
+          ], width, height);
+          const head = end(1), feet = end(-1);
+          if (head && feet) {
+            context2d.beginPath();
+            context2d.lineCap = 'round';
+            context2d.lineWidth = 10;
+            context2d.strokeStyle = entry.actor.color || '#e0c187';
+            context2d.moveTo(mix(x, feet.x, blend), mix(crest, feet.y, blend));
+            context2d.lineTo(mix(x, head.x, blend), mix(crest, head.y, blend));
+            context2d.stroke();
+            context2d.restore();
+            continue;
           }
         }
         if (gait > 0) {

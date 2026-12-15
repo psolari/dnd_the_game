@@ -1,6 +1,11 @@
 import { itemLight, remainingLightMs } from '../public/light-sources.mjs';
 import { propType } from '../public/prop-catalog.mjs';
 
+export function clearSeat(actor) {
+  delete actor.seatedAt;
+  delete actor.lyingDown;
+}
+
 export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave']);
 export const TRIGGER_RESETS = Object.freeze(['auto', 'once', 'manual']);
 

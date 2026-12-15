@@ -1078,7 +1078,7 @@ function renderMapControls(combatAnimations = []) {
       ${action('Descend 5 ft', 'fly', { value: '-1', disabled: blocked || !isAirborne(actor) })}
     </div>`);
   }
-  if (actor?.seatedAt) buttons.push(action('Stand up', 'object-stand', { icon: 'arrow' }));
+  if (actor?.seatedAt) buttons.push(action(actor.lyingDown ? 'Get up' : 'Stand up', 'object-stand', { icon: 'arrow' }));
   if (actor) buttons.push(action('Nearby', 'show-nearby', { icon: 'compass' }));
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
   if (combat && !combat.reaction && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
@@ -1182,7 +1182,7 @@ function renderObjectFocus(actor) {
   element.hidden = !object || !actor || Boolean(isDM() && !pilotId) || tool !== 'select' || Boolean(preparedSpell);
   if (element.hidden) return;
   const map = viewedMap();
-  const key = JSON.stringify([object, propDistance(actor, object, map), actor.hp, actor.seatedAt, actor.light, actor.inventory?.includes('oil')]);
+  const key = JSON.stringify([object, propDistance(actor, object, map), actor.hp, actor.seatedAt, actor.lyingDown, actor.light, actor.inventory?.includes('oil')]);
   if (objectSnapshot === key) return;
   objectSnapshot = key;
   element.innerHTML = renderPropFocus(object, actor, objectUI, map);

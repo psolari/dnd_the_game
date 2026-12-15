@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { materializeRoute, travelDistance, TRAVEL_BLUEPRINTS } from '../public/travel-route.mjs';
 import { propTiles, propType } from '../public/prop-catalog.mjs';
+import { clearSeat } from './scene-objects.mjs';
 import { standardObject } from './map-prefabs.mjs';
 import { groundSpaceOpen, nearestGroundSpace } from './creature-space.mjs';
 import { encounterAt } from './encounters.mjs';
@@ -141,7 +142,7 @@ function repairPartyPositions(state, map) {
     Object.assign(actor, spot);
     delete actor.altitude;
     delete actor.lastMove;
-    delete actor.seatedAt;
+    clearSeat(actor);
   }
 }
 
@@ -175,9 +176,9 @@ export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
     delete next.travelWindowSize;
     state.maps[state.maps.indexOf(map)] = next;
     for (const actor of state.actors) {
-      if (actor.mapId !== map.id || actor.kind !== 'player') continue;
+      if (actor.mapId !== map.id || (actor.kind !== 'player' && !actor.lyingDown)) continue;
       delete actor.lastMove;
-      delete actor.seatedAt;
+      clearSeat(actor);
     }
     const entry = tell?.(state, `The party sets out along ${map.name}.`);
     if (entry) entry.mapId = map.id;

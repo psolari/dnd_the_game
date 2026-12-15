@@ -8,7 +8,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { gameplayTime } from './gameplay-dice.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
-import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
+import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
 import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
@@ -94,7 +94,7 @@ export function migrateCreatureSizes(state) {
     Object.assign(actor, spot);
     delete actor.lastMove;
     delete actor.altitude;
-    delete actor.seatedAt;
+    clearSeat(actor);
     const encounter = encounterAt(state, map.id);
     const reaction = encounter?.reaction;
     if (encounter && [encounter.interruptedMove?.actorId, reaction?.responderId, reaction?.strike?.actorId, reaction?.strike?.targetId].includes(actor.id)) {
@@ -339,11 +339,11 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
       } : { ...actor, ...activeEmote, creatureVisual, flySpeed: flightSpeed(actor) };
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
-        weaponId, armorId, shieldId, seatedAt, light, miniature, ancestryId, lineageId, altitude, size } = actor;
+        weaponId, armorId, shieldId, seatedAt, lyingDown, light, miniature, ancestryId, lineageId, altitude, size } = actor;
       const seenMove = !restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
         .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)));
       return {
-        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, light, size, ...activeEmote,
+        id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
         ...(isAirborne(actor) ? { altitude } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
@@ -414,7 +414,7 @@ function transferCharacters(state, characters, map, arrival = map.spawn) {
     clearTargetLinks(findMap(state, actor.mapId), actor.id);
     Object.assign(actor, spot, { mapId: map.id });
     delete actor.lastMove;
-    delete actor.seatedAt;
+    clearSeat(actor);
     delete actor.altitude;
   }
   return true;
@@ -1103,7 +1103,7 @@ function applySizeChange(actor, size) {
   if (actor.size === size) return;
   actor.size = size;
   delete actor.lastMove;
-  if (gridWidth(actor) > 1) delete actor.seatedAt;
+  if (gridWidth(actor) > 1) clearSeat(actor);
 }
 
 function requireClearAirspace(state, map, edited) {
@@ -1342,7 +1342,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
       combat.movementSpent = spent + cost;
       combat.movementDashes = dashes;
     }
-    delete actor.seatedAt;
+    clearSeat(actor);
     Object.assign(actor, point);
     if (point.altitude === null) delete actor.altitude;
     walked.push(point);
@@ -1457,7 +1457,7 @@ function takeCharacterOutOfPlay(state, actor) {
   requireGame(actor.kind === 'player', 'Choose a player character.');
   state.actors.splice(state.actors.indexOf(actor), 1);
   delete actor.lastMove;
-  delete actor.seatedAt;
+  clearSeat(actor);
   delete actor.altitude;
   delete actor.dodging;
   delete actor.disengaging;
@@ -1574,7 +1574,7 @@ const sharedActions = {
     session.inactiveCharacters.splice(index, 1);
     if (current) {
       delete current.lastMove;
-      delete current.seatedAt;
+      clearSeat(current);
       session.inactiveCharacters.push(current);
       state.actors.splice(currentIndex, 1, next);
       clearCharacterPreviews(state, current.id);
@@ -1872,12 +1872,14 @@ const sharedActions = {
     const point = isWalkable(map, actor.x, actor.y) ? { x: actor.x, y: actor.y } : adjacentTiles(map, state, actor, object)[0];
     requireGame(point, 'Clear a square beside the seat first.', 409);
     turnFor(state, actor);
-    delete actor.seatedAt;
+    const wasLying = actor.lyingDown;
+    clearSeat(actor);
     if (point.x !== actor.x || point.y !== actor.y) {
       actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path: [point] };
     } else delete actor.lastMove;
     Object.assign(actor, point);
-    tell(state, `${actor.name} stands up.`, 'system', actor.hidden ? session.id : null);
+    const entry = tell(state, `${actor.name} ${wasLying ? 'gets' : 'stands'} up.`, 'system', actor.hidden ? session.id : null);
+    if (wasLying) entry.sightActors = [actor.id];
   },
 
   searchObjects(state, session, data) {
@@ -1899,7 +1901,8 @@ const sharedActions = {
     liveActor(actor);
     const map = findMap(state, actor.mapId);
     const object = visibleObject(state, map, session, data.objectId);
-    const type = propType(object.type)?.interaction;
+    const definition = propType(object.type);
+    const type = definition?.interaction;
     requireGame(type || object.trigger?.event === 'use', 'This object is scenery.', 409);
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
@@ -1975,6 +1978,36 @@ const sharedActions = {
       }
     }
 
+    const lieDown = action === 'lie-down';
+    if (lieDown) requireGame(definition?.sleepSurface, 'Choose a bed or bedroll to lie down.', 409);
+    if (type === 'seat' && (action === 'use' || lieDown)) {
+      requireGame(gridWidth(actor) === 1, 'This creature is too large for that seat.', 409);
+      if (lieDown && actor.seatedAt === object.id) {
+        if (actor.lyingDown) return false;
+      } else {
+        requireGame(!actor.seatedAt, 'Get up before choosing another seat.', 409);
+        requireGame(!state.actors.some(creature => creature.seatedAt === object.id)
+          && !occupied(state, map.id, object.x, object.y, actor.id), 'That seat is occupied.', 409);
+      }
+      useObjectAction(state, actor);
+      const point = { x: object.x, y: object.y };
+      if (point.x !== actor.x || point.y !== actor.y) {
+        actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path: [point] };
+      } else if (actor.seatedAt !== object.id) delete actor.lastMove;
+      actor.seatedAt = object.id;
+      Object.assign(actor, point);
+      if (lieDown) {
+        actor.lyingDown = true;
+        delete actor.emote;
+        const entry = tell(state, `${actor.name} lies down on ${object.name}.`, 'system', privateTo);
+        entry.sightActors = [actor.id];
+      } else {
+        tell(state, `${actor.name} sits on ${object.name}.`, 'system', privateTo);
+      }
+      fireTrigger();
+      return;
+    }
+
     useObjectAction(state, actor);
     if (['door', 'loot'].includes(type) && action === 'unlock') {
       requireGame(object.locked, 'This object is already unlocked.', 409);
@@ -2013,21 +2046,6 @@ const sharedActions = {
       const names = transfer.map(id => catalogEntry('items', id)?.name ?? id);
       if (coins) names.push(`${coins} gp`);
       tell(state, `${actor.name} takes ${names.join(', ')} from ${object.name}.`, 'system', privateTo);
-      return;
-    }
-    if (type === 'seat' && action === 'use') {
-      requireGame(gridWidth(actor) === 1, 'This creature is too large for that seat.', 409);
-      requireGame(!actor.seatedAt, 'Stand up before choosing another seat.', 409);
-      requireGame(!state.actors.some(creature => creature.seatedAt === object.id)
-        && !occupied(state, map.id, object.x, object.y, actor.id), 'That seat is occupied.', 409);
-      const point = { x: object.x, y: object.y };
-      if (point.x !== actor.x || point.y !== actor.y) {
-        actor.lastMove = { id: randomUUID(), from: { x: actor.x, y: actor.y }, path: [point] };
-      } else delete actor.lastMove;
-      actor.seatedAt = object.id;
-      Object.assign(actor, point);
-      tell(state, `${actor.name} sits on ${object.name}.`, 'system', privateTo);
-      fireTrigger();
       return;
     }
     if (type === 'consume' && action === 'use') {
@@ -2598,7 +2616,7 @@ const dmActions = {
     if (data.size !== undefined) applySizeChange(actor, nextSize);
     if (relocated) {
       delete actor.lastMove;
-      delete actor.seatedAt;
+      clearSeat(actor);
       delete actor.altitude;
       if (actor.mapId !== previousMapId) clearTargetLinks(findMap(state, previousMapId), actor.id);
     }

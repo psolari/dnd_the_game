@@ -125,6 +125,7 @@ To change size during play, open **Actors**, select any creature or player chara
 | Finish a turn | Check the initiative display and movement remaining, then select **End Turn**. |
 | Emote | Open **Emotes** in the action bar and choose a gesture. Use Tab or the left and right arrow keys to move through the wheel, Enter to choose, or Escape to close. Characters who can see you see the gesture and a short label. Emotes spend no actions. |
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
+| Sleep | Select a placed bed or bedroll and choose **Lie down** or press **E** while within reach. Choose **Get up** or move away when you’re ready. The DM can do this while piloting a creature. Sleeping is a visual pose. Use the rest controls separately for recovery. |
 
 ### Create and edit a character
 
