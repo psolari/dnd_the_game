@@ -566,7 +566,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const stride = Math.sin(phase) * gait * (1 - attack);
   const lift = Math.cos(phase) * gait * (1 - attack);
   const sit = seat?.blend ?? 0;
-  const fall = flags.reducedMotion ? Number(actor.conditions?.includes('prone')??false) : (reaction?.fall ?? 0);
+  const fall = flags.reducedMotion ? 0 : (reaction?.fall ?? 0);
   const posture = action?.stance;
   const lean = (posture?.[6] ?? (meal?.reach ?? 0) * .11) * (flags.reducedMotion ? .35 : 1);
   const gesture = emote?.strength ?? 0;
@@ -608,7 +608,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const geometry = creatureGeometry(mesh, point);
   if (shape) {
     const anchors = shape(geometry, { ...visual, body: bodyColor, trim: trimColor, stride, lift,
-      phase: airborne || !moving ? motion : phase, airborne, strike: attack + (meal?.nod ?? 0) * .7 + gesture * .35 });
+      phase: airborne || !moving ? motion : phase, airborne, strike: attack + (meal?.nod ?? 0) * .7 });
     if (drink) {
       const [mouthX, mouthY, mouthZ] = anchors.tip ?? anchors.head;
       const mouth = [mouthX, mouthY - .04, mouthZ - .035];
@@ -750,15 +750,6 @@ export function actorMesh(mesh, actor, state, flags) {
   const spellHand = point(...hand);
   if (drink) heldTankard(mesh, point, hand, drink);
   if (meal) heldFood(mesh, point, hand, mouth, meal);
-  if(emote?.prop==='dice'&&gesture>.2){
-    for(const offset of [-.035,.035]){
-      const x=hand[0]+offset,y=hand[1]+.03,z=hand[2]-.035;
-      box(x,y,z,.056,.056,.056,[.91,.88,.77]);box(x,y+.029,z,.013,.003,.013,[.12,.13,.12]);
-    }
-  }
-  if(emote?.prop==='cards'&&gesture>.2){
-    for(let i=0;i<3;i++)box(hand[0]+i*.025,hand[1]+.045,hand[2]-.035-i*.008,.047,.088,.009,[.88,.83,.69]);
-  }
   const weapon = climbing || drink || meal || emote || recline >= .5 ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : carry && !action ? { hand: spellHand, tip: spellHand }
