@@ -684,6 +684,9 @@ function renderActors() {
       </form>
     </details>
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
+    ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack">
+      ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
+      <button type="submit" class="button compact">Save companion assignment</button>${feedback()}</form>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
       ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
@@ -871,6 +874,18 @@ function renderSheet(actor) {
     ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
+    ${!isDM() && player && actor.id === view.characterId && !viewedCombat() && !viewedMap()?.travel ? `<details><summary>Party and companions</summary>
+      <form data-form="approach-party-member" class="form-stack">
+        ${field('Party member', `<select name="targetId">${view.actors.filter(entry=>entry.kind==='player'&&entry.id!==actor.id&&entry.hp>0).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
+        <button type="submit" class="button compact">Move near party member</button>${feedback()}
+      </form>
+      ${view.companionIds?.length ? `<form data-form="move-companion" class="form-stack">
+        ${field('Companion', `<select name="actorId">${view.actors.filter(entry=>view.companionIds.includes(entry.id)).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
+        <p class="empty">Move your assigned creature to visible map coordinates (starting at 1). Your own character stays selected.</p>
+        <div class="form-grid">${field('Column', '<input name="x" type="number" min="1" required>')}${field('Row','<input name="y" type="number" min="1" required>')}</div>
+        <button type="submit" class="button compact">Move companion</button>${feedback()}
+      </form>` : ''}
+    </details>` : ''}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
@@ -2236,6 +2251,20 @@ document.addEventListener('submit', async (event) => {
   if (formName === 'recover') return recover(form, fields);
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
+  if (formName === 'assign-companion' && isDM()) {
+    if (selectedActor()?.kind !== 'player' && selectedActor()) {
+      if (await run('assignCompanion', { actorId: selectedId, ownerId: get('ownerId') }, form)) clearDraft(formName);
+    }
+    return;
+  }
+  if (formName === 'approach-party-member' && !isDM()) {
+    if (await run('approachPartyMember', { actorId: view.characterId, targetId: get('targetId') }, form)) clearDraft(formName);
+    return;
+  }
+  if (formName === 'move-companion' && !isDM()) {
+    if (await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form)) clearDraft(formName);
+    return;
+  }
   if (formName === 'relocate-group' && isDM()) {
     if (form.dataset.mapId !== viewedMap()?.id) return;
     if (await run('relocateGroup', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds'), dx: number('dx'), dy: number('dy') }, form)) {
