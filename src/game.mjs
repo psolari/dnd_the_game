@@ -32,6 +32,7 @@ import { isOffensiveSpell, needsAttackConfirmation } from '../public/targeting.m
 import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
 import { canEmote, emoteById, EMOTE_COOLDOWN_MS } from '../public/emotes.mjs';
 import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
+import { carryWeaponId } from '../public/weapon-carry.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
 import { gridWidth, sizeCategory, spaceGap, spaceTiles } from '../public/creature-size.mjs';
@@ -344,6 +345,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
         .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
+        ...(actor.weaponSheathed === true ? { weaponSheathed: true } : {}),
         ...(isAirborne(actor) ? { altitude } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
@@ -1536,6 +1538,17 @@ const sharedActions = {
     const startedAt = Date.now();
     requireGame(startedAt - (actor.emote?.startedAt ?? -Infinity) >= EMOTE_COOLDOWN_MS, 'Wait a moment before using another emote.', 409);
     actor.emote = { id: emote.id, startedAt, mapId: actor.mapId, ...actorPosition(actor), moveId: actor.lastMove?.id };
+  },
+
+  setWeaponSheathed(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(typeof data.sheathed === 'boolean', 'Choose whether to sheathe or draw the weapon.');
+    const visual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
+    requireGame(carryWeaponId(actor, visual), 'This character has no held weapon model.', 409);
+    if ((actor.weaponSheathed === true) === data.sheathed) return false;
+    if (data.sheathed) actor.weaponSheathed = true;
+    else delete actor.weaponSheathed;
   },
 
   createCharacter(state, session, data) {
@@ -2759,7 +2772,7 @@ function performAction(state, session, data) {
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   if (session.role === 'player' && changed !== false && previousInspiredRoll
     && state.inspirationRolls?.[priorCharacterId]?.id === previousInspiredRoll
-    && !['redirectInspiration', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);
+    && !['redirectInspiration', 'setWeaponSheathed', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);
   if (changed === false) return false;
   recordMapEdit(state, data, beforeEdit);
   const actor = state.actors.find(actor => actor.id === actorId);

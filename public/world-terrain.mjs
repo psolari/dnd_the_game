@@ -10,6 +10,7 @@ import { aquaticShape, arthropodShape, elementalShape, serpentShape, tentacledSh
 import { specialCreatureShape, humanoidDetails } from './world-creature-special.mjs';
 import { drinkingGrip, heldTankard } from './world-tankard.mjs';
 import { eatingGrip, heldFood } from './world-food.mjs';
+import { carryWeaponId, drawsWeapon, weaponCarryPose } from './weapon-carry.mjs';
 import { sizeModelScale, spaceWidth } from './creature-size.mjs';
 
 const PALETTE = {
@@ -362,14 +363,29 @@ export function gridMesh(map) {
   return mesh;
 }
 
-function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
+function weaponDirection(yaw, pitch) {
+  return [Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)];
+}
+
+function weaponAxes(hand, direction) {
+  const right = normalize([direction[2], 0, -direction[0]]);
+  const normal = cross(direction, right);
+  return (length, side = 0, edge = 0) => hand.map((value, i) => value + direction[i] * length + right[i] * side + normal[i] * edge);
+}
+
+function bladeDimensions(id) {
+  const long = /longsword|greatsword/.test(id);
+  return {
+    length: /greatsword/.test(id) ? 1.0 : long ? .79 : /dagger/.test(id) ? .37 : /rapier/.test(id) ? .71 : .56,
+    width: /rapier/.test(id) ? .026 : /greatsword/.test(id) ? .075 : long ? .058 : .047,
+    curve: /scimitar/.test(id) ? .12 : 0,
+  };
+}
+
+function heldWeapon(mesh, id, hand, direction, worldPoint, shades, covered = false) {
   if (/unarmed|bite|claw|fist|slam|kick|talon|hoof/.test(id)) return { hand: worldPoint(hand), tip: worldPoint(hand) };
   const { steel, brass, leather } = shades;
-  const local = (length, side = 0, edge = 0) => {
-    const right = normalize([direction[2], 0, -direction[0]]);
-    const normal = cross(direction, right);
-    return hand.map((value, i) => value + direction[i] * length + right[i] * side + normal[i] * edge);
-  };
+  const local = weaponAxes(hand, direction);
   const point = (...args) => worldPoint(local(...args));
   const beam = (from, to, width, color, faces) => mesh.beam(worldPoint(from), worldPoint(to), width, color, faces);
   if (/bow/.test(id)) {
@@ -387,9 +403,9 @@ function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
     }
     return { hand: worldPoint(hand), grip: worldPoint(hand), tip: point(crossbow ? .29 : .11) };
   }
-  if (/staff|spear|javelin|trident|glaive|halberd|pike|blowgun/.test(id)) {
+  if (/staff|spear|javelin|trident|glaive|halberd|pike|blowgun|lance/.test(id)) {
     const staff = /staff|blowgun/.test(id);
-    const tip = /pike|glaive|halberd/.test(id) ? 1.13 : .91;
+    const tip = /pike|glaive|halberd|lance/.test(id) ? 1.13 : .91;
     beam(local(-.43), local(tip - (staff ? 0 : .19)), .029, shade(brass, .68), 5);
     if (!staff) {
       mesh.triangle(point(tip), point(tip - .31, -.075), point(tip - .21, .075), shade(steel, 1.56));
@@ -398,7 +414,7 @@ function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
     }
     return { hand: worldPoint(hand), grip: worldPoint(hand), tip: point(tip) };
   }
-  if (/axe|hammer|maul|mace|club|pick|flail/.test(id)) {
+  if (/axe|hammer|maul|mace|morningstar|club|pick|flail/.test(id)) {
     const length = /maul|greataxe|greatclub/.test(id) ? .69 : .55;
     beam(local(-.14), local(length), .035, shade(brass, .68), 5);
     if (/axe|pick/.test(id)) {
@@ -415,13 +431,11 @@ function heldWeapon(mesh, id, hand, direction, worldPoint, shades) {
     beam(local(.63, .16), local(.94, -.04), .012, shade(leather, 1.71), 4);
     return { hand: worldPoint(hand), grip: point(.14), tip: point(.94, -.04) };
   }
-  const long = /longsword|greatsword/.test(id);
-  const length = /greatsword/.test(id) ? 1.0 : long ? .79 : /dagger/.test(id) ? .37 : /rapier/.test(id) ? .71 : .56;
-  const width = /rapier/.test(id) ? .026 : /greatsword/.test(id) ? .075 : long ? .058 : .047;
-  const curve = /scimitar/.test(id) ? .12 : 0;
+  const { length, width, curve } = bladeDimensions(id);
   beam(local(-.16), local(.11), .034, leather, 5);
   beam(local(-.155, -.027), local(-.155, .027), .041, brass, 5);
   beam(local(.09, -.12), local(.09, .12), .030, brass, 5);
+  if (covered) return { hand: worldPoint(hand), tip: point(.09) };
   const a = point(.12, -width);
   const b = point(.12, width);
   const c = point(length - .11, width * .64 + curve);
@@ -447,6 +461,28 @@ const creatureShapes = {
 const specialCreatureShapes = Object.fromEntries(
   ['centaur', 'skeleton', 'specter', 'ooze', 'plant', 'fungus', 'swarm', 'animated-object', 'orb', 'mimic'].map(model => [model, specialCreatureShape]),
 );
+
+function wearWeapon(mesh, id, pose, transform, shades) {
+  const { grip, yaw, pitch, sheath } = pose.mount;
+  const axis = weaponAxes(grip, weaponDirection(yaw, pitch));
+  const at = (...args) => transform(axis(...args));
+  const { brass, leather } = shades;
+  if (sheath) {
+    const { length, width, curve } = bladeDimensions(id);
+    const bend = at(length * .72, curve * .49);
+    mesh.beam(at(.115), bend, width + .017, shade(leather, .92), 6);
+    mesh.beam(bend, at(length, curve), width * .80 + .012, shade(leather, .87), 6);
+    mesh.beam(at(.116), at(.174), width + .023, brass, 6);
+    mesh.beam(at(length - .058, curve * .94), at(length, curve), width + .012, shade(brass, .82), 6);
+  } else if (pose.secured) {
+    // A strap joins the grip to the belt or shoulder instead of floating beside the model.
+    const hip = grip[0] < 0;
+    const mount = hip ? [-.21, .62, .03] : [.17, .88, .16];
+    mesh.beam(transform(mount), at(.16), .035, leather, 4);
+    mesh.beam(at(.13), at(.19), .057, shade(brass, .78), 5);
+  }
+  heldWeapon(mesh, id, pose.weaponGrip, weaponDirection(pose.yaw, pose.pitch), transform, shades, sheath && pose.secured);
+}
 
 function creatureBounds(mesh, start, x, z, floor) {
   let height = .28;
@@ -629,6 +665,12 @@ export function actorMesh(mesh, actor, state, flags) {
   if (!['skeleton', 'construct'].includes(visual?.model)) miniatureClothing(mesh, point, design.outfit, trimColor, brass, { phase, gait, sit });
   const humanoidWeapon = action?.event.weaponId || visual?.weaponId || actor.weaponId || 'unarmed-strike';
   const idleHand = [.36, .55 * scale, -.06 - stride * .154 - sit * .15];
+  const carriedId = carryWeaponId(actor, visual);
+  const amount = drawsWeapon(action) ? 0 : (flags.weaponCarry ?? Number(actor.weaponSheathed === true));
+  const reachWeapon = !climbing && !drink && !meal && !emote && !sleep && !posture;
+  const carry = carriedId && amount > 0
+    ? weaponCarryPose(carriedId, reachWeapon ? amount : 1, idleHand, .55, /bow|staff/.test(carriedId) ? 1.43 : -.77)
+    : null;
   const headTilt = (drink?.headTilt ?? 0) - (meal?.nod ?? 0) + gesture * (emote?.headTilt ?? 0);
   const tiltCos = Math.cos(headTilt);
   const tiltSin = Math.sin(headTilt);
@@ -642,7 +684,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const mouth = tiltHead(.014, 1.035, ancestry === 'dragonborn' ? -.294 : -.158);
   const blendGrip = (rest, raised) => raised ? rest.map((value, index) => mix(value, raised[index], gesture)) : rest;
   const hand = meal ? eatingGrip(idleHand, mouth, meal) : drink ? drinkingGrip(idleHand, mouth, drink)
-    : posture ? [posture[0], posture[1] * scale, posture[2]] : blendGrip(idleHand, emote?.right);
+    : posture ? [posture[0], posture[1] * scale, posture[2]] : blendGrip(carry?.hand ?? idleHand, emote?.right);
   let offHand;
   for (const side of [-1, 1]) {
     const shoulder = [side * .27, .86 * scale, 0];
@@ -703,13 +745,15 @@ export function actorMesh(mesh, actor, state, flags) {
   const idlePitch = /bow|staff/.test(humanoidWeapon) ? 1.43 : -.77;
   const pitch = posture ? posture[4] : idlePitch;
   const facing = posture ? posture[3] : .55;
-  const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
+  const direction = weaponDirection(facing, pitch);
+  if (carry) wearWeapon(mesh, carriedId, carry, (local) => point(...local), { steel, brass, leather });
   const spellHand = point(...hand);
   if (drink) heldTankard(mesh, point, hand, drink);
   if (meal) heldFood(mesh, point, hand, mouth, meal);
   const weapon = climbing || drink || meal || emote || recline >= .5 ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
-    : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
+    : carry && !action ? { hand: spellHand, tip: spellHand }
+      : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
   return { ...weapon, ...creatureBounds(mesh, origin, bedX, bedZ, floorHeight),
     head: headPoint(0, 1.10, -.10), center: point(0, .72, 0), ground: [x, floorHeight + .05, z] };
 }

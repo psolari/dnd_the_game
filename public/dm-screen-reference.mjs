@@ -25,6 +25,9 @@ export const RULES = [
   ['Heroic Inspiration', 'Hold one use. Replace one die you just rolled and use the new result. If you already have Inspiration when awarded more, you can give the new award to another eligible player character.'],
   ['Encounter difficulty', 'Sum each character’s level-based 2024 XP budget and compare the enemy XP total. No monster-count multiplier. Use the encounter calculator and consider terrain and resources.'],
 ];
+export const TABLE_GUIDE = [
+  ['Sheathe and draw weapons', 'Tablebound cosmetic control. Choose Sheathe weapon or Draw weapon below the map. As DM, pilot a creature with a held weapon model to use it. The equipped weapon and turn resources stay the same. Attacks still show the weapon in hand.'],
+];
 export const CONDITIONS = [
   ['Blinded','Cannot see; automatically fail sight-dependent checks. Own attacks have disadvantage; attacks against you have advantage.'],
   ['Charmed','Cannot attack the charmer or target them with harmful abilities or magical effects. Charmer has advantage on social ability checks involving you.'],

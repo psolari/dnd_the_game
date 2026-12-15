@@ -15,6 +15,7 @@ import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
 import { emoteById } from './emotes.mjs';
 import { emotePose } from './emote-motion.mjs';
+import { carryWeaponId, drawsWeapon, weaponCarryBlend } from './weapon-carry.mjs';
 import { footprintTiles, spellFootprint } from './spell-area.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
@@ -1224,6 +1225,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       const highlighted = actor.id === hover?.actor;
       const attack = activeCombat.attacks.get(actor.id);
+      const carryId = carryWeaponId(actor);
+      const carry = weaponCarryBlend(position, carryId, actor.weaponSheathed === true, now, {
+        reducedMotion: reducedMotion.matches, attacking: drawsWeapon(attack),
+      });
+      animations.active ||= carry.active;
       const drink = activeCombat.drinks.get(actor.id);
       const meal = !traveling && !visual.climb && actor.hp !== 0 ? activeCombat.meals.get(actor.id) : null;
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
@@ -1258,7 +1264,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
-        reducedMotion: reducedMotion.matches, action: attack, drink, meal, reaction, emote: poseForEmote, sleep,
+        reducedMotion: reducedMotion.matches, action: attack, drink, meal, reaction, emote: poseForEmote, sleep, weaponCarry: carry.blend,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
       }) : { height: mix(1.1 * heightScale, (sleep?.y ?? floor) - floor + .3, sleep?.blend ?? 0),
         radius: gridWidth(actor) * .37 };
@@ -1298,7 +1304,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.fill.style.background = actor.kind === 'enemy' || health < 0.35 ? '#d48364' : '#98b886';
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
-        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink, meal, sleep, visual,
+        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase, drink, meal, sleep, weaponCarry: carry.blend, visual,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
         top: Math.min(modelTop.y - 18, feet.y - 12),
@@ -1471,6 +1477,14 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.closePath();
           context2d.fillStyle = '#b89659';
           context2d.fill();
+        }
+        if (entry.weaponCarry > 0 && entry.actor.hp !== 0) {
+          context2d.beginPath();
+          context2d.strokeStyle = '#a88a5d';
+          context2d.lineWidth = 2;
+          context2d.moveTo(x + 7, crest + 4);
+          context2d.lineTo(x + mix(10, -6, entry.weaponCarry), crest + mix(8, -3, entry.weaponCarry));
+          context2d.stroke();
         }
         if (entry.drink && entry.actor.hp !== 0) {
           const { lift, tilt } = entry.drink;

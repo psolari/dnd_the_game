@@ -1,4 +1,4 @@
-import { DC_TABLE, RULES, CONDITIONS, searchReference, privateNotes } from './dm-screen-reference.mjs';
+import { DC_TABLE, RULES, TABLE_GUIDE, CONDITIONS, searchReference, privateNotes } from './dm-screen-reference.mjs';
 
 export function createDmScreen(root, opener, { run, navigate, openJournalEntry }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'
@@ -54,7 +54,7 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
     generation++; busy = false; body.replaceChildren(); notesRoot = null; noteSignature = '';
     for (const [id, node] of buttons) node.setAttribute('aria-pressed', String(id === tab));
     if (tab === 'rules' || tab === 'conditions') {
-      body.append(el('p','2024 tabletop reference · SRD 5.2.1. Some rules require manual DM adjudication.','empty'));
+      body.append(el('p','2024 tabletop rules and Tablebound controls. Rules summaries use SRD 5.2.1.','empty'));
       const search = el('input');
       search.type = 'search'; search.placeholder = 'Search ' + tab; search.value = query;
       search.setAttribute('aria-label', 'Search ' + tab);
@@ -63,7 +63,7 @@ export function createDmScreen(root, opener, { run, navigate, openJournalEntry }
       body.append(list);
       const fill = () => {
         list.replaceChildren();
-        for (const [name, summary] of searchReference(tab === 'rules' ? RULES : CONDITIONS, query)) {
+        for (const [name, summary] of searchReference(tab === 'rules' ? [...RULES, ...TABLE_GUIDE] : CONDITIONS, query)) {
           const card = el('article', null, 'dm-screen-card');
           card.append(el('strong',name), el('p',summary)); list.append(card);
         }
