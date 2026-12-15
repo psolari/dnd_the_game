@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
 import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
+import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
@@ -326,6 +327,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     }),
     combat, log,
     rollRequests: rollRequestView(state, session, full),
+    shortRests: shortRestView(state, session, full, rules, encounterAt),
     journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview) }),
   };
 }
@@ -1348,9 +1350,11 @@ const CONDITIONS = new Set([
 ]);
 
 const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, diceEvent });
+const shortRestActions = createShortRestActions({ rules, requireGame, encounterAt, tell, diceEvent });
 
 const sharedActions = {
   ...rollRequestActions.player,
+  ...shortRestActions.player,
   ...journalActions({ requireGame }),
 
   setTravelWalking(state, session, data) {
@@ -2032,6 +2036,7 @@ const sharedActions = {
 
 const dmActions = {
   ...rollRequestActions.dm,
+  ...shortRestActions.dm,
   ...createSecretRollActions({ requireGame, tell }),
   fly(state, session, data) {
     const actor = controlled(state, session, data.actorId);
@@ -2461,6 +2466,7 @@ const dmActions = {
     const order = rolls.map(({ turn }) => turn).sort(compareInitiative);
     const combat = { order, index: 0 };
     setEncounter(state, map.id, combat);
+    for (const actor of state.actors.filter(actor => actor.mapId === map.id)) interruptShortRest(actor);
     const publicRolls = rolls.filter(({ actor }) => !actor.hidden);
     const hiddenRolls = rolls.filter(({ actor }) => actor.hidden);
     const makeDice = (label, entries) => diceEvent(label, {
@@ -2495,6 +2501,7 @@ const dmActions = {
     const actor = findActor(state, data.actorId);
     requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
     requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
+    interruptShortRest(actor);
     rules.longRest(actor);
     delete actor.temporaryHp;
     delete actor.concentration;

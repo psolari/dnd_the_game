@@ -127,7 +127,7 @@ To start, Paolo can tell both agents **"Implement the next steps"**. In round 1,
 
 ### A — D&D mechanics (10)
 
-- [ ] **A01 — Short rests.** DM grants individual/group short rests; players select eligible Hit Dice (including multiclass dice), recover HP and appropriate short-rest resources/Pact Magic; validate availability and combat restrictions. No automatic time progression. Verify depleted dice/slots, HP cap and persistence.
+- [x] **A01 — Short rests.** DM grants individual/group short rests; players select eligible Hit Dice (including multiclass dice), recover HP and appropriate short-rest resources/Pact Magic; validate availability and combat restrictions. No automatic time progression. Verify depleted dice/slots, HP cap and persistence.
 - [ ] **A02 — Class abilities.** Implement licensed class-feature resources and selectable actions, starting with Rage, Sneak Attack, Action Surge, Second Wind and Bardic Inspiration; apply eligibility, action/bonus-action costs, duration, scaling and rest recovery. Use data-driven support for other applicable SRD features; document any manual-only features and test each automated ability. Keep DM overrides. Depends on A01; coordinate with A08 for general durations.
 - [ ] **A03 — Heroic Inspiration.** DM award, eligible transfer and explicit spend to reroll an eligible die; prevent duplicate expenditure and enforce 2024 rules. Test persistence and human rest interaction.
 - [ ] **A04 — Grappling and shoving.** Implement 2024 unarmed strike options, correct saves/DC and size/reach limits, grapple condition, escape, release, push/prone and movement implications. Respect flight and creature footprints. DM override; test movement and resource use.

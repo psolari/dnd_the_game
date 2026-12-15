@@ -1,0 +1,11 @@
+#short-rest-panel[hidden], #short-rest-panel [hidden] { display: none !important; }
+#short-rest-panel summary { cursor: pointer; color: var(--gold-light); font-size: 12px; font-weight: 650; }
+#short-rest-panel details { margin-bottom: 8px; }
+#short-rest-panel [data-rest-characters] { display: grid; gap: 4px; margin: 8px 0; }
+.short-rest-checkbox { display: flex; gap: 6px; align-items: flex-start; font-size: 11px; overflow-wrap: anywhere; }
+.short-rest-checkbox input { flex: 0 0 auto; width: auto; margin: 2px 0 0; accent-color: var(--gold); }
+.short-rest-list { display: grid; gap: 6px; margin-top: 8px; }
+.short-rest-card { display: grid; gap: 5px; padding: 8px; border: 1px solid var(--edge); border-radius: 7px; background: var(--input); font-size: 12px; overflow-wrap: anywhere; }
+.short-rest-card strong, .short-rest-pools { color: var(--gold-light); }
+.short-rest-card p { margin: 0; }
+.short-rest-actions { display: flex; flex-wrap: wrap; gap: 5px; }
