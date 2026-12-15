@@ -57,6 +57,17 @@ export function renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmA
     return;
   }
   if(tab==='discoveries'){
+    paragraph('Magical mirrors are available in the Dungeon object library. Set the mirror text in its normal editor; use a linked trigger to reveal a hidden portal or operate another mechanism. Reading is handled by the existing private handout system.');
+    paragraph('Disguised creatures: configure an empty container, choose a creature catalog ID (such as mimic), and select use or linked/manual reveal. The creature appears only if its footprint fits; start combat and award loot separately.');
+    const disguises=(map?.objects??[]).filter(o=>['chest','ornate-chest','barrel','crate','sack','urn','strongbox','wardrobe','sarcophagus','cart','weapon-rack'].includes(o.type));
+    const disguise=pick('Disguise',[['','Choose empty container'],...disguises.map(o=>[o.id,o.name])]);
+    const monster=field(body,'Creature catalog ID','mimic',()=>{},{max:100});
+    const mimicName=field(body,'Creature name (optional)','',()=>{},{max:48});
+    const event=pick('Reveal event',[['use','When interacted with'],['manual','Linked trigger or DM reveal']],'use');
+    disguise.addEventListener('change',()=>{const m=disguises.find(o=>o.id===disguise.value)?.mimic;monster.value=m?.monsterId??'mimic';mimicName.value=m?.name??'';event.value=m?.event??'use';});
+    button(body,'Configure disguised creature',()=>act('configureMimic',{mapId:map.id,objectId:disguise.value,monsterId:monster.value,name:mimicName.value,event:event.value}),wait||!map);
+    button(body,'Remove disguise configuration',()=>act('configureMimic',{mapId:map.id,objectId:disguise.value,enabled:false}),wait||!map);
+    button(body,'Reveal creature now',()=>confirmed('Reveal disguised creature?','Reveal','Replace this empty container with the configured creature. No automatic attack or loot.', 'revealMimic',{mapId:map.id,objectId:disguise.value}),wait||!map);
     paragraph('Conceal a loot container as a discoverable compartment, or configure a stone/secret door as an illusory wall. Existing object editor defines compartment contents. Players search nearby; a successful Perception check reveals the compartment or opens the illusion.');
     const containers=(map?.objects??[]).filter(o=>['chest','ornate-chest','crate','barrel','sack','cabinet','bookshelf'].includes(o.type));
     const container=pick('Compartment',[['','Choose container'],...containers.map(o=>[o.id,o.name])]);

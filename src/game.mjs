@@ -589,10 +589,23 @@ function setPlacedLight(object, lit) {
   return true;
 }
 
+function revealDisguise(state,map,object){
+  const config=object.mimic;
+  if(!config||state.actors.length>=240||map.travel?.startedAt!=null)return false;
+  const actor=makePlacement({monsterId:config.monsterId,name:config.name,mapId:map.id,x:object.x,y:object.y,kind:'enemy',hidden:false,color:'#c76d52'});
+  const remaining={...map,objects:map.objects.filter(o=>o.id!==object.id)};
+  if(!groundSpaceOpen(state,remaining,actor))return false;
+  map.objects=remaining.objects;clearTargetLinks(map,object.id);state.actors.push(actor);
+  const entry=tell(state,object.name+' reveals itself as '+actor.name+'.','combat',object.hidden?'__dm_only__':null);
+  entry.mapId=map.id;entry.sightActors=[actor.id];if(object.hidden)entry.dmOnly=true;
+  return true;
+}
+
 function triggerEffect(state, map, { targetId, action }) {
   const fixture = (map.objects ?? []).find(entry => entry.id === targetId);
   const target = fixture ?? state.actors.find(actor => actor.id === targetId && actor.mapId === map.id && actor.kind !== 'player');
   if (!target) return false;
+  if(action==='reveal-mimic')return Boolean(fixture&&revealDisguise(state,map,fixture));
   if (action === 'reveal' || action === 'hide') {
     if(fixture?.illusion){if(action==='hide'&&!canCloseDoor(state,map,fixture))return false;fixture.illusionRevealed=action==='reveal';fixture.open=fixture.illusionRevealed;return true;}
     target.hidden = action === 'hide';
@@ -2194,6 +2207,9 @@ const sharedActions = {
     requireGame(!object.illusion||object.illusionRevealed,'This appears to be a solid wall.',409);
     const privateTo = object.hidden || actor.hidden ? session.id : null;
     const fireTrigger = () => fireObjectTrigger(state, map, object, 'use');
+    if(object.mimic?.event==='use'){
+      useObjectAction(state,actor);requireGame(revealDisguise(state,map,object),'The creature cannot emerge here. Ask the DM to clear its space.',409);return;
+    }
     if(action==='place-item'){
       const puzzle=object.placementPuzzle;
       requireGame(puzzle&&!puzzle.completed,'This placement puzzle is unavailable.',409);
@@ -2534,6 +2550,8 @@ const sharedActions = {
 };
 
 const dmActions = {
+  configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot','Choose a loot disguise.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
+  revealMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(revealDisguise(state,map,object),'No configured disguise or insufficient room.',409);},
   advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
   configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
   configureSwitchPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.switchPuzzle;return;}requireGame(object.trigger?.event==='sequence','Configure a sequence trigger first.',409);requireGame(Array.isArray(data.order)&&data.order.length>=2&&data.order.length<=8&&new Set(data.order).size===data.order.length&&data.order.every(id=>map.objects.some(o=>o.id===id&&propType(o.type)?.interaction==='lever')),'Choose 2–8 distinct levers.');const failureEffects=data.failureEffects?.length?configureTrigger(map,object,{event:'use',reset:'auto',effects:data.failureEffects},state.actors).effects:[];requireGame(failureEffects.every(e=>!e.delay),'Failure effects must be immediate.');object.switchPuzzle={order:[...data.order],progress:0,completed:false,failureEffects};object.triggerFired=false;},

@@ -65,7 +65,7 @@ function checkbox(name, label, checked) {
 const effects = [
   ['open', 'Open'], ['close', 'Close'], ['toggle', 'Toggle'], ['unlock', 'Unlock'],
   ['ignite', 'Light'], ['extinguish', 'Extinguish'], ['arm', 'Arm'], ['disarm', 'Disarm'],
-  ['reset', 'Reset'], ['reveal', 'Reveal'], ['hide', 'Hide'],
+  ['reset', 'Reset'], ['reveal', 'Reveal'], ['hide', 'Hide'], ['reveal-mimic','Reveal disguised creature'],
 ];
 
 function triggerEditor(object, map, actors, ui) {
