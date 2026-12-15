@@ -38,10 +38,9 @@ export function createGrapplePanel(root,{run,confirmAction}) {
     for(const [option,label] of [['grapple','Grapple'],['push','Shove 5 ft'],['prone','Knock prone']]){
       controls.push([option,button(label,'unarmedControl',()=>({option,targetId:chosen,confirmNonHostile:true}),true,['Use '+label+'?','Attempt manoeuvre','This uses one attack and the target can resist.'])]);
     }
-    controls.push(['damage',button('Unarmed damage','attack',()=>({unarmed:true,targetId:chosen,confirmNonHostile:true}),true,['Make an unarmed attack?','Attack','This uses one attack.'])]);
     function enable(){
       const target=targets.find(a=>a.id===chosen);
-      for(const [option,n] of controls)n.disabled=busy||!available||!hasAttack||!target||(option!=='damage'&&(Number.isInteger(actor.altitude)||Number.isInteger(target.altitude)))||(option==='grapple'&&(holding||Boolean(actor.grapple)||Boolean(actor.shieldId&&actor.weaponId&&actor.weaponId!=='unarmed-strike')));
+      for(const [option,n] of controls)n.disabled=busy||!available||!hasAttack||!target||(option!=='damage'&&(Number.isInteger(actor.altitude)||Number.isInteger(target.altitude)))||(option==='grapple'&&(holding||Boolean(actor.grapple)||Boolean(actor.shieldId&&actor.weaponId&&actor.weaponId!=='unarmed-strike'&&!actor.weaponSheathed)));
     }
     select.addEventListener('change',()=>{chosen=select.value;enable();});enable();
     if(holding){body.append(el('p','Holding '+(held?.name??'a creature')+' · dragging may cost extra movement.','empty'));button('Release grapple','releaseGrapple',{},waiting||Boolean(combat?.reaction));}
