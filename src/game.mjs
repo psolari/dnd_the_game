@@ -8,6 +8,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
 import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
+import { readyView, clearReady, readyValid, cleanReady, consumeReady } from './ready-actions.mjs';
 import { configureLegendary, openLegendaryWindow, spendLegendary, resetLegendary } from './legendary.mjs';
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
 import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
@@ -212,6 +213,7 @@ function visibleCombat(combat, actors, viewerId, full) {
     surgeUsed: Boolean(activeId && combat.surgeUsed), surgeAction: Boolean(activeId && combat.surgeAction),
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
     ...(full ? { legendaryWindow: combat.legendaryWindow ?? null, legendaryTurnId: combat.turnId } : {}),
+    readyActions: readyView(combat,actors,viewerId,full,canReact),
     reaction: visibleReaction(combat, actors, viewerId, full),
     shieldedIds: (combat.shields ?? []).filter(id => visibleIds.has(id)),
   };
@@ -1426,6 +1428,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
 
 function startTurn(state, combat, index, round) {
   const actor = findActor(state, combat.order[index].id);
+  clearReady(combat,actor);
   openLegendaryWindow(state,combat,actor,round,index);
   delete actor.dodging;
   delete actor.disengaging;
@@ -1461,6 +1464,8 @@ function startTurn(state, combat, index, round) {
 }
 
 function endCombat(state, mapId) {
+  const ended=encounterAt(state,mapId);
+  if(ended)for(const id of Object.keys(ended.readyActions??{}))clearReady(ended,state.actors.find(a=>a.id===id),id);
   expireEffects(state,{mapId,end:true});
   setEncounter(state, mapId, null);
   for (const actor of state.actors.filter(actor => actor.mapId === mapId)) {
@@ -1507,6 +1512,7 @@ function compareInitiative(left, right) {
 function removeFromEncounter(state, mapId, id) {
   const combat = encounterAt(state, mapId);
   if (!combat) return;
+  clearReady(combat,state.actors.find(a=>a.id===id)??state.outOfPlay?.find(a=>a.id===id),id);
   const index = combat.order.findIndex(turn => turn.id === id);
   const active = combat.activeId === id;
   const strike = combat.reaction?.strike;
@@ -2057,6 +2063,72 @@ const sharedActions = {
     advanceTurn(state, combat, mapId);
   },
 
+  readyAction(state,session,data){
+    const actor=controlled(state,session,data.actorId);liveActor(actor);
+    const combat=turnFor(state,actor,'action');requireGame(combat,'Ready is an encounter action.',409);
+    requireGame(['attack','spell','manual'].includes(data.kind),'Choose attack, spell or DM-adjudicated action.');
+    const trigger=text(data.trigger,160,'a perceptible trigger');
+    requireGame(typeof data.trigger==='string'&&data.trigger.trim().length<=160,'Keep the trigger within 160 characters.');
+    const r={id:randomUUID(),mapId:actor.mapId,kind:data.kind,trigger,description:data.kind==='manual'?text(data.description,100,'an action or movement description'):data.kind==='attack'?'One attack':'Spell'};
+    clearReady(combat,actor);
+    if(data.kind==='spell'){
+      const spell=catalogEntry('spells',data.spellId);
+      requireGame(spell&&/^1 action$/i.test((spell.castingTime??'').trim()),'Choose a spell with a casting time of one action.');
+      requireGame(!combat.surgeAction,'Action Surge cannot be used to Ready a spell.',409);
+      requireGame(!combat.spellSlotSpent||spell.level===0,'You already expended a spell slot this turn.',409);
+      r.spellId=spell.id;r.description=spell.name;
+      r.prepared=rules.prepareSpell(actor,actor,spell.id,{slotLevel:data.slotLevel,holdOnly:true});
+      rules.spendPreparedSlot(actor,r.prepared);if(spell.level>0)combat.spellSlotSpent=true;
+      r.concentrationId=randomUUID();actor.concentration='Readied '+spell.name;actor.concentrationId=r.concentrationId;
+    }
+    (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
+    const e=tell(state,actor.name+' readies an action.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
+  },
+  resolveReady(state,session,data){
+    const actor=controlled(state,session,data.actorId),combat=encounterAt(state,actor.mapId);
+    const r=combat?.readyActions?.[actor.id];
+    requireGame(r&&r.id===data.readyId&&readyValid(combat,actor,r,incapacitated),'The Ready action has expired.',409);
+    requireGame(!combat.reaction,'Resolve the pending reaction first.',409);
+    requireGame(['use','cancel'].includes(data.choice),'Choose resolve or cancel.');
+    if(data.choice==='cancel'){clearReady(combat,actor);return;}
+    requireGame(data.confirmTrigger===true,'Confirm that the declared trigger occurred.',409);
+    requireGame(canReact(combat,actor),'Reaction unavailable.',409);
+    if(r.kind==='attack'){
+      const target=targetFor(state,session,actor,data.targetId);
+      requireGame(target.id!==actor.id&&!target.deathSaves?.dead&&(target.hp>0||target.kind==='player'),'Choose a valid target.');
+      confirmAttack(session,actor,target,data);
+      const profile=rules.getAttackProfile(actor,{attackId:data.attackId,unarmedOnly:data.unarmed===true});
+      requireGame(!heldCreature(state,actor)||!catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'),'Release the grapple first.',409);
+      checkRange(state,actor,target,profile.longRange??profile.range??5);
+      consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile);return;
+    }
+    if(r.kind==='spell'){
+      const spell=catalogEntry('spells',r.spellId);
+      requireGame(spell&&!rules.isRaging(actor),'Held spell unavailable.',409);
+      if(spell.type!=='area-save'){
+        const target=spell.target==='self'||!data.targetId?actor:targetFor(state,session,actor,data.targetId);
+        requireGame(spell.target!=='enemy'||actor.id!==target.id,'Choose another target.');
+        requireGame(spell.target!=='ally'||isAlly(actor,target),'Choose an ally.');
+        if(isOffensiveSpell(spell))confirmAttack(session,actor,target,data);
+        if(target.id!==actor.id)checkRange(state,actor,target,spell.range??5);
+        if(spell.type==='heal'||spell.type==='healing')requireGame(!target.deathSaves?.dead,'That creature has died.',409);
+        const map=findMap(state,actor.mapId);
+        const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
+        consumeReady(combat,actor,r,requireGame,canReact);
+        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,privateTo:actor.hidden||target.hidden?session.id:null};
+        const hit=prepared.attackRolls?.findLast(x=>x.hit);
+        if((hit||spell.id==='magic-missile'&&!combat.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
+        finishSpell(state,combat,strike);return;
+      }
+      // AoE targeting requires its existing preview transaction; Ready records the release
+      // and slot use but the DM adjudicates an area effect instead of silently auto-targeting.
+      consumeReady(combat,actor,r,requireGame,canReact);
+      if(spell.concentration){actor.concentration=spell.name;actor.concentrationId=randomUUID();}
+      const e=tell(state,actor.name+' releases a readied area spell; the DM resolves its effect.','magic',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;return;
+    }
+    consumeReady(combat,actor,r,requireGame,canReact);
+    const e=tell(state,actor.name+' resolves a readied action; the DM adjudicates its effect.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
+  },
   combatAction(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -3183,6 +3255,7 @@ function performAction(state, session, data) {
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   cleanGrapples(state,{distance,incapacitated});
   cleanTavernGames(state,validTavernPair);
+  cleanReady(state,incapacitated);
   cleanEffects(state,encounterAt);
   cleanTriggerQueue(state);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.

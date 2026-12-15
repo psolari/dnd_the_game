@@ -7,6 +7,7 @@ import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
 import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
 import { createDmScreen } from './dm-screen.mjs';
 import { createClassFeaturePanel } from './class-feature-panel.mjs';
+import { createReadyPanel } from './ready-panel.mjs';
 import { createGrapplePanel } from './grapple-panel.mjs';
 import { createPreparationPanel, createTurnNotification } from './dm-preparation-panel.mjs';
 import { createTavernPanel } from './tavern-panel.mjs';
@@ -54,6 +55,7 @@ const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
 const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
+const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, catalog });
 const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction, transfer: transferCampaign });
 const turnNotification = createTurnNotification($('#turn-notifications'));
 const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
@@ -1244,6 +1246,7 @@ function render(combatAnimations = []) {
   dmScreen.update(view, map);
   classFeaturePanel.update(view, map);
   grapplePanel.update(view, map, currentActor() || selectedActor(), combat);
+  readyPanel.update(view, map, currentActor() || selectedActor(), combat);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
@@ -1368,6 +1371,7 @@ function leave() {
   dmScreen.reset();
   classFeaturePanel.update(null);
   grapplePanel.update(null);
+  readyPanel.update(null);
   preparationPanel.reset();
   turnNotification.reset();
   tavernPanel.update(null);
