@@ -1,5 +1,6 @@
 import { AMBIENT_BY_ID } from '../public/soundscape.mjs';
 import { containsTile } from './map-resize.mjs';
+import { projectEmitters } from './sound-emitters.mjs';
 
 export function musicTrack(state, id) {
   return state.musicLibrary?.find(track => track.id === id);
@@ -16,10 +17,11 @@ function soundFromLibrary(state, id) {
   return music && { id, name: music.name, volume: 57, kind: 'music' };
 }
 
-export function sceneSoundscapeView(state, map, positionKnown = () => true) {
+export function sceneSoundscapeView(state, map, { director = false, positionKnown = () => true } = {}) {
   const { weatherEnabled = true, layers = [] } = map.soundscape ?? {};
   return {
     weatherEnabled,
+    emitters: projectEmitters(map, { director, positionKnown }),
     layers: layers.flatMap(layer => {
       const sound = soundFromLibrary(state, layer.id);
       return sound && (!layer.position || positionKnown(layer.position)) ? [{ ...sound, ...layer }] : [];

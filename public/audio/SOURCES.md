@@ -14,3 +14,4 @@ The ambient recordings were excerpted, level matched, crossfaded into loops, and
 | Howling wind | “Wind in Swedish pine forest at 25 mps” by W.carter. [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Wind_in_Swedish_pine_forest_at_25_mps.ogg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Rainfall | “Rain” by ezwa. [Wikimedia Commons](<https://commons.wikimedia.org/wiki/File:Rain_(1).ogg>) | Public domain |
 | Thunder 1 and 2 | “Thunder Claps” by Jonathan Hunt. [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Thunder_Claps.ogg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Waterfall, portal hum and tolling bell | Original synthesized loops created for Tablebound using filtered noise and oscillators. | Original Tablebound audio with no third-party samples. |

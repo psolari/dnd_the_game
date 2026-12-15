@@ -71,6 +71,7 @@ export function createTravelMap(state, data) {
 
   const source = blueprint === 'map' ? state.maps.find(map => map.id === data.sourceMapId && !map.travel) : null;
   if (blueprint === 'map' && !source) throw new TravelError('Choose a static map to repeat.');
+  const { layers, weatherEnabled } = source?.soundscape ?? {};
   const id = randomUUID();
   const width = source?.width ?? 17;
   const height = Math.max(20, Math.min(30, source?.height ?? 26));
@@ -79,7 +80,7 @@ export function createTravelMap(state, data) {
     id, name, width, height, lighting: source?.lighting ?? (blueprint === 'underpass' ? 'dusk' : 'day'),
     ...(source?.vision ? { vision: structuredClone(source.vision) } : {}),
     ...(source?.weather ? { weather: { ...source.weather } } : {}),
-    ...(source?.soundscape ? { soundscape: structuredClone(source.soundscape) } : {}),
+    ...(source?.soundscape ? { soundscape: structuredClone({ layers, weatherEnabled }) } : {}),
     travel: {
       blueprint, pace, seed: routeSeed(id), pathX, spawn: { x: pathX, y: height - 8 },
       distance: 0, startedAt: null, ...(source ? { recipe: recipeFrom(source) } : {}),

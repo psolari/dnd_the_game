@@ -739,6 +739,56 @@ test('the DM can layer uploaded music and ambience in the intended scene', { tim
   await resumedPlayer.request(media, undefined, [404]);
 });
 
+test('object emitter updates reach live players and persist without exposing hidden attachments', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-emitters-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const anon = api(server.base);
+  const dmSeat = await anon.join('dm', 'Sound director', dmCode);
+  const playerSeat = await anon.join('player', 'Listener', playerCode);
+  const dm = api(server.base, dmSeat.token);
+  const player = api(server.base, playerSeat.token);
+  const created = await dm.action('createMap', { name: 'Bell tower', width: 12, height: 12 });
+  const mapId = created.maps.find(map => map.name === 'Bell tower').id;
+  await dm.action('activateMap', { mapId });
+  await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  const placed = await dm.action('placeObject', { mapId, objectType: 'arch', x: 1, y: 1 });
+  const objectId = mapIn(placed, mapId).objects.at(-1).id;
+  const saved = await dm.action('saveSoundEmitter', { mapId, soundId: 'bell', target: { objectId }, range: 45, volume: 72 });
+  const { id: emitterId } = mapIn(saved, mapId).soundscape.emitters[0];
+  const events = await openEvents(server.base, playerSeat.token);
+  t.after(() => events.close());
+  assert.deepEqual(mapIn(await events.next(), mapId).soundscape.emitters, []);
+  await dm.action('setSoundEmitterPlaying', { mapId, emitterId, playing: true });
+  const [playing] = mapIn(await events.next(), mapId).soundscape.emitters;
+  assert.equal(playing.id, emitterId);
+  assert.equal(playing.range, 45);
+  assert.equal(playing.target, undefined);
+  const media = await fetch(`${server.base}/audio/bell.mp3`, { headers: { Range: 'bytes=0-31' } });
+  assert.equal(media.status, 206);
+  assert.match(media.headers.get('content-type'), /^audio\/mpeg/);
+  await media.arrayBuffer();
+  await dm.action('updateObject', { mapId, objectId, hidden: true });
+  assert.deepEqual(mapIn(await events.next(), mapId).soundscape.emitters, []);
+  assert.deepEqual(mapIn(await player.state(), mapId).soundscape.emitters, []);
+  await events.close();
+
+  await server.stop();
+  server = await startServer(save);
+  const resumedDm = api(server.base, dmSeat.token);
+  const resumedPlayer = api(server.base, playerSeat.token);
+  const [hidden] = mapIn(await resumedDm.state(), mapId).soundscape.emitters;
+  assert.equal(hidden.startedAt, playing.startedAt);
+  assert.equal(hidden.propHidden, true);
+  assert.deepEqual(mapIn(await resumedPlayer.state(), mapId).soundscape.emitters, []);
+  await resumedDm.action('updateObject', { mapId, objectId, hidden: false });
+  assert.deepEqual(mapIn(await resumedPlayer.state(), mapId).soundscape.emitters, [playing]);
+});
+
 test('legacy browser seats keep their characters and ownership when names collide', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tablebound-legacy-accounts-'));
   const save = join(directory, 'campaign.json');
