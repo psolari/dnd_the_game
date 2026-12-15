@@ -5,6 +5,7 @@ import { createShortRestPanel } from './short-rests.mjs';
 import { createInspirationPanel } from './heroic-inspiration.mjs';
 import { createGameplayReviewPanel } from './gameplay-roll-review.mjs';
 import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
+import { createDmScreen } from './dm-screen.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
 import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
@@ -46,6 +47,7 @@ const shortRestPanel = createShortRestPanel($('#short-rest-panel'), { run, confi
 const inspirationPanel = createInspirationPanel($('#inspiration-panel'), { run, confirmAction });
 const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'), { run, confirmAction });
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
+const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
@@ -1128,6 +1130,31 @@ function renderMapControls(combatAnimations = []) {
   });
 }
 
+function navigateDmTool(key, dc) {
+  if (!isDM() || isVisionPreview()) return;
+  if (key === 'journal') return journalPanel.show();
+  if (key === 'sound') { $('#open-sound').click(); return; }
+  if (key === 'combat') {
+    const control = $('#mode-switch');
+    if (!control.hidden && !control.disabled) { control.scrollIntoView({ block: 'nearest' }); control.focus(); }
+    else notice('Encounter control is unavailable in the current mode.', true);
+    return;
+  }
+  const destinations = { rolls: ['#roll-request-panel','[data-dm]'], secret: ['#secret-roll-controls'],
+    rests: ['#short-rest-panel','[data-rest-grant]'], inspiration: ['#inspiration-panel','[data-inspiration-dm]'],
+    encounters: ['#encounter-calculator','[data-encounter-details]'] };
+  const destination = destinations[key];
+  if (!destination) return;
+  const root = $(destination[0]);
+  if (!root || root.hidden) return;
+  const disclosure = destination[1] && $(destination[1],root);
+  if (disclosure) disclosure.open = true;
+  const input = key === 'rolls' && dc != null ? $('input[name="dc"]',root) : null;
+  if (input) input.value = String(dc);
+  root.scrollIntoView({ block: 'nearest' });
+  (input || disclosure?.querySelector('summary') || root.querySelector('input,button,summary'))?.focus();
+}
+
 function render(combatAnimations = []) {
   const combat = viewedCombat();
   const map = viewedMap();
@@ -1166,6 +1193,7 @@ function render(combatAnimations = []) {
   inspirationPanel.update(view);
   gameplayReviewPanel.update(view);
   encounterCalculator.update(view, map);
+  dmScreen.update(view, map);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
@@ -1287,6 +1315,7 @@ function leave() {
   mapAnchor = null;
   presetPanel.reset();
   encounterCalculator.reset();
+  dmScreen.reset();
   playerCamera = 'follow';
   preparedSpell = null;
   spellQuery = '';

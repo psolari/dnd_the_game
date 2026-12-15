@@ -261,6 +261,12 @@ The calculator sums the 2024 SRD 5.2.1 low, moderate and high budgets for each s
 
 The calculator is advisory and local to the DM's current browser session. Its draft is not a campaign save; it clears on sign-out, reload, or entry into player preview. Changing scenes updates the available import choices without replacing the draft. There is no random generation, spawning, encounter start, XP award or player-facing data. Use the existing DM controls to implement your chosen encounter.
 
+### DM screen
+
+Use **DM screen** in the top toolbar to open a compact non-modal reference beside the game. Rules and Conditions tabs are searchable summaries adapted from the licensed SRD 5.2.1 (see attribution below); they describe tabletop rules, including rules still adjudicated manually. The DC tab lists the standard difficulty classes and can prefill a DC in the existing roll request form without sending a roll request.
+
+Notes lists editable, unshared campaign journal entries. Save a private note directly, optionally linking it to the currently viewed scene; the existing server-side journal permissions and persistence apply. Open a note in the journal to edit, delete or explicitly reveal it. Tools brings the existing roll request, secret dice, short rest, Inspiration, encounter calculator, journal, sound and encounter controls into focus. Shortcuts never execute gameplay actions automatically. The screen stays open during ordinary play and refreshes notes from the current DM view; it closes and clears private content on entering player preview or leaving the session. No new save schema or player-facing private data is introduced.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.
