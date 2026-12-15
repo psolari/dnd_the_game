@@ -74,36 +74,36 @@ Enter your **Player name** and the shared **Player invite code**. A new player n
 
 Click your player name in the header to open **Your characters**. Use **Create character** to add another character, then choose **Play** beside the character you want on the map. Your account plays one character at a time. Finish the encounter and pause travel before switching active characters.
 
-Existing player seats keep their characters and journal entries. If older seats used the same player name, the extra accounts get numbered names such as `Rowan (2)`. The DM can see each character’s player name in **Actors**. Players signed in on their original browser can see the name in their account menu.
+Existing player seats keep their characters and journal entries. If older seats used the same player name, the extra accounts get numbered names such as `Rowan (2)`. The DM can see each character’s player name in **Characters & Creatures**. Players signed in on their original browser can see the name in their account menu.
 
 ### Manage player accounts
 
 Sign in as the Dungeon Master and click **Accounts** in the header to open `/admin`. The page lists player accounts and their characters. Enter a player name and choose **Add account** to create it before they join. They sign in with that name and the shared player invite code. New players can also create their own account at sign-in.
 
-**Remove** signs the player out on all devices, blocks sign-in under that name, and takes their current character out of play. Their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again, then **Bring back here** in **Actors** to return their character to the map.
+**Remove** signs the player out on all devices, blocks sign-in under that name, and takes their current character out of play. Their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again, then **Bring back here** in **Characters & Creatures** to return their character to the map.
 
 ### Manage who is in play
 
-For a player who is missing a session, open **Actors**, select their character, and choose **Take out of play**. This removes their character from the map and initiative while preserving their sheet, HP, gear, and account. The same control works for characters left on the map by previously removed accounts.
+For a player who is missing a session, open **Characters & Creatures**, select their character, and choose **Take out of play**. This removes their character from the map and initiative while preserving their sheet, HP, gear, and account. The same control works for characters left on the map by previously removed accounts.
 
-When they return, open the scene you want them in. Under **Actors → Out of play**, choose **Bring back here**. A character returning to their previous scene uses their old tile when it is available. If the scene has an encounter underway, the character rolls initiative and the current turn continues.
+When they return, open the scene you want them in. Under **Characters & Creatures → Out of play**, choose **Bring back here**. A character returning to their previous scene uses their old tile when it is available. If the scene has an encounter underway, the character rolls initiative and the current turn continues.
 
 ## Running a session
 
 | DM workflow | What to do |
 | --- | --- |
 | Prepare a scene | Open **Map editor** to create and furnish maps, place buildings, or add floors. Use **Back to table** to return to session controls. You can prepare a map while the party plays elsewhere. |
-| Stage a surprise | In **Actors**, create a creature and mark it **Hidden from players**. Reveal it when the party discovers it. Add private encounter notes from the scene’s actor list. |
+| Stage a surprise | In **Characters & Creatures**, create a creature and mark it **Hidden from players**. Reveal it when the party discovers it. Add private encounter notes from the scene’s actor list. |
 | Play an NPC | Select it, choose **Pilot actor**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop piloting** to return to the overhead view. Drag to orbit the overhead map, use WASD to pan, and scroll to zoom. |
 | Move the party | Choose **Bring party here** to regroup near a map’s spawn or **Split the party** to send selected characters. |
 | Run a fight | Reveal the participants and start combat on the map you are viewing. Visible players and enemies on that map enter initiative by default. |
-| Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, award XP, or grant a long rest. |
+| Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, or award XP. Players complete long rests from their own sheet. |
 
 **Try the starter adventure.** At Hollowwatch Crossing, Watchkeeper Iona wants help recovering a signal lantern from an old vault. Start with the visible Briar Scout and reveal the hidden hound or lookout as needed. Once the party is ready, activate **The Lantern Vault** and use its two hidden creatures and DM notes to run the next encounter.
 
 ### Create NPCs and enemies
 
-Open **Actors → Create creature**. Start from a bestiary creature or a blank stat block, then set the creature's role, type, size, ability scores, defenses, movement, traits, and attacks. An attack can have its own reach or range, attack animation, hit bonus, and multiple damage types. Add traits as text for the DM to adjudicate. Select **Choose map tile** and click a tile. When piloting, pick an attack from the action bar and click its target. Use **Place again** to reuse the prepared creature. The bestiary chooses a model, scale, and palette by default. The creature editor’s **Appearance** controls let you choose a different base model and adjust its colors, size, and details in a rotatable preview. To update a creature already on the map, select it in **Actors** and choose **Edit creature sheet** to save its appearance, stats, abilities, and attacks.
+Open **Characters & Creatures → Create creature**. Start from a bestiary creature or a blank stat block, then set the creature's role, type, size, ability scores, defenses, movement, traits, and attacks. An attack can have its own reach or range, attack animation, hit bonus, and multiple damage types. Add traits as text for the DM to adjudicate. Select **Choose map tile** and click a tile. When piloting, pick an attack from the action bar and click its target. Use **Place again** to reuse the prepared creature. The bestiary chooses a model, scale, and palette by default. The creature editor’s **Appearance** controls let you choose a different base model and adjust its colors, size, and details in a rotatable preview. To update a creature already on the map, select it in **Characters & Creatures** and choose **Edit creature sheet** to save its appearance, stats, abilities, and attacks.
 
 Hover over or select a creature category in **Starting stat block**, or search across the whole bestiary. The same pickers are available for enemy groups, model selection, equipment, and linked trigger targets. Find the editable Tablebound **Beholder** under **Aberrations**. It has a flying many-eyed model and three automated ray attacks.
 
@@ -111,7 +111,7 @@ While piloting, click a target to attack during free play or on the creature’s
 
 Bestiary creatures start at their listed size. Small and Medium creatures use one square, Large creatures use 2 × 2, Huge creatures use 3 × 3, and Gargantuan creatures use 4 × 4. Tiny creatures show a 2½-foot outline centered in a 5-foot tile. Click the top-left square when placing or relocating a creature. The full footprint must fit, and attack range is measured from the nearest occupied squares.
 
-To change size during play, open **Actors**, select any creature or player character, choose **Size**, and click **Save actor**. To restore the original size after an effect like Enlarge/Reduce, select it again. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
+To change size during play, open **Characters & Creatures**, select any creature or player character, choose **Size**, and click **Save actor**. To restore the original size after an effect like Enlarge/Reduce, select it again. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
 
 | Player workflow | What to do |
 | --- | --- |
@@ -140,7 +140,7 @@ To change size during play, open **Actors**, select any creature or player chara
 
 Open **Edit sheet** at any time to update these choices, including XP, level, abilities, gear, spells, and conditions. **Adjust HP** opens the current, maximum, and temporary HP fields directly. Blank combat overrides use the calculated values. The Dungeon Master can also open a player’s sheet and make adjustments.
 
-The **Spells** tab shows remaining slots for each level and Pact Magic. Casting a spell through the game spends the selected slot automatically. Use **Spend** or **Restore** when recording a table ruling manually. A DM-granted long rest replenishes slots. The **Abilities** section of **Edit sheet** tracks exhaustion. Each level of exhaustion reduces d20 tests by 2 and Speed by 5 feet. Carrying capacity uses Strength and size, and the sheet displays the total weight of catalogued gear and coins. A character carrying more than their capacity has Speed 0 until the load drops below or meets the limit.
+The **Spells** tab shows remaining slots for each level and Pact Magic. Casting a spell through the game spends the selected slot automatically. Use **Spend** or **Restore** when recording a table ruling manually. A player-completed long rest replenishes slots. The **Abilities** section of **Edit sheet** tracks exhaustion. Each level of exhaustion reduces d20 tests by 2 and Speed by 5 feet. Carrying capacity uses Strength and size, and the sheet displays the total weight of catalogued gear and coins. A character carrying more than their capacity has Speed 0 until the load drops below or meets the limit.
 
 ### Build an interactive map
 
@@ -268,9 +268,9 @@ The calculator is advisory and local to the DM's current browser session. Its dr
 
 ### DM screen
 
-Use **DM screen** in the top toolbar to open a compact non-modal reference beside the game. Rules and Conditions tabs are searchable summaries adapted from the licensed SRD 5.2.1 (see attribution below); they describe tabletop rules, including rules still adjudicated manually. The DC tab lists the standard difficulty classes and can prefill a DC in the existing roll request form without sending a roll request.
+Use **DM screen** in the top toolbar to open the operational workspace without pausing the table. Drag its header to move it and resize using the lower corner on desktop. **Roll requests** and **Encounter calculator** contain the live controls rather than shortcuts. Player roll responses still appear in the player's own interface. Notes shows private journal entries and can create new ones. Session tools currently link to the existing checkpoint, damage, campaign transfer and pause controls; direct integration and pop-out are tracked in the beta feedback backlog. The screen closes on player preview or sign-out.
 
-Notes lists editable, unshared campaign journal entries. Save a private note directly, optionally linking it to the currently viewed scene; the existing server-side journal permissions and persistence apply. Open a note in the journal to edit, delete or explicitly reveal it. Tools brings the existing roll request, secret dice, short rest, Inspiration, encounter calculator, journal, sound and encounter controls into focus. Shortcuts never execute gameplay actions automatically. The screen stays open during ordinary play and refreshes notes from the current DM view; it closes and clears private content on entering player preview or leaving the session. No new save schema or player-facing private data is introduced.
+The Chronicle starts open. **Campaign settings** in the header opens a dialog for renaming the campaign. **Characters & Creatures** opens the scene roster; select a creature to show its details and use Back to return. DM notes are collapsed by default. Route preparation remains in Map editor; live journey controls are available under Scene while viewing a travel map.
 
 ### Class abilities
 
@@ -306,8 +306,8 @@ Session recap builds an editable deterministic draft from selected retained unre
 
 These controls are limited to the implemented gameplay foundations; expanded controls and visual work remain in BACKLOG.md.
 
-- **Group relocation:** in Actors, expand Group relocation, select 2–50 living grounded non-player creatures and enter horizontal/vertical tile offsets. The server moves the whole formation only when every final footprint is legal. No combat, airborne, player-character or travelling-map relocation through this control.
-- **Companions:** select a non-player creature in Actors and save a Companion owner on the same scene. The assigned player opens their own sheet → Party and companions and chooses an assigned visible creature and visible map coordinates (one-based). Movement uses ordinary free-roam pathing; combat actions, expiry/dismissal and board control are pending. The DM can clear the assignment.
+- **Group relocation:** in Characters & Creatures, expand Group relocation, select 2–50 living grounded non-player creatures and enter horizontal/vertical tile offsets. The server moves the whole formation only when every final footprint is legal. No combat, airborne, player-character or travelling-map relocation through this control.
+- **Companions:** select a non-player creature in Characters & Creatures and save a Companion owner on the same scene. The assigned player opens their own sheet → Party and companions and chooses an assigned visible creature and visible map coordinates (one-based). Movement uses ordinary free-roam pathing; combat actions, expiry/dismissal and board control are pending. The DM can clear the assignment.
 - **Party approach:** in your sheet → Party and companions, choose another visible party member and Move near party member. This is an explicit one-off path to a free square within 5 ft, not continuous automatic following.
 - **Linked trigger preview:** in Map editor → Objects, select an object, expand Linked trigger, configure event, condition, ordered effects, delays and reset, then Validate & preview trigger. It validates with the server schema and shows the condition against current state and cumulative DM-step timing. It does not execute anything, mutate the scene, or simulate final effects.
 - **Destructible scenery:** in object settings, enable Destructible scenery for eligible ordinary solid scenery. Set maximum HP, current HP and AC manually; 0 HP makes it non-blocking/non-occluding without removing its ID. The original model remains until visual work is completed. Restore HP or disable destructibility only with a clear footprint. Attack and damage automation are not included.
@@ -354,7 +354,7 @@ Open **Cover preview** below the map and choose a target. The preview checks the
 
 Half cover adds +2 and three-quarters cover adds +5 to AC or to a qualifying Dexterity save. Total cover blocks direct attacks and targeted Dexterity-save spells before they spend an action or a spell slot. Area effects measure cover from the effect's origin. Creatures behind total cover from that point stay outside the effect. Sacred Flame ignores half and three-quarters cover, while Hellish Rebuke uses cover from the reacting caster. Apply cover manually when the DM calls for a freeform saving throw.
 
-In **Actors**, set **Cover override** to apply a cover level to incoming attacks and qualifying spell effects from any direction, or choose **Automatic** to use scene geometry. **Override affected creatures** still lets the DM choose the recipients of an individual area spell.
+In **Characters & Creatures**, set **Cover override** to apply a cover level to incoming attacks and qualifying spell effects from any direction, or choose **Automatic** to use scene geometry. **Override affected creatures** still lets the DM choose the recipients of an individual area spell.
 
 ### Hide and Search
 
@@ -362,7 +362,7 @@ Choose **Hide** below the map. You need heavy obscurement or three-quarters or t
 
 Each observer uses their own sight and Passive Perception. Darkvision and dim light affect detection, and opening a door or lighting a torch can make a difference. **Search** rolls Wisdom (Perception) for creatures and discoveries within 10 feet and spends one action in an encounter. In a mixed-light search, the first die is used for clear sight and the lower die for low light. A friendly observer can notice a hiding creature for themselves. A hostile observer who finds it ends its Hide for everyone. Stealth still applies when the DM shows the whole board.
 
-An attack roll or a spell with a Verbal component ends Hide. Choose **Reveal yourself** for deliberate noise or if the DM adjudicates another way you were found. The DM can use **Actors → End hiding** or **Allow Hide attempt** to waive the usual position requirement, such as when preparing an ambush before enemies are placed. **Hidden from players** remains available for staging creatures before a reveal.
+An attack roll or a spell with a Verbal component ends Hide. Choose **Reveal yourself** for deliberate noise or if the DM adjudicates another way you were found. The DM can use **Characters & Creatures → End hiding** or **Allow Hide attempt** to waive the usual position requirement, such as when preparing an ambush before enemies are placed. **Hidden from players** remains available for staging creatures before a reveal.
 
 ### Resolve combat reactions
 
