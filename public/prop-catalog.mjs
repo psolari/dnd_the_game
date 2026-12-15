@@ -108,6 +108,12 @@ const byId = new Map(PROP_CATALOG.map(definition => [definition.id, definition])
 export const propType = id => byId.get(id);
 
 // Fixed doors, stairs, bridges, hazards and magical props are deliberately excluded.
+// Deliberately limited to ordinary solid scenery, never bridges, doors, loot or puzzle devices.
+export const canDamageProp = object => {
+  const def = propType(object.type);
+  return Boolean(def?.blocks && !def.bridge && (!def.interaction || ['read', 'seat'].includes(def.interaction))
+    && !object.illusion && !object.mimic && !object.trigger && !object.placementPuzzle && !object.switchPuzzle);
+};
 export const canMoveProp = object => ['Furniture', 'Loot & storage'].includes(propType(object.type)?.category)
   && !object.illusion && !object.mimic && !object.destroyed;
 
@@ -130,10 +136,10 @@ export function propTiles(object) {
 
 export function propBlocks(object) {
   const definition = propType(object.type);
-  return Boolean(definition?.blocks && !(definition.interaction === 'door' && object.open));
+  return Boolean(!object.destroyed && definition?.blocks && !(definition.interaction === 'door' && object.open));
 }
 
 export function propOccludes(object) {
   const definition = propType(object.type);
-  return Boolean(definition?.opaque && !(definition.interaction === 'door' && object.open));
+  return Boolean(!object.destroyed && definition?.opaque && !(definition.interaction === 'door' && object.open));
 }
