@@ -1,6 +1,7 @@
 import { createSceneAudio } from './scene-audio.mjs';
 import { AMBIENT_SOUNDS, weatherSoundLevels } from './soundscape.mjs';
 import { SOUND_RANGE_FT } from './spatial-audio.mjs';
+import { createSoundEmitterPanel } from './sound-emitter-panel.mjs';
 
 const preferenceKey = 'tablebound.audio';
 const defaults = { volume: 72, ambience: 78, music: 70, muted: false };
@@ -74,6 +75,7 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
           </details>
         </section>
       </div>
+      <details class="sound-emitters" hidden></details>
       <div class="sound-feedback">${feedback()}</div>
     </div>`;
 
@@ -98,6 +100,10 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     status.textContent = message;
   };
   const audio = createSceneAudio({ getToken, onStatus: syncStatus, onError: setStatus });
+  const emitters = createSoundEmitterPanel(query('.sound-emitters'), { escape, act: (type, payload) => {
+    setStatus('');
+    return run(type, payload, statusScope);
+  } });
   audio.volume(preferences);
 
   function syncStatus() {
@@ -163,12 +169,15 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     view = nextView;
     scene = nextScene;
     opener.hidden = !view;
-    const sounds = scene?.soundscape?.layers ?? [];
+    const playingEmitters = (scene?.soundscape?.emitters ?? []).filter(emitter => emitter.position && emitter.startedAt != null);
+    const layers = scene?.soundscape?.layers ?? [];
+    const sounds = isDirector() ? layers : [...layers, ...playingEmitters];
     const weather = weatherSoundLevels(scene?.weather, scene?.soundscape?.weatherEnabled ?? true);
-    audible = Boolean(sounds.length || weather.rain || weather.wind);
+    audible = Boolean(layers.length || playingEmitters.length || weather.rain || weather.wind);
     const seat = view && (view.previewActorId ?? view.characterId ?? view.role);
     audio.update(scene, view?.serverTime, view?.log, seat);
     syncStatus();
+    emitters.update(isDirector() ? scene : undefined);
     const key = JSON.stringify([scene?.id, scene?.name, scene?.width, scene?.height, scene?.soundscape, weather, isDirector(), view?.musicLibrary]);
     if (key === snapshot) return;
     snapshot = key;

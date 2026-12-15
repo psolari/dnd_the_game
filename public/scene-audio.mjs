@@ -110,7 +110,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     }, { once: true });
     audio.src = layer.kind === 'music'
       ? `/api/music/${encodeURIComponent(layer.id)}?${new URLSearchParams({ token: getToken() })}`
-      : `/audio/${layer.id}.mp3`;
+      : `/audio/${layer.soundId ?? layer.id}.mp3`;
     play(track);
   }
 
@@ -130,7 +130,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
 
   function syncLayers() {
     if (!playback) return;
-    const layers = new Map((scene?.layers ?? []).map(layer => [`${scene.id}:${layer.id}:${layer.startedAt ?? 'weather'}`, layer]));
+    const layers = new Map((scene?.layers ?? []).map(layer => [`${scene.id}:${layer.id}:${layer.soundId ?? ''}:${layer.startedAt ?? 'weather'}`, layer]));
     for (const [key, track] of playing) {
       if (!layers.has(key)) stopLayer(key, track);
     }
@@ -228,10 +228,11 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
   function update(map, serverTime, log = [], seat) {
     if (Number.isFinite(serverTime) && clock?.time !== serverTime) clock = { time: serverTime, receivedAt: performance.now() };
     const weather = weatherSoundLevels(map?.weather, map?.soundscape?.weatherEnabled ?? true);
-    const layers = (map?.soundscape?.layers ?? []).map(layer => {
+    const emitters = (map?.soundscape?.emitters ?? []).filter(emitter => emitter.startedAt != null && emitter.position);
+    const layers = [...(map?.soundscape?.layers ?? []), ...emitters.map(emitter => ({ ...emitter, kind: 'ambience' }))].map(layer => {
       if (!layer.position) return layer;
-      const { x, y } = layer.position;
-      return { ...layer, point: { mapId: map.id, x: x + .5, y: elevationAt(map, x, y) + .6, z: y + .5 } };
+      const { x, y, width = 1, height = 1 } = layer.position;
+      return { ...layer, point: { mapId: map.id, x: x + width / 2, y: elevationAt(map, x, y) + .6, z: y + height / 2, range: layer.range } };
     });
     if (weather.rain && !layers.some(layer => layer.id === 'rain' && !layer.point)) {
       layers.push({ id: 'rain', name: 'Rainfall', kind: 'ambience', volume: weather.rain });

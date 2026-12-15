@@ -34,6 +34,16 @@
 .sound-upload { display: flex; flex-wrap: wrap; gap: 5px; align-items: end; margin: 5px 0; }
 .sound-upload .field { flex: 1 0 155px; }
 .sound-upload .button { flex: 0 0 auto; min-height: 34px; }
+.sound-emitters { background: var(--input); border: 1px solid var(--edge); border-radius: 8px; padding: 9px; }
+.sound-emitters > summary { color: var(--text); padding: 0; }
+.sound-emitters > .button { margin-top: 8px; }
+.emitter-row { justify-content: space-between; flex-wrap: wrap; }
+.emitter-row strong, .emitter-row small { display: block; }
+.emitter-row strong { font-size: 12px; }
+.emitter-editor:not([hidden]), .emitter-target[data-emitter-anchor="tile"]:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.emitter-editor { margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--edge); }
+.emitter-target { grid-column: 1 / -1; }
+.emitter-private { display: flex; align-items: center; gap: 5px; font-size: 12px; }
 .sound-feedback .form-feedback:empty { display: none; }
 .sound-feedback .success { color: var(--green); }
 

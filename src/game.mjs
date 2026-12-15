@@ -19,6 +19,7 @@ import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
 import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
 import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
+import { soundEmitterActions } from './sound-emitters.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import { isOffensiveSpell, needsAttackConfirmation } from '../public/targeting.mjs';
 import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
@@ -242,11 +243,11 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
   const field = restricted ? visibleTo(state, scene, viewer) : null;
   const positionKnown = position => !restricted || field.canSee(position);
   const maps = full ? state.maps.map(map => ({
-    ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map),
+    ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map, { director: true }),
     storeyExterior: projectStoreyExterior(state.maps, map),
   })) : active ? [addTravelLeadingRow(state, active, {
     ...projectVision(state, scene, viewer, field),
-    soundscape: sceneSoundscapeView(state, active, positionKnown),
+    soundscape: sceneSoundscapeView(state, active, { positionKnown }),
     storeyExterior: projectStoreyExterior(state.maps, active, field),
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
@@ -2040,6 +2041,7 @@ const dmActions = {
     return walkPath(state, combat, map, actor, [to]);
   },
   ...soundscapeActions({ requireGame, findMap, integer }),
+  ...soundEmitterActions({ requireGame, findMap, integer }),
 
   createPlayerAccount(state, _session, data) {
     const name = playerName(data.name);

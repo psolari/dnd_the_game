@@ -13,6 +13,15 @@ export const AMBIENT_SOUNDS = [
 ];
 
 export const AMBIENT_BY_ID = new Map(AMBIENT_SOUNDS.map(sound => [sound.id, sound]));
+export const EMITTER_SOUNDS = [
+  AMBIENT_BY_ID.get('hearth'),
+  AMBIENT_BY_ID.get('river'),
+  { id: 'waterfall', name: 'Waterfall', volume: 55 },
+  { id: 'portal', name: 'Portal hum', volume: 46 },
+  { id: 'bell', name: 'Tolling bell', volume: 62 },
+  ...AMBIENT_SOUNDS.filter(sound => !['hearth', 'river'].includes(sound.id)),
+];
+export const EMITTER_BY_ID = new Map(EMITTER_SOUNDS.map(sound => [sound.id, sound]));
 export const THUNDER_CLIPS = ['/audio/thunder-1.mp3', '/audio/thunder-2.mp3'];
 
 const RAIN_VOLUME = { light: 26, moderate: 43, heavy: 63 };

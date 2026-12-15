@@ -38,6 +38,8 @@ export function validateCrop(state, maps, map, requireGame) {
   requireGame(!pin, `Move the journal pin for “${pin?.title}” inside the new bounds.`, 409);
   const sound = map.soundscape?.layers?.find(layer => layer.position && !within(layer.position));
   requireGame(!sound, `Move or clear the sound position on ${map.name} before cropping that tile.`, 409);
+  const emitter = map.soundscape?.emitters?.find(entry => !entry.target.objectId && !within(entry.target));
+  requireGame(!emitter, `Move or remove the sound emitter on ${map.name} before cropping that tile.`, 409);
   const passage = Array.from(passagesTo(state, maps, map.id)).find(entry => entry.targetPoint && !within(entry.targetPoint));
   requireGame(!passage, `Move or unlink the destination of ${passage?.name ?? 'a passage'} before cropping it.`, 409);
 }

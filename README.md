@@ -241,6 +241,12 @@ Rain plays rainfall automatically. Thunderstorms add occasional thunder cracks, 
 
 Players click **Enable sound** once per browser tab, then can use **Overall**, **Ambience**, **Music**, and **Mute** to adjust their own mix. These preferences are saved in their browser.
 
+### Add object and tile emitters
+
+As DM, open **Sound → Object and tile emitters → Add emitter**. Choose a sound such as **Crackling hearth**, **Running stream**, **Waterfall**, **Portal hum**, or **Tolling bell**. Choose **Placed prop** to attach it to an object, or **Map tile** to enter a column and row starting at 1. Set its volume and audible range (10–240 feet), then **Save emitter** and **Start**. You can place several copies of the same sound, and each loops independently through the players' Ambience control.
+
+An attached emitter follows the prop when it moves. Hidden props and **DM only** emitters stay private. With line of sight enabled, players hear only emitters they can see. **Stop** keeps the emitter's settings so you can start it again, while **Remove** deletes it. If the prop is removed, the emitter stays silent until you restore the prop or choose a new source. On scrolling maps, tile emitters stay anchored to the board and prop emitters are silent while the journey is moving.
+
 ## Rules coverage
 
 The bundled 2024 SRD catalog includes 12 classes, 9 species, 4 SRD backgrounds, 339 spells, 341 monsters, and weapons, armor, and other items. The game automates initiative, the movement and action budget, weapon attack rolls, critical hits, damage defenses, healing, common spell attacks and saves, bonus-action healing potions, concentration checks after damage, and death saves. It uses the sheet's Expertise, proficiencies, combat overrides, and exhaustion values. It also resolves the Graze, Sap, Slow, Topple, and Vex weapon masteries.
