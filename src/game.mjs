@@ -8,6 +8,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
 import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
+import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
@@ -338,6 +339,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
       })),
     } : {}),
     gamePaused: state.gamePaused === true,
+    tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
@@ -1561,7 +1563,20 @@ const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, 
 const shortRestActions = createShortRestActions({ rules, requireGame, encounterAt, tell, diceEvent });
 const inspirationActions = createInspirationActions({ rules, requireGame, tell, diceEvent });
 
+function validTavernPair(state,source,target){
+  if(!source||!target||source.hidden||target.hidden||source.hp<=0||target.hp<=0||incapacitated(source)||incapacitated(target)||source.mapId!==target.mapId||isAirborne(source)||isAirborne(target))return false;
+  const map=state.maps.find(m=>m.id===source.mapId);
+  return Boolean(map&&!map.travel?.startedAt&&!encounterAt(state,map.id)&&distance(map,source,target)<=5
+    &&hasSpaceLineOfSight(map,source,target,{reach:5})
+    &&(!sceneVision(map).enabled||((source.kind!=='player'||visibleTo(state,map,source).canSee(target))&&(target.kind!=='player'||visibleTo(state,map,target).canSee(source)))));
+}
+function canRoleplayDrink(state,actor){
+  if(actor.inventory?.includes('ale'))return true;
+  const map=state.maps.find(m=>m.id===actor.mapId);
+  return Boolean(map?.objects?.some(o=>o.type==='mug'&&!o.hidden&&!o.spent&&canReachObject(map,actor,o)));
+}
 const sharedActions = {
+  ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules}),
   ...rollRequestActions.player,
   ...shortRestActions.player,
   ...inspirationActions.player,
@@ -3048,6 +3063,7 @@ function performAction(state, session, data) {
   const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   cleanGrapples(state,{distance,incapacitated});
+  cleanTavernGames(state,validTavernPair);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll
