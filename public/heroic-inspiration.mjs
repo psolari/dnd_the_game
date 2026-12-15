@@ -85,6 +85,6 @@ export function createInspirationPanel(root, { run, confirmAction }) {
       card.append(choices);
       action(card, 'Keep original roll', 'dismissInspirationRoll', { actorId: row.actorId, rollId: row.roll.id }, row.roll.id);
       player.append(card);
-    } else if (row.available) player.append(el('p', 'Use after a voluntary dice roll or sheet check. Other automated rolls are not yet integrated.', 'empty'));
+    } else if (row.available) player.append(el('p', 'Use after voluntary dice or sheet checks, or review a requested roll or short-rest Hit Die in its own panel. Other automated rolls are not yet integrated.', 'empty'));
   }};
 }

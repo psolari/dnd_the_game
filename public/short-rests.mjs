@@ -1,3 +1,4 @@
+import { appendReviewControls } from './roll-review-controls.mjs';
 // All healing and resource recovery happen on the server, after DM authorisation.
 export function createShortRestPanel(root, { run, confirmAction }) {
   root.innerHTML = '<div class="section-heading"><h2>Short rests</h2><span class="section-count" data-rest-count></span></div>'
@@ -83,7 +84,8 @@ export function createShortRestPanel(root, { run, confirmAction }) {
         };
         refreshButtons();
         try {
-          if (confirmation && !await confirmAction('Cancel this short rest?', 'Cancel rest', 'Already spent Hit Dice and healing are retained; no further resources recover.')) return;
+          if (confirmation && !await confirmAction('Cancel this short rest?', 'Cancel rest', 'Already spent Hit Dice and healing are retained; any reserved die is lost without healing and no further resources recover.')) return;
+          if (extra.decision === 'reroll' && !await confirmAction('Spend Heroic Inspiration?', 'Reroll die', 'The replacement die must be used, even if it is worse.')) return;
           await run(type, { actorId: row.actorId, restId: rest.id, expectedSpent: rest.spent, ...extra });
         } finally {
           busy.delete(rest.id);
@@ -93,9 +95,12 @@ export function createShortRestPanel(root, { run, confirmAction }) {
       actionRow.append(node);
     }
     if (pending && isDM) button('Cancel rest', 'cancelShortRest', {}, false, true);
-    if (pending && !isDM) {
+    if (pending && row.review) {
+      appendReviewControls(card, row.review, isDM, (label, payload, disabled) =>
+        button(label, 'decideShortRestDie', payload, Boolean(row.blocked || disabled)));
+    } else if (pending && !isDM) {
       for (const pool of row.pools) {
-        button('Spend d' + pool.sides, 'spendShortRestDie', { sides: pool.sides },
+        button('Spend d' + pool.sides, 'spendShortRestDie', { sides: pool.sides, ...(row.canReview ? { reviewInspiration: true } : {}) },
           Boolean(row.blocked || row.hp >= row.maxHp || !pool.remaining));
       }
       button('Finish short rest', 'finishShortRest', {}, Boolean(row.blocked));
