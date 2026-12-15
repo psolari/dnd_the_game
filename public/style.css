@@ -164,6 +164,20 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
   54% { opacity: .4; transform: translate(-1.5px, -.9px); }
   79% { opacity: .7; transform: translate(-2.5px, .8px) rotate(-1.1deg); }
 }
+.area-targeting {
+  position: absolute; z-index: 4; right: 10px; top: 55px; box-sizing: border-box;
+  width: min(265px, calc(100% - 20px)); max-height: calc(100% - 104px); overflow: auto;
+  padding: 10px; display: grid; gap: 8px; border-radius: 8px;
+  background: #211e24f5; border: 1px solid #8f71b2; box-shadow: 0 6px 22px #0006;
+}
+.area-target-heading { display: flex; justify-content: space-between; align-items: start; gap: 6px; }
+.area-target-heading strong { display: block; font: 700 16px/1.2 var(--serif); color: #e4d4f9; }
+.area-target-heading small, .area-target-status, .area-targets-empty { font-size: 11px; color: #d3c4e2; }
+.area-target-status.error { color: #ffc0ac; }
+.area-target-list { list-style: none; margin: 0; padding: 5px 0; max-height: 112px; overflow: auto; display: grid; gap: 4px; border: 0; border-block: 1px solid #584763; font-size: 12px; }
+.area-target-list .friendly { color: #ffc88c; }
+.area-target-list label, .area-override-toggle { display: flex; gap: 6px; align-items: center; font-size: 11px; }
+.area-targeting > button { justify-self: end; }
 .map-indicators { display: grid; justify-items: start; gap: 4px; }
 #drunk-status { color: var(--gold-light); }
 #world[data-lighting="dusk"] { background: radial-gradient(ellipse at 50% 18%, #514b45, #252836 69%, #191c2a); }

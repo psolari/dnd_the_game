@@ -13,6 +13,7 @@ import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
 import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
+import { footprintTiles, spellFootprint } from './spell-area.mjs';
 import { createTravelPlayback, TRAVEL_PADDING, travelFrame, travelScenery, travelSightLevels } from './travel-route.mjs';
 
 const PREVIEW = {
@@ -532,6 +533,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let sceneObjects = [];
   let objectHits = [];
   let editor;
+  let areaTargeting;
   let director = false;
   let hideRoofs = false;
   let roofKey;
@@ -790,6 +792,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     mode = nextMode;
     combat = state.combat;
     editor = state.editor;
+    areaTargeting = state.areaTargeting;
     director = Boolean(state.director);
     hideRoofs = Boolean(state.hideRoofs);
     drunkEndsAt = state.drunkEndsAt ?? 0;
@@ -1054,6 +1057,46 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
+  function areaHighlights() {
+    if (!areaTargeting || traveling) return [];
+    const { spell, caster, point, result, ids } = areaTargeting;
+    const aim = point ?? hover?.tile;
+    if (!aim) return [];
+    const shape = !point && spellFootprint(map, caster, spell, aim);
+    const invalid = Boolean(result?.reason || (shape && shape.distance > shape.range) || (!point && !shape));
+    const tiles = result?.tiles ?? (shape && !invalid ? footprintTiles(map, shape) : []);
+    const tint = invalid ? [.97, .41, .29, .8] : point ? [.69, .49, .96, .67] : [.54, .59, .96, .46];
+    const marks = tiles.map(tile => ({ tile, tint }));
+    marks.push({ tile: aim, tint: invalid ? tint : [.91, .78, .99, .9] });
+    for (const actor of actors) {
+      if (!ids?.includes(actor.id)) continue;
+      const friendly = (actor.kind === 'enemy') === (caster.kind === 'enemy');
+      for (const tile of spaceTiles(actor)) {
+        marks.push({ tile, tint: friendly ? [1, .67, .36, .91] : [.92, .55, .91, .91] });
+      }
+    }
+    return marks.filter(({ tile }) => visibilityAt(tile.x, tile.y) >= 2 && !indoorsBlocked(tile.x, tile.y));
+  }
+
+  function paintFlatArea(context, marks) {
+    for (const { tile, tint } of marks) {
+      const height = elevationAt(map, tile.x, tile.y) + .06;
+      const points = [[.06, .06], [.94, .06], [.94, .94], [.06, .94]].map(([dx, dy]) =>
+        project(camera, [tile.x + dx, height, tile.y + dy], width, height));
+      if (!points.every(Boolean)) continue;
+      const rgb = tint.slice(0, 3).map(value => Math.round(value * 255)).join(',');
+      context.beginPath();
+      context.moveTo(points[0].x, points[0].y);
+      for (const point of points.slice(1)) context.lineTo(point.x, point.y);
+      context.closePath();
+      context.fillStyle = `rgba(${rgb},${tint[3] * .38})`;
+      context.strokeStyle = `rgba(${rgb},${tint[3]})`;
+      context.lineWidth = 1;
+      context.fill();
+      context.stroke();
+    }
+  }
+
   function previewRoute() {
     if (!movementPreview.enabled || !hoverPointer || pointer || document.querySelector('dialog[open]')) {
       movementPreview.clear();
@@ -1139,7 +1182,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       objectLabel.hidden = true;
     } else {
       paintProps(mesh, effects, now, animations);
-      tilePreview(mesh, effects);
+      if (!areaTargeting) tilePreview(mesh, effects);
       if (journalTile && visibilityAt(journalTile.x, journalTile.y) > 0) {
         markTile(effects, journalTile, [.99, .76, .41]);
       }
@@ -1239,6 +1282,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
     hitBoxes = seen;
+    const marks = areaHighlights();
+    if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
     const route = previewRoute();
     if (route && graphics) paintRoute(route, route.airborne ? aerialEffects : effects);
     const atTile = tile => {
@@ -1252,7 +1297,18 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         && spaceTiles(point).every(({ x, y }) => indoorsBlocked(x, y) || visibilityAt(x, y) < 2);
       if (obscured(event.from) || obscured(event.to)) continue;
       const source = anchors.get(event.actorId) ?? atTile(event.from);
-      const target = anchors.get(event.targetId) ?? atTile(event.to);
+      let target = anchors.get(event.targetId) ?? atTile(event.to);
+      if (event.bearing && event.cells?.length) {
+        const along = tile => (tile.x - event.from.x) * event.bearing.x + (tile.y - event.from.y) * event.bearing.y;
+        const last = event.cells.filter(tile => !obscured(tile)).reduce((far, tile) => !far || along(tile) > along(far) ? tile : far, null);
+        if (last) target = atTile(last);
+        const strength = reducedMotion.matches ? .43 : Math.max(0, 1 - (elapsed - impactAt) / 425);
+        if (elapsed >= impactAt && strength > 0) {
+          const palette = { fire: [1, .49, .24], cold: [.5, .85, 1], thunder: [.78, .58, 1], lightning: [.66, .77, 1] };
+          const tint = [...(palette[event.damageType] ?? [.76, .63, 1]), strength * .55];
+          for (const tile of event.cells) if (!obscured(tile)) markTile(effects, tile, tint);
+        }
+      }
       if (source && elapsed >= releaseAt) {
         clip.rememberLaunch(event.style === 'ray' ? source.head ?? source.center
           : event.kind === 'spell' ? source.tip ?? source.center : source.hand ?? source.center);
@@ -1272,6 +1328,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
+      paintFlatArea(context2d, marks);
       if (route) {
         const screen = route.points.map(point => project(camera, point, width, height));
         if (screen.every(Boolean)) {
@@ -1419,7 +1476,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const next = hitAt(event.clientX, event.clientY);
     const changed = next.actor !== hover?.actor || next.object !== hover?.object || next.tile?.x !== hover?.tile?.x || next.tile?.y !== hover?.tile?.y;
     hover = next;
-    canvas.style.cursor = (next.actor || next.object) && (!editor || editor.tool === 'select') ? 'pointer' : next.tile ? 'crosshair' : 'grab';
+    canvas.style.cursor = !areaTargeting && (next.actor || next.object) && (!editor || editor.tool === 'select') ? 'pointer' : next.tile ? 'crosshair' : 'grab';
     if (changed || movementPreview.enabled) schedule();
   }
 
@@ -1498,7 +1555,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     hoverAt(event);
     if (!wasClick || map === PREVIEW || traveling) return;
     journalTile = undefined;
-    const tileOnly = event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
+    const tileOnly = areaTargeting || event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
     if (!tileOnly && hover.actor) onActor?.(hover.actor);
     else if (!tileOnly && hover.object) onObject?.(hover.object);
     else if (hover.tile) onTile?.(hover.tile.x, hover.tile.y);

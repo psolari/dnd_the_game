@@ -22,6 +22,7 @@ import { captureJournalReading, journalActions, journalView } from './campaign-j
 import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
 import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
 import { soundEmitterActions } from './sound-emitters.mjs';
+import { canBeAffected, planSpellArea } from './spell-area.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import { isOffensiveSpell, needsAttackConfirmation } from '../public/targeting.mjs';
 import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
@@ -268,6 +269,25 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     if (!full && (entry.dmOnly === true || (entry.privateTo && entry.privateTo !== viewerSessionId))) return [];
     const eventMapId = entry.mapId ?? animation?.mapId;
     if (!full && eventMapId && eventMapId !== mapId) return [];
+    if (entry.areaResults) {
+      const results = entry.areaResults.filter(result => full || result.id === viewerId
+        || (actorIds.has(result.id) && result.seenBy.includes(viewerId)));
+      const canSeeCast = full || animation.actorId === viewerId || ((!audience || audience.includes(viewerId))
+        && actorIds.has(animation.actorId) && positionKnown(animation.from) && positionKnown(animation.to));
+      if (!canSeeCast) {
+        const own = results.find(result => result.id === viewerId);
+        if (!own) return [];
+        const outcome = own.passed ? 'Save passed' : 'Save failed';
+        return [{ id, kind, text: `An area spell reaches you. ${outcome} · ${own.damage} damage.` }];
+      }
+      const visibleIds = new Set(results.map(result => result.id));
+      const passed = results.filter(result => result.passed).length;
+      const summary = results.length ? `${passed} passed · ${results.length - passed} failed` : 'Area damage';
+      const groups = dice.groups.filter(group => !group.actorId || visibleIds.has(group.actorId));
+      const targets = animation.targets.filter(target => visibleIds.has(target.id) && (target.id === viewerId || positionKnown(target)));
+      return [{ id, text, kind, dice: { ...dice, summary, groups }, animation: { ...animation, targets,
+        cells: animation.cells.filter(positionKnown) } }];
+    }
     if (!full && audience && !audience.includes(viewerId)) return [];
     if (restricted && animation && (!actorIds.has(animation.actorId)
       || !actorIds.has(animation.targetId) || !positionKnown(animation.from) || !positionKnown(animation.to))) {
@@ -937,6 +957,123 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
   return plan.path.length ? { ...common, status: 'ready', ...plan } : { ...common, status: 'blocked' };
 }
 
+function prepareAreaCast(state, session, data) {
+  const actor = controlled(state, session, data.actorId);
+  liveActor(actor);
+  const spell = catalogEntry('spells', data.spellId);
+  requireGame(spell?.type === 'area-save', 'Choose a supported area spell.', 404);
+  const map = findMap(state, actor.mapId);
+  requireGame(data.mapId === undefined || data.mapId === map.id, 'Choose a point on the caster’s map.', 409);
+  requireGame(map.travel?.startedAt == null, 'Pause the journey before casting a spell.', 409);
+  const combat = turnFor(state, actor, 'action');
+  requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
+  const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+  let prepared;
+  try {
+    prepared = rules.prepareSpell(actor, actor, spell.id, { slotLevel: data.slotLevel });
+  } catch (error) {
+    throw new GameError(error.message, 409);
+  }
+  const point = coordinates(map, data.point?.x, data.point?.y);
+  const plan = planSpellArea(map, actor, spell, point);
+  const outOfSight = !spell.area.direction && field && !field.canSee(point);
+  const reason = outOfSight && plan.reason ? 'The spell cannot reach that point.' : plan.reason;
+  return { ...plan, actor, spell, map, combat, prepared, field, reason, outOfSight };
+}
+
+export function previewAreaSpell(state, session, data) {
+  requireGame(!session.previewActorId, 'Exit player preview before casting a spell.', 409);
+  const plan = prepareAreaCast(state, session, data);
+  const { actor, spell, field, reason, shape, outOfSight } = plan;
+  const common = { revision: state.revision, range: shape?.range ?? (spell.area.direction ? spell.area.size : spell.range),
+    distance: outOfSight ? null : shape?.distance ?? null };
+  if (reason) return { ...common, reason, tiles: [], targets: [] };
+  const targets = state.actors.filter(other => plan.affects(other)
+    && canSee(other, session) && (other.id === actor.id || !field || field.canSee(other)));
+  return { ...common, tiles: plan.tiles().filter(tile => !field || field.canSee(tile)),
+    targets: targets.map(other => ({ id: other.id, name: other.name, friendly: isAlly(actor, other) })) };
+}
+
+function pushFromArea(state, map, actor, source, fallback, feet) {
+  const dx = actor.x - source.x, dy = actor.y - source.y;
+  const direction = dx || dy ? Math.atan2(dy, dx) : Math.atan2(fallback.y, fallback.x);
+  const angle = Math.round(direction / (Math.PI / 4)) * (Math.PI / 4);
+  const sx = Math.round(Math.cos(angle)), sy = Math.round(Math.sin(angle));
+  const path = Array.from({ length: feet / 5 }, (_, index) => ({
+    x: actor.x + sx * (index + 1), y: actor.y + sy * (index + 1),
+    ...(isAirborne(actor) ? { altitude: actor.altitude } : {}),
+  }));
+  walkPath(state, null, map, actor, path, { forced: true });
+}
+
+function castAreaSpell(state, session, data, actor, spell) {
+  if (data.targetOverrides !== undefined) requireGame(session.role === 'dm', 'Only the Dungeon Master can override an area’s targets.', 403);
+  const legacy = !data.point && data.targetId && !spell.area.direction;
+  const target = legacy ? targetFor(state, session, actor, data.targetId) : null;
+  const plan = prepareAreaCast(state, session, target ? { ...data, point: target } : data);
+  requireGame(!plan.reason, plan.reason, 409);
+  const { map, combat, prepared, field, shape } = plan;
+  let targets = state.actors.filter(plan.affects);
+  if (data.targetOverrides !== undefined) {
+    const ids = data.targetOverrides;
+    requireGame(Array.isArray(ids) && ids.length <= state.actors.length && new Set(ids).size === ids.length, 'Choose distinct creatures to affect.');
+    targets = ids.map(id => {
+      const other = state.actors.find(candidate => candidate.id === id && candidate.mapId === map.id && canBeAffected(candidate));
+      requireGame(other, 'Choose only creatures in this scene.', 404);
+      return other;
+    });
+  }
+  if (legacy) {
+    for (const other of targets) {
+      if (canSee(other, session) && (!field || field.canSee(other))) confirmAttack(session, actor, other, data);
+    }
+  } else requireGame(data.confirmArea === true, 'Preview and confirm the spell before casting.', 409);
+  if (data.previewRevision !== undefined) {
+    requireGame(data.previewRevision === state.revision, 'The map changed. Review the updated spell area before casting.', 409);
+  }
+
+  const limited = sceneVision(map).enabled;
+  const viewers = state.actors.filter(other => other.kind === 'player' && other.mapId === map.id)
+    .map(other => ({ id: other.id, sight: limited ? visibleTo(state, map, other) : null }));
+  const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets });
+  rules.spendPreparedSlot(actor, prepared);
+  spend(combat, 'action');
+  if (combat && spell.level > 0) combat.spellSlotSpent = true;
+
+  const outcomes = result.targetResults.map((outcome, index) => {
+    const creature = targets[index];
+    return { ...outcome, creature, id: creature.id,
+      seenBy: viewers.filter(viewer => !creature.hidden && (!viewer.sight || viewer.sight.canSee(creature))).map(viewer => viewer.id) };
+  });
+  const animation = {
+    ...animationLocation('spell', actor, actor),
+    targetId: undefined,
+    to: spell.area.direction ? shape.origin : shape.origin,
+    bearing: shape.direction, cells: plan.tiles(), spellId: spell.id, school: spell.school,
+    spellType: spell.type, area: spell.area, mode: spell.area.direction ? 'melee' : 'ranged', damageType: spell.damageType ?? 'fire',
+    targets: outcomes.map(({ creature, damage }) => ({
+      id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
+    })),
+  };
+  const savingDice = outcomes.flatMap(({ id, creature, diceGroups }) =>
+    diceGroups.map(group => ({ ...group, label: `${creature.name} · ${group.label}`, actorId: id })));
+  const dice = diceEvent(`${actor.name} · ${spell.name}`, { diceGroups: [...result.damageDiceGroups, ...savingDice] });
+  const entry = tell(state, result.text, 'magic', null, dice, animation);
+  entry.areaResults = outcomes.map(({ id, passed, damage, seenBy }) => ({ id, passed, damage, seenBy }));
+  for (const { creature, damage, passed } of outcomes) {
+    const previous = state.log.at(-1);
+    hurt(state, creature, damage);
+    if (spell.push && creature.id !== actor.id && !passed && canBeAffected(creature)) {
+      pushFromArea(state, map, creature, shape.origin, shape.direction, spell.push);
+    }
+    for (const followup of state.log.slice(state.log.indexOf(previous) + 1)) {
+      followup.mapId = map.id;
+      followup.sightActors = [creature.id];
+      if (creature.hidden) followup.dmOnly = true;
+    }
+  }
+}
+
 function validateSizeChange(state, map, actor, size) {
   if (gridWidth(actor) === gridWidth({ size })) return;
   const next = { ...actor, size };
@@ -1161,13 +1298,13 @@ function continueInterruptedMove(state, combat, map) {
       return;
     }
     delete combat.interruptedMove;
-    walkPath(state, combat, map, actor, move.path, true);
+    walkPath(state, combat, map, actor, move.path, { skipFirstOpportunity: true });
   } else {
     delete combat.interruptedMove;
   }
 }
 
-function walkPath(state, combat, map, actor, path, skipFirstOpportunity = false) {
+function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false } = {}) {
   const from = actorPosition(actor);
   const flying = isAirborne(actor) || isAirborne(path[0]);
   const air = flying ? flightOptions(state, map, actor) : null;
@@ -1195,7 +1332,7 @@ function walkPath(state, combat, map, actor, path, skipFirstOpportunity = false)
     walked.push(point);
     if (combat) combat.movement = remainingMovement(actor, combat);
     if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
-    if (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0) break;
+    if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
   }
   if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked };
   return Boolean(walked.length || combat?.reaction);
@@ -1503,6 +1640,8 @@ const sharedActions = {
     liveActor(actor);
     const spell = catalogEntry('spells', data.spellId);
     requireGame(spell, 'Choose a spell from the catalog.', 404);
+    if (spell.type === 'area-save') return castAreaSpell(state, session, data, actor, spell);
+    requireGame(data.point === undefined && data.targetOverrides === undefined, 'This spell targets a creature.');
     const target = spell.target === 'self' || !data.targetId
       ? actor : targetFor(state, session, actor, data.targetId);
     requireGame(spell.target !== 'enemy' || actor.id !== target.id, 'Choose another creature to target.');
@@ -1514,11 +1653,7 @@ const sharedActions = {
     requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
     if (spell.type === 'heal' || spell.type === 'healing') requireGame(!target.deathSaves?.dead, 'That creature has died.', 409);
     const map = findMap(state, actor.mapId);
-    const targets = spell.type === 'area-save' ? state.actors.filter((other) => (
-      other.mapId === target.mapId && other.hp > 0 && canSee(other, session)
-        && Math.hypot(...spaceGap(target, other), actorLevel(map, other) - actorLevel(map, target)) * 5 <= spell.area.size
-        && hasSpaceLineOfSight(map, target, other)
-    )) : undefined;
+
     requireGame(!combat || spell.id !== 'shield', 'Shield is cast from its reaction prompt during an encounter.', 409);
     const prepared = rules.prepareSpell(actor, defenseFor(target, combat), spell.id, {
       slotLevel: data.slotLevel, distance: distance(map, actor, target),
@@ -1528,7 +1663,7 @@ const sharedActions = {
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
     const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared,
-      targetIds: targets?.map(other => other.id), privateTo: actor.hidden || target.hidden || targets?.some(other => other.hidden) ? session.id : null };
+      privateTo: actor.hidden || target.hidden ? session.id : null };
     const triggeringRoll = prepared.attackRolls?.findLast(roll => roll.hit);
     const incomingMissiles = spell.id === 'magic-missile' && !combat?.shields?.includes(target.id);
     if ((triggeringRoll || incomingMissiles) && offerShield(combat, target, strike, triggeringRoll?.total)) return;
