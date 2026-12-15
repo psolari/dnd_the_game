@@ -66,8 +66,10 @@ const prepOptions = {run,confirmAction,transfer:transferCampaign};
 const preparationPanel = createPreparationPanel(controlNodes['dm-preparation-panel'], {...prepOptions, heading:'Campaign management',tabs:[['checkpoints','Checkpoints / undo'],['portable','Campaign import / export']]});
 const damagePanel = createPreparationPanel(controlNodes['damage-preparation'], {...prepOptions,heading:'Apply damage',tabs:[['hazards','Apply damage']]});
 const legendaryPanel = createPreparationPanel(controlNodes['legendary-actions'], {...prepOptions,heading:'Legendary actions',tabs:[['legendary-actions','Legendary actions']]});
-const mapPreparation = createPreparationPanel(controlNodes['map-preparation'], {...prepOptions,heading:'Map tools',tabs:[['copy','Duplicate scene'],['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic']]});
-const npcPreparation = createPreparationPanel(controlNodes['npc-preparation'], {...prepOptions,heading:'Creature preparation',tabs:[['npc','NPC generator'],['legendary','Legendary configuration']],getActorId:()=>selectedActor()?.id});
+const mapPreparation = createPreparationPanel(controlNodes['map-preparation'], {...prepOptions,heading:'Map tools',tabs:[['copy','Duplicate scene']]});
+const npcPreparation = createPreparationPanel(controlNodes['npc-preparation'], {...prepOptions,heading:'NPC generator',tabs:[['npc','NPC generator']]});
+const objectPreparation = createPreparationPanel(controlNodes['object-preparation'], {...prepOptions,heading:'Locks, discoveries and puzzles',tabs:[['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic']],getObjectId:()=>selectedObjectId});
+const legendaryConfiguration = createPreparationPanel(controlNodes['legendary-configuration'], {...prepOptions,heading:'Legendary configuration',tabs:[['legendary','Legendary configuration']],getActorId:()=>selectedActor()?.id});
 function mountContextControls() {
   const prompts = $('#context-prompts');
   const mount = (id,target) => {
@@ -79,20 +81,22 @@ function mountContextControls() {
   const actions = detail.querySelector('[data-sheet-actions]');
   const rest = detail.querySelector('[data-sheet-rest]');
   for (const id of ['grapple-panel','ready-panel','class-feature-panel']) mount(id,actions);
-  mount('short-rest-panel',rest);
+  mount('short-rest-panel',player && view.shortRests?.some(row=>row.rest?.status==='pending') ? (rest || prompts) : rest);
   mount('inspiration-panel',player && view.inspiration?.some(row=>row.roll||row.awardId) ? prompts : rest);
   mount('turn-notifications',player ? prompts : null);
   mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
   if (!fullDM) mount('roll-request-panel',player ? prompts : null);
-  mount('map-preparation',fullDM && inMapEditor() && ['maps','objects'].includes(panel) ? detail.querySelector('.detail-content') : null);
-  mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' ? detail.querySelector('.detail-content') : null);
+  mount('map-preparation',fullDM && inMapEditor() && panel==='maps' ? detail.querySelector('.detail-content') : null);
+  mount('object-preparation',fullDM && inMapEditor() && panel==='objects' ? detail.querySelector('.detail-content') : null);
+  mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' && !selectedActor() ? detail.querySelector('.detail-content') : null);
+  mount('legendary-configuration',fullDM && !inMapEditor() && panel==='actors' && selectedActor()?.kind && selectedActor().kind!=='player' ? detail.querySelector('.detail-content') : null);
 }
 const quickRollMode = () => $('#quick-roll-mode').value;
 const turnNotification = createTurnNotification($('#turn-notifications'));
 const coverPreview = createCoverPreview($('#attack-cover'), (path, init) => requestCampaign(path, token, init));
 const tavernPanel = createTavernPanel($('#tavern-panel'), {run,confirmAction});
 $('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
-const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id), panels: controlNodes, openPanel: (key)=>({combat:damagePanel,campaign:preparationPanel,legendary:legendaryPanel}[key]?.open()) });
+const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, openJournalEntry: id => journalPanel.showEntry(id), panels: controlNodes, openPanel: (key)=>({combat:damagePanel,campaign:preparationPanel,legendary:legendaryPanel}[key]?.open()) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
 const workbench = characterWorkbench(workbenchDialog, { catalog, onSave: saveCharacter });
@@ -726,7 +730,7 @@ function renderActors() {
       <details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ` (${actor.conditions.length})` : ''}</summary>
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
       </details>
-      <details><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
+      <details class="dm-notes-drawer"><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
       <div class="button-row">
         <p class="empty">Changes save automatically.</p>
         ${actor.kind !== 'player' ? action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' }) : ''}
@@ -1003,7 +1007,8 @@ function renderDetail() {
     }
   }
   const oldFocus = document.activeElement;
-  const conditionsOpen = $('.conditions-drawer', detail)?.open;
+  const conditionsOpen = detail.dataset.actor === (selectedId || '') && $('.conditions-drawer', detail)?.open;
+  const notesOpen = detail.dataset.actor === (selectedId || '') && $('.dm-notes-drawer', detail)?.open;
   const oldSpellListScroll = $('.spell-list', detail)?.scrollTop;
   const oldLibraryScroll = $('.prop-library-grid', detail)?.scrollTop;
   const placedOpen = $('.placed-props', detail)?.open;
@@ -1045,6 +1050,7 @@ function renderDetail() {
   mountContextControls();
   const newConditions = $('.conditions-drawer', detail);
   if (newConditions && conditionsOpen) newConditions.open = true;
+  const newNotes = $('.dm-notes-drawer', detail); if(newNotes&&notesOpen)newNotes.open=true;
   const library = $('.prop-library-grid', detail);
   if (library && oldLibraryScroll) library.scrollTop = oldLibraryScroll;
   const placed = $('.placed-props', detail);
@@ -1276,33 +1282,6 @@ function renderMapControls(combatAnimations = []) {
   });
 }
 
-function navigateDmTool(key, dc) {
-  if (!isDM() || isVisionPreview()) return;
-  if (key === 'journal') return journalPanel.show();
-  if (['npc','copy','recap','checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary','portable'].includes(key)) return preparationPanel.open(key);
-  if (key === 'pause') { $('#game-pause').focus(); return; }
-  if (key === 'tavern') return tavernPanel.open();
-  if (key === 'sound') { $('#open-sound').click(); return; }
-  if (key === 'combat') {
-    const control = $('#mode-switch');
-    if (!control.hidden && !control.disabled) { control.scrollIntoView({ block: 'nearest' }); control.focus(); }
-    else notice('Encounter control is unavailable in the current mode.', true);
-    return;
-  }
-  const destinations = { rolls: ['#roll-request-panel','[data-dm]'], secret: ['#secret-roll-controls'],
-    rests: ['#short-rest-panel','[data-rest-grant]'], inspiration: ['#inspiration-panel','[data-inspiration-dm]'],
-    encounters: ['#encounter-calculator','[data-encounter-details]'], classes: ['#class-feature-panel','[data-class-features]'], grapples: ['#grapple-panel','[data-grapple-details]'] };
-  const destination = destinations[key];
-  if (!destination) return;
-  const root = $(destination[0]);
-  if (!root || root.hidden) return;
-  const disclosure = destination[1] && $(destination[1],root);
-  if (disclosure) disclosure.open = true;
-  const input = key === 'rolls' && dc != null ? $('input[name="dc"]',root) : null;
-  if (input) input.value = String(dc);
-  root.scrollIntoView({ block: 'nearest' });
-  (input || disclosure?.querySelector('summary') || root.querySelector('input,button,summary'))?.focus();
-}
 
 function render(combatAnimations = []) {
   const combat = viewedCombat();
@@ -1326,7 +1305,7 @@ function render(combatAnimations = []) {
   $('#game-pause').textContent = view?.gamePaused ? 'Resume game' : 'Pause game';
   $('#game-paused-banner').hidden = !view?.gamePaused;
   turnNotification.update(view,notice);
-  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation]) prep.update(view,map);
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation,objectPreparation,legendaryConfiguration]) prep.update(view,map);
   tavernPanel.update(view,map,currentActor(),combat);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
@@ -1534,7 +1513,7 @@ function leave() {
   classFeaturePanel.update(null);
   grapplePanel.update(null);
   readyPanel.update(null);
-  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation]) prep.reset();
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation,objectPreparation,legendaryConfiguration]) prep.reset();
   $('#quick-roll-mode').value = 'normal';
   turnNotification.reset();
   tavernPanel.update(null);
