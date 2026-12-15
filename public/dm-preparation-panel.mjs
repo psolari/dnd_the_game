@@ -14,7 +14,7 @@ export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['
   function render(){
     body.replaceChildren();if(!active)return;
     const nav=el('div',null,'dm-screen-tabs');for(const [key,label] of tabs){const n=button(nav,label,()=>{tab=key;render();});n.setAttribute('aria-pressed',String(key===tab));}if(tabs.length>1)body.append(nav);
-    if(['checkpoints','conditions','hazards','locks','discoveries','puzzles','legendary','portable'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId:getActorId()});
+    if(['checkpoints','hazards','locks','discoveries','puzzles','legendary','legendary-actions','portable'].includes(tab))return renderAdvancedDm(tab,{view,map,body,el,button,field,act,confirmAction,render,transfer,actorId:getActorId()});
     if(tab==='npc'){
       body.append(el('p','Generate an original NPC idea, then edit it. Nothing is placed or saved without your approval.','empty'));
       button(body,draft?'Regenerate suggestion':'Generate NPC',()=>{draft=generateNpc();render();});
@@ -50,7 +50,7 @@ export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['
   return {reset:clear,update(next,scene){
     if(next?.role!=='dm'||next.previewActorId){if(active)clear();else root.hidden=true;return;}
     const was=active,changed=map?.id!==scene?.id;view=next;map=scene;active=true;root.hidden=false;
-    if(!was||changed||(tab==='legendary'&&details.open&&!busy&&!body.contains(document.activeElement)))render();
+    if(!was||changed||(['legendary','legendary-actions'].includes(tab)&&details.open&&!busy&&!body.contains(document.activeElement)))render();
   },open(key){if(!active)return;if(key&&!tabs.some(([id])=>id===key))return;tab=key??tab;details.open=true;render();root.scrollIntoView({block:'nearest'});details.querySelector('summary').focus();}};
 }
 export function createTurnNotification(root){
