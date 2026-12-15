@@ -19,8 +19,11 @@ export function createCoverPreview(panel, request) {
       const result = await request(`/api/attack-cover?${input}`, { signal: pending.signal });
       if (pending.signal.aborted) return;
       const bonus = COVER_BONUSES[result.cover];
+      const effect = result.dexterity ? 'Spell' : 'Attack';
+      const defense = result.dexterity ? 'DEX save' : 'AC';
       readout.textContent = result.range ? `Out of range · ${result.range} ft`
-        : COVER_LABELS[result.cover] + (bonus ? ` · +${bonus} AC` : result.cover === 'total' ? ' · Attack blocked' : '');
+        : COVER_LABELS[result.cover] + (result.cover === 'total' ? ` · ${effect} blocked`
+          : result.ignored ? ' · This spell ignores the bonus' : bonus ? ` · +${bonus} ${defense}` : '');
     } catch (error) {
       if (!pending.signal.aborted) readout.textContent = error.message;
     }

@@ -1,3 +1,10 @@
+import { COVER_BONUSES, COVER_LABELS } from './cover.mjs';
+
+function coverNote(cover) {
+  const bonus = COVER_BONUSES[cover];
+  return bonus ? `<small class="area-cover-label">${COVER_LABELS[cover]} · +${bonus} DEX save</small>` : '';
+}
+
 export function createAreaTargeting(element, { request, cast, cancel, redraw, escape }) {
   let scope, point, result, controller, override, busy;
   function clearPoint() {
@@ -15,8 +22,10 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     const range = direction ? 'From caster' : result?.distance != null ? `${result.distance} / ${result.range} ft` : `${spell.range} ft range`;
     const valid = result && !result.reason;
     const targets = valid ? result.targets : [];
-    const list = targets.length ? `<ul class="area-target-list">${targets.map(({ name, friendly }) =>
-      `<li${friendly ? ' class="friendly"' : ''}>${escape(name)}${friendly ? ' · Friendly' : ''}</li>`).join('')}</ul>`
+    const blocked = valid ? result.blocked ?? [] : [];
+    const list = targets.length || blocked.length ? `<ul class="area-target-list">${targets.map(({ name, friendly, cover }) =>
+      `<li${friendly ? ' class="friendly"' : ''}>${escape(name)}${friendly ? ' · Friendly' : ''}${coverNote(cover)}</li>`).join('')}
+      ${blocked.map(({ name }) => `<li>${escape(name)}<small class="area-cover-label">Total cover · Outside effect</small></li>`).join('')}</ul>`
       : valid ? '<p class="area-targets-empty">No visible creatures in the area.</p>' : '';
     element.innerHTML = `
       <div class="area-target-heading"><div><strong>${escape(spell.name)}</strong><small>${description} · ${range}</small></div>

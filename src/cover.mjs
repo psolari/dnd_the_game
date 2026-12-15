@@ -75,23 +75,32 @@ function roofHits(airspace, from, delta, bounds) {
 
 export function attackCover(map, source, target, actors, reach = Infinity) {
   if (source === target || (source.id && source.id === target.id)) return 'none';
+  return coverBetween(map, source, target, actors, { reach });
+}
+
+export function pointCover(map, origin, target, actors, options) {
+  return coverBetween(map, origin, target, actors, { ...options, point: true });
+}
+
+function coverBetween(map, source, target, actors, { reach = Infinity, tiles = spaceTiles(target), point, airspace } = {}) {
   if (COVER_LEVELS.includes(target.coverOverride)) return target.coverOverride;
 
-  const sourceTiles = spaceTiles(source), targetTiles = spaceTiles(target);
+  const sourceTiles = point ? [source] : spaceTiles(source);
   const bounds = {
     left: Math.min(source.x, target.x), right: Math.max(source.x + gridWidth(source), target.x + gridWidth(target)) - 1,
     north: Math.min(source.y, target.y), south: Math.max(source.y + gridWidth(source), target.y + gridWidth(target)) - 1,
   };
   const fromLevel = actorLevel(map, source), toLevel = actorLevel(map, target);
   const { solid, soft } = obstacles(map, source, target, actors, bounds, Math.min(fromLevel, toLevel));
-  const airspace = isAirborne(source) || isAirborne(target) || fromLevel !== toLevel ? describeAirspace(map) : null;
+  if (!airspace && (point || isAirborne(source) || isAirborne(target) || fromLevel !== toLevel)) airspace = describeAirspace(map);
   const halfWidth = Math.min(spaceWidth(target), 1) * (target.size === 'Small' ? .23 : .28);
   let best = 3;
   for (const start of sourceTiles) {
-    const from = [start.x + .5, start.y + .5, fromLevel + bodyHeight(source) * .62];
+    const from = [start.originX ?? start.x + .5, start.originY ?? start.y + .5,
+      fromLevel + (point ? .75 : bodyHeight(source) * .62)];
     let covered = 0, count = 0, softLevel = 0;
-    for (const end of targetTiles) {
-      const dx = end.x - start.x, dy = end.y - start.y;
+    for (const end of tiles) {
+      const dx = end.x + .5 - from[0], dy = end.y + .5 - from[1];
       if (Math.max(Math.abs(dx), Math.abs(dy), Math.abs(fromLevel - toLevel)) * 5 > reach) continue;
       const span = Math.hypot(dx, dy) || 1;
       for (const side of [-1, 1]) for (const height of [.26, .76]) {

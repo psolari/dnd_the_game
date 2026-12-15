@@ -186,3 +186,114 @@ test('combat area casting spends one action and the requested Pact Magic slot', 
   assert.equal(combat.action, false);
   assert.throws(() => cast('fireball', position(8, 6)), { status: 409 });
 });
+
+test('Fireball measures Dexterity cover from its burst, with total cover outside the effect', () => {
+  const { state, map, caster, player, preview, cast } = fixture();
+  const protectedTarget = character('Sheltered by table', 12, 6, { saveBonuses: { dex: -100 } });
+  const blocked = character('Behind closed door', 8, 10);
+  state.actors.push(protectedTarget, blocked);
+  // The wall lies between the caster and the protected target, to the west of the burst.
+  Object.assign(caster, position(6, 4));
+  map.tiles[5][8] = 'wall';
+  map.objects.push({ id: 'table', type: 'table', x: 10, y: 6 }, { id: 'south-door', type: 'wood-door', x: 8, y: 8 });
+  const origin = position(8, 6);
+  const previewed = preview('fireball', origin);
+  assert.equal(previewed.targets.find(target => target.id === protectedTarget.id)?.cover, 'half');
+  assert.ok(previewed.blocked.some(target => target.id === blocked.id));
+  assert.ok(!previewed.targets.some(target => target.id === blocked.id));
+  assert.ok(!previewed.tiles.some(tile => tile.x === blocked.x && tile.y === blocked.y));
+  cast('fireball', origin);
+  const rolled = viewFor(state, player).log.find(entry => entry.animation?.spellId === 'fireball');
+  const check = rolled.dice.groups.find(group => group.actorId === protectedTarget.id);
+  assert.equal(check.modifier, -98);
+  assert.match(check.label, /Half cover \(\+2 DEX save\)/);
+  assert.equal(blocked.hp, 72);
+  assert.ok(!rolled.animation.targets.some(target => target.id === blocked.id));
+});
+
+test('an area preview hides concealed blockers and the DM can choose to affect a target in total cover', () => {
+  const { state, map, dm, preview, cast } = fixture();
+  const target = character('Visible target', 8, 10);
+  state.actors.push(target);
+  map.objects.push({ id: 'secret-gate', type: 'wood-door', hidden: true, x: 8, y: 8 });
+  const origin = position(8, 6);
+  assert.ok(preview('fireball', origin).targets.some(candidate => candidate.id === target.id));
+  assert.ok(preview('fireball', origin, dm).blocked.some(candidate => candidate.id === target.id));
+  cast('fireball', origin);
+  assert.equal(target.hp, 72);
+  cast('fireball', origin, { targetOverrides: [target.id] }, dm);
+  assert.ok(target.hp < 72);
+});
+
+test('Shatter uses its unchanged Constitution save even when the target has partial cover', () => {
+  const { state, map, player, preview, cast } = fixture();
+  const target = character('Target behind a grate', 8, 8);
+  state.actors.push(target);
+  map.objects.push({ id: 'gate', type: 'iron-gate', x: 8, y: 7 });
+  const origin = position(8, 6);
+  const plan = preview('shatter', origin);
+  assert.deepEqual(plan.targets.find(other => other.id === target.id), { id: target.id, name: target.name, friendly: false });
+  cast('shatter', origin);
+  const entry = viewFor(state, player).log.find(log => log.animation?.spellId === 'shatter');
+  const check = entry.dice.groups.find(group => group.actorId === target.id);
+  assert.equal(check.modifier, -100);
+  assert.doesNotMatch(check.label, /cover/i);
+});
+
+test('Sacred Flame ignores partial cover and still respects total cover', () => {
+  const { state, map, dm, player, caster } = fixture();
+  caster.spellIds.push('sacred-flame');
+  const target = character('Sheltered target', 8, 6);
+  state.actors.push(target);
+  const gate = { type: 'iron-gate', id: 'gate', x: 5, y: 6 };
+  map.objects.push(gate);
+  perform(state, dm, { type: 'updateActor', actorId: target.id, coverOverride: 'three-quarters' });
+  const cast = () => perform(state, player, { type: 'cast', spellId: 'sacred-flame', targetId: target.id });
+  cast();
+  const entry = viewFor(state, player).log.find(log => log.animation?.spellId === 'sacred-flame');
+  assert.equal(entry.dice.groups[0].modifier, -100);
+  assert.doesNotMatch(entry.dice.summary, /cover/i);
+  perform(state, dm, { type: 'updateActor', actorId: target.id, coverOverride: 'auto' });
+  gate.type = 'wood-door';
+  assert.throws(cast, /total cover/i);
+});
+
+test('Hellish Rebuke applies Dexterity cover from the reacting caster', () => {
+  const { state, map, player, caster } = fixture();
+  caster.spellIds.push('hellish-rebuke');
+  const target = character('Attacker', 8, 6);
+  state.actors.push(target);
+  map.objects.push({ type: 'table', id: 'table', x: 5, y: 6 });
+  state.encounters[map.id] = {
+    order: [{ id: target.id }, { id: caster.id }], index: 0, activeId: target.id,
+    reaction: { id: 'rebuke', kind: 'hellish-rebuke', responderId: caster.id, strike: { actorId: target.id } },
+  };
+  perform(state, player, { type: 'resolveReaction', reactionId: 'rebuke', choice: 'use' });
+  const entry = viewFor(state, player).log.find(log => log.dice?.label === 'Hellish Rebuke');
+  assert.equal(entry.dice.groups.find(group => group.label === 'DEX save').modifier, -98);
+  assert.match(entry.dice.summary, /Half cover \(\+2 DEX save\)/);
+  assert.equal(caster.slots[1], 2);
+});
+
+test('a covered save review preserves the bonus and commits the area only once after reload', () => {
+  const { state, map, player, ally, caster, friend, cast } = fixture();
+  Object.assign(friend, position(12, 6), { heroicInspiration: true });
+  map.objects.push({ type: 'table', id: 'table', x: 10, y: 6 });
+  perform(state, ally, { type: 'setGameplayReviewPreference', enabled: true });
+  cast('fireball', position(8, 6));
+  assert.equal(caster.slots[3], 2);
+  assert.equal(friend.hp, 80);
+  const pending = viewFor(state, ally).gameplayReview;
+  assert.equal(pending.label, 'DEX save');
+  assert.equal(pending.total - pending.choices[0].face, -98);
+  assert.deepEqual(viewFor(state, player).gameplayReview, { waiting: true });
+  const restored = JSON.parse(JSON.stringify(state));
+  const rejoined = register(restored, 'player', 'Companion').session;
+  assert.deepEqual(viewFor(restored, rejoined).gameplayReview, pending);
+  perform(restored, rejoined, { type: 'decideGameplayRoll', transactionId: pending.id, decisionId: pending.decisionId, decision: 'keep' });
+  const strikes = restored.log.filter(entry => entry.animation?.spellId === 'fireball');
+  assert.equal(strikes.length, 1);
+  assert.equal(strikes[0].dice.groups.find(group => group.actorId === friend.id).modifier, -98);
+  assert.equal(restored.actors.find(actor => actor.id === caster.id).slots[3], 1);
+  assert.ok(restored.actors.find(actor => actor.id === friend.id).hp < 80);
+});

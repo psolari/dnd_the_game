@@ -1,6 +1,7 @@
 import { footprintTiles, spellFootprint } from '../public/spell-area.mjs';
 import { spaceTiles } from '../public/creature-size.mjs';
 import { actorLevel } from '../public/flight.mjs';
+import { pointCover } from './cover.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { hasLineOfSight } from './maps.mjs';
 
@@ -15,15 +16,23 @@ export function planSpellArea(map, caster, spell, point) {
   if (!spell.area.direction && !spaceTiles(caster).some(tile => clear({ ...tile, altitude: caster.altitude }, shape.origin))) {
     return { shape, reason: 'Terrain blocks the path to that point.' };
   }
-  const pathFromOrigin = tile => hasLineOfSight(map, shape.origin, tile,
-    { fromSeat: Boolean(spell.area.direction), airspace, checkRoofs: true });
+  const origin = { ...shape.origin, originX: shape.originX, originY: shape.originY,
+    ...(spell.area.direction ? { id: caster.id, seatedAt: caster.seatedAt } : {}) };
+
+  function cover(actor, actors = [], forced = false) {
+    if (actor.mapId !== caster.mapId || !canBeAffected(actor) || (!forced && spell.area.direction && actor.id === caster.id)) return null;
+    const tiles = spaceTiles(actor).filter(tile => shape.contains(tile.x, tile.y, actorLevel(map, { ...tile, altitude: actor.altitude })));
+    if (!tiles.length && !forced) return null;
+    return pointCover(map, origin, actor, actors, { airspace, tiles: tiles.length ? tiles : undefined });
+  }
+
   return {
     shape,
-    tiles: () => footprintTiles(map, shape, pathFromOrigin),
-    affects: actor => actor.mapId === caster.mapId && canBeAffected(actor) && (!spell.area.direction || actor.id !== caster.id)
-      && spaceTiles(actor).some(tile => {
-        const sample = { ...tile, altitude: actor.altitude };
-        return shape.contains(tile.x, tile.y, actorLevel(map, sample)) && pathFromOrigin(sample);
-      }),
+    cover,
+    tiles: () => footprintTiles(map, shape, tile => pointCover(map, origin, tile, [], { airspace }) !== 'total'),
+    affects: (actor, actors) => {
+      const level = cover(actor, actors);
+      return level != null && level !== 'total';
+    },
   };
 }

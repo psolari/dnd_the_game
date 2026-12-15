@@ -1,4 +1,5 @@
 import { gameplayDie } from './gameplay-dice.mjs';
+import { COVER_BONUSES } from '../public/cover.mjs';
 import { recoverClassFeatures, rageActive, rageAllowed, rageDamage, hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
@@ -87,6 +88,7 @@ const specialSpellRules = {
   'lightning-bolt': { type: 'area-save', area: { type: 'line', size: 100, width: 5, direction: true }, save: 'dex', damageDice: 8, die: 6, damageType: 'lightning' },
   'mind-blank': { target: 'ally' },
   'befuddlement': { note: 'A failed save also applies this spell’s ongoing effect. The DM adjudicates its duration and restrictions.' },
+  'sacred-flame': { ignoresPartialCover: true },
   'ray-of-sickness': { note: 'On a hit, the target is poisoned until the end of your next turn.' },
   'fireball': { type: 'area-save', target: 'any', area: { type: 'sphere', size: 20 }, save: 'dex', damageDice: 8, die: 6 },
   'shatter': { type: 'area-save', target: 'any', area: { type: 'sphere', size: 10 }, save: 'con', damageDice: 3, die: 8, damageType: 'thunder' },
@@ -224,7 +226,7 @@ export function heavyArmor(actor) { return byId.armor.get(actor.armorId)?.group 
 export function isRaging(actor) { return rageActive(actor, heavyArmor(actor)); }
 export function canRage(actor) { return rageAllowed(actor, heavyArmor(actor)); }
 
-export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal', dc } = {}) {
+export function abilityCheck(actor, { ability, skill, save = false, advantage = 'normal', dc } = {}, { cover, disadvantage } = {}) {
   const relevantSkill = byId.skills.get(skill);
   const id = String(relevantSkill?.ability ?? ability ?? 'str').toLowerCase();
   if ((skill && !relevantSkill) || !byId.abilities.has(id)) throw new Error('Choose a valid ability or skill.');
@@ -236,10 +238,12 @@ export function abilityCheck(actor, { ability, skill, save = false, advantage = 
   const impediment = (skill === 'stealth' && byId.armor.get(actor.armorId)?.stealthDisadvantage)
     || (['str', 'dex'].includes(id) && impairedByArmor(actor));
   const positive = advantageValue(advantage) > 0 || (id === 'str' && isRaging(actor));
-  const negative = Boolean(impediment) || advantageValue(advantage) < 0;
+  const negative = Boolean(disadvantage || impediment) || advantageValue(advantage) < 0;
   const adjusted = Number(positive) - Number(negative);
   const label = save ? `${id.toUpperCase()} save` : relevantSkill?.name ?? `${id.toUpperCase()} check`;
-  return bardicTest(actor, d20(Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0), adjusted, actor, label), dc, label);
+  const base = Number.isFinite(explicit) ? explicit : modifierFor(actor, id) + (bonus || 0);
+  const coverBonus = save && id === 'dex' ? (COVER_BONUSES[cover] ?? 0) : 0;
+  return bardicTest(actor, d20(base + coverBonus, adjusted, actor, label), dc, label);
 }
 
 function cleanName(name, fallback) {
@@ -729,6 +733,13 @@ export function spendPreparedSlot(actor, { slot, pact }) {
   else if (slot > 0) actor.slots[slot] -= 1;
 }
 
+export function spellSavingThrow(target, ability, dc, { advantage, cover } = {}) {
+  if (ability === 'dex' && (target.hp === 0 || target.conditions?.some(condition =>
+    ['paralyzed', 'petrified', 'stunned', 'unconscious'].includes(condition)))) return null;
+  const disadvantage = ability === 'dex' && target.conditions?.includes('restrained');
+  return abilityCheck(target, { ability, save: true, dc, advantage }, { cover, disadvantage });
+}
+
 export function resolveSpell(actor, target, spellId, options = {}) {
   const spell = byId.spells.get(spellId);
   const prepared = options.prepared ?? prepareSpell(actor, target, spellId, options);
@@ -747,17 +758,17 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     diceGroups.push(...damageRoll.diceGroups);
     const creatures = options.targets ?? [target];
     const targetResults = creatures.map(creature => {
-      const conditions = creature.conditions ?? [];
-      const disadvantage = spell.save === 'dex' && conditions.includes('restrained')
-        || spell.id === 'shatter' && (creature.creatureType ?? byId.monsters.get(creature.monsterId)?.creatureType) === 'construct';
-      const helpless = creature.hp === 0 || conditions.some(condition => ['paralyzed', 'petrified', 'stunned', 'unconscious'].includes(condition));
-      const check = spell.save === 'dex' && helpless ? { total: null, diceGroups: [] }
-        : abilityCheck(creature, { ability: spell.save, save: true, dc, advantage: disadvantage ? 'disadvantage' : 'normal' });
-      const passed = check.total !== null && check.total >= dc;
+      const disadvantage = spell.id === 'shatter'
+        && (creature.creatureType ?? byId.monsters.get(creature.monsterId)?.creatureType) === 'construct';
+      const cover = spell.save === 'dex' && !spell.ignoresPartialCover ? options.targetCovers?.get(creature.id) : undefined;
+      const check = spellSavingThrow(creature, spell.save, dc, { cover, advantage: disadvantage ? 'disadvantage' : 'normal' });
+      const passed = Boolean(check && check.total >= dc);
       const adjusted = passed ? (spell.saveSuccess === 'none' ? 0 : Math.floor(raw / 2)) : raw;
       const damage = applyDamageDefenses(creature, damageType, adjusted, true);
-      diceGroups.push(...check.diceGroups);
-      return { targetId: creature.id, damage, passed, save: check.total, dc, diceGroups: check.diceGroups };
+      const savingDice = check?.diceGroups ?? [];
+      diceGroups.push(...savingDice);
+      return { targetId: creature.id, damage, passed, save: check?.total ?? null, dc, diceGroups: savingDice,
+        cover: check ? cover : undefined };
     });
     const text = `${heading}. ${spell.area.size}-foot ${spell.area.type}, DC ${dc} ${spell.save.toUpperCase()} save. ${dice} = ${raw} ${damageType} damage before saves.`;
     result = options.targets
@@ -798,14 +809,18 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     if (eldritchBlast) Object.assign(result, { projectiles: attackRolls.length, strikes });
   } else if (spell.type === 'save') {
     const dc = saveDc;
-    const roll = abilityCheck(target, { ability: spell.save, save: true, dc, advantage: options.saveAdvantage });
-    diceGroups.push(...roll.diceGroups);
-    const passed = roll.total >= dc;
+    const cover = spell.save === 'dex' && !spell.ignoresPartialCover ? options.saveCover : undefined;
+    const roll = spellSavingThrow(target, spell.save, dc, { cover, advantage: options.saveAdvantage });
+    diceGroups.push(...(roll?.diceGroups ?? []));
+    const passed = Boolean(roll && roll.total >= dc);
     const multiplier = passed ? (spell.saveSuccess === 'half' ? 0.5 : 0) : 1;
     const rolled = multiplier ? spellDamage(actor, target, spell, slot, { multiplier, castModifier }) : null;
     const damage = rolled?.damage ?? 0;
     if (rolled) diceGroups.push(...rolled.diceGroups);
-    result = { damage, save: { passed, dc, total: roll.total }, text: `${heading}. ${target.name} rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}. ${damage} damage.` };
+    const saving = roll ? `rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}`
+      : `automatically fails the ${spell.save.toUpperCase()} save`;
+    result = { damage, save: { passed, dc, total: roll?.total ?? null, cover: roll ? cover : undefined },
+      text: `${heading}. ${target.name} ${saving}. ${damage} damage.` };
   } else if (spellId === 'magic-missile') {
     const darts = slot + 2;
     if (options.absorbMissiles) {

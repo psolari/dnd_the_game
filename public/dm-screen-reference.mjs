@@ -50,7 +50,7 @@ export const RULES = [
   ['Encounter difficulty', 'Sum each character’s level-based 2024 XP budget and compare the enemy XP total. No monster-count multiplier. Use the encounter calculator and consider terrain and resources.'],
 ];
 export const TABLE_GUIDE = [
-  ['Attack cover preview', 'Under the map, open Cover preview and choose a target. Tablebound applies cover to weapon and spell attack rolls. In Actors, the DM can set Attack cover override or restore Automatic. Apply cover bonuses to Dexterity saves manually.'],
+  ['Cover preview', 'Under the map, open Cover preview and choose a target for a weapon or targeted spell. Area spell previews show cover from the effect’s origin next to visible targets. Tablebound applies +2 or +5 to qualifying Dexterity saves. Sacred Flame ignores partial cover. In Actors, the DM can set a Cover override or restore Automatic.'],
   ['Sheathe and draw weapons', 'Tablebound cosmetic control. Choose Sheathe weapon or Draw weapon below the map. As DM, pilot a creature with a held weapon model to use it. The equipped weapon and turn resources stay the same. Attacks still show the weapon in hand.'],
 ];
 export const CONDITIONS = [

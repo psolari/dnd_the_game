@@ -331,11 +331,13 @@ Object editor linked triggers accept use, enter, leave, correct placement and so
 
 Magical mirrors use a simple original prop model, existing private handouts and linked triggers to reveal portals or operate mechanisms. Normal travel permissions apply. Configure disguised creatures on empty loot props using catalog creature IDs; replacement on use, linked reveal-mimic or DM instruction requires clear footprint. No automatic attack, encounter start or loot. DM manages those separately. F16/F17 queue specialist animations.
 
-### Check attack cover
+### Check cover
 
-Open **Cover preview** below the map and choose a target. The preview checks the held attack or the selected attack spell. Players see an estimate based on the scene details they can see. The server checks the full scene when resolving an attack.
+Open **Cover preview** below the map and choose a target. The preview checks the held attack, a selected attack spell, or a selected spell that targets a creature and calls for a Dexterity save. Area spell previews show cover next to each visible target. The server checks the full scene when resolving an action.
 
-Half cover adds +2 AC and three-quarters cover adds +5 AC. Total cover blocks attack rolls before an action or spell slot is spent. Walls, closed doors, furniture, elevation, roofs, and intervening creatures affect cover. In **Actors**, the DM can set **Attack cover override** for a creature or select **Automatic** again. The override applies to attacks against that creature from any direction. Apply cover to Dexterity saves and area effects manually for now.
+Half cover adds +2 and three-quarters cover adds +5 to AC or to a qualifying Dexterity save. Total cover blocks direct attacks and targeted Dexterity-save spells before they spend an action or a spell slot. Area effects measure cover from the effect's origin. Creatures behind total cover from that point stay outside the effect. Sacred Flame ignores half and three-quarters cover, while Hellish Rebuke uses cover from the reacting caster. Apply cover manually when the DM calls for a freeform saving throw.
+
+In **Actors**, set **Cover override** to apply a cover level to incoming attacks and qualifying spell effects from any direction, or choose **Automatic** to use scene geometry. **Override affected creatures** still lets the DM choose the recipients of an individual area spell.
 
 ### Resolve combat reactions
 
