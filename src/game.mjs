@@ -400,6 +400,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
     } : {}),
+    ...(!full && viewerId ? { companionIds: actors.filter(a => a.kind !== 'player' && !a.hidden && a.companionOwnerId === viewerId).map(a => a.id) } : {}),
     gamePaused: state.gamePaused === true,
     tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
@@ -2119,6 +2120,53 @@ const sharedActions = {
     else (actor.slots ??= {})[level] = next;
   },
 
+  moveCompanion(state, session, data) {
+    requireGame(session.role === 'player', 'Use normal creature controls as DM.', 403);
+    const owner = controlled(state, session, session.characterId);
+    liveActor(owner);
+    const creature = targetFor(state, session, owner, data.actorId);
+    const map = findMap(state, owner.mapId);
+    requireGame(creature.kind !== 'player' && creature.companionOwnerId === owner.id && !creature.hidden,
+      'This creature is not assigned to you.', 403);
+    requireGame(!map.travel && !encounterAt(state, map.id), 'Companion movement is available only on static scenes outside combat.', 409);
+    liveActor(creature);
+    requireGame(!isAirborne(creature) && !creature.stealth && !creature.grapple && !heldCreature(state, creature) && currentSpeed(creature, null) > 0,
+      'The creature cannot use this movement control.', 409);
+    const destination = coordinates(map, data.x, data.y);
+    const field = sceneVision(map).enabled ? visibleTo(state, map, owner) : null;
+    const seen = point => !field || spaceTiles({ ...point, size: creature.size }).every(tile => field.at(tile.x, tile.y) >= SIGHT.darkvision);
+    requireGame(seen(destination), 'Choose a visible destination.', 409);
+    const plan = planMove(state, map, creature, destination);
+    requireGame(plan.path.length && plan.path.every(seen), 'Choose an open path that you can see.', 409);
+    return walkPath(state, null, map, creature, plan.path);
+  },
+
+  approachPartyMember(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const leader = targetFor(state, session, actor, data.targetId);
+    requireGame(actor.kind === 'player' && leader.kind === 'player' && actor.id !== leader.id && leader.hp > 0,
+      'Choose another living party member.', 409);
+    requireGame(!map.travel && !encounterAt(state, map.id) && !isAirborne(actor) && !isAirborne(leader)
+      && !actor.grapple && !heldCreature(state, actor), 'Approach a party member on the ground outside combat.', 409);
+    if (distance(map, actor, leader) <= 5) return false;
+    const field = session.role === 'player' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+    const visible = point => !field || spaceTiles({ ...point, size: actor.size }).every(tile => field.at(tile.x, tile.y) >= SIGHT.darkvision);
+    const candidates = new Map();
+    for (const tile of spaceTiles(leader)) for (let dy = -gridWidth(actor); dy <= 1; dy++) for (let dx = -gridWidth(actor); dx <= 1; dx++) {
+      const point = { x: tile.x + dx, y: tile.y + dy };
+      if (point.x < 0 || point.y < 0 || point.x >= map.width || point.y >= map.height || !visible(point)) continue;
+      const space = { ...actor, ...point };
+      if (distance(map, space, leader) > 5 || !groundSpaceOpen(state, map, space, actor.id)) continue;
+      candidates.set(point.x + ':' + point.y, point);
+    }
+    const choices = [...candidates.values()].map(point => ({point, ...planMove(state, map, actor, point)}))
+      .filter(choice => choice.path.length && choice.path.every(visible)).sort((a,b) => a.cost - b.cost);
+    requireGame(choices.length, 'No visible open path beside that party member.', 409);
+    return sharedActions.move(state, session, { actorId: actor.id, ...choices[0].point });
+  },
+
   move(state, session, data, directStep = false) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -3010,6 +3058,16 @@ function resolveLegendary(state,session,data){
 }
 
 const dmActions = {
+  assignCompanion(state, _session, data) {
+    const creature = findActor(state, data.actorId);
+    requireGame(creature.kind !== 'player' && !encounterAt(state, creature.mapId), 'Assign a non-player creature outside combat.', 409);
+    if (!data.ownerId) { delete creature.companionOwnerId; return; }
+    const owner = findActor(state, data.ownerId);
+    requireGame(owner.kind === 'player' && owner.mapId === creature.mapId && !creature.hidden && !findMap(state, owner.mapId).travel,
+      'Choose a player and visible creature on the same static scene.', 409);
+    creature.companionOwnerId = owner.id;
+  },
+
   relocateGroup(state, _session, data) {
     const map = findMap(state, data.mapId);
     requireGame(!map.travel && !encounterAt(state, map.id), 'Group relocation is available only on static maps outside combat.', 409);
@@ -3339,8 +3397,8 @@ const dmActions = {
     if (data.durability !== undefined) {
       requireGame(data.durability === null || canDamageProp(object), 'Only ordinary solid scenery without special interactions can be destructible.');
       if (data.durability === null) {
-        delete next.durability;
-        delete next.destroyed;
+        next.durability = undefined;
+        next.destroyed = false;
       } else {
         const maxHp = integer(data.durability.maxHp, 1, 1000, 'Object maximum HP');
         const hp = integer(data.durability.hp, 0, maxHp, 'Object current HP');
@@ -3351,7 +3409,7 @@ const dmActions = {
       }
     }
     if (data.movable !== undefined) {
-      requireGame(typeof data.movable === 'boolean' && (!data.movable || canMoveProp(object)), 'Only eligible furniture and storage can be made moveable.');
+      requireGame(typeof data.movable === 'boolean' && (!data.movable || canMoveProp(next)), 'Only eligible furniture and storage can be made moveable.');
       next.movable = data.movable;
     }
     if (data.name !== undefined) next.name = text(data.name, 60, 'an object name');
@@ -3387,6 +3445,7 @@ const dmActions = {
       requireGame(['party', 'actor'].includes(data.travelScope), 'Choose who can travel through this passage.');
       next.travelScope = data.travelScope;
     }
+    if (next.destroyed) next.movable = false;
     requireGame(!next.durability || canDamageProp(next), 'Disable destructibility before configuring a puzzle or trigger on this object.');
     if (next.locked) next.open = false;
     if (next.light && (changesPosition || next.lit !== object.lit)) {
