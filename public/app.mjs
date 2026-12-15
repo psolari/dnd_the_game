@@ -1,3 +1,4 @@
+import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
 import { createRollRequestPanel } from './roll-requests.mjs';
 import { createSecretRollPanel } from './secret-rolls.mjs';
@@ -672,7 +673,20 @@ function renderActors() {
     </div>
     ${tool === 'place' ? creatureEditor.renderPlacement() : ''}
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">No creatures on this map yet.</p>'}</div>
+    <details><summary>Group relocation</summary>
+      <form data-form="relocate-group" class="form-stack" data-map-id="${escape(map?.id ?? '')}">
+        <p class="empty">Select living ground creatures. Move the whole formation by a tile offset; if any destination is blocked, nobody moves. Static scenes outside combat only.</p>
+        <div class="form-grid">${actors.filter(entry => entry.kind !== 'player' && entry.hp > 0 && !entry.altitude).map(entry => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"> ${escape(entry.name)} (${entry.x + 1}, ${entry.y + 1})</label>`).join('') || '<p class="empty">No eligible creatures.</p>'}</div>
+        <div class="form-grid">${field('Horizontal tiles (+ east)', `<input name="dx" type="number" min="-${map?.width ?? 1}" max="${map?.width ?? 1}" value="0" required>`)}
+        ${field('Vertical tiles (+ south)', `<input name="dy" type="number" min="-${map?.height ?? 1}" max="${map?.height ?? 1}" value="0" required>`)}</div>
+        <button type="submit" class="button compact"${map?.travel || view.encounters?.[map?.id] ? ' disabled' : ''}>Relocate selected creatures</button>
+        ${feedback()}
+      </form>
+    </details>
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
+    ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
+      ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
+      <button type="submit" class="button compact">Save companion assignment</button>${feedback()}</form>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
       ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
@@ -860,6 +874,18 @@ function renderSheet(actor) {
     ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
+    ${!isDM() && player && actor.id === view.characterId && !viewedCombat() && !viewedMap()?.travel ? `<details><summary>Party and companions</summary>
+      <form data-form="approach-party-member" class="form-stack">
+        ${field('Party member', `<select name="targetId">${view.actors.filter(entry=>entry.kind==='player'&&entry.id!==actor.id&&entry.hp>0).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
+        <button type="submit" class="button compact">Move near party member</button>${feedback()}
+      </form>
+      ${view.companionIds?.length ? `<form data-form="move-companion" class="form-stack">
+        ${field('Companion', `<select name="actorId">${view.actors.filter(entry=>view.companionIds.includes(entry.id)).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
+        <p class="empty">Move your assigned creature to visible map coordinates (starting at 1). Your own character stays selected.</p>
+        <div class="form-grid">${field('Column', '<input name="x" type="number" min="1" required>')}${field('Row','<input name="y" type="number" min="1" required>')}</div>
+        <button type="submit" class="button compact">Move companion</button>${feedback()}
+      </form>` : ''}
+    </details>` : ''}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
@@ -922,7 +948,10 @@ function renderDetail() {
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
-    map?.width, map?.height, inMapEditor() ? view?.mapEditHistory?.[map?.id] : null,
+    map?.width, map?.height, view?.companionIds,
+    isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId]) : null,
+    !isDM() ? view?.actors?.map(entry=>[entry.id,entry.name,entry.kind,entry.hp > 0]) : null,
+    inMapEditor() ? view?.mapEditHistory?.[map?.id] : null,
     ['presets', 'groups'].includes(panel) ? presetPanel.snapshot() : null,
     panel === 'actors' ? [view?.outOfPlay, creatureEditor.snapshot()] : null,
     buildingCategory, buildingId, buildingRotation, storeyTargetId, objectDetail, Object.keys(catalog)]);
@@ -943,7 +972,8 @@ function renderDetail() {
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
       if (entries.length && (formKey !== 'update-actor' || detail.dataset.actor === selectedId)
-        && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)) prior.set(formKey, entries);
+        && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)
+        && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
   }
@@ -2111,6 +2141,10 @@ document.addEventListener('click', async (event) => {
     }
     await run('updateObject', { mapId: viewedMap()?.id, objectId: object.id, items });
   }
+  if (command === 'object-shift') {
+    const actor = currentActor(), object = selectedObject();
+    if (actor && object) await run('shiftObject', { actorId: actor.id, objectId: object.id, direction: value });
+  }
   if (command === 'object-use') propUse(value);
   if (command === 'object-trigger-reset' && isDM() && selectedObject()) run('resetObjectTrigger', { mapId: viewedMap()?.id, objectId: selectedObjectId });
   if (command === 'object-approach') propUse('use');
@@ -2221,6 +2255,29 @@ document.addEventListener('submit', async (event) => {
   if (formName === 'recover') return recover(form, fields);
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
+  if (formName === 'assign-companion' && isDM()) {
+    if (selectedActor()?.kind !== 'player' && selectedActor() && form.dataset.actorId === selectedId) {
+      if (await run('assignCompanion', { actorId: selectedId, ownerId: get('ownerId') }, form)) clearDraft(formName);
+    }
+    return;
+  }
+  if (formName === 'approach-party-member' && !isDM()) {
+    if (await run('approachPartyMember', { actorId: view.characterId, targetId: get('targetId') }, form)) clearDraft(formName);
+    return;
+  }
+  if (formName === 'move-companion' && !isDM()) {
+    if (await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form)) clearDraft(formName);
+    return;
+  }
+  if (formName === 'relocate-group' && isDM()) {
+    if (form.dataset.mapId !== viewedMap()?.id) return;
+    if (await run('relocateGroup', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds'), dx: number('dx'), dy: number('dy') }, form)) {
+      clearDraft(formName);
+      notice('Group relocated.');
+      render();
+    }
+    return;
+  }
   if (formName === 'scene-vision' && isDM()) {
     if (await run('setSceneVision', { mapId: viewedMap()?.id, enabled: fields.has('enabled'), remember: fields.has('remember'), ambient: get('ambient') }, form)) clearDraft(formName);
     return;
@@ -2300,8 +2357,12 @@ document.addEventListener('submit', async (event) => {
     const payload = { mapId: viewedMap()?.id, objectId: selectedObjectId, name: get('name'),
       text: get('text') ?? undefined, dc: number('dc'), coins: number('coins'),
       linkId: get('linkId') ?? undefined, targetMapId: get('targetMapId') ?? undefined, travelScope: get('travelScope') ?? undefined };
-    for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent']) {
+    for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent', 'movable']) {
       if (form.elements.namedItem(key)) payload[key] = fields.has(key);
+    }
+    if (form.elements.namedItem('destructible')) {
+      payload.durability = fields.has('destructible')
+        ? { maxHp: number('object-max-hp'), hp: number('object-hp'), ac: number('object-ac') } : null;
     }
     if (fields.has('trigger-event')) {
       const event = get('trigger-event');
@@ -2311,6 +2372,17 @@ document.addEventListener('submit', async (event) => {
       payload.trigger = event ? {
         event, reset: get('trigger-reset'), ...(conditionTarget?{condition:{targetId:conditionTarget,field:get('trigger-condition-field'),value:fields.has('trigger-condition-value')}}:{}),effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index],delay:Number(delays[index]??0) })).filter(effect => effect.targetId),
       } : null;
+    }
+    if (event.submitter?.name === 'preview-trigger') {
+      const output = form.querySelector('[data-trigger-preview]');
+      if (!output || !isDM()) return;
+      try {
+        const map = viewedMap();
+        output.textContent = previewTrigger(map, selectedObject(), payload.trigger ?? null, view.actors).lines.join('\n');
+      } catch (error) {
+        output.textContent = 'Invalid trigger: ' + error.message;
+      }
+      return;
     }
     if (await run('updateObject', payload, form)) clearDraft(formName);
   }
