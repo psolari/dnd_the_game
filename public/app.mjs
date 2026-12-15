@@ -2122,6 +2122,10 @@ document.addEventListener('click', async (event) => {
     }
     await run('updateObject', { mapId: viewedMap()?.id, objectId: object.id, items });
   }
+  if (command === 'object-shift') {
+    const actor = currentActor(), object = selectedObject();
+    if (actor && object) await run('shiftObject', { actorId: actor.id, objectId: object.id, direction: value });
+  }
   if (command === 'object-use') propUse(value);
   if (command === 'object-trigger-reset' && isDM() && selectedObject()) run('resetObjectTrigger', { mapId: viewedMap()?.id, objectId: selectedObjectId });
   if (command === 'object-approach') propUse('use');
@@ -2320,7 +2324,7 @@ document.addEventListener('submit', async (event) => {
     const payload = { mapId: viewedMap()?.id, objectId: selectedObjectId, name: get('name'),
       text: get('text') ?? undefined, dc: number('dc'), coins: number('coins'),
       linkId: get('linkId') ?? undefined, targetMapId: get('targetMapId') ?? undefined, travelScope: get('travelScope') ?? undefined };
-    for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent']) {
+    for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent', 'movable']) {
       if (form.elements.namedItem(key)) payload[key] = fields.has(key);
     }
     if (fields.has('trigger-event')) {
