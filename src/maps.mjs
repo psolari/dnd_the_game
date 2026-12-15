@@ -314,14 +314,14 @@ export function findPath(map, from, to, isOccupied = () => false, allowBlockedSt
 }
 
 export function hasLineOfSight(map, from, to, {
-  ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight, airspace,
+  ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight, airspace, checkRoofs = false,
 } = {}) {
   const keyOf = (x, y) => y * map.width + x;
   const fromAir = isAirborne(from);
   const toAir = isAirborne(to);
   const fromEye = fromHeight ?? actorLevel(map, from) + (fromAir ? .60 : .75);
   const toEye = toHeight ?? actorLevel(map, to) + (toAir ? .60 : .75);
-  const architecturalAirspace = fromAir || toAir ? airspace ?? describeAirspace(map) : null;
+  const architecturalAirspace = fromAir || toAir || checkRoofs ? airspace ?? describeAirspace(map) : null;
   const eyeAt = progress => fromEye + (toEye - fromEye) * progress;
   const roofBlocks = (x, y, enter, exit) => architecturalAirspace?.crossesRoof(x, y, eyeAt(enter), eyeAt(exit));
   const props = obstacles ? [] : (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object));

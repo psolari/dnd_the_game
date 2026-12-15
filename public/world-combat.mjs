@@ -218,8 +218,10 @@ export function createCombatTimeline() {
         };
         const action = attackPose(frame);
         const target = frame.targetTiles[0];
-        const destination = visualCenter(poses.get(target?.id), target ?? item.event.to);
         const source = visualCenter(visual, item.event.from);
+        const bearing = item.event.bearing;
+        const destination = bearing && source ? { x: source.x + bearing.x, z: source.z + bearing.y }
+          : visualCenter(poses.get(target?.id), target ?? item.event.to);
         if (visual && destination && Math.hypot(source.x - destination.x, source.z - destination.z) > .13) {
           const bearing = Math.atan2(destination.x - source.x, source.z - destination.z);
           const turn = bearing - visual.yaw;

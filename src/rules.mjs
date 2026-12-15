@@ -82,12 +82,16 @@ const specialSpellRules = {
   'chain-lightning': { type: 'manual', damage: undefined },
   'fire-storm': { type: 'manual', damage: undefined },
   'ice-knife': { type: 'manual', damage: undefined },
-  'lightning-bolt': { type: 'manual', damage: undefined },
+  'lightning-bolt': { type: 'area-save', area: { type: 'line', size: 100, width: 5, direction: true }, save: 'dex', damageDice: 8, die: 6, damageType: 'lightning' },
   'mind-blank': { target: 'ally' },
   'befuddlement': { note: 'A failed save also applies this spell’s ongoing effect. The DM adjudicates its duration and restrictions.' },
   'ray-of-sickness': { note: 'On a hit, the target is poisoned until the end of your next turn.' },
   'fireball': { type: 'area-save', target: 'any', area: { type: 'sphere', size: 20 }, save: 'dex', damageDice: 8, die: 6 },
   'shatter': { type: 'area-save', target: 'any', area: { type: 'sphere', size: 10 }, save: 'con', damageDice: 3, die: 8, damageType: 'thunder' },
+  'acid-splash': { type: 'area-save', area: { type: 'sphere', size: 5 }, save: 'dex', saveSuccess: 'none', damageDice: 1, die: 6, damageType: 'acid' },
+  'burning-hands': { type: 'area-save', area: { type: 'cone', size: 15, direction: true }, save: 'dex', damageDice: 3, die: 6, damageType: 'fire' },
+  'cone-of-cold': { type: 'area-save', area: { type: 'cone', size: 60, direction: true }, save: 'con', damageDice: 8, die: 8, damageType: 'cold' },
+  'thunderwave': { type: 'area-save', area: { type: 'cube', size: 15, direction: true }, save: 'con', damageDice: 2, die: 8, damageType: 'thunder', push: 10 },
   'finger-of-death': { note: 'The DM resolves any creature raised by this spell.' },
   'false-life': { type: 'temporary-hp', target: 'self' },
   harm: { note: 'Reduce the target’s maximum hit points by the damage dealt. The DM tracks the reduction.' },
@@ -689,19 +693,27 @@ export function resolveSpell(actor, target, spellId, options = {}) {
 
   if (spell.type === 'area-save') {
     const dc = saveDc;
-    const dice = `${spell.damageDice + slot - spell.level}d${spell.die}`;
+    const extra = spell.level === 0 ? [5, 11, 17].filter(level => actor.level >= level).length : slot - spell.level;
+    const dice = `${spell.damageDice + extra}d${spell.die}`;
     const damageType = spell.damageType ?? 'fire';
     const damageRoll = rollDice(dice, { label: `Damage · ${damageType}` });
     const raw = damageRoll.total;
     diceGroups.push(...damageRoll.diceGroups);
     const creatures = options.targets ?? [target];
     const targetResults = creatures.map(creature => {
-      const check = abilityCheck(creature, { ability: spell.save, save: true });
-      const damage = applyDamageDefenses(creature, damageType, check.total >= dc ? Math.floor(raw / 2) : raw, true);
+      const conditions = creature.conditions ?? [];
+      const disadvantage = spell.save === 'dex' && conditions.includes('restrained')
+        || spell.id === 'shatter' && (creature.creatureType ?? byId.monsters.get(creature.monsterId)?.creatureType) === 'construct';
+      const helpless = creature.hp === 0 || conditions.some(condition => ['paralyzed', 'petrified', 'stunned', 'unconscious'].includes(condition));
+      const check = spell.save === 'dex' && helpless ? { total: null, diceGroups: [] }
+        : abilityCheck(creature, { ability: spell.save, save: true, advantage: disadvantage ? 'disadvantage' : 'normal' });
+      const passed = check.total !== null && check.total >= dc;
+      const adjusted = passed ? (spell.saveSuccess === 'none' ? 0 : Math.floor(raw / 2)) : raw;
+      const damage = applyDamageDefenses(creature, damageType, adjusted, true);
       diceGroups.push(...check.diceGroups);
-      return { targetId: creature.id, damage, save: check.total, dc, diceGroups: check.diceGroups };
+      return { targetId: creature.id, damage, passed, save: check.total, dc, diceGroups: check.diceGroups };
     });
-    const text = `${heading}. ${spell.area.size}-foot sphere, DC ${dc} ${spell.save.toUpperCase()} save. ${dice} = ${raw} ${damageType} damage before saves.`;
+    const text = `${heading}. ${spell.area.size}-foot ${spell.area.type}, DC ${dc} ${spell.save.toUpperCase()} save. ${dice} = ${raw} ${damageType} damage before saves.`;
     result = options.targets
       ? { targetResults, damageDiceGroups: damageRoll.diceGroups, text }
       : { damage: targetResults[0]?.damage ?? 0, text };
