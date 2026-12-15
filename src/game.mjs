@@ -4,6 +4,7 @@ import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
 import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
+import { hasPendingRollReview } from './roll-reviews.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
@@ -2702,6 +2703,10 @@ export function perform(state, session, data) {
   else requireGame(Object.hasOwn(sharedActions, data.type), 'Unknown action.', 404);
   requireGame(!travelActionBlocked(state, session, data), 'Pause the journey before using the map.', 409);
   requireGame(!session.previewActorId || data.type === 'setVisionPreview', 'Exit the player preview before making changes.', 409);
+  if (session.role === 'player' && hasPendingRollReview(state, session.characterId)) {
+    requireGame(['decideRequestedRoll', 'decideShortRestDie', 'redirectInspiration', 'chat'].includes(data.type),
+      'Keep or reroll your pending die before continuing.', 409);
+  }
   resetVisibilityCache(state);
   const reactionMapId = data.type === 'resolveReaction' ? session.role === 'dm' ? data.mapId ?? state.mapId : mapIdForSeat(state, session) : undefined;
   const encounter = reactionMapId == null ? null : encounterAt(state, reactionMapId);
@@ -2727,7 +2732,7 @@ export function perform(state, session, data) {
     const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]
       : actor && ['combat', 'magic'].includes(entry.kind) ? [actor.id, targetId].filter(Boolean) : []);
     delete entry.sightActors;
-    if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll', 'rerollInspiration'].includes(data.type)) {
+    if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll', 'rerollInspiration', 'decideRequestedRoll'].includes(data.type)) {
       entry.mapId ??= entry.animation?.mapId ?? reactionMapId ?? actor?.mapId ?? data.mapId;
     }
     if (!participants.length) continue;

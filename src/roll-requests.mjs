@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { parseDice } from '../public/dice-notation.mjs';
 import { requestGroupIndex, pruneRollRequests } from './group-checks.mjs';
+import { canReviewRoll, beginRollReview, rollReviewView, resolveRollReview } from './roll-reviews.mjs';
 
 const MAX_PENDING = 100;
 const MAX_HISTORY = 100;
@@ -24,10 +25,14 @@ export function rollRequestView(state, session, full) {
     .map(request => {
       const { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt, dc, privateDc, result, secretResult, resultRevealed } = request;
       const group = groups.get(request.groupId)?.summary;
+      const actor = activeCharacter(state, request);
       return { id, actorId, actorName, kind, label, advantage, status, createdAt, completedAt,
         ...(group ? { groupRequest: true, ...(group.sharedOutcome ? { groupOutcome: group.sharedOutcome } : {}) } : {}),
         ...(dc != null && !privateDc ? { dc } : {}),
-        available: Boolean(activeCharacter(state, request)),
+        available: Boolean(actor),
+        ...(status === 'pending' && !request.review && canReviewRoll(state, actor) ? { canReview: true } : {}),
+        ...(request.review ? { review: rollReviewView(request.review, { blind: secretResult === true,
+          canSpend: actor?.heroicInspiration === true && !actor.inspirationAwardPending && !actor.deathSaves?.dead }) } : {}),
         ...(secretResult === true ? { secretResult: true, resultRevealed: resultRevealed === true } : {}),
         ...(result && (secretResult !== true || resultRevealed === true) ? { result: { total: result.total, rolls: result.rolls, modifier: result.modifier,
           ...(dc != null && !privateDc ? { passed: result.passed } : {}) } } : {}),
@@ -108,6 +113,7 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     requireGame(request, 'That roll request is unavailable.', 404);
     requireGame(request.status === 'pending', 'That roll request is no longer pending.', 409);
     request.status = 'cancelled';
+    delete request.review;
     request.completedAt = Date.now();
     prune(state);
   }
@@ -119,10 +125,32 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     requireGame(request.status === 'pending', 'That roll request is no longer pending.', 409);
     const actor = activeCharacter(state, request);
     requireGame(actor, 'This character is not currently in play.', 409);
+    requireGame(!request.review, 'That roll is awaiting an Inspiration decision.', 409);
+    if (data.reviewInspiration === true) requireGame(canReviewRoll(state, actor), 'Heroic Inspiration is not available for review.', 409);
     // All roll parameters come from the persisted DM request, not the player's submission.
     const roll = request.kind === 'dice' ? rules.rollDice(request.notation)
       : rules.abilityCheck(actor, { ability: request.ability, skill: request.skill,
         save: request.kind === 'save', advantage: request.advantage });
+    if (data.reviewInspiration === true) {
+      request.review = beginRollReview(state, actor, roll, requireGame);
+      return;
+    }
+    completeRequest(state, request, roll, actor.name);
+  }
+
+  function decideRequestedRoll(state, session, data) {
+    const request = lookup(state, data.requestId);
+    requireGame(request && (session.role === 'dm' || (session.role === 'player'
+      && request.accountId === session.id && request.actorId === session.characterId)), 'That roll request is unavailable to you.', 403);
+    requireGame(request.status === 'pending' && request.review, 'That roll is no longer awaiting a decision.', 409);
+    const actor = activeCharacter(state, request);
+    requireGame(session.role === 'dm' || actor, 'This character is not currently in play.', 409);
+    const { roll, spent } = resolveRollReview(request.review, actor, session, data, rules, requireGame);
+    delete request.review;
+    completeRequest(state, request, roll, actor?.name ?? request.actorName, spent);
+  }
+
+  function completeRequest(state, request, roll, actorName, spent = false) {
     const passed = request.dc == null ? undefined : roll.total >= request.dc;
     request.result = { total: roll.total, rolls: roll.rolls, modifier: roll.modifier,
       ...(passed === undefined ? {} : { passed }) };
@@ -131,9 +159,10 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     // Keep original dice for an optional reveal. The player projection excludes these.
     if (request.secretResult === true) {
       request.resultDice = roll.diceGroups;
-      request.resultActorName = actor.name;
+      request.resultActorName = actorName;
     }
-    publishResult(state, request, roll, actor.name, { dmOnly: request.secretResult === true });
+    if (spent) request.inspirationSpent = true;
+    publishResult(state, request, roll, actorName, { dmOnly: request.secretResult === true });
     prune(state);
   }
 
@@ -185,5 +214,5 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
     entry.group.sharedOutcome = entry.summary.outcome;
   }
 
-  return { dm: { requestRoll, cancelRollRequest, revealRequestedRoll, adjudicateGroupRoll, shareGroupRoll }, player: { answerRollRequest } };
+  return { dm: { requestRoll, cancelRollRequest, revealRequestedRoll, adjudicateGroupRoll, shareGroupRoll }, player: { answerRollRequest, decideRequestedRoll } };
 }
