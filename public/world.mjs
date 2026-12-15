@@ -11,7 +11,7 @@ import { miniatureHeight } from './miniature.mjs';
 import { storeyOf } from './storeys.mjs';
 import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
-import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
+import { gridWidth, sizeModelScale, spaceContains, spaceGap, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
 import { createMapPingMarkers } from './map-pings.mjs';
 import { createTavernTimeline } from './tavern-motion.mjs';
@@ -1232,14 +1232,18 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const byId = new Map(displayed.map(entry => [entry.actor.id, entry]));
       for (const scene of tavernScenes) {
         const stage = tavernBlocking(scene, byId);
-        if (!stage) continue;
+        if (!stage || stage.pair.some(({actor}) => !actor.seatedAt)) continue;
+        const table = sceneObjects.find(object => ['table','round-table','banquet-table'].includes(object.type)
+          && !object.hidden && !object.destroyed && stage.pair.every(({actor,visual}) => propTiles(object).some(tile =>
+            Math.max(...spaceGap(actor,tile),Math.abs(visual.floor-elevationAt(map,tile.x,tile.y)))<=1)));
+        if (!table) continue;
         const { x, z } = stage.basis;
-        if (indoorsBlocked(Math.floor(x), Math.floor(z)) || visibilityAt(Math.floor(x), Math.floor(z)) < 2) continue;
-        if (['dice', 'cards'].includes(stage.game.type)) {
-          const table = sceneObjects.find(object => ['table','round-table','banquet-table'].includes(object.type)
-            && propCovers(object, Math.floor(x), Math.floor(z)));
-          if (table) stage.basis.y = Math.max(stage.basis.y, elevationAt(map, table.x, table.y) + propType(table.type).surface + .023);
-        }
+        const surface = propTiles(table).toSorted((a,b) => Math.hypot(a.x+.5-x,a.y+.5-z)-Math.hypot(b.x+.5-x,b.y+.5-z))
+          .find(tile => !indoorsBlocked(tile.x,tile.y) && visibilityAt(tile.x,tile.y)>=2);
+        if (!surface) continue;
+        if (['dice','cards'].includes(stage.game.type)) Object.assign(stage.basis,{
+          x:surface.x+.5, z:surface.y+.5, y:elevationAt(map,table.x,table.y)+propType(table.type).surface+.023,
+        });
         stages.push(stage);
         for (const cue of stage.performances) tavern.set(cue.actorId, cue);
         animations.active ||= scene.active;

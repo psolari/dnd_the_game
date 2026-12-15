@@ -181,8 +181,14 @@ test('two player sessions finish all four tavern activities without a DM event s
   const one = api(server.base, first.token), two = api(server.base, second.token);
   const {characterId:a} = await one.action('createCharacter', { name:'Alder' });
   const {characterId:b} = await two.action('createCharacter', { name:'Birch' });
-  await dm.action('updateActor', { actorId:a, x:5, y:5 });
-  await dm.action('updateActor', { actorId:b, x:5, y:6 });
+  await dm.action('updateActor', { actorId:a, x:4, y:4 });
+  await dm.action('updateActor', { actorId:b, x:4, y:6 });
+  await dm.action('placeObject', { mapId, objectType:'table', x:5, y:5 });
+  for (const [seat,y] of [[one,4],[two,6]]) {
+    const furnished = await dm.action('placeObject', { mapId, objectType:'stool', x:5, y });
+    const objectId = mapIn(furnished,mapId).objects.at(-1).id;
+    await seat.action('interactObject', { objectId, action:'use' });
+  }
   for (const actorId of [a,b]) await dm.action('giveItem', { actorId, itemId:'ale' });
   const recent=view=>view.tavernGames.at(-1);
   const command=(game,actorId,extra)=>({gameId:game.id,version:game.version,actorId,...extra});

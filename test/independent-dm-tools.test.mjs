@@ -122,6 +122,12 @@ test('dice and adjudicated contests change no character stats and cancel on sepa
   assert.throws(()=>actions.adjudicateTavern(state,dm,data(drink,{method:'check'})),{status:400});
   actions.adjudicateTavern(state,dm,data(drink,{method:'declare',winner:'a'}));
   assert.equal(drink.winner,'a');assert.deepEqual(state.actors,original);
+  const mixed=invite('drinking');accept(mixed);
+  actions.playTavern(state,one,data(mixed,{actorId:'a'}));
+  assert.equal(mixed.status,'active');
+  actions.playTavern(state,dm,data(mixed,{actorId:'b'}));
+  assert.deepEqual(mixed.rounds[0].values,[12,12]);
+  assert.equal(mixed.status,'complete');
   const pending=invite('dice');state.actors[1].mapId='other';cleanTavernGames(state,validPair);
   assert.equal(pending.status,'cancelled');
 });
@@ -147,6 +153,7 @@ test('player-led arm wrestling and drinking commit exactly once upon consent, in
   assert.deepEqual(arm.rounds[0].checks,[{die:11,modifier:3,total:14},{die:14,modifier:0,total:14}]);
   assert.throws(()=>actions.answerTavern(state,two,request),{status:409});
   assert.throws(()=>actions.adjudicateTavern(state,dm,data(arm,{method:'declare',winner:'a'})),{status:403});
+  assert.throws(()=>actions.playTavern(state,one,data(arm,{actorId:'a'})),{status:409});
   const drink=invite('drinking');accept(drink);
   assert.deepEqual(drink.rounds[0].values,[12,12]);
   assert.equal(drink.rounds[0].ability,'con');

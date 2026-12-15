@@ -101,6 +101,18 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
     }
   }
 
+  function startShortRest(state, session, data) {
+    requireGame(session.role === 'player' && session.characterId === data.actorId, 'You can only rest your own character.', 403);
+    const actor = state.actors.find(candidate => candidate.id === session.characterId && candidate.kind === 'player');
+    requireGame(actor && accountFor(state, actor)?.id === session.id, 'Your character is unavailable.', 409);
+    eligible(state, actor);
+    requireGame(actor.shortRest?.status !== 'pending', 'You already have a pending rest.', 409);
+    delete actor.rage;
+    delete actor.bardicInspiration;
+    actor.shortRest = { id: randomUUID(), status: 'pending', spent: 0, healed: 0 };
+    tell(state, actor.name + ' begins a short rest.', 'system', session.id);
+  }
+
   function ownRest(state, session, data) {
     requireGame(session.role === 'player' && session.characterId === data.actorId, 'You can only rest your own character.', 403);
     const actor = state.actors.find(candidate => candidate.id === session.characterId && candidate.kind === 'player');
@@ -173,5 +185,10 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
     tell(state, actor.name + ' ends the short rest without further recovery.', 'system', accountFor(state, actor)?.id ?? session.id);
   }
 
-  return { dm: { grantShortRest, cancelShortRest }, player: { spendShortRestDie, finishShortRest, decideShortRestDie } };
+  function endOwnShortRest(state, session, data) {
+    const actor = ownRest(state, session, data);
+    interruptShortRest(actor);
+    tell(state, actor.name + ' ends the short rest without further recovery.', 'system', session.id);
+  }
+  return { dm: { grantShortRest, cancelShortRest }, player: { startShortRest, endOwnShortRest, spendShortRestDie, finishShortRest, decideShortRestDie } };
 }

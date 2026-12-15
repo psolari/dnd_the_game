@@ -25,7 +25,7 @@ export function tavernBlocking(scene, actors) {
   const [one,two] = pair.map(entry => entry.visual);
   const dx = two.x - one.x, dz = two.z - one.z;
   const distance = Math.hypot(dx,dz);
-  const reach = pair.reduce((sum, entry) => sum + (gridWidth(entry.actor) - 1) / 2, 1.08);
+  const reach = pair.reduce((sum, entry) => sum + (gridWidth(entry.actor) - 1) / 2, 3.08);
   if (distance < .25 || Math.max(Math.abs(dx),Math.abs(dz)) > reach || Math.abs(one.floor-two.floor) > 1) return null;
   const basis = { x:(one.x+two.x)/2, y:Math.max(one.floor,two.floor)+.058, z:(one.z+two.z)/2, dx:dx/distance, dz:dz/distance };
   const performances = pair.map(({ actor, visual }, index) => {
@@ -36,7 +36,7 @@ export function tavernBlocking(scene, actors) {
     const turn = scene.reducedMotion ? 1 : ease(elapsed / 350) * scene.strength;
     return { ...cue, actorId:actor.id, yaw:visual.yaw+angle*turn };
   });
-  if (scene.game.type === 'arm-wrestling' && distance <= 1.55 && Math.abs(one.floor-two.floor) < .1) {
+  if (scene.game.type === 'arm-wrestling' && distance <= 2.10 && Math.abs(one.floor-two.floor) < .1) {
     const [cue] = performances;
     const result = scene.round ? scene.round.winner : null;
     const direction = result ? (result === pair[0].actor.id ? -1 : 1) : 0;

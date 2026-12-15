@@ -64,6 +64,17 @@ export function createInspirationActions({ rules, requireGame, tell, diceEvent }
     requireGame(actor && accountFor(state, actor)?.id === session.id, 'Your character is unavailable.', 409);
     return actor;
   }
+  function setHeroicInspiration(state, session, data) {
+    const actor = session.role === 'dm' ? active(state, data.actorId) : own(state, session, data);
+    requireGame(actor && accountFor(state, actor), 'Choose an active player character.', 409);
+    requireGame(typeof data.available === 'boolean', 'Choose whether Inspiration is available.');
+    if (data.available && !actor.heroicInspiration) offerInspiration(state, actor);
+    else if (!data.available) {
+      actor.heroicInspiration = false;
+      delete actor.inspirationAwardPending;
+      clearInspirationRoll(state, actor.id);
+    }
+  }
   function awardInspiration(state, session, data) {
     requireGame(session.role === 'dm', 'Only the Dungeon Master can grant Heroic Inspiration.', 403);
     const actor = active(state, data.actorId);
@@ -112,5 +123,5 @@ export function createInspirationActions({ rules, requireGame, tell, diceEvent }
     if (pending.privateRoll) entry.playerPrivateRoll = true;
     if (pending.mapId) entry.mapId = pending.mapId;
   }
-  return { dm: { awardInspiration }, player: { redirectInspiration, dismissInspirationRoll, rerollInspiration } };
+  return { dm: { awardInspiration }, player: { setHeroicInspiration, redirectInspiration, dismissInspirationRoll, rerollInspiration } };
 }

@@ -26,7 +26,7 @@ import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurnin
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
 import { endHiding, HIDE_DC, stealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
-import { propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
+import { canDamageProp, canMoveProp, propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
@@ -329,7 +329,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       return {
         id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
-        ...lockView(object,viewer), canUse: !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
+        ...lockView(object,viewer), ...(object.destroyed === true ? { destroyed: true } : {}), ...(object.durability && !object.destroyed ? { damaged: object.durability.hp < object.durability.maxHp } : {}), ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}), canUse: !object.destroyed && !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
         ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
         ...(open ? { items, coins } : {}),
@@ -400,6 +400,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
     } : {}),
+    ...(!full && viewerId ? { companionIds: actors.filter(a => a.kind !== 'player' && !a.hidden && a.companionOwnerId === viewerId).map(a => a.id) } : {}),
     gamePaused: state.gamePaused === true,
     tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
@@ -1872,8 +1873,10 @@ const inspirationActions = createInspirationActions({ rules, requireGame, tell, 
 function validTavernPair(state,source,target){
   if(!source||!target||source.hidden||target.hidden||source.hp<=0||target.hp<=0||incapacitated(source)||incapacitated(target)||source.mapId!==target.mapId||isAirborne(source)||isAirborne(target))return false;
   const map=state.maps.find(m=>m.id===source.mapId);
-  if (!map || map.travel?.startedAt != null || encounterAt(state,map.id) || distance(map,source,target)>5
-    || !hasSpaceLineOfSight(map,source,target,{reach:5})) return false;
+  const sharedTable=map?.objects?.some(o=>['table','round-table','banquet-table'].includes(o.type)&&!o.hidden&&!o.destroyed
+    &&propTiles(o).some(tile=>distance(map,source,tile)<=5)&&propTiles(o).some(tile=>distance(map,target,tile)<=5));
+  if (!map || map.travel?.startedAt != null || encounterAt(state,map.id) || !source.seatedAt || !target.seatedAt
+    || source.lyingDown || target.lyingDown || !sharedTable) return false;
   const limited = sceneVision(map).enabled;
   return [source, target].every((observer, index) => observer.kind !== 'player'
     || actorVisible(state, map, observer, index ? source : target, limited ? visibleTo(state, map, observer) : null));
@@ -1884,6 +1887,26 @@ function canRoleplayDrink(state,actor){
   return Boolean(map?.objects?.some(o=>o.type==='mug'&&!o.hidden&&!o.spent&&canReachObject(map,actor,o)));
 }
 const sharedActions = {
+  rest(state, session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(session.role === 'dm' || (actor.kind === 'player' && actor.id === session.characterId), 'You can only rest your own active character.', 403);
+    requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
+    requireGame(findMap(state,actor.mapId).travel?.startedAt == null, 'Pause travel before taking a long rest.',409);
+    requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
+    interruptShortRest(actor);
+    clearInspirationRoll(state, actor.id);
+    const hadInspiration = actor.heroicInspiration === true;
+    expireEffects(state,{actorId:actor.id,rest:true});
+    rules.longRest(actor);
+    resetLegendary(actor);
+    if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
+    delete actor.temporaryHp;
+    delete actor.concentration;
+    delete actor.deathSaves;
+    tell(state, `${actor.name} completes a long rest.`);
+  },
+
+
   ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules}),
   ...rollRequestActions.player,
   ...shortRestActions.player,
@@ -2119,6 +2142,53 @@ const sharedActions = {
     if (next === remaining) return false;
     if (pact) pact.current = next;
     else (actor.slots ??= {})[level] = next;
+  },
+
+  moveCompanion(state, session, data) {
+    requireGame(session.role === 'player', 'Use normal creature controls as DM.', 403);
+    const owner = controlled(state, session, session.characterId);
+    liveActor(owner);
+    const creature = targetFor(state, session, owner, data.actorId);
+    const map = findMap(state, owner.mapId);
+    requireGame(creature.kind !== 'player' && creature.companionOwnerId === owner.id && !creature.hidden,
+      'This creature is not assigned to you.', 403);
+    requireGame(!map.travel && !encounterAt(state, map.id), 'Companion movement is available only on static scenes outside combat.', 409);
+    liveActor(creature);
+    requireGame(!isAirborne(creature) && !creature.stealth && !creature.grapple && !heldCreature(state, creature) && currentSpeed(creature, null) > 0,
+      'The creature cannot use this movement control.', 409);
+    const destination = coordinates(map, data.x, data.y);
+    const field = sceneVision(map).enabled ? visibleTo(state, map, owner) : null;
+    const seen = point => !field || spaceTiles({ ...point, size: creature.size }).every(tile => field.at(tile.x, tile.y) >= SIGHT.darkvision);
+    requireGame(seen(destination), 'Choose a visible destination.', 409);
+    const plan = planMove(state, map, creature, destination);
+    requireGame(plan.path.length && plan.path.every(seen), 'Choose an open path that you can see.', 409);
+    return walkPath(state, null, map, creature, plan.path);
+  },
+
+  approachPartyMember(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const leader = targetFor(state, session, actor, data.targetId);
+    requireGame(actor.kind === 'player' && leader.kind === 'player' && actor.id !== leader.id && leader.hp > 0,
+      'Choose another living party member.', 409);
+    requireGame(!map.travel && !encounterAt(state, map.id) && !isAirborne(actor) && !isAirborne(leader)
+      && !actor.grapple && !heldCreature(state, actor), 'Approach a party member on the ground outside combat.', 409);
+    if (distance(map, actor, leader) <= 5) return false;
+    const field = session.role === 'player' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+    const visible = point => !field || spaceTiles({ ...point, size: actor.size }).every(tile => field.at(tile.x, tile.y) >= SIGHT.darkvision);
+    const candidates = new Map();
+    for (const tile of spaceTiles(leader)) for (let dy = -gridWidth(actor); dy <= 1; dy++) for (let dx = -gridWidth(actor); dx <= 1; dx++) {
+      const point = { x: tile.x + dx, y: tile.y + dy };
+      if (point.x < 0 || point.y < 0 || point.x >= map.width || point.y >= map.height || !visible(point)) continue;
+      const space = { ...actor, ...point };
+      if (distance(map, space, leader) > 5 || !groundSpaceOpen(state, map, space, actor.id)) continue;
+      candidates.set(point.x + ':' + point.y, point);
+    }
+    const choices = [...candidates.values()].map(point => ({point, ...planMove(state, map, actor, point)}))
+      .filter(choice => choice.path.length && choice.path.every(visible)).sort((a,b) => a.cost - b.cost);
+    requireGame(choices.length, 'No visible open path beside that party member.', 409);
+    return sharedActions.move(state, session, { actorId: actor.id, ...choices[0].point });
   },
 
   move(state, session, data, directStep = false) {
@@ -2515,7 +2585,13 @@ const sharedActions = {
 
   roll(state, session, data) {
     const notation = text(data.notation, 32, 'a dice expression');
-    const result = rules.rollDice(notation);
+    let result = rules.rollDice(notation);
+    if (/^1?d20$/i.test(notation) && ['advantage','disadvantage'].includes(data.advantage)) {
+      const second=rules.rollDice(notation).total;
+      const rolls=[result.total,second];
+      const natural=data.advantage==='advantage'?Math.max(...rolls):Math.min(...rolls);
+      result={...result,rolls,total:natural,natural,inspirationMode:data.advantage==='advantage'?1:-1,diceGroups:[{sides:20,faces:rolls,kept:rolls.indexOf(natural)}]};
+    }
     const label = data.label ? text(data.label, 60, 'a roll label') : null;
     const entry = tell(state, `${session.name} rolls ${notation}${label ? ` · ${label}` : ''}: ${result.total} [${result.rolls.join(', ')}]`, 'dice',
       (session.role === 'dm' && data.secret === true) || (session.role === 'player' && data.privateRoll === true) ? session.id : null,
@@ -2545,6 +2621,30 @@ const sharedActions = {
     if (session.role === 'player' && data.privateRoll === true) entry.playerPrivateRoll = true;
     if (session.role === 'player' && !result.diceGroups.some(group => group.label === 'Bardic Inspiration')) rememberInspirationRoll(state, actor, session, result,
       { label, dc, privateRoll: data.privateRoll === true || actor.hidden, mapId: data.privateRoll === true ? undefined : actor.mapId });
+  },
+
+  shiftObject(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    requireGame(!map.travel && !encounterAt(state, map.id), 'Move scenery only on a static scene outside combat.', 409);
+    requireGame(!isAirborne(actor) && !actor.seatedAt, 'Stand on the ground before moving scenery.', 409);
+    const object = visibleObject(state, map, session, data.objectId);
+    requireGame(object.movable === true && canMoveProp(object), 'The DM has not enabled moving this object.', 409);
+    requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight first.', 409);
+    requireGame(!state.actors.some(a => a.seatedAt === object.id), 'Clear the occupant first.', 409);
+    const offsets = { north: [0,-1], east: [1,0], south: [0,1], west: [-1,0] };
+    requireGame(Object.hasOwn(offsets, data.direction), 'Choose a cardinal direction.');
+    const [dx,dy] = offsets[data.direction];
+    const next = { ...object, x: object.x + dx, y: object.y + dy };
+    for (const tile of propTiles(object)) {
+      const x = tile.x + dx, y = tile.y + dy;
+      requireGame(x >= 0 && y >= 0 && x < map.width && y < map.height
+        && elevationAt(map, x, y) === elevationAt(map, tile.x, tile.y), 'Cannot move scenery across an edge or height change.', 409);
+      requireGame(!occupied(state, map.id, x, y), 'The destination is occupied.', 409);
+    }
+    validateObjectPosition(state, map, next);
+    Object.assign(object, next);
   },
 
   approachObject(state, session, data) {
@@ -2629,6 +2729,7 @@ const sharedActions = {
     const object = visibleObject(state, map, session, data.objectId);
     const definition = propType(object.type);
     const type = definition?.interaction;
+    requireGame(!object.destroyed, 'This object is destroyed.', 409);
     requireGame(type || object.trigger?.event === 'use'||object.placementPuzzle, 'This object is scenery.', 409);
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
@@ -2987,6 +3088,47 @@ function resolveLegendary(state,session,data){
 }
 
 const dmActions = {
+  assignCompanion(state, _session, data) {
+    const creature = findActor(state, data.actorId);
+    requireGame(creature.kind !== 'player' && !encounterAt(state, creature.mapId), 'Assign a non-player creature outside combat.', 409);
+    if (!data.ownerId) { delete creature.companionOwnerId; return; }
+    const owner = findActor(state, data.ownerId);
+    requireGame(owner.kind === 'player' && owner.mapId === creature.mapId && !creature.hidden && !findMap(state, owner.mapId).travel,
+      'Choose a player and visible creature on the same static scene.', 409);
+    creature.companionOwnerId = owner.id;
+  },
+
+  relocateGroup(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    requireGame(!map.travel && !encounterAt(state, map.id), 'Group relocation is available only on static maps outside combat.', 409);
+    requireGame(Array.isArray(data.actorIds) && data.actorIds.length >= 2 && data.actorIds.length <= 50
+      && new Set(data.actorIds).size === data.actorIds.length, 'Select 2–50 distinct creatures.');
+    const ids = new Set(data.actorIds);
+    const actors = data.actorIds.map(id => findActor(state, id));
+    requireGame(actors.every(actor => actor.mapId === map.id && actor.kind !== 'player' && actor.hp > 0
+      && !isAirborne(actor)), 'Select living, grounded non-player creatures on this scene.', 409);
+    const dx = integer(data.dx, -map.width, map.width, 'Horizontal offset');
+    const dy = integer(data.dy, -map.height, map.height, 'Vertical offset');
+    requireGame(dx !== 0 || dy !== 0, 'Choose a nonzero relocation offset.');
+    const remaining = { ...state, actors: state.actors.filter(actor => !ids.has(actor.id)) };
+    const reserved = [];
+    const blocked = [];
+    for (const actor of actors) {
+      const point = { x: actor.x + dx, y: actor.y + dy, size: actor.size };
+      if (point.x < 0 || point.y < 0 || point.x >= map.width || point.y >= map.height
+        || !groundSpaceOpen(remaining, map, point, actor.id, reserved)) blocked.push(actor.name);
+      reserved.push(point);
+    }
+    requireGame(!blocked.length, 'Group not moved; blocked destinations: ' + blocked.join(', '), 409);
+    for (let i = 0; i < actors.length; i++) {
+      const actor = actors[i];
+      actor.x = reserved[i].x;
+      actor.y = reserved[i].y;
+      delete actor.lastMove;
+      clearSeat(actor);
+      delete actor.altitude;
+    }
+  },
   configureLegendary(state,_session,data){const actor=findActor(state,data.actorId);requireGame(!encounterAt(state,actor.mapId),'End the encounter before changing legendary configuration.',409);configureLegendary(actor,data,requireGame);},
   legendaryAction(state,session,data){return resolveLegendary(state,session,data);},
   legendaryResistance(state,session,data){return resolveLegendary(state,session,data);},
@@ -3015,7 +3157,7 @@ const dmActions = {
   applyHazard(state,session,data){
     const actor=findActor(state,data.actorId);const map=findMap(state,actor.mapId);
     requireGame(!map.travel?.startedAt&&!encounterAt(state,map.id)?.reaction,'Stop travel and resolve reactions first.',409);
-    requireGame(data.confirm===true,'Confirm environmental damage.',409);
+    requireGame(data.confirm===true,'Confirm damage.',409);
     const saved=[...hazardDefaults,...(state.hazards??[])].find(h=>h.id===data.hazardId);
     const h=saved??validateHazard(data,requireGame);
     const combat=encounterAt(state,map.id),privateTo=actor.hidden?session.id:null;
@@ -3212,9 +3354,9 @@ const dmActions = {
 
   setSceneWeather(state, _session, data) {
     const map = findMap(state, data.mapId);
-    const { weather, intensity = DEFAULT_WEATHER.intensity } = data;
-    requireGame(isWeatherType(weather) && isWeatherIntensity(intensity), 'Choose a weather type and intensity.');
     const previous = normalizeWeather(map.weather);
+    const { weather=previous.type, intensity=previous.intensity } = data;
+    requireGame(isWeatherType(weather) && isWeatherIntensity(intensity), 'Choose a weather type and intensity.');
     if (previous.type === weather && previous.intensity === intensity) return false;
     map.weather = { type: weather, intensity };
   },
@@ -3282,6 +3424,24 @@ const dmActions = {
       Object.assign(next, coordinates(map, data.x ?? object.x, data.y ?? object.y));
       next.rotation = integer(data.rotation ?? object.rotation, 0, 3, 'Rotation');
     }
+    if (data.durability !== undefined) {
+      requireGame(data.durability === null || canDamageProp(object), 'Only ordinary solid scenery without special interactions can be destructible.');
+      if (data.durability === null) {
+        next.durability = undefined;
+        next.destroyed = false;
+      } else {
+        const maxHp = integer(data.durability.maxHp, 1, 1000, 'Object maximum HP');
+        const hp = integer(data.durability.hp, 0, maxHp, 'Object current HP');
+        const ac = integer(data.durability.ac, 1, 40, 'Object Armor Class');
+        requireGame(hp > 0 || !state.actors.some(actor => actor.seatedAt === object.id), 'Clear the occupant before destroying the object.', 409);
+        next.durability = { hp, maxHp, ac };
+        next.destroyed = hp === 0;
+      }
+    }
+    if (data.movable !== undefined) {
+      requireGame(typeof data.movable === 'boolean' && (!data.movable || next.destroyed || canMoveProp(next)), 'Only eligible furniture and storage can be made moveable.');
+      next.movable = data.movable;
+    }
     if (data.name !== undefined) next.name = text(data.name, 60, 'an object name');
     if (data.text !== undefined) next.text = shortText(data.text, 1200, 'description');
     if (data.dc !== undefined) next.dc = integer(data.dc, 1, 40, 'Difficulty Class');
@@ -3315,6 +3475,8 @@ const dmActions = {
       requireGame(['party', 'actor'].includes(data.travelScope), 'Choose who can travel through this passage.');
       next.travelScope = data.travelScope;
     }
+    if (next.destroyed) next.movable = false;
+    requireGame(!next.durability || canDamageProp(next), 'Disable destructibility before configuring a puzzle or trigger on this object.');
     if (next.locked) next.open = false;
     if (next.light && (changesPosition || next.lit !== object.lit)) {
       next.light = { ...next.light, rotation: next.rotation };
@@ -3521,22 +3683,6 @@ const dmActions = {
     tell(state, `${actor.name} earns ${amount} XP${extra}.`);
   },
 
-  rest(state, _session, data) {
-    const actor = findActor(state, data.actorId);
-    requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
-    requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
-    interruptShortRest(actor);
-    clearInspirationRoll(state, actor.id);
-    const hadInspiration = actor.heroicInspiration === true;
-    expireEffects(state,{actorId:actor.id,rest:true});
-    rules.longRest(actor);
-    resetLegendary(actor);
-    if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
-    delete actor.temporaryHp;
-    delete actor.concentration;
-    delete actor.deathSaves;
-    tell(state, `${actor.name} completes a long rest.`);
-  },
 
   giveItem(state, _session, data) {
     const actor = findActor(state, data.actorId);

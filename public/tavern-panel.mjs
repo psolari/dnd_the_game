@@ -7,25 +7,31 @@ export function createTavernPanel(root,{run,confirmAction}){
   const details=root.querySelector('details'),body=root.querySelector('[data-tavern-body]');
   const el=(tag,value,cls)=>{const n=document.createElement(tag);if(value!=null)n.textContent=value;if(cls)n.className=cls;return n;};
   let latest=[],sig=null,targetId='',type='dice',busy=false,role=null,epoch=0;
-  let invitations=new Set();
+  let invitations=new Set(), canOffer=false, offerOpen=false;
   function update(view,map,selected,combat){
     latest=[view,map,selected,combat];
     const nextRole=view?.previewActorId?null:view?.role;
     const dm=nextRole==='dm';
-    if(nextRole!==role){role=nextRole;epoch++;busy=false;targetId='';type='dice';details.open=false;sig=null;invitations=new Set();}
+    if(nextRole!==role){role=nextRole;epoch++;busy=false;targetId='';type='dice';details.open=false;sig=null;invitations=new Set();offerOpen=false;}
     const actor=nextRole?(view.actors??[]).find(a=>a.id===(dm?selected?.id:view.characterId)&&a.mapId===map?.id):null;
-    const games=nextRole?(view.tavernGames??[]).filter(g=>g.mapId===map?.id):[];
+    const games=nextRole?(view.tavernGames??[]).filter(game=>dm?game.players.some(row=>row.npc):game.mapId===map?.id):[];
     const incoming=games.filter(game=>game.status==='invited'
       && game.players.some(row=>!row.accepted&&(dm?row.npc:row.actorId===game.myActorId)));
     if (incoming.some(game=>!invitations.has(game.id))) details.open=true;
     for (const game of incoming) invitations.add(game.id);
     for (const id of invitations) if (!games.some(game=>game.id===id)) invitations.delete(id);
-    const targets=actor?(view.actors??[]).filter(a=>a.id!==actor.id&&a.mapId===actor.mapId&&!a.hidden&&a.hp>0):[];
-    const usable=Boolean(actor&&actor.hp>0&&!actor.hidden&&!combat&&!map?.travel?.startedAt&&!view.gamePaused&&!view.gameplayReview?.waiting&&(!dm||actor.kind!=='player'));
+    const tables=map?.objects?.filter(o=>['table','round-table','banquet-table'].includes(o.type)&&!o.hidden&&!o.destroyed)??[];
+    const targets=actor?(view.actors??[]).filter(candidate=>candidate.id!==actor.id&&candidate.mapId===actor.mapId
+      &&!candidate.hidden&&candidate.hp>0&&candidate.seatedAt&&!candidate.lyingDown
+      &&tables.some(table=>propDistance(actor,table,map)<=5&&propDistance(candidate,table,map)<=5)):[];
+    const usable=Boolean(actor?.seatedAt&&!actor.lyingDown&&targets.length&&actor.hp>0&&!actor.hidden&&!combat
+      &&map?.travel?.startedAt==null&&!view.gamePaused&&!view.gameplayReview?.waiting&&(!dm||actor.kind!=='player'));
+    canOffer=usable;
+    if(!usable)offerOpen=false;
     const waiting=Boolean(view?.gamePaused||view?.gameplayReview?.waiting);
     const drink=Boolean(actor&&(actor.inventory?.includes('ale')||map?.objects?.some(o=>o.type==='mug'&&!o.hidden&&!o.spent&&propDistance(actor,o,map)<=5)));
-    root.hidden=!nextRole||(!actor&&!games.length);
-    const key=JSON.stringify([role,actor?.id,usable,drink,waiting,targets.map(a=>[a.id,a.name]),games,busy]);
+    root.hidden=!nextRole||(!offerOpen&&!games.length&&!details.open);
+    const key=JSON.stringify([role,actor?.id,usable,offerOpen,root.hidden,drink,waiting,targets.map(a=>[a.id,a.name,a.kind]),games,busy]);
     if(key===sig)return;sig=key;body.replaceChildren();if(root.hidden)return;
     function button(parent,name,action,payload,disabled=false,ask=null){
       const n=el('button',name,'button compact ghost');n.type='button';n.disabled=disabled||busy;
@@ -34,8 +40,8 @@ export function createTavernPanel(root,{run,confirmAction}){
         finally{if(generation===epoch){busy=false;sig=null;update(...latest);}}
       });parent.append(n);return n;
     }
-    body.append(el('p','Optional roleplay and games for two nearby consenting creatures outside combat. No wagers, rewards, item consumption or stat changes.','empty'));
-    if(usable){
+    body.append(el('p','Choose a partner seated at the same table.','empty'));
+    if(usable&&offerOpen){
       const target=el('select');target.setAttribute('aria-label','Activity partner');const placeholder=el('option','Choose a partner');placeholder.value='';target.append(placeholder);
       for(const a of targets){const o=el('option',a.name);o.value=a.id;target.append(o);}if(!targets.some(a=>a.id===targetId))targetId='';target.value=targetId;
       const gameType=el('select');gameType.setAttribute('aria-label','Tavern activity');
@@ -43,7 +49,7 @@ export function createTavernPanel(root,{run,confirmAction}){
       const rules=()=>tavernRules(type,!dm&&targets.find(a=>a.id===targetId)?.kind==='player');
       const hint=el('p',targetId?rules():'Choose a partner to see the activity rules.','empty');
       body.append(target,gameType,hint);
-      const invite=button(body,'Invite to activity','inviteTavern',()=>({actorId:actor.id,targetId,gameType:type}),!targetId,
+      const invite=button(body,'Offer contest','inviteTavern',()=>({actorId:actor.id,targetId,gameType:type}),!targetId,
         ()=>[`Invite to ${label(type).toLowerCase()}?`,'Send invitation',rules()]);
       target.addEventListener('change',()=>{targetId=target.value;invite.disabled=!targetId||busy;hint.textContent=targetId?rules():'Choose a partner to see the activity rules.';});
       gameType.addEventListener('change',()=>{type=gameType.value;if(targetId)hint.textContent=rules();});
@@ -69,17 +75,12 @@ export function createTavernPanel(root,{run,confirmAction}){
       if(game.status==='active'){
         if(['dice','cards'].includes(game.type))card.append(el('p','Round '+game.round+' of 3 · results revealed after both participants play.','empty'));
         for(const p of ownRows){
-          if(!['dice','cards'].includes(game.type))continue;
           if(game.playedIds.includes(p.actorId)){card.append(el('p',p.name+' has played; waiting for partner.','empty'));continue;}
           if(game.type==='dice')button(card,'Roll 2d6 · '+p.name,'playTavern',{...base,actorId:p.actorId},waiting);
+          else if(contest)button(card,(game.type==='arm-wrestling'?'Roll Strength':'Roll Constitution')+' · '+p.name,
+            'playTavern',{...base,actorId:p.actorId},waiting);
           else for(const c of game.hands?.[p.actorId]??[])button(card,rank(c.rank)+' of '+c.suit+' · '+p.name,'playTavern',{...base,actorId:p.actorId,cardId:c.id},waiting);
         }
-        if(dm&&contest&&!game.playerLed){
-          card.append(el('p',tavernRules(game.type,false),'empty'));
-          for(const p of game.players)button(card,'Declare '+p.name+' winner','adjudicateTavern',{...base,method:'declare',winner:p.actorId},waiting);
-          button(card,'Declare a draw','adjudicateTavern',{...base,method:'declare',winner:null},waiting);
-          if(game.type==='arm-wrestling')button(card,'Resolve Strength checks','adjudicateTavern',{...base,method:'check'},waiting);
-        }else if(contest&&!game.playerLed)card.append(el('p','The DM will adjudicate the NPC contest.','empty'));
       }
       for(const round of game.rounds??[]){
         const values=round.checks
@@ -100,5 +101,13 @@ export function createTavernPanel(root,{run,confirmAction}){
       body.append(card);
     }
   }
-  return {update,open(){if(!root.hidden){details.open=true;root.scrollIntoView({block:'nearest'});details.querySelector('summary').focus();}}};
+  details.addEventListener('toggle',()=>{
+    if(!details.open){offerOpen=false;sig=null;update(...latest);}
+  });
+  return {update,canOffer:()=>canOffer,open(){
+    if(!canOffer)return;
+    offerOpen=true;details.open=true;sig=null;update(...latest);
+    root.scrollIntoView({block:'nearest'});details.querySelector('summary').focus();
+  }};
+
 }

@@ -83,13 +83,19 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
   }
   function checkVersion(game,data){requireGame(data.version===game.version,'The activity changed. Review the latest state.',409);}
   function validate(state,game){const actors=game.players.map(row=>state.actors.find(a=>a.id===row.actorId));
-    requireGame(actors.every(Boolean)&&validPair(state,...actors),'Participants must be nearby, visible, and outside combat.',409);return actors;}
+    requireGame(actors.every(Boolean)&&validPair(state,...actors),'Participants must be seated at the same table, visible, and outside combat.',409);return actors;}
   function complete(game,winner){game.winner=winner;game.status='complete';delete game.hands;game.plays={};game.playedAt={};}
+  function finishContest(game, values, now, details = {}) {
+    const winner = values[0] === values[1] ? null : game.players[values[0] > values[1] ? 0 : 1].actorId;
+    game.rounds.push({ round:1, values, winner, resolvedAt:now, ...details });
+    if (winner) game.scores[winner]++;
+    complete(game, winner);
+  }
   return {
     inviteTavern(state,session,data){
       requireGame(Object.hasOwn(TAVERN_LABELS, data.gameType),'Choose a tavern activity.');
       const source=controlled(state,session,data.actorId),target=targetFor(state,session,source,data.targetId);
-      requireGame(source.id!==target.id&&validPair(state,source,target),'Choose a nearby visible participant outside combat.',409);
+      requireGame(source.id!==target.id&&validPair(state,source,target),'Choose a visible participant seated at the same table.',409);
       requireGame(session.role==='player'||source.kind!=='player','Player characters must send their own invitations.',403);
       if(data.gameType==='drinking')requireGame(canDrink(state,source),'Have ale in your inventory or stand near an available tankard.',409);
       requireGame(!games(state).some(game=>live(game)&&game.players.some(row=>[source.id,target.id].includes(row.actorId))),'A participant is already in an activity.',409);
@@ -117,18 +123,20 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
           const die = draw(1, 21), modifier = rules.abilityModifier(actor.abilities?.[ability]);
           return { die, modifier, total: die + modifier };
         });
-        const values = checks.map(check => check.total);
-        const winner = values[0] === values[1] ? null : game.players[values[0] > values[1] ? 0 : 1].actorId;
-        game.rounds.push({ round: 1, values, winner, ability, checks, resolvedAt: game.startedAt });
-        complete(game, winner);
+        finishContest(game, checks.map(check => check.total), game.startedAt, { ability, checks });
       }
       if(game.type==='cards'){const deck=shuffledCards(draw);game.hands=Object.fromEntries(game.players.map((p,i)=>[p.actorId,deck.slice(i*3,i*3+3)]));}
     },
     playTavern(state,session,data){
       const game=find(state,data);const row=rowFor(state,session,game,data);checkVersion(game,data);
-      requireGame(game.status==='active'&&['dice','cards'].includes(game.type),'This activity does not accept that play.',409);
-      validate(state,game);requireGame(!Object.hasOwn(game.plays,row.actorId),'You have already played this round.',409);
+      requireGame(game.status==='active'&&!opposed(game),'This activity does not accept that play.',409);
+      const actors=validate(state,game);
+      requireGame(!Object.hasOwn(game.plays,row.actorId),'You have already played this round.',409);
       if(game.type==='dice')game.plays[row.actorId]=[draw(1,7),draw(1,7)];
+      else if (CONTEST_ABILITIES[game.type]) {
+        const actor = actors.find(candidate => candidate.id === row.actorId);
+        game.plays[row.actorId] = rules.abilityCheck(actor,{ ability:CONTEST_ABILITIES[game.type] }).total;
+      }
       else{
         const hand=game.hands[row.actorId],index=hand.findIndex(c=>c.id===data.cardId);
         requireGame(index>=0,'Choose a card from your remaining hand.',409);
@@ -139,7 +147,8 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
       (game.playedAt ??= {})[row.actorId] = now;
       if(game.players.every(p=>Object.hasOwn(game.plays,p.actorId))){
         const selected=game.players.map(p=>game.plays[p.actorId]);
-        if (game.type === 'cards') resultRound(game, selected.map(c=>c.rank), { cards:selected }, now);
+        if (CONTEST_ABILITIES[game.type]) finishContest(game, selected, now, { ability:CONTEST_ABILITIES[game.type] });
+        else if (game.type === 'cards') resultRound(game, selected.map(c=>c.rank), { cards:selected }, now);
         else resultRound(game, selected.map(roll=>Array.isArray(roll)?roll[0]+roll[1]:roll),
           { dice:selected.map(roll=>Array.isArray(roll)?roll:null) }, now);
         if(game.status==='complete')delete game.hands;
@@ -157,8 +166,7 @@ export function tavernActions({requireGame,controlled,targetFor,validPair,canDri
       if(data.method==='check'){
         requireGame(game.type==='arm-wrestling','Drinking contests are roleplay only.');
         const values=actors.map(actor=>rules.abilityCheck(actor,{ability:'str'}).total);
-        game.rounds.push({round:1,values,winner:values[0]===values[1]?null:game.players[values[0]>values[1]?0:1].actorId,resolvedAt:clock()});
-        complete(game,game.rounds.at(-1).winner);
+        finishContest(game,values,clock(),{ability:'str'});
       }else{
         requireGame(data.winner===null||participant(game,data.winner),'Choose a participant or tie.');
         game.rounds.push({round:1,winner:data.winner,resolvedAt:clock()});

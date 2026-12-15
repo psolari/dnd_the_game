@@ -6,45 +6,7 @@ export function clearSeat(actor) {
   delete actor.lyingDown;
 }
 
-export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave', 'place', 'sequence']);
-export const TRIGGER_RESETS = Object.freeze(['auto', 'once', 'manual']);
-
-const triggerActions = Object.freeze({
-  door: ['open', 'close', 'toggle', 'unlock'],
-  loot: ['open', 'close', 'toggle', 'unlock'],
-  light: ['ignite', 'extinguish', 'toggle'],
-  trap: ['arm', 'disarm', 'reset'],
-  lever: ['reset'],
-  drink: ['reset'],
-  consume: ['reset'],
-});
-
-export function triggerActionsFor(target) {
-  if (!target) return [];
-  const interaction = propType(target.type)?.interaction;
-  return [...(triggerActions[interaction] ?? []), 'reveal', 'hide', ...(target.mimic?['reveal-mimic']:[])];
-}
-
-export function configureTrigger(map, source, input, actors) {
-  if (input === null) return null;
-  const effects = input?.effects;
-  if (!TRIGGER_EVENTS.includes(input?.event) || !TRIGGER_RESETS.includes(input?.reset)
-    || !Array.isArray(effects) || effects.length < 1 || effects.length > 8) {
-    throw new Error('Choose a trigger event, reset mode, and one to eight effects.');
-  }
-  let condition;
-  if(input.condition!=null){const c=input.condition;const target=map.objects?.find(o=>o.id===c.targetId);if(!target||!['open','locked','lit','armed','on','spent','hidden'].includes(c.field)||typeof c.value!=='boolean')throw new Error('Choose a valid trigger condition.');condition={targetId:c.targetId,field:c.field,value:c.value};}
-  return {
-    event: input.event, reset: input.reset, ...(condition?{condition}:{}),
-    effects: effects.map(effect => {
-      const target = [...(map.objects ?? []), ...actors.filter(actor => actor.mapId === map.id && actor.kind !== 'player')]
-        .find(candidate => candidate.id === effect?.targetId && candidate.id !== source.id);
-      if (!target || !triggerActionsFor(target).includes(effect.action)) throw new Error('Choose a valid target and effect for this trigger.');
-      const delay=effect.delay??0;if(!Number.isInteger(delay)||delay<0||delay>20)throw new Error('Use a delay of 0–20 DM steps.');
-      return { targetId: target.id, action: effect.action, ...(delay?{delay}:{}) };
-    }),
-  };
-}
+export { TRIGGER_EVENTS, TRIGGER_RESETS, triggerActionsFor, configureTrigger } from '../public/trigger-schema.mjs';
 
 export function clearTargetLinks(map, targetId) {
   for (const object of map.objects ?? []) {

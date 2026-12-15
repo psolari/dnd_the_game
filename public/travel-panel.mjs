@@ -27,7 +27,7 @@ export function renderTravelPanel({ view, map, mode }, ui) {
       ${encounter ? '<p class="empty">Finish the encounter before continuing the journey.</p>' : ''}
       <form data-form="set-travel-pace" data-map-id="${escape(map.id)}" class="form-stack">
         ${field('Pace (tiles per second)', `<input name="pace" type="number" min="0.25" max="4" step="any" value="${escape(travel.pace)}" required>`)}
-        <button type="submit" class="button compact">Apply pace</button>
+        <p class="empty">Changes save automatically.</p>
         ${feedback()}
       </form>
     </section>` : ''}

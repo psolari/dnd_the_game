@@ -1,4 +1,4 @@
-import { PROP_CATALOG, PROP_CATEGORIES, propSize, propTiles, propType } from './prop-catalog.mjs';
+import { PROP_CATALOG, PROP_CATEGORIES, canDamageProp, canMoveProp, propSize, propTiles, propType } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
@@ -20,7 +20,7 @@ export function itemUseLabel(item) {
 
 export function objectUseLabel(object, actor) {
   const definition = propType(object.type);
-  if(object.canUse===false||object.illusion)return [];
+  if(object.destroyed||object.canUse===false||object.illusion)return [];
   const switchReady = object.canActivate || object.trigger?.event === 'use' && !object.triggerFired;
   switch (definition?.interaction) {
     case 'door': case 'loot':
@@ -44,6 +44,8 @@ export function objectUseLabel(object, actor) {
 }
 
 function statusLabel(object) {
+  if (object.destroyed) return 'Destroyed · no longer blocks';
+  if (object.damaged || object.durability?.hp < object.durability?.maxHp) return 'Damaged';
   switch (propType(object.type)?.interaction) {
     case 'door': case 'loot': return object.locked ? 'Locked' : object.open ? 'Open' : 'Closed';
     case 'light': return object.lit ? (object.light?.hooded ?? object.hooded) ? 'Hood lowered' : 'Lit' : 'Unlit';
@@ -74,23 +76,26 @@ function triggerEditor(object, map, actors, ui) {
   const targets = [...(map.objects ?? []), ...actors.filter(actor => actor.kind !== 'player')].filter(target => target.id !== object.id);
   const formRows = Array.from({ length: 8 }, (_, index) => {
     const effect = trigger?.effects?.[index];
-    return `<div class="form-grid">
+    return `<fieldset class="form-grid trigger-step"><legend>Step ${index + 1}</legend>
       ${catalogField(`Target ${index + 1}`, 'trigger-target', targets, {
         blank: 'None', value: effect?.targetId, category: target => propType(target.type)?.category ?? 'Creatures',
       })}
       ${field(`Effect ${index + 1}`, `<select name="trigger-effect">${effects.map(([id, name]) => option(id, name, effect?.action ?? 'toggle')).join('')}</select>`)}
       ${field('Delay (DM steps)', `<input name="trigger-delay" type="number" min="0" max="20" value="${effect?.delay??0}">`)}
-    </div>`;
+    </fieldset>`;
   });
   return `<details${trigger ? ' open' : ''}><summary>Linked trigger${object.triggerFired ? ' · Fired' : ''}</summary>
     <div class="form-stack">
       ${field('When it fires', `<select name="trigger-event">${[['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves'], ['place','Correct item placed'], ['sequence','Switch sequence solved']].map(([id, name]) => option(id, name, trigger?.event ?? '')).join('')}</select>`)}
       ${field('Reset', `<select name="trigger-reset">${[['auto', 'Repeat automatically'], ['manual', 'DM resets after firing'], ['once', 'Fire once']].map(([id, name]) => option(id, name, trigger?.reset ?? 'auto')).join('')}</select>`)}
-      ${catalogField('Condition object','trigger-condition-target',map.objects??[],{blank:'None',value:trigger?.condition?.targetId})}
+      ${catalogField('Condition object','trigger-condition-target',map.objects??[],{blank:'None',value:trigger?.condition?.targetId,category:target=>propType(target.type)?.category ?? 'Objects'})}
       ${field('Condition property', `<select name="trigger-condition-field">${['open','locked','lit','armed','on','spent','hidden'].map(v=>option(v,v,trigger?.condition?.field??'open')).join('')}</select>`)}
       ${checkbox('trigger-condition-value','Property must be true',trigger?.condition?.value??true)}
+      <p class="empty">Event → condition → ordered effects → reset. Delays are cumulative DM steps, not real time.</p>
       ${formRows.slice(0, 2).join('')}
       <details${trigger?.effects?.length > 2 ? ' open' : ''}><summary>More effects</summary><div class="form-stack">${formRows.slice(2).join('')}</div></details>
+      <button type="submit" name="preview-trigger" value="yes" formnovalidate class="button ghost compact">Validate & preview trigger</button>
+      <pre class="empty" data-trigger-preview role="status" style="white-space:pre-wrap"></pre>
       ${trigger?.reset === 'manual' && object.triggerFired ? action('Reset trigger', 'object-trigger-reset', { icon: 'rotate-left' }) : ''}
     </div></details>`;
 }
@@ -151,6 +156,14 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
       ${type === 'read' ? field('Text players can read', `<textarea name="text" maxlength="1200">${escape(object.text)}</textarea>`) : ''}
       ${checkbox('hidden', 'Hidden from players', object.hidden)}
       ${checkbox('discoverable', 'Can be found by searching', object.discoverable)}
+      ${canDamageProp(object) || object.durability ? `<details${object.durability ? ' open' : ''}><summary>Destructible scenery</summary>
+        ${checkbox('destructible', 'Enable destructibility (DM resolves damage manually)', Boolean(object.durability))}
+        <div class="form-grid">
+          ${field('Maximum HP', `<input name="object-max-hp" type="number" min="1" max="1000" value="${object.durability?.maxHp ?? 10}">`)}
+          ${field('Current HP (0 destroys)', `<input name="object-hp" type="number" min="0" max="1000" value="${object.durability?.hp ?? 10}">`)}
+          ${field('Armor Class', `<input name="object-ac" type="number" min="1" max="40" value="${object.durability?.ac ?? 10}">`)}
+        </div><p class="empty">At 0 HP this object stops blocking movement and sight. Repair by increasing current HP; the destination must be clear. Model damage effects are pending.</p></details>` : ''}
+      ${canMoveProp(object) ? checkbox('movable', 'Players may shift this object (free roam)', object.movable === true) : ''}
       ${lockable ? `<div class="form-grid">${checkbox('open', 'Open', object.open)}${checkbox('locked', 'Locked', object.locked)}</div>` : ''}
       ${type === 'light' ? checkbox('lit', 'Lit', object.lit) : ''}
       ${type === 'trap' ? checkbox('armed', 'Armed', object.armed) : ''}
@@ -166,7 +179,8 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
         ${catalogField('Add equipment', 'addItem', items, { blank: 'Choose item', category: equipmentCategory })}
         ${action('Add to container', 'object-add-loot', { icon: 'plus' })}
       </div>` : ''}
-      <button type="submit" class="button compact">Save object</button>
+      <p class="empty">Ordinary settings save automatically.</p>
+      <button type="submit" class="button compact">Apply linked trigger / durability</button>
       ${feedback()}
     </form>
   </div>`;
@@ -174,7 +188,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
 
 export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace) && !object.hidden && propDistance(actor, object, map) <= 20)
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable || object.destroyed || object.damaged) && !object.hidden && propDistance(actor, object, map) <= 20)
     .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
@@ -190,7 +204,7 @@ export function renderPropFocus(object, actor, ui, map) {
   const definition = propType(object.type);
   if (!definition) return '';
   const distance = propDistance(actor, object, map);
-  const usable = distance <= 5 && actor.hp > 0;
+  const usable = !object.destroyed && distance <= 5 && actor.hp > 0;
   const [verb, command] = objectUseLabel(object, actor);
   const status = statusLabel(object);
   const loot = definition.interaction === 'loot' && object.open && usable;
@@ -207,6 +221,7 @@ export function renderPropFocus(object, actor, ui, map) {
     ${usable && (object.canPlace||object.placementPuzzle&&!object.placementPuzzle.completed) ? `<label class="field"><span>Choose item to place</span><select id="puzzle-item">${[...new Set(actor.inventory??[])].map(id=>`<option value="${escape(id)}">${escape(lookupName('items',id))}</option>`).join('')}</select></label>${action('Place item','object-use',{value:'place-item'})}` : ''}
     ${usable && command==='combination' ? '<label class="field"><span>Combination</span><input id="lock-combination" type="password" maxlength="64" autocomplete="off"></label>' : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
+    ${usable && object.movable === true && !map.travel ? ['north','east','south','west'].map(direction => action('Shift ' + direction, 'object-shift', { value: direction })).join('') : ''}
     ${usable && object.locked && (object.lockMode||object.specialLock) && (object.canPickLock||object.specialLock?.pickAllowed) ? action('Try lock','object-use',{value:'unlock'}) : ''}
     ${usable && verb ? '<kbd>E</kbd>' : ''}
     ${usable && definition.sleepSurface && actor.seatedAt !== object.id ? action('Sit', 'object-use', { value: 'use' }) : ''}

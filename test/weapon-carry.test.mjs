@@ -26,7 +26,7 @@ function table() {
   return { state, dm, owner, other, actor, act, set };
 }
 
-test('stowing is private to actor controllers and persists without changing equipment', () => {
+test('stowing is restricted to actor controllers, persists equipment and selects unarmed strikes', () => {
   const { state, dm, owner, other, actor, act, set } = table();
   const visible = (session, world = state) => viewFor(world, session).actors.find(entry => entry.id === actor.id);
   assert.equal(visible(owner).weaponSheathed, undefined, 'older sheets default to drawn');
@@ -38,16 +38,22 @@ test('stowing is private to actor controllers and persists without changing equi
   set(true);
   for (const seat of [dm, owner, other]) assert.equal(visible(seat).weaponSheathed, true);
   const { weaponSheathed, ...after } = actor;
-  assert.deepEqual(after, previous, 'stowing only updates the visual preference');
-  assert.deepEqual(getAttackProfile(actor), profile);
+  assert.deepEqual(after, previous, 'stowing changes carry state without unequipping or altering stats');
+  const unarmed = getAttackProfile(actor, { unarmedOnly: true });
+  assert.equal(unarmed.id, 'unarmed-strike');
+  assert.deepEqual(unarmed.damage, [{ dice: '1+2', type: 'bludgeoning' }]);
+  assert.notEqual(profile.id, unarmed.id);
+  assert.deepEqual(getAttackProfile(actor), unarmed);
   assert.equal(state.log.length, logCount);
   assert.equal(set(true), false);
   assert.equal(visible(other, JSON.parse(JSON.stringify(state))).weaponSheathed, true);
   act(owner, 'equip', { itemId: actor.weaponId, remove: true });
   assert.equal(carryWeaponId(actor), null);
+  assert.deepEqual(getAttackProfile(actor), unarmed);
   assert.throws(() => set(false), /no held weapon model/);
   act(owner, 'equip', { itemId: previous.weaponId });
   assert.equal(visible(other).weaponSheathed, true);
+  assert.deepEqual(getAttackProfile(actor), unarmed, 're-equipped but still sheathed');
   set(false);
   assert.equal(visible(other).weaponSheathed, undefined);
   assert.deepEqual(getAttackProfile(actor), profile);
@@ -132,8 +138,9 @@ test('drawn, reaching and worn poses use the same weapon and distinct mount posi
   }
 });
 
-test('the DM screen guidance is searchable and identifies stowing as cosmetic', () => {
-  const [entry] = searchReference(TABLE_GUIDE, 'sheathe cosmetic');
+test('weapon guidance describes unarmed attacks while sheathed', () => {
+  const [entry] = searchReference(TABLE_GUIDE, 'sheathe unarmed');
   assert.equal(entry[0], 'Sheathe and draw weapons');
   assert.match(entry[1], /pilot a creature/i);
+  assert.match(entry[1], /unarmed/i);
 });
