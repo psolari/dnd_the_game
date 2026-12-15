@@ -1,5 +1,5 @@
 import { appendReviewControls } from './roll-review-controls.mjs';
-// All healing and resource recovery happen on the server, after DM authorisation.
+// All healing and resource recovery happen on the server, after player confirmation.
 export function createShortRestPanel(root, { run, confirmAction }) {
   root.innerHTML = '<div class="section-heading"><h2>Short rests</h2><span class="section-count" data-rest-count></span></div>'
     + '<details data-rest-grant hidden><summary>Grant a short rest</summary>'
@@ -94,7 +94,7 @@ export function createShortRestPanel(root, { run, confirmAction }) {
       });
       actionRow.append(node);
     }
-    if (pending && isDM) button('Cancel rest', 'cancelShortRest', {}, false, true);
+    if (pending) button('Cancel rest', isDM ? 'cancelShortRest' : 'endOwnShortRest', {}, false, true);
     if (pending && row.review) {
       appendReviewControls(card, row.review, isDM, (label, payload, disabled) =>
         button(label, 'decideShortRestDie', payload, Boolean(row.blocked || disabled)));
@@ -123,7 +123,7 @@ export function createShortRestPanel(root, { run, confirmAction }) {
       card.append(el('p', 'HP ' + row.hp + '/' + row.maxHp, 'empty'));
       card.append(el('p', row.pools.map(pool => 'd' + pool.sides + ': ' + pool.remaining + '/' + pool.max).join(' · ') || 'No Hit Dice', 'short-rest-pools'));
       if (rest?.status === 'pending') {
-        card.append(el('p', 'Rest granted · ' + rest.spent + ' dice spent · ' + rest.healed + ' HP recovered', 'empty'));
+        card.append(el('p', 'Rest in progress · ' + rest.spent + ' dice spent · ' + rest.healed + ' HP recovered', 'empty'));
         if (row.blocked) card.append(el('p', row.blocked, 'empty'));
         if (row.pact) card.append(el('p', 'Pact Magic: ' + row.pact.current + '/' + row.pact.max + ' (refills on finish)', 'empty'));
         for (const resource of row.resources) card.append(el('p', resource.name + ': ' + resource.current + '/' + resource.max
@@ -133,9 +133,22 @@ export function createShortRestPanel(root, { run, confirmAction }) {
       } else if (rest?.status === 'completed') {
         card.append(el('p', 'Short rest completed · ' + rest.healed + ' HP recovered', 'empty'));
       } else if (rest?.status === 'cancelled') {
-        card.append(el('p', 'Short rest cancelled. Await the DM’s next grant.', 'empty'));
+        card.append(el('p', 'Short rest cancelled.', 'empty'));
       } else {
-        card.append(el('p', 'The DM can grant a short rest.', 'empty'));
+        card.append(el('p', 'Complete a short rest in the story, then start here.', 'empty'));
+      }
+      if (!isDM && rest?.status !== 'pending') {
+        const start = el('button', 'Start short rest', 'button compact');
+        start.type = 'button'; start.disabled = Boolean(row.blocked);
+        start.addEventListener('click', async () => {
+          if (start.disabled) return;
+          start.disabled = true;
+          try {
+            if (await confirmAction('Start a short rest?', 'Start rest', 'Only start after your character has rested in the story. No game time advances automatically.')) await run('startShortRest', { actorId: row.actorId });
+          } finally { start.disabled = Boolean(row.blocked); }
+        });
+        if (row.blocked) card.append(el('p', row.blocked, 'empty'));
+        card.append(start);
       }
       cards.append(card);
     }
@@ -153,8 +166,8 @@ export function createShortRestPanel(root, { run, confirmAction }) {
         recipients.replaceChildren();
         signature = selectionSignature = null;
       }
-      root.hidden = !role || (!isDM && !rows.length);
-      grant.hidden = !isDM;
+      root.hidden = role !== 'player' || !rows.length;
+      grant.hidden = true;
       if (isDM) updateRecipients();
       renderRows(isDM);
     },
