@@ -37,6 +37,7 @@ import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weathe
 import { createWeather } from './world-weather.mjs';
 import { movementPreviewEnabled } from './movement-preview.mjs';
 import { createAreaTargeting } from './area-targeting.mjs';
+import { createMapPingDialog } from './map-pings.mjs';
 import { createEmoteWheel } from './emote-wheel.mjs';
 import { fuelTimeLabel, itemLight, remainingLightMs } from './light-sources.mjs';
 import {
@@ -203,6 +204,10 @@ const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: ()
   onSave: (payload, form) => run('editCreature', payload, form) });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
 const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI });
+const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
+  send: (payload, form) => run('pingMap', payload, form),
+  escape, onClose: () => $('[data-action="ping-map"]')?.focus(),
+});
 const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Prefabs'], ['routes', 'Routes']];
 const tableTabs = [['scene', 'Scene'], ['actors', 'Actors'], ['sheet', 'Sheet'], ['groups', 'Groups'], ['travel', 'Travel']];
 
@@ -255,6 +260,7 @@ function saveToken(nextToken) {
 function acceptView(next) {
   if (!next || (next.revision !== undefined && next.revision < lastRevision)) return;
   if (next.revision === lastRevision && next.mapId === view?.mapId) {
+    if (next.serverTime < view.serverTime) return;
     const incoming = next.maps.find(map => map.id === next.mapId)?.travel;
     const current = currentMap()?.travel;
     if (incoming?.startedAt != null && incoming.startedAt === current?.startedAt && incoming.sampledAt < current.sampledAt) return;
@@ -325,6 +331,7 @@ function acceptView(next) {
   }
   if (activeMapId !== view.mapId) {
     activeMapId = view.mapId;
+    if (tool === 'ping') tool = 'select';
     if (actorBy(selectedId)?.mapId !== viewedMap()?.id) selectedId = null;
     if (actorBy(pilotId)?.mapId !== viewedMap()?.id) pilotId = null;
     preparedSpell = null;
@@ -1073,6 +1080,9 @@ function renderMapControls(combatAnimations = []) {
   const ownTurn = Boolean(actor && combat?.activeId === actor.id && !combat.reaction);
   const preview = isVisionPreview();
   const travelling = Boolean(map?.travel?.startedAt);
+  const canPing = Boolean(isDM() && map && !preview && !travelling && !inMapEditor());
+  mapPingDialog.clearUnless(canPing ? map.id : undefined);
+  if (tool === 'ping' && !canPing) tool = 'select';
   const spell = data('spells', preparedSpell);
   const areaCaster = actorBy(areaCasterId);
   const areaTargeting = spellAreaPanel.update(spell?.type === 'area-save' && areaCaster && map && areaCaster.mapId === map.id && !preview && !travelling && !inMapEditor()
@@ -1084,6 +1094,7 @@ function renderMapControls(combatAnimations = []) {
   else if (view.characterOutOfPlay) help.textContent = '';
   else if (preview) help.textContent = 'Player vision preview · Drag to orbit';
   else if (travelling) help.textContent = 'Travelling · Pause to explore this part of the route';
+  else if (tool === 'ping') help.textContent = 'Click a tile to ping · Esc cancels';
   else if (areaTargeting) help.textContent = 'Click the map to preview the spell · Esc cancels';
   else if (preparedSpell) help.textContent = data('spells', preparedSpell)?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
   else if (isDM() && presetPanel.ownsTool(tool)) help.textContent = presetPanel.help(tool);
@@ -1120,6 +1131,10 @@ function renderMapControls(combatAnimations = []) {
   }
 
   const buttons = [];
+  if (canPing) {
+    buttons.push(action(tool === 'ping' ? 'Cancel ping' : 'Ping map', 'ping-map', { icon: 'compass' }));
+    if (tool === 'ping') buttons.push(action('Enter coordinates', 'ping-coordinates'));
+  }
   if (ownTurn && actor.hp > 0) for (const combatAction of ['dash', 'disengage', 'dodge']) buttons.push(action(title(combatAction), 'combat-action', { value: combatAction, disabled: !combat.action }));
   if (actor?.hp > 0 && actor.mapId === map?.id && !inMapEditor()) {
     const disabled = Boolean(combat && (!ownTurn || !combat.action || combat.reaction));
@@ -1198,6 +1213,7 @@ function renderMapControls(combatAnimations = []) {
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
       movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
+    mapPings: view?.mapPings,
   });
 }
 
@@ -1556,7 +1572,7 @@ function setTool(next) {
   tool = tool === next && next !== 'select' ? 'select' : next;
   mapAnchor = null;
   if (tool === 'roof') dmRoofs = true;
-  if (tool !== 'select') playerCamera = 'overhead';
+  if (tool !== 'select' && tool !== 'ping') playerCamera = 'overhead';
   if (tool !== 'select') preparedSpell = null;
   if (tool !== 'prop') {
     propMoveId = null;
@@ -1645,8 +1661,16 @@ async function clickObject(id) {
   selectObject(id);
 }
 
+function addressMapPing(point) {
+  const map = viewedMap();
+  if (!isDM() || isVisionPreview() || inMapEditor() || !map || map.travel?.startedAt != null || tool !== 'ping') return;
+  setTool('select');
+  mapPingDialog.open(map, point, view.actors.filter(actor => actor.kind === 'player' && actor.mapId === map.id && actor.playerName));
+}
+
 async function clickTile(x, y) {
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
+  if (tool === 'ping') return addressMapPing({ x, y });
   if (preparedSpell) {
     if (data('spells', preparedSpell)?.type === 'area-save') return spellAreaPanel.pick({ x, y });
     notice('Click a creature to target this spell.');
@@ -1869,6 +1893,11 @@ document.addEventListener('keydown', (event) => {
     render();
   }
   if (event.key === 'Escape' && inMapEditor() && tool !== 'select') setTool('select');
+  if (event.key === 'Escape' && tool === 'ping') {
+    setTool('select');
+    $('[data-action="ping-map"]')?.focus();
+    return;
+  }
   if (event.key.toLowerCase() === 'e' && selectedObject() && currentActor() && tool === 'select') {
     event.preventDefault();
     if (!event.repeat) {
@@ -2033,6 +2062,11 @@ document.addEventListener('click', async (event) => {
     if (actor?.kind === 'player' && (isDM() || actor.id === view.characterId)) workbench.show(actor, step);
   }
   if (command === 'map-tool') setTool(value);
+  if (command === 'ping-map' && isDM() && !isVisionPreview() && !inMapEditor()) {
+    setTool('ping');
+    $('[data-action="ping-map"]')?.focus();
+  }
+  if (command === 'ping-coordinates') addressMapPing();
   if (command === 'terrain') {
     tileType = value;
     tool = 'paint';
@@ -2332,6 +2366,7 @@ async function start() {
     const element = $('#world');
     world = createWorld(element, {
       onTile: clickTile, onActor: clickActor, onObject: clickObject, onPaint: paintTiles, onStep: step,
+      mapPingStatus: $('#map-ping-status'),
       onError: message => notice(message, true),
       onAudioListener: soundPanel.listen,
       onMovementPreview: (point, signal) => request(`/api/movement-preview?${new URLSearchParams(point)}`, { signal }),

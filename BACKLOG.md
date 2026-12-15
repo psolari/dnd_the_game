@@ -304,7 +304,7 @@ All interactions in this section are cosmetic except existing underlying actions
 ### J — DM tools and world building (9)
 
 - [ ] **J01 — DM-defined NPC routines.** DM chooses route/waypoints, activity, repeat/stop and pace; default off, explicit activation, pause and manual piloting override. Respect collision, floors and active combat; no autonomous AI, schedules or default behaviour.
-- [ ] **J02 — Map ping.** DM can ping a tile/location for all or selected players; visual highlight expires, works with split scenes and never reveals undiscovered hidden content without DM authorisation.
+- [x] **J02 — Map ping.** DM can ping a tile/location for all or selected players; visual highlight expires, works with split scenes and never reveals undiscovered hidden content without DM authorisation.
 - [ ] **J03 — Follow party leader.** Player opts in to follow a chosen eligible party character, can cancel at any time; safe pathfinding, spacing, blocked-path handling, combat stop and no involuntary scene transfers.
 - [ ] **J04 — Mass creature controls.** DM multi-selects creatures, moves/relocates groups with valid footprints and preserved formation where possible; report blocked members; do not bypass combat or permissions.
 - [ ] **J05 — Overworld map editor.** DM creates editable regional map with towns, roads, forests, mountains, dungeons and original/imported authorised map art where supported. Persist positions and links. No procedural world generator.

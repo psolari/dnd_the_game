@@ -13,6 +13,7 @@ import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
 import { gridWidth, sizeModelScale, spaceContains, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
+import { createMapPingMarkers } from './map-pings.mjs';
 import { emoteById } from './emotes.mjs';
 import { emotePose } from './emote-motion.mjs';
 import { carryWeaponId, drawsWeapon, weaponCarryBlend } from './weapon-carry.mjs';
@@ -484,7 +485,7 @@ function cameraInputsAllowed(target) {
   return !target?.closest?.('input,select,textarea,[contenteditable],dialog') && !document.querySelector('dialog[open]');
 }
 
-export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onAudioListener } = {}) {
+export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onAudioListener, mapPingStatus } = {}) {
   const canvas = document.createElement('canvas');
   const labels = document.createElement('div');
   canvas.tabIndex = 0;
@@ -498,6 +499,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   labels.append(objectLabel);
   element.replaceChildren(canvas, labels);
   const movementPreview = createMovementPreview(element, onMovementPreview, schedule);
+  const pingMarkers = createMapPingMarkers(labels, mapPingStatus);
 
   let graphics;
   let context2d;
@@ -804,6 +806,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     hideRoofs = Boolean(state.hideRoofs);
     drunkEndsAt = state.drunkEndsAt ?? 0;
     serverClockOffset = state.serverClockOffset ?? 0;
+    pingMarkers.update((state.mapPings ?? []).filter(ping => ping.mapId === nextMap.id
+      && nextMap.travel?.startedAt == null), serverClockOffset);
     selectedObjectId = state.selectedObjectId;
     showInteriors = Boolean(state.showInteriors);
     const liveIds = new Set(actors.map(actor => actor.id));
@@ -1188,6 +1192,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     animations.active ||= activeCombat.active;
     panOverhead(now);
     camera = cameraForFrame(animations, now);
+    pingMarkers.paint(camera, map, width, height);
     if (onAudioListener) updateAudioListener(now);
     move(now);
     const mesh = new Mesh();
@@ -1710,6 +1715,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     },
     destroy() {
       disposed = true;
+      pingMarkers.update([], 0);
       movementPreview.clear();
       cancelAnimationFrame(frame);
       listeners.abort();

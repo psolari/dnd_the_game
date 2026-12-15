@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -57,6 +57,7 @@ function persist(next) {
 }
 
 let campaign = load();
+let mapPings = [];
 const streams = new Set();
 const attempts = new Map();
 const commands = new Map();
@@ -127,24 +128,44 @@ function rateLimit(bucket, key, limit, windowMs) {
   if (entry.count > limit) throw new GameError('Too many requests. Try again in a few moments.', 429);
 }
 
+function clientView(session, now = Date.now()) {
+  return viewFor(campaign, session, { now, mapPings });
+}
+
 function sendView(stream, now = Date.now()) {
   const session = browserSession(campaign, stream.key);
   if (!session || stream.response.writableLength > 1024 * 1024) {
     stream.response.end();
     return;
   }
-  const view = viewFor(campaign, session, { now });
+  const view = clientView(session, now);
   const map = view.maps.find(map => map.id === view.mapId);
   stream.travelSlice = map?.travel?.projected ? travelSlice(map, map.travel.projectedAt) : undefined;
   stream.response.write(`data: ${JSON.stringify(view)}\n\n`);
 }
 
-function publish(next) {
+function publish(next, clearPings = false) {
   next.revision += 1;
   persist(next);
   campaign = next;
+  if (clearPings) mapPings = [];
+  else mapPings = mapPings.filter(({ mapId, x, y, expiresAt }) => {
+    const map = campaign.maps.find(entry => entry.id === mapId);
+    return map && map.travel?.startedAt == null && x < map.width && y < map.height && expiresAt > Date.now();
+  });
   scheduleLightExpiry();
   for (const stream of streams) sendView(stream);
+}
+
+function publishMapPing(session, data) {
+  const now = Date.now();
+  const ping = createMapPing(campaign, session, data, now);
+  mapPings = [...mapPings.filter(entry => entry.expiresAt > now).slice(-7), ping];
+  for (const stream of streams) {
+    const seat = browserSession(campaign, stream.key);
+    if ((seat?.role === 'dm' && !seat.previewActorId)
+      || ping.audience.includes(seat?.previewActorId ?? seat?.characterId)) sendView(stream, now);
+  }
 }
 
 function scheduleLightExpiry() {
@@ -232,7 +253,7 @@ function importCampaign(archive,session,token){
     writeFileSync(saveFile+'.before-import-'+randomUUID()+'.json',JSON.stringify(campaign),{flag:'wx',mode:0o600});
     if(assets.length)mkdirSync(musicDirectory,{recursive:true,mode:0o700});
     for(const asset of assets){writeFileSync(asset.file,asset.bytes,{flag:'wx',mode:0o600});added.push(asset.file);}
-    publish(next);
+    publish(next, true);
   }catch(error){if(campaign!==next)for(const file of added){try{unlinkSync(file);}catch{}}throw error;}
 }
 const server = createServer(async (request, response) => {
@@ -250,7 +271,7 @@ const server = createServer(async (request, response) => {
         const data=await readJson(request,archiveLimit),current=sessionFor(token);requireAccountAdmin(current);
         archiveCheck(data?.confirm===true&&data.expectedRevision===campaign.revision,'Confirm the current revision; reopen import if it changed.',409);
         ensureIdle(campaign);importCampaign(data.archive,current,token);
-        sendJson(response,200,{view:viewFor(campaign,sessionFor(token))});return;
+        sendJson(response,200,{view:clientView(sessionFor(token))});return;
       }finally{archiveBusy=false;}
     }
     if (request.method === 'GET' && pathname === '/health') {
@@ -271,7 +292,7 @@ const server = createServer(async (request, response) => {
       const next = structuredClone(campaign);
       const { token, session } = register(next, data.role, data.name);
       publish(next);
-      sendJson(response, 200, { token, view: viewFor(campaign, session) });
+      sendJson(response, 200, { token, view: clientView(session) });
       return;
     }
     if (request.method === 'GET' && pathname === '/api/events') {
@@ -295,7 +316,7 @@ const server = createServer(async (request, response) => {
       return;
     }
     if (request.method === 'GET' && pathname === '/api/state') {
-      sendJson(response, 200, viewFor(campaign, sessionFor(bearer(request))));
+      sendJson(response, 200, clientView(sessionFor(bearer(request))));
       return;
     }
     if (request.method === 'GET' && pathname === '/api/area-spell-preview') {
@@ -366,11 +387,17 @@ const server = createServer(async (request, response) => {
       rateLimit(commands, session.id, 180, 10_000);
       const data = await readJson(request);
       if (accountsRoute && !accountChanges.has(data?.type)) throw new GameError('Choose a player account action.');
+      if (data?.type === 'pingMap') {
+        const current = sessionFor(token);
+        publishMapPing(current, data);
+        sendJson(response, 200, clientView(current));
+        return;
+      }
       const next = structuredClone(campaign);
       const nextSession = sessionFor(token, next);
       try {
         const changed = perform(next, nextSession, data);
-        if (changed !== false) publish(next);
+        if (changed !== false) publish(next, ['restoreCheckpoint', 'undoCombatAction'].includes(data?.type));
       } catch (error) {
         if (error instanceof GameError || error instanceof TypeError || error instanceof RangeError) {
           throw error instanceof GameError ? error : new GameError(error.message);
@@ -378,7 +405,7 @@ const server = createServer(async (request, response) => {
         if (error instanceof Error && error.code === undefined) throw new GameError(error.message);
         throw error;
       }
-      sendJson(response, 200, accountsRoute ? playerAccountAdminView(campaign) : viewFor(campaign, sessionFor(token)));
+      sendJson(response, 200, accountsRoute ? playerAccountAdminView(campaign) : clientView(sessionFor(token)));
       return;
     }
     if (pathname.startsWith('/api/')) throw new GameError('Endpoint not found.', 404);

@@ -258,6 +258,39 @@ export function mapIdForSeat(state, session) {
   return characterForSeat(state, session)?.mapId ?? state.mapId;
 }
 
+export function createMapPing(state, session, data, now = Date.now()) {
+  requireGame(session.role === 'dm', 'Only the Dungeon Master can ping the map.', 403);
+  requireGame(!session.previewActorId, 'Exit player preview before pinging the map.', 409);
+  const map = findMap(state, data.mapId);
+  requireGame(map.travel?.startedAt == null, 'Pause the journey before pinging the map.', 409);
+  const point = coordinates(map, data.x, data.y);
+  const { recipientIds, allowUnseen = false } = data;
+  requireGame(typeof allowUnseen === 'boolean', 'Choose whether to share the tile through fog.');
+  // Resolve character IDs through live, non-revoked accounts; the ping belongs to
+  // the characters already here, so switching characters cannot inherit it.
+  const viewers = Object.values(state.playerAccounts ?? {}).filter(account => !account.removed)
+    .map(account => characterForSeat(state, account)).filter(actor => actor?.mapId === map.id);
+  requireGame(viewers.length > 0, 'No player characters are in this scene yet.', 409);
+  requireGame(recipientIds === undefined || (Array.isArray(recipientIds) && recipientIds.length > 0
+    && recipientIds.length <= viewers.length && new Set(recipientIds).size === recipientIds.length
+    && recipientIds.every(id => viewers.some(actor => actor.id === id))), 'Choose players in this scene.', 409);
+  const restricted = sceneVision(map).enabled && !allowUnseen;
+  const audience = viewers.filter(actor => (!recipientIds || recipientIds.includes(actor.id))
+    && (!restricted || visibleTo(state, map, actor).at(point.x, point.y) >= SIGHT.darkvision)).map(actor => actor.id);
+  requireGame(audience.length > 0, 'No selected player can see this tile. Choose another tile or allow sharing through fog.', 409);
+  return { id: randomUUID(), mapId: map.id, ...point, audience, allowUnseen, expiresAt: now + 6500 };
+}
+
+function mapPingView(state, mapPings, now, { full, active, viewer, field }) {
+  return mapPings.flatMap(({ id, mapId, x, y, audience, allowUnseen, expiresAt }) => {
+    if (expiresAt <= now) return [];
+    const map = full ? state.maps.find(entry => entry.id === mapId) : active;
+    if (!map || map.id !== mapId || map.travel?.startedAt != null || x >= map.width || y >= map.height) return [];
+    if (!full && (!audience.includes(viewer?.id) || (!allowUnseen && field && field.at(x, y) < SIGHT.darkvision))) return [];
+    return [{ id, mapId, x, y, expiresAt }];
+  });
+}
+
 export function canStreamSceneMusic(state, session, id) {
   if (session.role === 'dm' && !session.previewActorId) return true;
   const viewer = characterForSeat(state, session);
@@ -269,7 +302,7 @@ export function canStreamSceneMusic(state, session, id) {
   return visibleTo(state, scene, viewer).canSee(layer.position);
 }
 
-export function viewFor(state, session, { now = Date.now() } = {}) {
+export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}) {
   const viewer = characterForSeat(state, session);
   const away = session.role === 'player' && outOfPlayCharacter(state, session.characterId);
   const character = viewer || away;
@@ -370,6 +403,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     gamePaused: state.gamePaused === true,
     tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
+    mapPings: mapPingView(state, mapPings, now, { full, active, viewer, field }),
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
