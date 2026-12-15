@@ -8,6 +8,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { featureResources, setFeatureRemaining, startRage, extendRage, finishRageTurn, classLevel, sneakAttackDice, bardicDie, hasBardicInspiration } from '../public/class-features.mjs';
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
 import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
+import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
@@ -333,7 +334,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
-      ...presetView(state), encounters, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
+      ...presetView(state), encounters, checkpoints: checkpointView(state), recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
@@ -3025,16 +3026,23 @@ const dmActions = {
 
 export function perform(state, session, data) {
   requireGame(pauseAllows(session,state.gamePaused===true,data?.type), 'The DM has paused gameplay. Chat remains available.', 409);
+  if (['createCheckpoint','deleteCheckpoint','restoreCheckpoint','undoCombatAction'].includes(data?.type)) {
+    const changed=checkpointAction(state,session,data,requireGame);
+    resetVisibilityCache(state);
+    return changed;
+  }
   if (data?.type === 'setGamePause') {
     requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master outside player preview can pause or resume.', 403);
     requireGame(typeof data.paused === 'boolean', 'Choose pause or resume.');
     if (Boolean(state.gamePaused) === data.paused) return false;
     state.gamePaused = data.paused;
+    delete state.combatUndo;
     tell(state,data.paused?'The DM pauses gameplay.':'The DM resumes gameplay.','system');
     return true;
   }
+  const before=beforeCombatUndo(state,session,data);
   const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
-  if (changed !== false) resetVisibilityCache(state);
+  if (changed !== false) { afterCombatUndo(state,before); resetVisibilityCache(state); }
   return changed;
 }
 
