@@ -500,6 +500,12 @@ function drinkAle(state, actor, message, privateTo) {
   tell(state, message, 'system', privateTo, undefined, animationLocation('drink', actor, actor));
 }
 
+function eatFood(state, actor, message, privateTo, food) {
+  tell(state, message, 'system', privateTo, undefined, {
+    ...animationLocation('eat', actor, actor), food, startedAt: gameplayTime(),
+  });
+}
+
 function useObjectAction(state, actor) {
   const combat = turnFor(state, actor);
   if (!combat) return;
@@ -2053,6 +2059,7 @@ const sharedActions = {
       object.spent = true;
       const message = `${actor.name} ${propType(object.type).consumes ?? 'uses'} ${object.name}.`;
       if (object.type === 'mug') drinkAle(state, actor, message, privateTo);
+      else if (object.type === 'feast') eatFood(state, actor, message, privateTo, 'platter');
       else tell(state, message, 'system', privateTo);
       fireTrigger();
       return;
@@ -2189,17 +2196,20 @@ const sharedActions = {
       drinkAle(state, actor, `${actor.name} drinks a mug of ale.`, privateTo);
       return;
     }
-    if (item.id === 'rations' || item.id === 'bell') {
+    if (item.id === 'rations') {
       useObjectAction(state, actor);
-      if (item.id === 'rations') actor.inventory.splice(index, 1);
-      const entry = tell(state, item.id === 'rations' ? `${actor.name} eats a day’s rations.` : `${actor.name} rings a bell.`, 'system', privateTo);
-      if (item.id === 'bell') {
-        const map = findMap(state, actor.mapId);
-        const center = gridWidth(actor) / 2;
-        entry.sightActors = [actor.id];
-        entry.audioCue = { kind: 'bell', mapId: map.id, startedAt: Date.now(), x: actor.x + center,
-          y: actorLevel(map, actor) + .6, z: actor.y + center };
-      }
+      actor.inventory.splice(index, 1);
+      eatFood(state, actor, `${actor.name} eats a day’s rations.`, privateTo, 'rations');
+      return;
+    }
+    if (item.id === 'bell') {
+      useObjectAction(state, actor);
+      const entry = tell(state, `${actor.name} rings a bell.`, 'system', privateTo);
+      const map = findMap(state, actor.mapId);
+      const center = gridWidth(actor) / 2;
+      entry.sightActors = [actor.id];
+      entry.audioCue = { kind: 'bell', mapId: map.id, startedAt: Date.now(), x: actor.x + center,
+        y: actorLevel(map, actor) + .6, z: actor.y + center };
       return;
     }
     const healingPotions = {

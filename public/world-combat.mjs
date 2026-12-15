@@ -1,5 +1,6 @@
 import { mix } from './world-mesh.mjs';
 import { gridWidth } from './creature-size.mjs';
+import { EAT_DURATION, eatingPose } from './world-food.mjs';
 
 const HOLD = [0.36, 0.55, -0.06, 0.62, -0.79, 0, 0, 0];
 const READY_BOW = [0.36, 0.62, -0.17, 0, 1.48, 0, 0, 0];
@@ -166,14 +167,16 @@ export function createCombatTimeline() {
   const pending = [];
   const seen = new Set();
   return {
-    update(events, mapId, now, reset) {
+    update(events, mapId, now, reset, serverNow) {
       if (reset) pending.length = 0;
       for (const event of events ?? []) {
         if (!event?.id || seen.has(event.id) || event.mapId !== mapId) continue;
-        if (!['attack', 'spell', 'drink'].includes(event.kind)) continue;
+        if (!['attack', 'spell', 'drink', 'eat'].includes(event.kind)) continue;
+        if (event.kind === 'eat' && serverNow - event.startedAt >= EAT_DURATION) continue;
         seen.add(event.id);
         if (seen.size > 240) seen.delete(seen.values().next().value);
-        const clip = event.kind === 'drink' ? { duration: DRINK_DURATION } : clipFor(event);
+        const clip = event.kind === 'drink' ? { duration: DRINK_DURATION }
+          : event.kind === 'eat' ? { duration: EAT_DURATION } : clipFor(event);
         pending.push({ ...clip, event, queued: now, start: null, launch: null, ready: !event.waitForRoll, blade: [] });
       }
     },
@@ -191,11 +194,18 @@ export function createCombatTimeline() {
       const frames = [];
       const attacks = new Map();
       const drinks = new Map();
+      const meals = new Map();
       const reactions = new Map();
       const occupied = new Set();
       for (let index = 0; index < pending.length;) {
         const item = pending[index];
-        const visual = poses.get(item.event.actorId);
+        const { actorId, kind, from } = item.event;
+        const visual = poses.get(actorId);
+        if (kind === 'eat' && (!visual || visual.endpoint.x !== from.x + .5 || visual.endpoint.z !== from.y + .5
+          || visual.endpoint.altitude !== (from.altitude ?? null))) {
+          pending.splice(index, 1);
+          continue;
+        }
         if (!item.ready || (item.start === null && (occupied.has(item.event.actorId) || walkingToOrigin(item, visual, now)))) {
           index++;
           continue;
@@ -210,6 +220,10 @@ export function createCombatTimeline() {
         occupied.add(item.event.actorId);
         if (item.event.kind === 'drink') {
           drinks.set(item.event.actorId, drinkPose(reducedMotion ? 870 : elapsed));
+          continue;
+        }
+        if (kind === 'eat') {
+          meals.set(actorId, eatingPose(item.event.food, elapsed, reducedMotion));
           continue;
         }
         const frame = {
@@ -238,7 +252,7 @@ export function createCombatTimeline() {
         }
         frames.push(frame);
       }
-      return { frames, attacks, drinks, reactions, active: pending.some(item => item.ready) };
+      return { frames, attacks, drinks, meals, reactions, active: pending.some(item => item.ready) };
     },
   };
 }
