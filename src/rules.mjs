@@ -173,7 +173,7 @@ function d20(modifier, advantage = 'normal', actor, label) {
   const keptRoll = rolls.indexOf(natural);
   const kept = keptRoll === unluckyDie ? faces.length - 1 : keptRoll;
   const diceGroups = [{ sides: 20, faces, kept, modifier, label }];
-  return { total: natural + modifier, rolls, modifier, natural, diceGroups };
+  return { total: natural + modifier, rolls, modifier, natural, diceGroups, inspirationMode: keeps };
 }
 
 export function initiativeRoll(actor) {

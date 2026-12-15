@@ -3,6 +3,7 @@ import * as rules from './rules.mjs';
 import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
+import { createInspirationActions, inspirationView, rememberInspirationRoll, clearInspirationRoll, offerInspiration } from './heroic-inspiration.mjs';
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
@@ -348,6 +349,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     combat, log,
     rollRequests: rollRequestView(state, session, full),
     shortRests: shortRestView(state, session, full, rules, encounterAt),
+    inspiration: inspirationView(state, session, full),
     journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview) }),
   };
 }
@@ -1488,10 +1490,12 @@ const CONDITIONS = new Set([
 
 const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, diceEvent });
 const shortRestActions = createShortRestActions({ rules, requireGame, encounterAt, tell, diceEvent });
+const inspirationActions = createInspirationActions({ rules, requireGame, tell, diceEvent });
 
 const sharedActions = {
   ...rollRequestActions.player,
   ...shortRestActions.player,
+  ...inspirationActions.player,
   ...journalActions({ requireGame }),
 
   setTravelWalking(state, session, data) {
@@ -1793,6 +1797,11 @@ const sharedActions = {
       diceEvent(`${session.name} · ${label ?? notation}`, result, { summary: label ? notation : undefined }));
     markSecretRoll(entry, session, data.secret);
     if (session.role === 'player' && data.privateRoll === true) entry.playerPrivateRoll = true;
+    if (session.role === 'player') {
+      const actor = state.actors.find(candidate => candidate.id === session.characterId && candidate.kind === 'player');
+      if (actor) rememberInspirationRoll(state, actor, session, result,
+        { label: label ?? notation, privateRoll: data.privateRoll === true });
+    }
   },
 
   check(state, session, data) {
@@ -1809,6 +1818,8 @@ const sharedActions = {
       diceEvent(`${actor.name} · ${label}`, result, { summary, outcome: dc == null ? undefined : passed ? 'success' : 'failure' }));
     markSecretRoll(entry, session, data.secret);
     if (session.role === 'player' && data.privateRoll === true) entry.playerPrivateRoll = true;
+    if (session.role === 'player') rememberInspirationRoll(state, actor, session, result,
+      { label, dc, privateRoll: data.privateRoll === true || actor.hidden, mapId: data.privateRoll === true ? undefined : actor.mapId });
   },
 
   approachObject(state, session, data) {
@@ -2172,6 +2183,7 @@ const sharedActions = {
 const dmActions = {
   ...rollRequestActions.dm,
   ...shortRestActions.dm,
+  ...inspirationActions.dm,
   ...createSecretRollActions({ requireGame, tell }),
   fly(state, session, data) {
     const actor = controlled(state, session, data.actorId);
@@ -2601,7 +2613,10 @@ const dmActions = {
     const order = rolls.map(({ turn }) => turn).sort(compareInitiative);
     const combat = { order, index: 0 };
     setEncounter(state, map.id, combat);
-    for (const actor of state.actors.filter(actor => actor.mapId === map.id)) interruptShortRest(actor);
+    for (const actor of state.actors.filter(actor => actor.mapId === map.id)) {
+      interruptShortRest(actor);
+      clearInspirationRoll(state, actor.id);
+    }
     const publicRolls = rolls.filter(({ actor }) => !actor.hidden);
     const hiddenRolls = rolls.filter(({ actor }) => actor.hidden);
     const makeDice = (label, entries) => diceEvent(label, {
@@ -2637,7 +2652,10 @@ const dmActions = {
     requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
     requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
     interruptShortRest(actor);
+    clearInspirationRoll(state, actor.id);
+    const hadInspiration = actor.heroicInspiration === true;
     rules.longRest(actor);
+    if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
     delete actor.temporaryHp;
     delete actor.concentration;
     delete actor.deathSaves;
@@ -2672,7 +2690,12 @@ export function perform(state, session, data) {
   const previousMove = state.actors.find(actor => actor.id === moverId)?.lastMove?.id;
   const lastEvent = state.log.at(-1);
   const beforeEdit = captureMapEdit(state, data, session);
+  const priorCharacterId = session.characterId;
+  const previousInspiredRoll = state.inspirationRolls?.[priorCharacterId]?.id;
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
+  if (session.role === 'player' && changed !== false && previousInspiredRoll
+    && state.inspirationRolls?.[priorCharacterId]?.id === previousInspiredRoll
+    && !['redirectInspiration', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);
   if (changed === false) return false;
   recordMapEdit(state, data, beforeEdit);
   const actor = state.actors.find(actor => actor.id === actorId);
@@ -2682,7 +2705,7 @@ export function perform(state, session, data) {
     const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]
       : actor && ['combat', 'magic'].includes(entry.kind) ? [actor.id, targetId].filter(Boolean) : []);
     delete entry.sightActors;
-    if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll'].includes(data.type)) {
+    if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll', 'rerollInspiration'].includes(data.type)) {
       entry.mapId ??= entry.animation?.mapId ?? reactionMapId ?? actor?.mapId ?? data.mapId;
     }
     if (!participants.length) continue;
