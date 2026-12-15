@@ -80,7 +80,7 @@ function mountContextControls() {
   const rest = detail.querySelector('[data-sheet-rest]');
   for (const id of ['grapple-panel','ready-panel','class-feature-panel']) mount(id,actions);
   mount('short-rest-panel',rest);
-  mount('inspiration-panel',rest || (player && view.inspiration?.some(row=>row.roll||row.awardId) ? prompts : null));
+  mount('inspiration-panel',player && view.inspiration?.some(row=>row.roll||row.awardId) ? prompts : rest);
   mount('turn-notifications',player ? prompts : null);
   mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
   if (!fullDM) mount('roll-request-panel',player ? prompts : null);
@@ -595,7 +595,7 @@ function renderScene() {
     ${map ? `<details><summary>Weather</summary><form class="form-stack" data-form="scene-weather">
       ${field('Weather effect', `<select name="weather">${WEATHER_OPTIONS.map(([id, label]) => option(id, label, weather.type)).join('')}</select>`)}
       ${field('Intensity', `<select name="intensity">${WEATHER_INTENSITIES.map(([id, label]) => option(id, label, weather.intensity)).join('')}</select>`)}
-      <button type="submit" class="button ghost compact">Apply weather</button>${feedback()}
+      <p class="empty">Changes save automatically.</p>${feedback()}
     </form></details>` : ''}
     ${renderVision(map)}
     ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
@@ -617,11 +617,11 @@ function renderVision(map) {
       ${field('Default light level', `<select name="ambient">${[['bright', 'Bright light'], ['dim', 'Dim light'], ['darkness', 'Darkness']].map(([id, label]) => option(id, label, ambient)).join('')}</select>`)}
       <label class="field check-field"><input type="checkbox" name="enabled"${settings.enabled ? ' checked' : ''}> Limit vision to the character’s sight</label>
       <label class="field check-field"><input type="checkbox" name="remember"${settings.remember !== false ? ' checked' : ''}> Remember explored terrain</label>
-      <button type="submit" class="button ghost compact">Save vision</button>${feedback()}
+      <p class="empty">Changes save automatically.</p>${feedback()}
     </form>
     <form class="form-stack" data-form="party-roofs">
       <label class="field check-field"><input type="checkbox" name="visible"${view.playerRoofs !== false ? ' checked' : ''}> Show roofs for all players</label>
-      <button type="submit" class="button ghost compact">Apply player roofs</button>${feedback()}
+      <p class="empty">Changes save automatically.</p>${feedback()}
     </form>
     ${characters.length ? `<form class="form-stack" data-form="vision-preview">
       ${field('View through a character’s eyes', `<select name="actorId">${characters.map(actor => option(actor.id, actor.name)).join('')}</select>`)}
@@ -711,7 +711,7 @@ function renderActors() {
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
       ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
-      <button type="submit" class="button compact">Save companion assignment</button>${feedback()}</form>` : ''}
+      <p class="empty">Changes save automatically.</p>${feedback()}</form>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
       ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
@@ -728,7 +728,7 @@ function renderActors() {
       </details>
       <details><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
       <div class="button-row">
-        <button class="button compact" type="submit">Save actor</button>
+        <p class="empty">Changes save automatically.</p>
         ${actor.kind !== 'player' ? action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' }) : ''}
       </div>
       ${feedback()}
@@ -1351,9 +1351,9 @@ function render(combatAnimations = []) {
   gameplayReviewPanel.update(view);
   encounterCalculator.update(view, map);
   dmScreen.update(view, map);
-  classFeaturePanel.update(view, map);
-  grapplePanel.update(view, map, currentActor() || selectedActor(), combat);
-  readyPanel.update(view, map, currentActor() || selectedActor(), combat);
+  classFeaturePanel.update(view, map, displayActor());
+  grapplePanel.update(view, map, displayActor(), combat);
+  readyPanel.update(view, map, displayActor(), combat);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
@@ -1377,6 +1377,60 @@ function renderObjectFocus(actor) {
   element.innerHTML = renderPropFocus(object, actor, objectUI, map);
 }
 
+let autosaveQueue = Promise.resolve();
+const automaticForms = new Set(['scene-weather','scene-vision','party-roofs','assign-companion','update-actor','rename-map','campaign-name','set-travel-pace','object-settings']);
+function autosaveField(event) {
+  const input=event.target, form=input.form, key=form?.dataset.form, name=input.name;
+  if(!view || !isDM() || isVisionPreview() || !name || !automaticForms.has(key))return;
+  if(!input.checkValidity()) {input.reportValidity();return;}
+  const value=input.type==='checkbox'?input.checked:input.type==='number'?Number(input.value):input.value;
+  const mapId=form.dataset.mapId||viewedMap()?.id, actorId=selectedId, objectId=selectedObjectId, sessionToken=token;
+  const contextMatches=()=>token===sessionToken && isDM()&&!isVisionPreview()
+    && (key==='campaign-name'||key==='party-roofs'||viewedMap()?.id===mapId)
+    && (!['update-actor','assign-companion'].includes(key)||selectedId===actorId)
+    && (key!=='object-settings'||selectedObjectId===objectId);
+  let type, build;
+  if(key==='campaign-name'&&name==='name'){type='setCampaignName';build=()=>({name:value});}
+  if(key==='rename-map'&&name==='name'){type='renameMap';build=()=>({mapId,name:value});}
+  if(key==='scene-weather'&&['weather','intensity'].includes(name)){type='setSceneWeather';build=()=>({mapId,[name]:value});}
+  if(key==='scene-vision'&&['enabled','remember','ambient'].includes(name)){type='setSceneVision';build=()=>({mapId,[name]:value});}
+  if(key==='party-roofs'&&name==='visible'){type='setPlayerRoofs';build=()=>({visible:value});}
+  if(key==='assign-companion'&&name==='ownerId'){type='assignCompanion';build=()=>({actorId,ownerId:value});}
+  if(key==='set-travel-pace'&&name==='pace'){type='setTravelPace';build=()=>({mapId,pace:value});}
+  if(key==='update-actor'&&['name','hp','maxHp','ac','size','notes','coverOverride','hidden','conditions'].includes(name)){
+    type='updateActor';
+    const condition=input.value;
+    build=()=>({actorId,...(name==='conditions'?{conditions:[...new Set([...(actorBy(actorId)?.conditions??[]).filter(c=>c!==condition),...(value?[condition]:[])])]}:{[name]:value})});
+  }
+  if(key==='object-settings'&&['name','text','dc','coins','linkId','targetMapId','travelScope','hidden','discoverable','open','locked','lit','armed','spent','movable'].includes(name)){
+    type='updateObject';build=()=>({mapId,objectId,[name]:value});
+  }
+  if(!type)return;
+  const locate=()=>contextMatches()?(key==='campaign-name'?$('#campaign-settings-dialog form[data-form="campaign-name"]'):detail.querySelector('form[data-form="'+key+'"]')):null;
+  const status=(message,retry)=>{
+    const feedbackNode=locate()?.querySelector('[data-form-feedback]');
+    if(!feedbackNode)return;
+    feedbackNode.textContent=message;
+    if(retry){const button=document.createElement('button');button.type='button';button.className='button ghost compact';button.textContent='Retry';button.addEventListener('click',retry,{once:true});feedbackNode.append(' ',button);}
+  };
+  const send=()=>{autosaveQueue=autosaveQueue.catch(()=>{}).then(async()=>{
+    if(token!==sessionToken||!isDM()||isVisionPreview())return;
+    status('Saving…');
+    const ok=await run(type,build());
+    if(!contextMatches())return;
+    if(ok){
+      const current=locate();
+      for(const candidate of current?.elements??[]){
+        if(candidate.name!==name || (name==='conditions'&&candidate.value!==input.value))continue;
+        const actual=candidate.type==='checkbox'?candidate.checked:candidate.type==='number'?Number(candidate.value):candidate.value;
+        if(actual===value)delete candidate.dataset.dirty;
+      }
+      status('Saved');
+    }else status('Not saved. Check the value and try again.',send);
+  });};
+  send();
+}
+document.addEventListener('change',autosaveField);
 function setDirty(event) {
   if (event.target.form && event.target.name) event.target.dataset.dirty = 'true';
 }
@@ -2291,6 +2345,7 @@ document.addEventListener('submit', async (event) => {
   const form = event.target.closest('form[data-form]');
   if (!form) return;
   event.preventDefault();
+  if(automaticForms.has(form.dataset.form)&&form.dataset.form!=='object-settings') { if(event.submitter==null && document.activeElement?.form===form) document.activeElement.blur(); return; }
   const fields = new FormData(form);
   const get = (name) => fields.get(name);
   const number = (name) => get(name) !== null && get(name) !== '' ? Number(get(name)) : undefined;
@@ -2385,10 +2440,7 @@ document.addEventListener('submit', async (event) => {
     if (await run('sendCharacters', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds') }, form)) clearDraft(formName);
   }
   if (formName === 'rename-map' && await run('renameMap', { mapId: form.dataset.mapId, name: get('name') }, form)) clearDraft(formName);
-  if (formName === 'campaign-name' && isDM()) {
-    if (await run('setCampaignName', { name: get('name') }, form)) $('[data-form-feedback]', form).textContent = 'Campaign name updated.';
-    return;
-  }
+
   if (formName === 'start-encounter') {
     const actorIds = fields.getAll('actorIds');
     if (actorIds.length < 2) $('[data-form-feedback]', form).textContent = 'Select at least two participants.';
