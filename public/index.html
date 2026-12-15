@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/short-rests.css">
   <link rel="stylesheet" href="/heroic-inspiration.css">
   <link rel="stylesheet" href="/encounter-calculator.css">
+  <link rel="stylesheet" href="/dm-screen.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
@@ -33,6 +34,7 @@
     <div class="mast-actions">
       <span class="connection"><span id="connection-light" class="connection-light"></span><span id="connection-label">Offline</span></span>
       <button type="button" id="open-journal" class="button ghost compact" aria-label="Campaign journal" hidden><span data-icon="book" aria-hidden="true"></span> Journal</button>
+      <button type="button" id="open-dm-screen" class="button ghost compact" aria-controls="dm-screen" aria-expanded="false" hidden>DM screen</button>
       <button type="button" id="open-sound" class="button ghost compact" aria-haspopup="dialog" hidden>Sound</button>
       <a id="open-accounts" class="button ghost compact" href="/admin" hidden>Accounts</a>
       <button type="button" id="session-control" class="button ghost compact"><span data-icon="users" aria-hidden="true"></span> <span id="session-label">Join table</span></button>
@@ -142,6 +144,7 @@
       </aside>
     </div>
   </main>
+  <aside id="dm-screen" class="dm-screen" aria-labelledby="dm-screen-title" hidden></aside>
   <dialog id="reading-dialog" class="reading-dialog" aria-labelledby="reading-title">
     <header><span data-icon="book" aria-hidden="true"></span><h2 id="reading-title"></h2><button type="button" id="close-reading" class="icon-button" aria-label="Close reading"><span data-icon="x" aria-hidden="true"></span></button></header>
     <p id="reading-body"></p>

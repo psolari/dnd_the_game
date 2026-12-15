@@ -1,0 +1,17 @@
+#dm-screen[hidden] { display: none !important; }
+.dm-screen { position: fixed; right: 16px; bottom: 16px; width: min(430px, calc(100vw - 32px)); max-height: min(72vh, 700px); display: flex; flex-direction: column; gap: 8px; z-index: 35; background: var(--surface); color: var(--text); border: 1px solid var(--gold); border-radius: 10px; padding: 12px; box-shadow: 0 10px 36px #0008; }
+.dm-screen-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.dm-screen-heading h2 { font-family: var(--serif); font-size: 19px; color: var(--gold-light); }
+.dm-screen-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.dm-screen-tabs button[aria-pressed="true"] { border-color: var(--gold); color: var(--gold-light); background: var(--raised); }
+.dm-screen-body { min-height: 0; overflow: auto; display: grid; gap: 9px; padding-right: 3px; font-size: 12px; }
+.dm-screen-list, .dm-screen-note-form { display: grid; gap: 6px; }
+.dm-screen-card, .dm-screen-dc { border: 1px solid var(--edge); background: var(--input); border-radius: 7px; padding: 8px; display: grid; gap: 5px; overflow-wrap: anywhere; }
+.dm-screen-card strong, .dm-screen-dc strong { color: var(--gold-light); }
+.dm-screen-dc { grid-template-columns: 30px 1fr auto; align-items: center; }
+.dm-screen-dc strong { font-size: 18px; }
+.dm-screen-note { white-space: pre-wrap; }
+.dm-screen-note-form input:not([type=checkbox]), .dm-screen-note-form textarea, .dm-screen-body > input { width: 100%; min-width: 0; background: var(--input); color: var(--text); border: 1px solid var(--edge-bright); padding: 7px; border-radius: 5px; }
+.dm-screen-pin { display: flex; align-items: center; gap: 5px; }
+.dm-screen-tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; }
+@media (max-width: 560px) { .dm-screen { right: 8px; bottom: 8px; width: calc(100vw - 16px); max-height: 65vh; } }
