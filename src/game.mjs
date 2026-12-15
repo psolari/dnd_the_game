@@ -9,6 +9,7 @@ import { featureResources, setFeatureRemaining, startRage, extendRage, finishRag
 import { gameplayTime, gameplayDie } from './gameplay-dice.mjs';
 import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs';
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
+import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
@@ -334,7 +335,7 @@ export function viewFor(state, session, { now = Date.now() } = {}) {
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
-      ...presetView(state), encounters, checkpoints: checkpointView(state), recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
+      ...presetView(state), encounters, checkpoints: checkpointView(state), timedConditions: state.timedConditions??[], hazards: state.hazards??[], hazardDefaults, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
@@ -1274,7 +1275,7 @@ function finishSpell(state, combat, strike) {
   }
   if (result.healing) heal(state, target, result.healing);
   if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
-  if (spell.concentration) actor.concentration = spell.name;
+  if (spell.concentration) { actor.concentration = spell.name; actor.concentrationId = randomUUID(); }
 }
 
 function canReact(combat, actor) {
@@ -1439,6 +1440,7 @@ function startTurn(state, combat, index, round) {
 }
 
 function endCombat(state, mapId) {
+  expireEffects(state,{mapId,end:true});
   setEncounter(state, mapId, null);
   for (const actor of state.actors.filter(actor => actor.mapId === mapId)) {
     delete actor.dodging;
@@ -1449,6 +1451,7 @@ function endCombat(state, mapId) {
 
 function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
   const previous = state.actors.find(actor => actor.id === combat.activeId);
+  if (previous) expireEffects(state,{mapId,actorId:previous.id});
   if (previous?.rage) finishRageTurn(previous);
   if (previous?.bardicInspiration && --previous.bardicInspiration.turnsLeft <= 0) delete previous.bardicInspiration;
   if (previous && combat.initiativeRecovery) combat.initiativeRecovery = combat.initiativeRecovery.filter(id => id !== previous.id);
@@ -1459,6 +1462,7 @@ function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
       round += 1;
     }
     if (canTakeTurn(findActor(state, combat.order[nextIndex].id))) {
+      expireEffects(state,{mapId,rounds:round-combat.round});
       startTurn(state, combat, nextIndex, round);
       return;
     }
@@ -2505,6 +2509,29 @@ const sharedActions = {
 };
 
 const dmActions = {
+  addTimedCondition(state,_session,data){addEffect(state,data,{requireGame,conditions:CONDITIONS,encounterAt});},
+  removeTimedCondition(state,_session,data){requireGame(removeEffect(state,data.effectId),'Condition effect not found.',404);},
+  saveHazard(state,_session,data){
+    const hazard=validateHazard(data,requireGame);const list=state.hazards??=[];
+    const old=list.find(h=>h.id===data.hazardId);
+    requireGame(data.hazardId==null||old,'Hazard not found.',404);
+    requireGame(old||list.length<30,'Maximum 30 saved hazards.',409);
+    if(old)Object.assign(old,hazard);else list.push({...hazard,id:randomUUID()});
+  },
+  deleteHazard(state,_session,data){requireGame(state.hazards?.some(h=>h.id===data.hazardId),'Hazard not found.',404);state.hazards=state.hazards.filter(h=>h.id!==data.hazardId);},
+  applyHazard(state,session,data){
+    const actor=findActor(state,data.actorId);const map=findMap(state,actor.mapId);
+    requireGame(!map.travel?.startedAt&&!encounterAt(state,map.id)?.reaction,'Stop travel and resolve reactions first.',409);
+    requireGame(data.confirm===true,'Confirm environmental damage.',409);
+    const saved=[...hazardDefaults,...(state.hazards??[])].find(h=>h.id===data.hazardId);
+    const h=saved??validateHazard(data,requireGame);
+    const save=h.save?rules.abilityCheck(actor,{ability:h.save.ability,save:true,dc:h.save.dc}):null;
+    const roll=rules.rollDice(h.dice,{label:h.name});const passed=save&&save.total>=h.save.dc;
+    const raw=passed?(h.save.success==='half'?Math.floor(roll.total/2):0):roll.total;
+    const damage=rules.applyDamageDefenses(actor,h.type,raw);
+    const entry=tell(state,actor.name+' suffers '+damage+' '+h.type+' damage from '+h.name+'.','combat',actor.hidden?session.id:null,diceEvent(h.name,{...roll,diceGroups:[...(save?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed':'Environmental damage'}));
+    entry.sightActors=[actor.id];hurt(state,actor,damage,false,actor.hidden?session.id:null);
+  },
   duplicateScene(state,_session,data) {
     const copy = duplicateScene(state,data.mapId,data.name,requireGame);
     tell(state, 'Scene duplicated (' + copy.count + ' map(s)).', 'system', _session.id).dmOnly = true;
@@ -3005,6 +3032,7 @@ const dmActions = {
     interruptShortRest(actor);
     clearInspirationRoll(state, actor.id);
     const hadInspiration = actor.heroicInspiration === true;
+    expireEffects(state,{actorId:actor.id,rest:true});
     rules.longRest(actor);
     if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
     delete actor.temporaryHp;
@@ -3072,6 +3100,7 @@ function performAction(state, session, data) {
   const changed = (dm ? dmActions : sharedActions)[data.type](state, session, data);
   cleanGrapples(state,{distance,incapacitated});
   cleanTavernGames(state,validTavernPair);
+  cleanEffects(state,encounterAt);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll

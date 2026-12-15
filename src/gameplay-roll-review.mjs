@@ -5,7 +5,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { hasBardicInspiration } from '../public/class-features.mjs';
 
 const ACTIONS = new Set(['attack', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
-  'move', 'step', 'fly', 'approachObject', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple']);
+  'move', 'step', 'fly', 'approachObject', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'applyHazard']);
 const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);
 const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGameplayDice === true
