@@ -25,7 +25,10 @@ export function objectUseLabel(object, actor) {
     case 'door': case 'loot':
       return object.locked ? ['Try lock', 'unlock'] : [object.open ? 'Close' : 'Open', 'use'];
     case 'seat':
-      return actor?.seatedAt === object.id ? ['Stand up', 'stand'] : ['Sit', 'use'];
+      if (actor?.seatedAt === object.id && (actor.lyingDown || !definition.sleepSurface)) {
+        return [actor.lyingDown ? 'Get up' : 'Stand up', 'stand'];
+      }
+      return definition.sleepSurface ? ['Lie down', 'lie-down'] : ['Sit', 'use'];
     case 'read': return [definition.verb ?? 'Read', 'use'];
     case 'light': return [object.lit ? 'Extinguish' : 'Light', 'use'];
     case 'lever': return ['Pull lever', 'use'];
@@ -196,6 +199,8 @@ export function renderPropFocus(object, actor, ui, map) {
     ${distance > 5 ? action('Approach', 'object-approach', { icon: 'arrow', variant: 'primary' }) : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
     ${usable && verb ? '<kbd>E</kbd>' : ''}
+    ${usable && definition.sleepSurface && actor.seatedAt !== object.id ? action('Sit', 'object-use', { value: 'use' }) : ''}
+    ${usable && command === 'lie-down' && actor.seatedAt === object.id ? action('Stand up', 'object-use', { value: 'stand' }) : ''}
     ${usable && portable ? action('Pick up', 'object-use', { value: 'take-light', icon: 'bag', disabled: actor.light?.lit }) : ''}
     ${usable && portable?.hood ? action(hooded ? 'Raise hood' : 'Lower hood', 'object-use', { value: hooded ? 'unhood' : 'hood' }) : ''}
     ${usable && portable?.cone ? action('Turn lantern', 'object-use', { value: 'rotate-light' }) : ''}

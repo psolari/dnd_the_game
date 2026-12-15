@@ -18,6 +18,6 @@ export const EMOTE_COOLDOWN_MS = 450;
 const unavailable = ['incapacitated', 'paralyzed', 'petrified', 'prone', 'stunned', 'unconscious'];
 
 export function canEmote(actor, emote) {
-  return Boolean(actor?.hp > 0 && !actor.conditions?.some(condition => unavailable.includes(condition))
+  return Boolean(actor?.hp > 0 && !actor.lyingDown && !actor.conditions?.some(condition => unavailable.includes(condition))
     && (!emote?.ground || (!actor.seatedAt && !isAirborne(actor))));
 }

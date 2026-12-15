@@ -461,11 +461,14 @@ export function actorMesh(mesh, actor, state, flags) {
   const { moving, phase, gait, airborne } = state;
   const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
-  const { action, reaction, seat, emote } = flags;
+  const { action, reaction, seat, emote, sleep } = flags;
   const drink = climbing ? null : flags.drink;
   const x = state.x + (flags.reducedMotion ? 0 : reaction?.offsetX ?? 0);
   const z = state.z + (flags.reducedMotion ? 0 : reaction?.offsetZ ?? 0);
-  const yaw = action?.yaw ?? seat?.yaw ?? state.yaw;
+  const heading = action?.yaw ?? seat?.yaw ?? state.yaw;
+  const recline = sleep?.blend ?? 0;
+  const turn = (sleep?.yaw ?? heading) - heading;
+  const yaw = heading + Math.atan2(Math.sin(turn), Math.cos(turn)) * recline;
   const alive = actor.hp === undefined || actor.hp > 0 || moving || reaction?.showStanding;
   const hit = flags.selected || flags.hovering;
   const amber = [0.93, 0.73, 0.40];
@@ -514,6 +517,14 @@ export function actorMesh(mesh, actor, state, flags) {
   const bodyColor = visual ? color(visual.bodyColor) : null;
   const trimColor = visual ? color(visual.accentColor) : accent;
   const attack = action?.strength ?? 0;
+  // Roll backward around the waist, then settle onto the bedding along its long axis.
+  const bedAngle = recline * Math.PI / 2;
+  const bedCos = Math.cos(bedAngle), bedSin = Math.sin(bedAngle);
+  const hip = .60 * heightScale;
+  const bedScale = sleep ? Math.min(1, sleep.length / (heightScale * 1.26)) : 1;
+  const bedX = mix(x, sleep?.x ?? x, recline);
+  const bedZ = mix(z, sleep?.z ?? z, recline);
+  const bedY = mix(floorHeight + hip, (sleep?.y ?? floorHeight) + .16 * widthScale, recline);
   const stride = Math.sin(phase) * gait * (1 - attack);
   const lift = Math.cos(phase) * gait * (1 - attack);
   const sit = seat?.blend ?? 0;
@@ -548,6 +559,12 @@ export function actorMesh(mesh, actor, state, flags) {
     const altitude = Math.max(.035, (y + bob + rise - upper * crouch) * heightScale - upper * seatDrop);
     const face = oz * Math.cos(fall * 1.48) + altitude * Math.sin(fall * 1.48);
     const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));
+    if (sleep) {
+      const fromHip = normalY - hip;
+      const depth = face * bedCos + fromHip * bedSin * bedScale;
+      const height = fromHip * bedCos - face * bedSin;
+      return [bedX + cosine * ox - sine * depth, bedY + height, bedZ + sine * ox + cosine * depth];
+    }
     return [x + cosine * ox - sine * face, floorHeight + normalY, z + sine * ox + cosine * face];
   };
   const geometry = creatureGeometry(mesh, point);
@@ -562,7 +579,7 @@ export function actorMesh(mesh, actor, state, flags) {
     }
     return {
       ...Object.fromEntries(Object.entries(anchors).map(([key, value]) => [key, point(...value)])),
-      ...creatureBounds(mesh, origin, x, z, floorHeight),
+      ...creatureBounds(mesh, origin, bedX, bedZ, floorHeight),
       ground: [x, floorHeight + .05, z],
     };
   }
@@ -621,8 +638,9 @@ export function actorMesh(mesh, actor, state, flags) {
     const shoulder = [side * .27, .86 * scale, 0];
     const swing = -stride * side * .154;
     const emptyHand = [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
-    const grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19]
+    let grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19]
       : side === 1 ? hand : blendGrip(emptyHand, emote?.left);
+    if (sleep) grip = [mix(grip[0], side * .16, recline), mix(grip[1], .60, recline), mix(grip[2], -.16, recline)];
     const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
     const shoulderWidth = outfit?.shoulder ?? .127;
     pillar(side * .255, .80 * scale, 0, shoulderWidth * .82, shoulderWidth, .13, shoulders, 5, .93);
@@ -667,7 +685,7 @@ export function actorMesh(mesh, actor, state, flags) {
   speciesDetails(mesh, point, { box, pillar, limb }, ancestry, skin, { phase, gait, sit, helmet: headgear });
   if (visual) humanoidDetails(geometry, visual, skin, trimColor, motion, airborne);
 
-  if (actor.shieldId) {
+  if (actor.shieldId && recline < .5) {
     const center = climbing ? [-.075, .73 * scale, .28] : [offHand[0] - .11, offHand[1] + .115, offHand[2] - .090];
     shieldMesh(mesh, point, center, climbing ? Math.PI : .49 + stride * .24, climbing ? -.27 : -.10 + stride * .11, accent);
   }
@@ -678,9 +696,9 @@ export function actorMesh(mesh, actor, state, flags) {
   const direction = [Math.sin(facing) * Math.cos(pitch), Math.sin(pitch), -Math.cos(facing) * Math.cos(pitch)];
   const spellHand = point(...hand);
   if (drink) heldTankard(mesh, point, hand, drink);
-  const weapon = climbing || drink || emote ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
+  const weapon = climbing || drink || emote || recline >= .5 ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }
     : heldWeapon(mesh, humanoidWeapon, hand, direction, (local) => point(...local), { steel, brass, leather });
-  return { ...weapon, ...creatureBounds(mesh, origin, x, z, floorHeight),
+  return { ...weapon, ...creatureBounds(mesh, origin, bedX, bedZ, floorHeight),
     head: headPoint(0, 1.10, -.10), center: point(0, .72, 0), ground: [x, floorHeight + .05, z] };
 }

@@ -1,3 +1,4 @@
+import { clearSeat } from './scene-objects.mjs';
 import { encounterAt, setEncounter } from './encounters.mjs';
 
 function planArrivals(state, map, characters, openSquare) {
@@ -34,7 +35,7 @@ function relocate(actor, mapId, spot) {
   Object.assign(actor, { x: spot.x, y: spot.y, mapId });
   delete actor.altitude;
   delete actor.lastMove;
-  delete actor.seatedAt;
+  clearSeat(actor);
 }
 
 function clearPassages(objects = [], mapId) {
