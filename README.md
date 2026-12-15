@@ -233,6 +233,14 @@ Once the DM decides that characters have finished resting in the story, open **S
 
 Finishing restores Pact Magic slots but not ordinary spell slots. In the character workbench's Journal → Resource counters section, choose Manual (default), Recover one per short rest, or Refill on short rest for each named resource. Configured resources refill on long rests. This supports features with differing recharge rules without guessing from their names. Class-specific actions, conditional recharge rules, Arcane Recovery choices and other class-feature automation remain manual until the relevant class abilities ticket. Long rests reset all spent Hit Dice. Older saves with only a total spent count are migrated in class order without refunding dice; the existing aggregate spent counter remains editable and reconciles the typed pools.
 
+### Heroic Inspiration
+
+The DM can open **Heroic Inspiration → Award Inspiration** to grant a character one use. Characters cannot hold more than one use. A new award for a character already holding Inspiration may be redirected to another active player character who lacks it, or declined. Human characters gain Inspiration on a long rest; an excess award uses the same redirection rules.
+
+After a voluntary dice roll or character sheet check/save, a player with Inspiration can select one die in the Heroic Inspiration panel and confirm the reroll, or keep the original result. The replacement is compulsory, including when lower. Advantage and disadvantage retain their usual selection rule after replacing exactly one die. The chronicle records the corrected total, and a private roll stays private. The opportunity expires when the character takes another action (except chat or resolving an excess award), starts combat, switches characters or takes a long rest. Use the corrected result before the DM adjudicates the check. The original result is informational, not an automated gameplay effect.
+
+This is the initial A03.1 integration. DM-requested, blind/group, automated attack/damage, spell, death save, initiative, healing/Hit Die and other consequential rolls do not yet offer automatic Inspiration rerolls; these require separate pre-resolution integration under A03.2 and A03.3. The DM can still adjudicate these manually with the existing sheet and dice tools. See BACKLOG.md.
+
 ### Resolve combat reactions
 
 An eligible character with Shield prepared and a spell slot gets a **Cast Shield** or **Pass** prompt when an attack hits them or they are targeted by Magic Missile. One melee opportunity attack is offered when a hostile creature leaves a character’s reach. Taking the Disengage action lets a creature leave without triggering that attack.
