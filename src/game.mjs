@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
+import {eligibleReactionResource,refundInterruptedSpell,rebukeDice,rebukeRaw} from './additional-reactions.mjs';
 import { createRollRequestActions, rollRequestView } from './roll-requests.mjs';
 import { createSecretRollActions, markSecretRoll } from './secret-rolls.mjs';
 import { createShortRestActions, shortRestView, interruptShortRest } from './short-rests.mjs';
@@ -1319,8 +1320,7 @@ function canReact(combat, actor) {
 
 // Persisted reaction transactions. Candidates are rechecked at decision time.
 function eligibleReactionSpell(state,combat,actor,source,kind) {
-  if(!combat||!actor||!source||actor.mapId!==source.mapId||!canReact(combat,actor)
-    ||(combat.activeId===actor.id&&combat.spellSlotSpent)||!rules.canCastSpell(actor,kind))return false;
+  if(!eligibleReactionResource(combat,actor,source,kind,canReact,rules.canCastSpell))return false;
   if(actor.id===source.id)return kind==='feather-fall';
   if(actor.conditions?.includes('blinded')||(source.hidden&&actor.kind==='player'))return false;
   const map=findMap(state,actor.mapId);
@@ -1360,10 +1360,6 @@ function resumeCast(state,combat,strike){
   if((hit||spell.id==='magic-missile'&&!combat?.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
   finishSpell(state,combat,strike);
 }
-function refundInterruptedSpell(actor,prepared){
-  if(prepared.pact)actor.pactMagic.current+=1;
-  else if(prepared.slot>0)actor.slots[prepared.slot]+=1;
-}
 function reactionLog(state,source,target,message,dice){
   const entry=tell(state,message,'magic',null,dice);
   entry.mapId=source.mapId;entry.sightActors=[...new Set([source.id,target.id])];
@@ -1398,10 +1394,10 @@ function resolveExtraReaction(state,combat,session,data,reaction,responder){
       }
       reactionLog(state,responder,source,responder.name+' casts Counterspell: '+(stop?'spell interrupted; original slot not spent.':'caster succeeds; spell continues.'),diceEvent('Counterspell · Constitution save',check,{summary:'DC '+prepared.saveDc+' · '+(stop?'Interrupted':'Resisted')}));
     }else if(kind==='hellish-rebuke'){
-      const check=source.conditions?.some(c=>['paralyzed','petrified','stunned','unconscious'].includes(c))?null:rules.abilityCheck(source,{ability:'dex',save:true,dc:prepared.saveDc});
-      const roll=rules.rollDice((prepared.slot+1)+'d10',{label:'Hellish Rebuke',roller:responder});
+      const check=source.conditions?.some(c=>['paralyzed','petrified','stunned','unconscious'].includes(c))?null:rules.abilityCheck(source,{ability:'dex',save:true,dc:prepared.saveDc,advantage:source.conditions?.includes('restrained')?'disadvantage':'normal'});
+      const roll=rules.rollDice(rebukeDice(prepared.slot),{label:'Hellish Rebuke',roller:responder});
       const passed=check&&check.total>=prepared.saveDc;
-      const damage=rules.applyDamageDefenses(source,'fire',passed?Math.floor(roll.total/2):roll.total);
+      const damage=rules.applyDamageDefenses(source,'fire',rebukeRaw(roll.total,passed),true);
       reactionLog(state,responder,source,responder.name+' casts Hellish Rebuke: '+damage+' fire damage.',diceEvent('Hellish Rebuke',{...roll,diceGroups:[...(check?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed · half damage':'Save failed'}));
       hurt(state,source,damage,false,responder.hidden||source.hidden?session.id:null);
     }else{
