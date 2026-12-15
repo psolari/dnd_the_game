@@ -2834,7 +2834,9 @@ const dmActions = {
     const name = data.name?.trim() ? text(data.name, 48, 'a creature name') : undefined;
     const color = /^#[0-9a-f]{6}$/i.test(data.color) ? data.color : creatureTokenColor(data.kind);
     const creatureAppearance = data.creatureAppearance === undefined ? undefined : readCreatureAppearance(data.creatureAppearance);
+    requireGame(data.notes === undefined || (typeof data.notes === 'string' && data.notes.length <= 1500), 'Keep creature notes to 1,500 characters.');
     const placement = { mapId: map.id, x, y, kind: data.kind, hidden: Boolean(data.hidden), color,
+      ...(data.notes === undefined ? {} : { notes: data.notes.trim() }),
       ...(creatureAppearance ? { creatureAppearance } : {}) };
     const actor = data.statBlock === undefined ? makePlacement({ ...placement, monsterId, name })
       : { ...makeCustomCreature(data.statBlock, { templateId: data.monsterId, name }), ...placement, id: randomUUID() };

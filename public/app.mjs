@@ -8,6 +8,7 @@ import { createEncounterCalculator } from './encounter-calculator-panel.mjs';
 import { createDmScreen } from './dm-screen.mjs';
 import { createClassFeaturePanel } from './class-feature-panel.mjs';
 import { createGrapplePanel } from './grapple-panel.mjs';
+import { createPreparationPanel, createTurnNotification } from './dm-preparation-panel.mjs';
 import { carryWeaponId } from './weapon-carry.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
@@ -52,6 +53,9 @@ const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
 const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
+const preparationPanel = createPreparationPanel($('#dm-preparation-panel'), { run, confirmAction });
+const turnNotification = createTurnNotification($('#turn-notifications'));
+$('#game-pause').addEventListener('click',()=>run('setGamePause',{paused:!view?.gamePaused}));
 const dmScreen = createDmScreen($('#dm-screen'), $('#open-dm-screen'), { run, navigate: navigateDmTool, openJournalEntry: id => journalPanel.showEntry(id) });
 const playerPrivateRoll = () => view?.role === 'player' && !$('#player-roll-controls').hidden && $('#player-roll-mode').checked;
 const workbenchDialog = $('#character-workbench');
@@ -368,6 +372,7 @@ function connectEvents() {
 
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
+  if (view?.role==='player' && view.gamePaused && type!=='chat') { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
   const submit = form && $('button[type="submit"]', form);
@@ -1143,6 +1148,8 @@ function renderMapControls(combatAnimations = []) {
 function navigateDmTool(key, dc) {
   if (!isDM() || isVisionPreview()) return;
   if (key === 'journal') return journalPanel.show();
+  if (['npc','copy','recap'].includes(key)) return preparationPanel.open(key);
+  if (key === 'pause') { $('#game-pause').focus(); return; }
   if (key === 'sound') { $('#open-sound').click(); return; }
   if (key === 'combat') {
     const control = $('#mode-switch');
@@ -1183,6 +1190,11 @@ function render(combatAnimations = []) {
   $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
   $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : editing || preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview' : editing ? 'Map editor'
     : travelling ? 'Travelling' : preparing ? 'DM preparation' : view?.gameplayReview?.waiting ? 'Dice decision pending' : combat?.reaction ? 'Reaction pending' : combat ? 'Turn based' : 'Free roam'}</span>`;
+  $('#game-pause').hidden = !isDM() || preview;
+  $('#game-pause').textContent = view?.gamePaused ? 'Resume game' : 'Pause game';
+  $('#game-paused-banner').hidden = !view?.gamePaused;
+  turnNotification.update(view,notice);
+  preparationPanel.update(view,map);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
   $('#mode-switch').innerHTML = `${icon(combat ? 'compass' : 'swords')}<span>${combat ? 'End encounter' : 'Start encounter'}</span>`;
@@ -1330,6 +1342,8 @@ function leave() {
   dmScreen.reset();
   classFeaturePanel.update(null);
   grapplePanel.update(null);
+  preparationPanel.reset();
+  turnNotification.reset();
   playerCamera = 'follow';
   preparedSpell = null;
   spellQuery = '';
