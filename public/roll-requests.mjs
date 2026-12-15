@@ -12,6 +12,8 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     + '<option value="advantage">Advantage</option><option value="disadvantage">Disadvantage</option></select></label>'
     + '<label class="field"><span>DC (optional)</span><input name="dc" type="number" min="1" max="40" step="1"></label>'
     + '<label class="roll-request-checkbox"><input type="checkbox" name="privateDc" checked> Keep DC and outcome private</label>'
+    + '<label class="roll-request-checkbox" data-group-check><input type="checkbox" name="groupCheck"> Calculate group ability check (half or more succeed)</label>'
+    + '<p class="empty" data-group-help>Select at least two players and enter a DC to calculate a collective outcome.</p>'
     + '<label class="field"><span>Result visibility</span><select name="secretResult"><option value="shared">DM and rolling player</option><option value="blind">DM only (blind roll)</option></select></label>'
     + '<p class="empty">Other players never receive private requested results. Custom dice use normal rolls.</p>'
     + '<button class="button compact" type="submit">Send request</button><p class="form-feedback" data-form-feedback role="status"></p></form></details>'
@@ -64,6 +66,11 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     input('notation').required = custom;
     if (custom) input('advantage').value = 'normal';
     input('advantage').disabled = custom;
+    const eligible = kind === 'skill' || kind === 'ability';
+    find('[data-group-check]').hidden = !eligible;
+    find('[data-group-help]').hidden = !eligible;
+    input('groupCheck').disabled = !eligible;
+    if (!eligible) input('groupCheck').checked = false;
   }
 
   function updateRecipients(view) {
@@ -97,7 +104,9 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     const kind = input('kind').value;
     const value = input('selection').value;
     const dc = input('dc').value;
-    const payload = { actorIds, kind, advantage: input('advantage').value, privateDc: input('privateDc').checked, secretResult: input('secretResult').value === 'blind',
+    const groupCheck = !input('groupCheck').disabled && input('groupCheck').checked;
+    if (groupCheck && (actorIds.length < 2 || dc === '')) { feedback.textContent = 'A group ability check needs at least two characters and a DC.'; return; }
+    const payload = { actorIds, kind, advantage: input('advantage').value, privateDc: input('privateDc').checked, secretResult: input('secretResult').value === 'blind', groupCheck,
       ...(dc !== '' ? { dc: Number(dc) } : {}),
       ...(kind === 'dice' ? { notation: input('notation').value } : kind === 'skill' ? { skill: value } : { ability: value }),
     };
@@ -107,78 +116,153 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     } finally { sending = false; }
   });
 
+  // A batch occupies one history row, so its individual results stay together.
+  function requestUnits(requests, isDM) {
+    const units = new Map();
+    for (const request of requests) {
+      const group = isDM ? request.group : null;
+      const key = group ? 'group:' + group.id : 'roll:' + request.id;
+      if (!units.has(key)) units.set(key, { group, requests: [] });
+      units.get(key).requests.push(request);
+    }
+    return [...units.values()];
+  }
+
+  function groupContainer(unit) {
+    const group = unit.group;
+    const card = el('div', null, 'roll-request-card roll-group-card');
+    card.append(el('strong', (group.groupCheck ? 'Group check · ' : 'Group request · ') + unit.requests[0].label));
+    card.append(el('p', group.resolved + '/' + group.total + ' rolled'
+      + (group.pending ? ' · ' + group.pending + ' pending' : '')
+      + (group.cancelled ? ' · ' + group.cancelled + ' cancelled' : ''), 'empty'));
+    if (group.groupCheck) {
+      card.append(el('p', group.passed + ' successful · ' + group.required + ' needed', 'empty'));
+    }
+    if (!group.pending) {
+      const outcome = group.outcome ? 'Group ' + group.outcome + (group.override ? ' (DM decision)' : ' (automatic)') : 'Awaiting DM decision';
+      card.append(el('p', outcome, 'roll-request-result'));
+      if (group.sharedOutcome) card.append(el('p', 'Shared with participants: ' + group.sharedOutcome, 'empty'));
+      const controls = el('div', null, 'roll-group-actions');
+      function action(label, type, payload, confirmation = false) {
+        const button = el('button', label, 'button ghost compact');
+        button.type = 'button';
+        button.dataset.groupId = group.id;
+        button.disabled = busy.has(group.id);
+        button.addEventListener('click', async () => {
+          if (busy.has(group.id)) return;
+          busy.add(group.id);
+          for (const candidate of root.querySelectorAll('button')) {
+            if (candidate.dataset.groupId === group.id) candidate.disabled = true;
+          }
+          try {
+            if (!confirmation || await confirmAction('Share group outcome?', 'Share', 'Only selected participants receive the collective result. Their individual dice and private DCs remain hidden.')) {
+              await run(type, { groupId: group.id, ...payload });
+            }
+          } finally {
+            busy.delete(group.id);
+            listSnapshot = null;
+            for (const candidate of root.querySelectorAll('button')) {
+              if (candidate.dataset.groupId === group.id) candidate.disabled = false;
+            }
+          }
+        });
+        controls.append(button);
+      }
+      action('Set success', 'adjudicateGroupRoll', { outcome: 'success' });
+      action('Set failure', 'adjudicateGroupRoll', { outcome: 'failure' });
+      if (group.override) action(group.automatic ? 'Use automatic result' : 'Clear decision', 'adjudicateGroupRoll', { outcome: 'automatic' });
+      if (group.outcome && group.sharedOutcome !== group.outcome) action('Share outcome', 'shareGroupRoll', {}, true);
+      card.append(controls);
+    }
+    const members = el('div', null, 'roll-group-members');
+    card.append(members);
+    return { card, members };
+  }
+
   function renderList(requests, isDM) {
-    const pending = requests.filter(request => request.status === 'pending');
-    const recent = requests.filter(request => request.status !== 'pending').slice(-(isDM ? 12 : 5)).reverse();
-    const signature = JSON.stringify([isDM, pending, recent]);
+    const units = requestUnits(requests, isDM);
+    const active = units.filter(unit => unit.requests.some(request => request.status === 'pending'));
+    const recent = units.filter(unit => unit.requests.every(request => request.status !== 'pending')).slice(-(isDM ? 12 : 5)).reverse();
+    const pendingCount = requests.filter(request => request.status === 'pending').length;
+    const signature = JSON.stringify([isDM, active, recent]);
     if (signature === listSnapshot) return;
     listSnapshot = signature;
     list.replaceChildren();
     historyList.replaceChildren();
     history.hidden = !isDM;
     historyCount.textContent = recent.length ? recent.length + ' recent' : '';
-    find('[data-count]').textContent = pending.length ? pending.length + ' pending' : '';
-    if (isDM && !pending.length) list.append(el('p', 'No pending roll requests.', 'empty'));
+    find('[data-count]').textContent = pendingCount ? pendingCount + ' pending' : '';
+    if (isDM && !active.length) list.append(el('p', 'No pending roll requests.', 'empty'));
     if (isDM && !recent.length) historyList.append(el('p', 'No completed or cancelled requests.', 'empty'));
-    if (!isDM && !pending.length && !recent.length) list.append(el('p', 'No roll requests.', 'empty'));
-    for (const request of [...pending, ...recent]) {
-      const card = el('div', null, 'roll-request-card');
-      card.append(el('strong', (isDM ? request.actorName + ' · ' : '') + request.label));
-      const mode = request.advantage === 'advantage' ? 'Advantage'
-        : request.advantage === 'disadvantage' ? 'Disadvantage' : 'Normal';
-      card.append(el('p', mode + (request.dc != null ? ' · DC ' + request.dc : ''), 'empty'));
-      if (request.secretResult) card.append(el('p', request.resultRevealed ? 'Blind result revealed to rolling player.' : 'Blind roll · DM only', 'empty'));
-      if (request.status === 'resolved') {
-        const result = request.result;
-        if (result) {
-          const outcome = result.passed === undefined ? '' : result.passed ? ' · Success' : ' · Failure';
-          card.append(el('p', 'Result: ' + result.total + outcome, 'roll-request-result'));
-        } else {
-          card.append(el('p', 'Rolled. Waiting for the DM to share the result.', 'empty'));
-        }
-        if (isDM && request.secretResult && !request.resultRevealed) {
-          const button = el('button', 'Reveal to rolling player', 'button ghost compact');
-          button.type = 'button';
-          button.dataset.requestId = request.id;
-          button.disabled = busy.has(request.id);
-          button.addEventListener('click', async () => {
-            if (busy.has(request.id)) return;
-            busy.add(request.id);
-            button.disabled = true;
-            try {
-              if (await confirmAction('Reveal blind roll?', 'Reveal', 'The original rolling player will receive the recorded result. Private DCs stay hidden.')) {
-                await run('revealRequestedRoll', { requestId: request.id });
-              }
-            } finally {
-              busy.delete(request.id);
-              button.disabled = false;
-              listSnapshot = null;
-              for (const candidate of root.querySelectorAll('button')) {
-                if (candidate.dataset.requestId === request.id) candidate.disabled = false;
-              }
-            }
-          });
-          card.append(button);
-        }
-      } else if (request.status === 'cancelled') {
-        card.append(el('p', 'Cancelled by the DM.', 'empty'));
-      } else {
-        if (!request.available) card.append(el('p', 'Character is not currently in play.', 'empty'));
-        if (isDM || request.available) {
-          const button = el('button', isDM ? 'Cancel request' : 'Roll now', 'button compact' + (isDM ? ' ghost' : ''));
-          button.type = 'button';
-          button.disabled = busy.has(request.id);
-          button.addEventListener('click', async () => {
-            if (busy.has(request.id)) return;
-            busy.add(request.id);
-            button.disabled = true;
-            try { await run(isDM ? 'cancelRollRequest' : 'answerRollRequest', { requestId: request.id }); }
-            finally { busy.delete(request.id); button.disabled = false; }
-          });
-          card.append(button);
-        }
+    if (!isDM && !active.length && !recent.length) list.append(el('p', 'No roll requests.', 'empty'));
+    for (const unit of [...active, ...recent]) {
+      const target = isDM && unit.requests.every(request => request.status !== 'pending') ? historyList : list;
+      let destination = target;
+      if (unit.group) {
+        const { card, members } = groupContainer(unit);
+        target.append(card);
+        destination = members;
       }
-      (isDM && request.status !== 'pending' ? historyList : list).append(card);
+      for (const request of unit.requests) {
+        const card = el('div', null, 'roll-request-card');
+        card.append(el('strong', (isDM ? request.actorName + ' · ' : '') + request.label));
+        const mode = request.advantage === 'advantage' ? 'Advantage'
+          : request.advantage === 'disadvantage' ? 'Disadvantage' : 'Normal';
+        card.append(el('p', mode + (request.dc != null ? ' · DC ' + request.dc : ''), 'empty'));
+        if (!isDM && request.groupRequest) card.append(el('p', request.groupOutcome ? 'Group outcome: ' + request.groupOutcome : 'Part of a group request', 'empty'));
+        if (request.secretResult) card.append(el('p', request.resultRevealed ? 'Blind result revealed to rolling player.' : 'Blind roll · DM only', 'empty'));
+        if (request.status === 'resolved') {
+          const result = request.result;
+          if (result) {
+            const outcome = result.passed === undefined ? '' : result.passed ? ' · Success' : ' · Failure';
+            card.append(el('p', 'Result: ' + result.total + outcome, 'roll-request-result'));
+          } else {
+            card.append(el('p', 'Rolled. Waiting for the DM to share the result.', 'empty'));
+          }
+          if (isDM && request.secretResult && !request.resultRevealed) {
+            const button = el('button', 'Reveal to rolling player', 'button ghost compact');
+            button.type = 'button';
+            button.dataset.requestId = request.id;
+            button.disabled = busy.has(request.id);
+            button.addEventListener('click', async () => {
+              if (busy.has(request.id)) return;
+              busy.add(request.id);
+              button.disabled = true;
+              try {
+                if (await confirmAction('Reveal blind roll?', 'Reveal', 'The original rolling player will receive the recorded result. Private DCs stay hidden.')) {
+                  await run('revealRequestedRoll', { requestId: request.id });
+                }
+              } finally {
+                busy.delete(request.id);
+                button.disabled = false;
+                listSnapshot = null;
+                for (const candidate of root.querySelectorAll('button')) {
+                  if (candidate.dataset.requestId === request.id) candidate.disabled = false;
+                }
+              }
+            });
+            card.append(button);
+          }
+        } else if (request.status === 'cancelled') {
+          card.append(el('p', 'Cancelled by the DM.', 'empty'));
+        } else {
+          if (!request.available) card.append(el('p', 'Character is not currently in play.', 'empty'));
+          if (isDM || request.available) {
+            const button = el('button', isDM ? 'Cancel request' : 'Roll now', 'button compact' + (isDM ? ' ghost' : ''));
+            button.type = 'button';
+            button.disabled = busy.has(request.id);
+            button.addEventListener('click', async () => {
+              if (busy.has(request.id)) return;
+              busy.add(request.id);
+              button.disabled = true;
+              try { await run(isDM ? 'cancelRollRequest' : 'answerRollRequest', { requestId: request.id }); }
+              finally { busy.delete(request.id); button.disabled = false; }
+            });
+            card.append(button);
+          }
+        }
+        destination.append(card);
+      }
     }
   }
 
