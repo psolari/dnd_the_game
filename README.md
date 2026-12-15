@@ -253,6 +253,8 @@ To position a playing layer, expand **Scene-wide** under that layer in the scene
 
 Use a **Bell** from a character's inventory to ring it at that character's position. It follows the listener's Ambience level and the scene's visibility settings.
 
+Walls, closed doors, and solid floors in the sound's path make positional audio quieter and less bright. Door changes fade in smoothly while the track keeps playing. Each map and each separately played floor has its own mix. Scene-wide layers and weather play without muffling. Player vision still controls which sources a player can hear.
+
 Rain plays rainfall automatically. Thunderstorms add occasional thunder cracks, and snow brings in wind. Weather intensity changes their level. The DM can switch **Weather audio** off for an individual scene.
 
 Players click **Enable sound** once per browser tab, then can use **Overall**, **Ambience**, **Music**, and **Mute** to adjust their own mix. These preferences are saved in their browser.

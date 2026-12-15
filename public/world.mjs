@@ -918,7 +918,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const z = map.height / 2 + panZ;
       point = { x, y: elevationAt(map, Math.floor(x), Math.floor(z)) + .6, z };
     }
-    onAudioListener?.(point && { ...point, mapId: map.id, rightX: rightX / length, rightZ: rightZ / length });
+    onAudioListener?.(point && { ...point, mapId: map.id, rightX: rightX / length, rightZ: rightZ / length },
+      scenery, scenery ? TRAVEL_PADDING - routeShift : 0);
   }
 
   function panOverhead(now) {
