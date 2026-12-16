@@ -414,7 +414,13 @@ An attached emitter follows the prop when it moves. Hidden props and **DM only**
 
 In **Spells**, choose **Cast** and select a slot if needed. For **Fireball**, **Shatter**, and **Acid Splash**, click the tile where you want the sphere centered. For **Burning Hands**, **Cone of Cold**, **Lightning Bolt**, and **Thunderwave**, click a tile beyond the caster to aim from their space. The preview shows range, placement, and visible creatures in the area, with friendly creatures marked in gold. Choose **Confirm cast** to roll and spend the slot. Click a different tile to adjust the preview, or press **Esc** to cancel.
 
-The game checks tile centers on the 5-foot grid, including every occupied square of larger creatures and the altitude of flying creatures. Solid terrain, closed doors, and ceilings can block the effect. Unseen creatures can still be affected. The player preview and log show only results that character is allowed to see. A DM can open a caster’s spell sheet and use **Override affected creatures** to edit the final list before confirming. **Thunderwave** pushes creatures that fail their save up to 10 feet, stopping at an obstruction. Secondary effects on scenery and persistent spell areas are resolved at the table.
+The game checks tile centers on the 5-foot grid, including every occupied square of larger creatures and the altitude of flying creatures. Solid terrain, closed doors, and ceilings can block the effect. Unseen creatures can still be affected. The player preview and log show only results that character is allowed to see. For instant area spells, the DM can open the caster’s spell sheet and use **Override affected creatures** to edit the final list before confirming. **Thunderwave** pushes creatures that fail their save up to 10 feet, stopping at an obstruction.
+
+### Persistent Grease
+
+Prepare **Grease** from **Spells**, choose the northwest tile of its 10-foot square on a static map, then confirm the preview. The slick tiles remain visible on the board and count as difficult terrain. Grounded creatures roll Dexterity saves when the grease appears under them, when they enter it, and when they end a combat turn in it. A failed save applies Prone. Movement previews include the terrain cost. If a creature falls mid-route, its remaining movement uses the crawling cost.
+
+Grease lasts one minute and uses no concentration. During combat it counts down ten rounds from the caster’s initiative. If the caster is out of the encounter, it counts down at round boundaries. In free roam, the DM can use **DM Screen → Session → Active spell areas** to advance an effect one round as story time passes or end it immediately. The DM can also end it during combat. Active areas survive reloads and reconnects. **Web**, **Darkness**, **Fog Cloud**, **Wall of Fire**, **Spirit Guardians**, and scenery effects still use DM adjudication.
 
 ## Rules coverage
 

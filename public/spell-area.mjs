@@ -4,6 +4,10 @@ import { elevationAt } from './map-geometry.mjs';
 
 const EPSILON = 1e-6;
 const closedTiles = new Set(['wall', 'tree', 'void', 'unseen']);
+const noSurface = new Set([...closedTiles, 'water', 'pit', 'lava']);
+
+export const isAreaSpell = spell => spell?.type === 'area-save' || spell?.type === 'persistent-area';
+export const hasSpellSurface = (map, x, y) => Boolean(map.tiles[y]?.[x] && !noSurface.has(map.tiles[y][x]));
 
 export function spellFootprint(map, caster, spell, { x, y }) {
   const tile = map.tiles[y]?.[x];
@@ -16,6 +20,12 @@ export function spellFootprint(map, caster, spell, { x, y }) {
     const height = elevationAt(map, x, y);
     const distance = 5 * Math.max(0, caster.x - x, x - caster.x - span + 1,
       caster.y - y, y - caster.y - span + 1, Math.abs(level - height));
+    if (type === 'square') {
+      if (!hasSpellSurface(map, x, y) || x + length > map.width || y + length > map.height) return;
+      const contains = (tx, ty, floor) => tx >= x && ty >= y && tx < x + length && ty < y + length
+        && floor === height && hasSpellSurface(map, tx, ty);
+      return { range: spell.range, distance, origin: { x, y }, contains, minX: x, maxX: x + length - 1, minY: y, maxY: y + length - 1 };
+    }
     const contains = (tx, ty, floor) => Math.hypot(tx - x, ty - y, floor - height) <= length + EPSILON;
     return { range: spell.range, distance, origin: { x, y }, contains, minX: x - length, maxX: x + length, minY: y - length, maxY: y + length };
   }

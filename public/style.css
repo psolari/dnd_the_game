@@ -221,6 +221,7 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
   to { transform: scale(2.35, 1.2); opacity: .18; }
 }
 #drunk-status { color: var(--gold-light); }
+#spell-area-status { color: #e0e3a7; border-color: #747d49; background: #272d1cee; }
 #world[data-lighting="dusk"] { background: radial-gradient(ellipse at 50% 18%, #514b45, #252836 69%, #191c2a); }
 #world[data-lighting="night"] { background: radial-gradient(ellipse at 50% 16%, #283141, #131b28 70%, #0e141b); }
 #roof-switch[aria-pressed="true"] { color: #cfbaff; border-color: #9880b8; }

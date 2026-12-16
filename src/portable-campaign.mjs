@@ -1,5 +1,5 @@
 export function portableState(state){
-  const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
+  const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
   const s=JSON.parse(JSON.stringify(Object.fromEntries(keys.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]))));
   s.playerAccounts=Object.fromEntries(Object.entries(s.playerAccounts??{}).map(([id,a])=>[id,{id:a.id,role:a.role,name:a.name,characterId:a.characterId??null,inactiveCharacters:a.inactiveCharacters??[],...(a.removed?{removed:true}:{})}]));
   return s;
@@ -22,7 +22,7 @@ export function validatePortableState(s,tiles,check){
     else for(const [k,x] of Object.entries(v)){check(!['__proto__','constructor','prototype'].includes(k)&&k.length<=200,'Unsafe campaign key.');walk(x,depth+1);}
   }
   check(obj(s),'Missing campaign.');walk(s,0);
-  const allowed=new Set(['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary']);
+  const allowed=new Set(['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary']);
   check(Object.keys(s).every(k=>allowed.has(k)),'Unrecognised or private campaign field.');
   check(s.version===1&&name(s.name,120)&&[undefined,1].includes(s.creatureSpaceVersion),'Unsupported save version or invalid name.');
   check(arr(s.maps,24)&&s.maps.length>0,'Invalid scenes.');
@@ -59,6 +59,16 @@ export function validatePortableState(s,tiles,check){
   check(seen.size<=1500&&[...active].every(x=>owned.has(x)),'Invalid or unowned player character.');
   for(const key of ['log','journal','rollRequests','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','musicLibrary'])if(s[key]!==undefined)check(arr(s[key],key==='musicLibrary'?64:5000),'Invalid '+key);
   check(!(s.rollRequests??[]).some(r=>r?.review),'Resolve roll reviews first.');
+  check(s.spellAreas === undefined || arr(s.spellAreas, 128), 'Invalid spell areas.');
+  const areas = new Set();
+  for (const area of s.spellAreas ?? []) {
+    const map = maps.get(area?.mapId);
+    check(obj(area) && id(area.id) && !areas.has(area.id) && map && !map.travel && id(area.sourceId)
+      && area.spellId === 'grease' && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= 10
+      && Number.isFinite(area.saveDc) && arr(area.cells, 4) && area.cells.length > 0
+      && area.cells.every(cell => point(map, cell) && Number.isInteger(cell.elevation)), 'Invalid spell area.');
+    areas.add(area.id);
+  }
   const tracks=new Set();
   for(const t of s.musicLibrary??[]){
     check(obj(t)&&typeof t.id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(t.id)&&!tracks.has(t.id)&&name(t.name,80)&&['.mp3','.ogg','.opus','.wav','.m4a','.flac'].includes(t.extension)&&Object.keys(t).every(k=>['id','name','extension'].includes(k)),'Invalid music metadata.');
