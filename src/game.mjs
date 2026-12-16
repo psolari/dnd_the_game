@@ -38,7 +38,7 @@ import { clearStairLink, stairArrival, storeyActions } from './storey-maps.mjs';
 import { projectStoreyExterior } from './storey-exteriors.mjs';
 import { encounterAt, setEncounter } from './encounters.mjs';
 import { captureJournalReading, journalActions, journalView } from './campaign-journal.mjs';
-import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } from './player-accounts.mjs';
+import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers, pendingPlayerRequestNamed } from './player-accounts.mjs';
 import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
 import { soundEmitterActions } from './sound-emitters.mjs';
 import { canBeAffected, planSpellArea } from './spell-area.mjs';
@@ -175,6 +175,20 @@ function findPlayerAccount(state, id) {
   const accounts = state.playerAccounts ?? {};
   requireGame(typeof id === 'string' && Object.hasOwn(accounts, id), 'That player account is unavailable.', 404);
   return accounts[id];
+}
+
+// HTTP join calls this before creating any authenticated browser session.
+export function requestPlayerAccess(state, name, confirm = false) {
+  const displayName = playerName(name);
+  const account = playerAccountNamed(state, displayName);
+  requireGame(!account?.removed, 'The Dungeon Master removed this player account.', 403);
+  if (account) return { status: 'approved' };
+  if (pendingPlayerRequestNamed(state, displayName)) return { status: 'pending' };
+  if (confirm !== true) return { status: 'account-required' };
+  const requests = state.playerAccountRequests ??= [];
+  requireGame(requests.length < 128, 'Too many pending account requests. Ask the Dungeon Master to review them.', 409);
+  requests.push({ id: randomUUID(), name: displayName, requestedAt: Date.now() });
+  return { status: 'pending', changed: true };
 }
 
 export function register(state, role, name) {
@@ -414,6 +428,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     } : {}),
     ...(preview ? { previewActorId: preview.id } : {}),
     ...(full ? {
+      pendingAccountRequests: (state.playerAccountRequests ?? []).length,
       ...presetView(state), encounters, checkpoints: checkpointView(state), triggerQueue:state.triggerQueue??[], timedConditions: state.timedConditions??[], hazards: state.hazards??[], hazardDefaults, recapHistory: recapHistory(state), musicLibrary: musicLibraryView(state), mapEditHistory: mapEditHistoryView(state),
       outOfPlay: (state.outOfPlay ?? []).map(({ id, name, mapId, color }) => ({
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
@@ -3533,6 +3548,33 @@ const dmActions = {
     const existing = playerAccountNamed(state, name);
     requireGame(!existing, existing?.removed ? 'Restore the removed account to reuse this name.' : 'A player account already uses that name.', 409);
     newSeat(state, 'player', name);
+    const pending = pendingPlayerRequestNamed(state, name);
+    if (pending) state.playerAccountRequests = state.playerAccountRequests.filter(request => request.id !== pending.id);
+  },
+
+  approvePlayerRequest(state, _session, data) {
+    const request = (state.playerAccountRequests ?? []).find(row => row.id === data.requestId);
+    requireGame(request, 'That request is no longer pending.', 404);
+    requireGame(!playerAccountNamed(state, request.name), 'An account already uses that name.', 409);
+    newSeat(state, 'player', request.name);
+    state.playerAccountRequests = state.playerAccountRequests.filter(row => row.id !== request.id);
+  },
+
+  rejectPlayerRequest(state, _session, data) {
+    requireGame((state.playerAccountRequests ?? []).some(row => row.id === data.requestId), 'That request is no longer pending.', 404);
+    state.playerAccountRequests = state.playerAccountRequests.filter(row => row.id !== data.requestId);
+  },
+
+  deletePlayerAccount(state, _session, data) {
+    const account = findPlayerAccount(state, data.accountId);
+    requireGame(account.removed, 'Remove this account before permanently deleting it.', 409);
+    requireGame(data.confirm === true, 'Explicitly confirm permanent account deletion.', 409);
+    const ids = new Set([account.characterId, ...(account.inactiveCharacters ?? []).map(actor => actor.id)].filter(Boolean));
+    requireGame(!state.actors.some(actor => ids.has(actor.id)), 'Take the player out of play before deleting the account.', 409);
+    revokePlayerBrowsers(state, account.id);
+    state.outOfPlay = (state.outOfPlay ?? []).filter(actor => !ids.has(actor.id));
+    for (const actor of state.actors) if (ids.has(actor.companionOwnerId)) delete actor.companionOwnerId;
+    delete state.playerAccounts[account.id];
   },
 
   removePlayerAccount(state, _session, data) {

@@ -52,6 +52,8 @@ async function startServer(saveFile) {
   }
 }
 
+// Legacy gameplay scenarios use already-approved players; approval itself is tested through raw requests below.
+const testDmTokens = new Map();
 function api(base, token) {
   async function request(path, body, expected = [200]) {
     const method = body === undefined ? 'GET' : 'POST';
@@ -74,7 +76,18 @@ function api(base, token) {
     request,
     action: (type, payload, expected) => request('/api/action', { type, ...payload }, expected),
     state: () => request('/api/state'),
-    join: (role, name, code, expected = [200, 201]) => request('/api/join', { role, name, code }, expected),
+    join: async (role, name, code, expected = [200, 201]) => {
+      const result = await request('/api/join', { role, name, code }, expected);
+      if (role === 'dm' && result.token) testDmTokens.set(base, result.token);
+      if (role !== 'player' || result.status !== 'account-required') return result;
+      let dmToken = testDmTokens.get(base);
+      if (!dmToken) {
+        dmToken = (await request('/api/join', { role: 'dm', name: 'Test account approver', code: dmCode })).token;
+        testDmTokens.set(base, dmToken);
+      }
+      await api(base, dmToken).request('/api/admin/accounts', { type: 'createPlayerAccount', name });
+      return request('/api/join', { role, name, code }, expected);
+    },
   };
 }
 
@@ -1191,4 +1204,69 @@ test('secret dice and blind requests are filtered from HTTP and SSE until explic
   assert.equal(last.log.at(-1).dice.summary, undefined);
   assert(!(await other.state()).log.some(entry => entry.id === last.log.at(-1).id));
   await dm.action('revealRequestedRoll', { requestId: request.id }, [409]);
+});
+
+
+test('new names require explicit request and DM approval; removed accounts can be permanently deleted', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-account-approval-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => { await server.stop(); await rm(directory, { recursive: true, force: true }); });
+  const path = '/api/admin/accounts';
+  let anon = api(server.base);
+  const dmToken = (await anon.join('dm', 'Guide', dmCode)).token;
+  let dm = api(server.base, dmToken);
+  const joinRaw = (name, requestAccount = false, code = playerCode, expected = [200]) =>
+    anon.request('/api/join', { role: 'player', name, code, requestAccount }, expected);
+  await joinRaw('Denied', true, 'wrong-code', [401]);
+  assert.deepEqual(await joinRaw('  Alex  '), { status: 'account-required' });
+  assert.deepEqual((await dm.request(path)).pendingRequests, []);
+  assert.deepEqual(await joinRaw('Alex', true), { status: 'pending' });
+  assert.deepEqual(await joinRaw(' ALEX ', true), { status: 'pending' });
+  assert.deepEqual(await joinRaw('alex'), { status: 'pending' });
+  const pending = (await dm.request(path)).pendingRequests;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].name, 'Alex');
+  assert.equal((await dm.state()).pendingAccountRequests, 1);
+  assert.deepEqual((await dm.request(path)).accounts, []);
+  await anon.request(path, { type: 'approvePlayerRequest', requestId: pending[0].id }, [401]);
+
+  // Pending requests and existing DM access survive a restart.
+  await server.stop(); server = await startServer(save);
+  anon = api(server.base); dm = api(server.base, dmToken);
+  assert.deepEqual((await dm.request(path)).pendingRequests, pending);
+  assert.deepEqual(await joinRaw('Alex'), { status: 'pending' });
+  const approved = await dm.request(path, { type: 'approvePlayerRequest', requestId: pending[0].id });
+  assert.deepEqual(approved.pendingRequests, []);
+  const [account] = approved.accounts;
+  const session = await joinRaw('ALEX');
+  assert.equal(session.view.name, 'Alex');
+  assert.ok(session.token);
+  assert.equal(session.view.pendingAccountRequests, undefined);
+  const player = api(server.base, session.token);
+  await player.request(path, { type: 'approvePlayerRequest', requestId: pending[0].id }, [403]);
+  await player.action('deletePlayerAccount', { accountId: account.id, confirm: true }, [403]);
+  await dm.request(path, { type: 'deletePlayerAccount', accountId: account.id, confirm: true }, [409]);
+  const active = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  await player.action('createCharacter', { name: 'Ash', classId: 'wizard' });
+  const second = await joinRaw('alex');
+  await dm.request(path, { type: 'removePlayerAccount', accountId: account.id });
+  await joinRaw('Alex', true, playerCode, [403]);
+  await dm.request(path, { type: 'deletePlayerAccount', accountId: account.id }, [409]);
+  const deleted = await dm.request(path, { type: 'deletePlayerAccount', accountId: account.id, confirm: true });
+  assert.deepEqual(deleted.accounts, []);
+  assert.ok(!(await dm.state()).outOfPlay.some(actor => actor.id === active.characterId));
+  await api(server.base, second.token).request('/api/state', undefined, [401]);
+  await player.request('/api/state', undefined, [401]);
+  assert.deepEqual(await joinRaw('Alex'), { status: 'account-required' });
+  await joinRaw('Alex', true);
+  const request = (await dm.request(path)).pendingRequests[0];
+  await dm.request(path, { type: 'rejectPlayerRequest', requestId: request.id });
+  assert.deepEqual(await joinRaw('Alex'), { status: 'account-required' });
+  await joinRaw('Alex', true);
+  const fresh = (await dm.request(path)).pendingRequests[0];
+  await dm.request(path, { type: 'approvePlayerRequest', requestId: fresh.id });
+  const returning = await joinRaw('Alex');
+  assert.equal(returning.view.characterId, null);
+  assert.notEqual((await dm.request(path)).accounts[0].id, account.id);
 });

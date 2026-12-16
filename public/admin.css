@@ -25,3 +25,10 @@
   .admin-add > div { grid-column: 1 / -1; }
   .admin-roster li { gap: 7px; padding-inline: 10px; }
 }
+
+#pending-accounts > h2 { font: 500 19px/1.2 var(--serif); padding: 15px 15px 0; }
+#pending-accounts > p { color: var(--muted); font-size: 12px; padding: 4px 15px 9px; }
+.admin-roster .button-row { justify-content: flex-end; }
+@media (max-width: 580px) {
+  .admin-roster li > .button-row { grid-column: 1 / -1; }
+}

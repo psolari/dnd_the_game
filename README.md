@@ -70,7 +70,7 @@ Uploaded music lives in a sibling folder named after the save file, with `.audio
 
 ### Sign in and switch characters
 
-Enter your **Player name** and the shared **Player invite code**. A new player name opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
+Enter your **Player name** and the shared **Player invite code**. A new player name offers to request an account. Confirm to send the request to the Dungeon Master, then retry sign-in once approved. Only an approved account opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
 
 Click your player name in the header to open **Your characters**. Use **Create character** to add another character, then choose **Play** beside the character you want on the map. Your account plays one character at a time. Finish the encounter and pause travel before switching active characters.
 
@@ -78,9 +78,9 @@ Existing player seats keep their characters and journal entries. If older seats 
 
 ### Manage player accounts
 
-Sign in as the Dungeon Master and click **Accounts** in the header to open `/admin`. The page lists player accounts and their characters. Enter a player name and choose **Add account** to create it before they join. They sign in with that name and the shared player invite code. New players can also create their own account at sign-in.
+Sign in as the Dungeon Master and click **Accounts** in the header to open `/admin`. The page lists player accounts and their characters. Enter a player name and choose **Add account** to create it before they join. They sign in with that name and the shared player invite code. New players can request an account at sign-in. The Accounts toolbar displays the number of pending requests. Approve or decline each request from the Accounts page. Existing accounts and DM-created accounts sign in as before.
 
-**Remove** signs the player out on all devices, blocks sign-in under that name, and takes their current character out of play. Their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again, then **Bring back here** in **Characters & Creatures** to return their character to the map.
+**Remove** signs the player out on all devices, blocks sign-in under that name, and takes their current character out of play. Their saved characters and journal entries stay with the account. Use **Restore** to let them sign in again, then **Bring back here** in **Characters & Creatures** to return their character to the map. After removal, **Delete permanently** deletes the account and its saved characters after confirmation, retaining campaign journal history. The name can only be reused through a fresh approval or DM-created account. Existing backups are not erased. Pending requests persist in the local save, but are not included in portable campaign exports.
 
 ### Manage who is in play
 

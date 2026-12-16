@@ -32,6 +32,11 @@
         <label class="field"><span>Player name</span><input name="name" required maxlength="40" autocomplete="off"></label>
         <button type="submit" class="button">Add account</button>
       </form>
+      <section id="pending-accounts" class="admin-card" aria-labelledby="pending-accounts-title" hidden>
+        <h2 id="pending-accounts-title">Pending account requests</h2>
+        <p>Approve a request to let that player sign in, or decline it.</p>
+        <ul id="pending-account-list" class="admin-roster" aria-label="Pending requests"></ul>
+      </section>
       <section class="admin-card" aria-label="Campaign accounts">
         <p id="no-accounts">No player accounts yet.</p>
         <ul id="account-list" class="admin-roster" aria-label="Player accounts"></ul>

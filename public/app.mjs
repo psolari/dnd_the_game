@@ -50,8 +50,9 @@ import {
 const $ = (selector, root = document) => root.querySelector(selector);
 const detail = $('#detail-panel');
 const dialog = $('#session-dialog');
-const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack });
+const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack, onRollReveal: () => queueMicrotask(renderChronicle) });
 const pendingAttacks = new Map();
+const pendingChronicleFollowUps = new Map();
 const catalog = {};
 const rollRequestPanel = createRollRequestPanel($('#roll-request-panel'), { catalog, run, confirmAction });
 const secretRollPanel = createSecretRollPanel($('#secret-roll-controls'), { run, confirmAction });
@@ -320,6 +321,7 @@ function acceptView(next) {
   if (changedPerspective) {
     cancelConfirmation();
     pendingAttacks.clear();
+    pendingChronicleFollowUps.clear();
     diceTray.reset();
     world?.clearCombatAnimations();
   }
@@ -343,6 +345,7 @@ function acceptView(next) {
       const followed = fresh.slice(fresh.findIndex(entry => entry.id === id) + 1).filter(entry =>
         !entry.animation && ['combat', 'magic'].includes(entry.kind)).map(entry => entry.id);
       pendingAttacks.set(id, { actor, label: dice.label, followed });
+      pendingChronicleFollowUps.set(id, followed);
     }
     return { ...animation, id, waitForRoll };
   });
@@ -570,11 +573,11 @@ function renderChronicle() {
   unread.hidden = unreadChat === 0 || !view;
   unread.textContent = unreadChat ? String(unreadChat) : '';
   if (view) diceTray.observe(log);
-  const followUps = new Set([...pendingAttacks.values()].flatMap(entry => entry.followed));
-  const visibleLog = log.filter(({ id }) => !followUps.has(id)).map(entry => {
-    const pending = pendingAttacks.get(entry.id);
-    return pending ? { ...entry, text: `${pending.label} · rolling to hit…` } : entry;
-  });
+  for (const id of pendingChronicleFollowUps.keys()) {
+    if (!diceTray.isPending(id)) pendingChronicleFollowUps.delete(id);
+  }
+  const followUps = new Set([...pendingChronicleFollowUps.values()].flat());
+  const visibleLog = log.filter(({ id }) => !diceTray.isPending(id) && !followUps.has(id));
   const snapshot = JSON.stringify(visibleLog);
   if (snapshot === logSnapshot) return;
   logSnapshot = snapshot;
@@ -1343,6 +1346,11 @@ function render(combatAnimations = []) {
   if (dialog.open && view) renderSession();
   $('#open-journal').hidden = !view;
   $('#open-accounts').hidden = !isDM() || preview;
+  const pendingAccounts = isDM() && !preview ? view.pendingAccountRequests ?? 0 : 0;
+  const accountBadge = $('#pending-account-count');
+  accountBadge.hidden = !pendingAccounts;
+  accountBadge.textContent = pendingAccounts ? String(pendingAccounts) : '';
+  $('#open-accounts').setAttribute('aria-label', pendingAccounts ? 'Accounts, '+pendingAccounts+' pending requests' : 'Accounts');
   $('#open-campaign-settings').hidden = !isDM() || preview;
   if ((!isDM() || preview) && $('#campaign-settings-dialog').open) $('#campaign-settings-dialog').close();
   journalPanel.update(view, map);
@@ -1506,6 +1514,7 @@ function leave() {
   stream = null;
   diceTray.reset();
   pendingAttacks.clear();
+  pendingChronicleFollowUps.clear();
   cancelConfirmation();
   world?.clearCombatAnimations();
   unreadChat = 0;
@@ -1561,7 +1570,18 @@ async function join(form, fields) {
   submit.disabled = true;
   message.textContent = '';
   try {
-    const result = await request('/api/join', { method: 'POST', body: JSON.stringify({ role: roleChoice, name: fields.get('name'), code: fields.get('code') }) });
+    const credentials = { role: roleChoice, name: fields.get('name'), code: fields.get('code') };
+    const send = extra => request('/api/join', { method: 'POST', body: JSON.stringify({ ...credentials, ...extra }) });
+    let result = await send({});
+    if (result.status === 'account-required') {
+      if (!await confirmAction('Create a new account?', 'Request account', 'This account does not exist. Send a request to the Dungeon Master? You can sign in once the DM approves it.')) return;
+      result = await send({ requestAccount: true });
+    }
+    if (result.status === 'pending') {
+      message.textContent = 'Your account request is awaiting Dungeon Master approval. Try signing in again once approved.';
+      return;
+    }
+    if (!result.token || !result.view) throw new Error('Unable to sign in. Please try again.');
     saveToken(result.token);
     dialog.close();
     lastRevision = -1;
