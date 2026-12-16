@@ -1,3 +1,4 @@
+import { featureResources } from './class-features.mjs';
 import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
@@ -17,6 +18,81 @@ const abilityKeys = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const standard = [15, 14, 13, 12, 10, 8];
 const pointCosts = [0, 1, 2, 3, 4, 5, 7, 9];
 const recommendedBuy = [15, 15, 13, 12, 8, 8];
+// Core PHB 2024 subclass names only; non-SRD subclass mechanics require table adjudication.
+const coreSubclasses = {
+  "barbarian": [
+    "Path of the Berserker",
+    "Path of the Wild Heart",
+    "Path of the World Tree",
+    "Path of the Zealot"
+  ],
+  "bard": [
+    "College of Dance",
+    "College of Glamour",
+    "College of Lore",
+    "College of Valor"
+  ],
+  "cleric": [
+    "Life Domain",
+    "Light Domain",
+    "Trickery Domain",
+    "War Domain"
+  ],
+  "druid": [
+    "Circle of the Land",
+    "Circle of the Moon",
+    "Circle of the Sea",
+    "Circle of the Stars"
+  ],
+  "fighter": [
+    "Battle Master",
+    "Champion",
+    "Eldritch Knight",
+    "Psi Warrior"
+  ],
+  "monk": [
+    "Warrior of Mercy",
+    "Warrior of Shadow",
+    "Warrior of the Four Elements",
+    "Warrior of the Open Hand"
+  ],
+  "paladin": [
+    "Oath of Devotion",
+    "Oath of Glory",
+    "Oath of the Ancients",
+    "Oath of Vengeance"
+  ],
+  "ranger": [
+    "Beast Master",
+    "Fey Wanderer",
+    "Gloom Stalker",
+    "Hunter"
+  ],
+  "rogue": [
+    "Arcane Trickster",
+    "Assassin",
+    "Soulknife",
+    "Thief"
+  ],
+  "sorcerer": [
+    "Aberrant Sorcery",
+    "Clockwork Sorcery",
+    "Draconic Sorcery",
+    "Wild Magic Sorcery"
+  ],
+  "warlock": [
+    "Archfey Patron",
+    "Celestial Patron",
+    "Fiend Patron",
+    "Great Old One Patron"
+  ],
+  "wizard": [
+    "Abjurer",
+    "Diviner",
+    "Evoker",
+    "Illusionist"
+  ]
+};
 const stages = [
   ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Skills and proficiencies'], ['features', 'Traits and features'],
   ['equipment', 'Equipment'], ['magic', 'Magic'], ['record', 'Journal'], ['review', 'Review'],
@@ -98,6 +174,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const form = dialog.querySelector('form');
   let original;
   let levelUpMode=false, levelUpRevision=null;
+  let customSubclassRows = new Set(), levelHpManual = false;
   let initial;
   let draft;
   let step;
@@ -224,17 +301,18 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!deck('classes').length) return;
     original = actor ?? null;
     draft = buildSpecs(original);
+    customSubclassRows = new Set(); levelHpManual = false;
     abilityRolls = []; rollAssignments = {};
     if (!actor) loadDefaults();
     initial = original ? payload() : null;
     levelUpMode=Boolean(actor&&options.levelUp);levelUpRevision=options.revision??null;
     if(levelUpMode){draft.classLevels[0].level++;Object.assign(draft,fixedLevelHp(original,entry('classes',draft.classLevels[0].classId)));}
-    step = section;
+    step = levelUpMode ? 'review' : section;
     appearanceTab = 'body';
     appearanceView = 'equipped';
     spellQuery = '';
     customSpellDraft = null;
-    spellGroup = actor ? 'known' : 'class';
+    spellGroup = actor && !levelUpMode ? 'known' : 'class';
     spellLevel = '';
     busy = false;
     preview?.resetView();
@@ -242,6 +320,15 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!dialog.open) dialog.showModal();
     (section === 'abilities' ? dialog.querySelector('[data-bind="hp"]')
       : section === 'appearance' ? content : dialog.querySelector('#wb-name'))?.focus();
+  }
+
+  function subclassField(category, index) {
+    if (category.level < 3 && !category.subclassName) return '<span></span>';
+    const definition = entry('classes',category.classId);
+    const names = [...new Set([...(coreSubclasses[category.classId] ?? []), ...(definition?.subclasses ?? [])])].sort();
+    const custom = customSubclassRows.has(index) || Boolean(category.subclassName && !names.includes(category.subclassName));
+    return '<div class="wb-subclass-choice">'+field('Subclass', '<select data-subclass-row="'+index+'">'+select([...names.map(name=>({id:name,name:name+(definition?.subclasses?.includes(name)?'':' · manual rules')})),{id:'__custom__',name:'Custom subclass'}],custom?'__custom__':category.subclassName,'Choose a subclass')+'</select>')
+      + (custom ? field('Custom subclass name',text('classLevels.'+index+'.subclassName',category.subclassName,100)) : '')+'</div>';
   }
 
   function origins() {
@@ -255,7 +342,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return `<div class="wb-class-row">
         ${field(index ? 'Additional class' : 'Class', choice(`classLevels.${index}.classId`, candidates, category.classId))}
         ${field('Level', number(`classLevels.${index}.level`, category.level, 1, 20))}
-        ${field('Subclass', `<input data-bind="classLevels.${index}.subclassName" list="wb-subclass-${index}" maxlength="100" value="${escape(category.subclassName)}" placeholder="Choose or enter a subclass"><datalist id="wb-subclass-${index}">${(definition?.subclasses ?? []).map(name => row(name, name)).join('')}</datalist>`)}
+        ${subclassField(category,index)}
         ${index ? button('Remove', 'remove-class', index) : '<span></span>'}
       </div>`;
     }).join('');
@@ -452,7 +539,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       + group('Combat overrides', grid([
         ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
         ['initiative', 'Initiative modifier', -40, 60], ['attacksPerAction', 'Attacks per action', 1, 12],
-      ].map(([id, name, min, max]) => field(name, number(`overrides.${id}`, draft.overrides[id], min, max, 'Automatic'))).join('')),
+      ].map(([id, name, min, max]) => field(name, number(`overrides.${id}`, draft.overrides[id], min, max, id === 'proficiency' ? String(2+Math.floor((level()-1)/4))+' (auto)' : 'Automatic'))).join('')),
       'Leave a field blank to use the value from your class, abilities, and equipment.')
       + group('Conditions and damage defenses', `<div class="wb-pills">${deck('conditions').filter(item => item.id !== 'exhaustion').map(item => pill('conditions', item.id, item.name, draft.conditions)).join('')}</div>`
         + [['resistances', 'Damage resistances'], ['immunities', 'Damage immunities'], ['vulnerabilities', 'Damage vulnerabilities']].map(([id, label]) =>
@@ -764,6 +851,48 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       + group('Notes', field('Character notes', area('characterNotes', draft.characterNotes, 5000)));
   }
 
+  function levelUpPage() {
+    const before = original.classLevels ?? [{classId:original.classId,level:original.level,subclassName:original.subclassName??''}];
+    const gained = levelGain(original,draft.classLevels);
+    const index = draft.classLevels.findIndex(row=>row.classId===gained);
+    const current = draft.classLevels[index];
+    const definition = entry('classes',gained);
+    const old = before.find(row=>row.classId===gained);
+    const previousLevel = old?.level ?? 0;
+    const previous = definition?.levels?.[previousLevel-1] ?? {};
+    const next = definition?.levels?.[(current?.level??1)-1] ?? {};
+    const grants = next.features ?? [];
+    const proficiency = draft.overrides.proficiency ?? 2+Math.floor((level()-1)/4);
+    const attacks = draft.overrides.attacksPerAction ?? 1+Math.max(0,...draft.classLevels.map(c=>c.classId==='fighter'&&c.level>=11 ? (c.level>=20?3:2) : Number(['barbarian','fighter','monk','paladin','ranger'].includes(c.classId)&&c.level>=5)));
+    const attacksRow = attacks !== (original.attacksPerAction??1);
+    const choices = [...before.map(row=>({id:row.classId,name:nameOf('classes',row.classId)+' '+row.level+' → '+(row.level+1)})),
+      ...deck('classes').filter(c=>!before.some(row=>row.classId===c.id)).map(c=>({id:c.id,name:'Multiclass: '+c.name+' 1'}))];
+    const summary = (name,from,to) => '<div><span>'+escape(name)+'</span><strong data-level-stat="'+escape(name)+'">'+escape(from)+' → '+escape(to)+'</strong></div>';
+    const slots = draft.autoSlots ? autoMaximums() : draft.maxSlots;
+    const pact = draft.customPact ? draft.pactMagic : autoPact();
+    const slotRows = Array.from({length:9},(_,i)=>i+1).filter(i=>(original.maxSlots?.[i]??0)!==(slots?.[i]??0)).map(i=>summary('Level '+i+' spell slots',original.maxSlots?.[i]??0,slots?.[i]??0)).join('');
+    const pactRow = (pact?.max??0)!==(original.pactMagic?.max??0)||(pact?.level??0)!==(original.pactMagic?.level??0) ? summary('Pact slots',(original.pactMagic?.max??0)+' at level '+(original.pactMagic?.level??0),(pact?.max??0)+' at level '+(pact?.level??0)) : '';
+    const oldResources = new Map(featureResources(original).map(row=>[row.id,row]));
+    const resourceRows = featureResources({...original,classLevels:draft.classLevels,abilities:draft.abilities}).filter(row=>row.max!==(oldResources.get(row.id)?.max??0)).map(row=>summary(row.name+' maximum uses',oldResources.get(row.id)?.max??0,row.max)).join('');
+    const featOpportunity = grants.some(name=>/ability score improvement|epic boon/i.test(name));
+    const caster = Boolean(definition?.spellAbility);
+    const featuresText = grants.length ? grants.map(name=>'<li>'+escape(name)+'</li>').join('') : '<li>No additional named class features in the catalogue.</li>';
+    return group('Advancement',field('Class to advance','<select data-level-class>'+select(choices,gained)+'</select>','Changing the class to advance resets the unsaved advancement choices.')+
+      '<div class="wb-review">'+summary('Character level',original.level,level())+summary('Class level',previousLevel,current?.level??1)+summary('Proficiency bonus',signed(original.proficiency??2),signed(proficiency))+summary('Maximum HP',original.maxHp,draft.maxHp)+summary('Current HP',original.hp,draft.hp)+(attacksRow?summary('Attacks per action',original.attacksPerAction??1,attacks):'')+slotRows+pactRow+resourceRows+'</div>')+
+      group('Hit points',grid(field('Maximum HP',number('maxHp',draft.maxHp,1,2000))+field('Current HP',number('hp',draft.hp,0,2000)))+button('Use fixed HP increase','level-hp'),'The fixed class Hit Die increase, Constitution modifier and Dwarf bonus are applied automatically. Edit HP for a DM-approved roll.')+
+      group('New class features','<ul class="wb-level-features">'+featuresText+'</ul>','Listed features follow the class progression. Some require manual adjudication.')+
+      (current && current.level>=3 && !old?.subclassName ? group('Choose subclass',subclassField(current,index)) : '')+
+      (featOpportunity ? group('Feat or ability score improvement',featTable(deck('feats').filter(f=>f.type===(current.level>=19?'epic-boon':'general')||(current.level>=19&&f.type==='general')),'general')+grid(abilityKeys.map(id=>field(nameOf('abilities',id),number('abilities.'+id,draft.abilities[id],1,30))).join('')),'Choose your eligible feat or adjust the ability scores according to the chosen feat. Rules and choice budgets remain DM-reviewed.') : '')+
+      (grants.some(name=>/Fighting Style/i.test(name)) ? group('Fighting style',featTable(deck('feats').filter(f=>f.type==='fighting-style'),'style')) : '')+
+      ((next.masteriesKnown??0)>(previous.masteriesKnown??0) ? group('Weapon masteries','<div class="wb-pills">'+deck('weapons').filter(w=>w.mastery).map(w=>pill('masteredWeaponIds',w.id,w.name,draft.masteredWeaponIds)).join('')+'</div>','Choose '+next.masteriesKnown+' masteries in total.') : '')+
+      (grants.some(name=>/Expertise|Scholar|Deft Explorer/i.test(name)) ? group('Expertise choices','<div class="wb-pills">'+deck('skills').filter(sk=>draft.skillIds.includes(sk.id)).map(sk=>pill('expertiseIds',sk.id,sk.name,draft.expertiseIds)).join('')+'</div>','Select any new eligible expertise with your DM.') : '')+
+      (caster ? group('Spell choices','<p class="wb-note">'+escape((next.cantripsKnown??0)+' class cantrips · '+(next.preparedSpells??0)+' prepared spells'+(gained==='wizard'?' · add two Wizard spellbook spells per gained Wizard level':''))+'</p>'+
+        field('Find a spell','<input id="wb-spell-query" type="search" value="'+escape(spellQuery)+'" placeholder="Find a spell">')+
+        grid(field('List','<select id="wb-spell-filter">'+select([{id:'class',name:'Class and level'},{id:'known',name:'Known'},{id:'all',name:'All spells'}],spellGroup)+'</select>')+field('Spell level','<select id="wb-level-filter">'+select(Array.from({length:10},(_,i)=>({id:i,name:i?'Level '+i:'Cantrip'})),spellLevel,'All levels')+'</select>'))+
+        '<div id="wb-spell-results" class="wb-list wb-search">'+spellOptions()+'</div><p id="wb-magic-count" class="wb-note"></p>','Existing spells are retained. Select additional spells yourself; the game does not automatically learn them.') : '')+
+      group('Review','<p class="wb-note">Confirm the advancement to save these changes. Equipment, biography, miniature and unrelated sheet settings remain unchanged.</p>');
+  }
+
   function review() {
     const origin = [draft.speciesName || species()?.name, draft.backgroundName || background()?.name].filter(Boolean).join(' · ');
     const classSummary = draft.classLevels.map(category =>
@@ -774,6 +903,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${levelUpMode?`<div><span>Level</span><strong>${original.level} → ${level()}</strong></div><div><span>Maximum HP</span><strong>${original.maxHp} → ${draft.maxHp}</strong></div><div><span>Current HP</span><strong>${original.hp} → ${draft.hp}</strong></div><div><span>Feats</span><strong>${escape(draft.featIds.map(id=>nameOf('feats',id)).join(', ')||'None')}</strong></div><div><span>Resource counters</span><strong>${escape(draft.resources.map(r=>r.name+' '+r.current+'/'+r.max).join(', ')||'None')}</strong></div>`:''}
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
+      <div><span>Proficiency bonus</span><strong>${signed(draft.overrides.proficiency ?? 2+Math.floor((level()-1)/4))}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
       <div><span>Skills and proficiencies</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
       <div><span>Feats and fighting styles</span><strong>${escape([...new Set([draft.originFeatId, ...draft.featIds].filter(Boolean))].map(id => nameOf('feats', id)).join(', ') || 'None')}</strong></div>
@@ -793,18 +923,20 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const current = document.activeElement?.dataset.bind;
     dialog.querySelector('#workbench-title').textContent = levelUpMode ? 'Level up · '+draft.name : isEdit() ? draft.name || 'Character sheet' : 'Create character';
     dialog.dataset.stage = step;
+    steps.hidden = levelUpMode;
     steps.innerHTML = stages.map(([id, label], i) =>
       `<button type="button" data-wb="step" data-id="${id}" ${i === index ? 'aria-current="step"' : ''}>${label}</button>`).join('');
     const panels = { origins, appearance, abilities: scores, training, features, equipment, magic, record, review };
-    content.innerHTML = panels[step]();
+    content.innerHTML = levelUpMode ? levelUpPage() : panels[step]();
     if (step === 'appearance') refreshMiniature();
     if (!restoreFocus) content.scrollTop = 0;
     const back = dialog.querySelector('[data-wb="previous"]');
     const next = dialog.querySelector('[data-wb="next"]');
+    back.hidden = levelUpMode;
     back.disabled = index === 0;
-    next.hidden = index === stages.length - 1;
+    next.hidden = levelUpMode || index === stages.length - 1;
     const save = dialog.querySelector('[type="submit"]');
-    save.hidden = (!isEdit()||levelUpMode) && step !== 'review';
+    save.hidden = !levelUpMode && !isEdit() && step !== 'review';
     save.textContent = levelUpMode?'Confirm level up':isEdit() ? 'Save character sheet' : 'Create character';
     save.disabled = busy;
     warning.textContent = '';
@@ -827,6 +959,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       const spent = abilityKeys.reduce((sum, key) => sum + (pointCosts[Number(draft.abilities[key]) - 8] ?? 0), 0);
       budget.textContent = `${spent} / 27 points`;
       budget.classList.toggle('error', spent > 27);
+    }
+    if (levelUpMode) {
+      for (const [label,key] of [['Maximum HP','maxHp'],['Current HP','hp']]) {
+        const stat = content.querySelector('[data-level-stat="'+label+'"]');
+        if (stat) stat.textContent = original[key]+' → '+(draft[key]??'—');
+      }
     }
     const count = content.querySelector('#wb-magic-count');
     if (count) count.textContent = `${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared`;
@@ -915,6 +1053,23 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     const key = control.dataset.bind;
+    if (control.hasAttribute('data-level-class') && levelUpMode) {
+      const before = copy(original.classLevels ?? [{classId:original.classId,level:original.level,subclassName:original.subclassName??''}]);
+      const row = before.find(c=>c.classId===control.value);
+      if (row) row.level++; else before.push({classId:control.value,level:1,subclassName:''});
+      const originalDraft = buildSpecs(original);
+      for (const field of ['abilities','featIds','masteredWeaponIds','expertiseIds','skillIds','knownSpellIds','spellIds']) draft[field] = copy(originalDraft[field]);
+      draft.classLevels = before; customSubclassRows.clear(); levelHpManual = false;
+      Object.assign(draft,fixedLevelHp(original,entry('classes',control.value),draft.abilities.con));
+      render(true); return;
+    }
+    if (control.hasAttribute('data-subclass-row')) {
+      const index = Number(control.dataset.subclassRow);
+      if (!draft.classLevels[index]) return;
+      if (control.value==='__custom__') { customSubclassRows.add(index); draft.classLevels[index].subclassName=''; }
+      else { customSubclassRows.delete(index); draft.classLevels[index].subclassName=control.value; }
+      render(true); return;
+    }
     if (control.dataset.rollAbility) {
       const id = control.dataset.rollAbility;
       if (!rolledScoresActive() || !abilityKeys.includes(id)) return;
@@ -952,6 +1107,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     if (!key) return;
+    if (levelUpMode && ['hp','maxHp'].includes(key)) levelHpManual = true;
     if (key === 'autoSpellcasting') {
       if (control.checked) {
         for (const field of spellOverrideKeys) draft.overrides[field] = null;
@@ -973,6 +1129,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const previousDefaults = ['ancestryId', 'lineageId'].includes(key) ? normalizeMiniature(undefined, draft) : null;
     const numeric = ['number', 'range'].includes(control.type) || key.startsWith('abilityBonuses.');
     setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (levelUpMode && key.startsWith('abilities.') && Number.isInteger(draft.abilities[key.split('.')[1]])) {
+      if (key === 'abilities.con' && !levelHpManual) Object.assign(draft,fixedLevelHp(original,entry('classes',levelGain(original,draft.classLevels)),draft.abilities.con));
+      render(true); return;
+    }
     if (key === 'ancestryId') draft.lineageId = '';
     if (previousDefaults) {
       const defaults = normalizeMiniature(undefined, draft);
@@ -983,6 +1143,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (key === 'miniature.showHelmet') setMiniatureView('equipped');
     else if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
     if (key.startsWith('classLevels.') && key.endsWith('.classId')) {
+      customSubclassRows.delete(Number(key.split('.')[1]));
       draft.classLevels[Number(key.split('.')[1])].subclassName = '';
       if (!isEdit()) {
         if (key === 'classLevels.0.classId') loadDefaults();
@@ -1009,6 +1170,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     } else if (key.startsWith('classLevels.') && key.endsWith('.level')) {
       const output = content.querySelector('output');
       if (output) output.textContent = String(level());
+      const row = draft.classLevels[Number(key.split('.')[1])];
+      if (row.level < 3 && !isEdit()) { row.subclassName = ''; customSubclassRows.delete(Number(key.split('.')[1])); }
+      render(true);
     } else if (key === 'abilityMethod') {
       if (control.value === 'standard') assignClassScores();
       if (control.value === 'point-buy') draft.abilities = Object.fromEntries(abilityKeys.map(key => [key, 8]));
@@ -1046,7 +1210,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const { wb, id } = target.dataset;
     if (wb.startsWith('custom-spell-')) return editCustomSpell(wb, id);
     const index = stages.findIndex(([id]) => id === step);
-    if(wb==='level-hp'&&levelUpMode){const gained=levelGain(original,draft.classLevels);if(!gained){warning.textContent='Choose exactly one additional class level first.';return;}Object.assign(draft,fixedLevelHp(original,entry('classes',gained),draft.abilities.con));render(true);}
+    if(wb==='level-hp'&&levelUpMode){const gained=levelGain(original,draft.classLevels);if(!gained){warning.textContent='Choose exactly one additional class level first.';return;}levelHpManual=false;Object.assign(draft,fixedLevelHp(original,entry('classes',gained),draft.abilities.con));render(true);}
     if (wb === 'close') dialog.close();
     if (wb === 'step') navigate(id);
     if (wb === 'next' && index < stages.length - 1) navigate(stages[index + 1][0]);
@@ -1135,6 +1299,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       } else warning.textContent = 'Total character level cannot exceed 20.';
     }
     if (wb === 'remove-class') {
+      customSubclassRows = new Set([...customSubclassRows].filter(index=>index!==Number(id)).map(index=>index>Number(id)?index-1:index));
       draft.classLevels.splice(Number(id), 1);
       render();
     }
@@ -1224,10 +1389,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!draft || busy) return;
-    if ((!isEdit()||levelUpMode) && step !== 'review') return;
+    if (!isEdit() && step !== 'review') return;
     const error = validate();
     if (error) {
-      navigate(error[0]);
+      navigate(levelUpMode ? 'review' : error[0]);
       warning.textContent = error[1];
       return;
     }
