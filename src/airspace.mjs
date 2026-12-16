@@ -65,5 +65,10 @@ export function describeAirspace(map) {
     return spaceTiles(point).every(tile => clearTile({ ...tile, altitude: point.altitude }));
   }
 
-  return { canHover, crossesRoof };
+  function ceilingAt(x, y, above) {
+    const segments = roofs.get(keyAt(x, y)) ?? [];
+    return Math.min(...segments.filter(roof => roof.bottom > above).map(roof => roof.bottom));
+  }
+
+  return { canHover, crossesRoof, ceilingAt };
 }

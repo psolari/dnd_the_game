@@ -1,4 +1,5 @@
 import { COVER_BONUSES, COVER_LABELS } from './cover.mjs';
+import { WEB_PLACEMENTS } from './spell-area.mjs';
 
 function coverNote(cover) {
   const bonus = COVER_BONUSES[cover];
@@ -6,10 +7,11 @@ function coverNote(cover) {
 }
 
 export function createAreaTargeting(element, { request, cast, cancel, redraw, escape }) {
-  let scope, point, result, controller, override, busy;
+  let scope, point, result, controller, override, busy, areaId;
+  let webPlacement = 'floor', webHeight = 0;
   function clearPoint() {
     controller?.abort();
-    controller = point = result = override = undefined;
+    controller = point = result = override = areaId = undefined;
   }
 
   function render() {
@@ -18,9 +20,12 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     const { spell, director, actors } = scope;
     const { size, type, width, direction } = spell.area;
     const persistent = spell.type === 'persistent-area';
-    const description = `${size} ft ${type}${width ? ` · ${width} ft wide` : ''}`;
+    const dispel = spell.type === 'dispel-area';
+    const web = spell.id === 'web';
+    const description = dispel ? 'Target a spell area' : `${size} ft ${web ? webPlacement === 'cube' ? 'cube' : 'layer' : type}${width ? ` · ${width} ft wide` : ''}`;
     const aim = point ? `Column ${point.x + 1}, row ${point.y + 1}`
-      : direction ? 'Click a tile to aim.' : type === 'square' ? 'Choose the northwest tile of the square.' : 'Click a tile to place the spell.';
+      : dispel ? 'Click a visible spell area.' : direction ? 'Click a tile to aim.'
+        : type === 'square' || web ? 'Choose the northwest tile of the footprint.' : 'Click a tile to place the spell.';
     const range = direction ? 'From caster' : result?.distance != null ? `${result.distance} / ${result.range} ft` : `${spell.range} ft range`;
     const valid = result && !result.reason;
     const targets = valid ? result.targets : [];
@@ -32,10 +37,18 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     element.innerHTML = `
       <div class="area-target-heading"><div><strong>${escape(spell.name)}</strong><small>${description} · ${range}</small></div>
       <button type="button" class="button ghost compact" data-area-action="cancel">Cancel</button></div>
+      ${web ? `<label class="field">Placement<select data-web-placement>${WEB_PLACEMENTS.map(([value, label]) =>
+        `<option value="${value}" ${webPlacement === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+        ${webPlacement === 'cube' ? `<label class="field">Height above the selected tile<select data-web-height>
+          ${Array.from({ length: 13 }, (_, level) => `<option value="${level}" ${webHeight === level ? 'selected' : ''}>${level * 5} ft</option>`).join('')}</select></label>` : ''}` : ''}
       <p class="area-target-status${result?.reason ? ' error' : ''}" role="status">${escape(result?.reason ?? (point && !result ? 'Checking placement…' : aim))}</p>
+      ${result?.collapse ? '<p class="empty">Without supports on opposite sides, the cube collapses at the start of your next turn.</p>' : ''}
       ${persistent ? '<p class="empty">Difficult terrain persists here after casting.</p>' : ''}
-      ${director && valid && !persistent ? `<label class="area-override-toggle"><input type="checkbox" data-area-override ${override ? 'checked' : ''}> Override affected creatures</label>` : ''}
-      ${override && valid ? `<fieldset class="area-target-list"><legend class="visually-hidden">Affected creatures</legend>${actors.map(actor =>
+      ${valid && dispel ? `<label class="field">Area to dispel<select data-dispel-area>${result.choices.map((choice, index) =>
+        `<option value="${escape(choice.id)}" ${areaId === choice.id ? 'selected' : ''}>${escape(choice.name)}${result.choices.length > 1
+          ? ` · ${index + 1} of ${result.choices.length}` : ''} · elevation ${choice.level * 5} ft</option>`).join('')}</select></label>` : ''}
+      ${director && valid && !persistent && !dispel ? `<label class="area-override-toggle"><input type="checkbox" data-area-override ${override ? 'checked' : ''}> Override affected creatures</label>` : ''}
+      ${dispel ? '' : override && valid ? `<fieldset class="area-target-list"><legend class="visually-hidden">Affected creatures</legend>${actors.map(actor =>
         `<label><input type="checkbox" value="${escape(actor.id)}" data-area-creature ${override.has(actor.id) ? 'checked' : ''}> ${escape(actor.name)}</label>`).join('')}</fieldset>` : list}
       <button type="button" class="button primary compact" data-area-action="confirm" ${!valid || busy ? 'disabled' : ''}>Confirm cast</button>`;
   }
@@ -48,10 +61,12 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     controller = query;
     const { actor, map, spell, revision, slotLevel } = scope;
     render();
-    request({ actorId: actor.id, mapId: map.id, spellId: spell.id, slotLevel, ...point }, query.signal)
+    const placement = spell.id === 'web' ? { webPlacement, webHeight } : {};
+    request({ actorId: actor.id, mapId: map.id, spellId: spell.id, slotLevel, ...point, ...placement }, query.signal)
       .then(next => {
         if (query.signal.aborted) return;
         result = next.revision === revision ? next : { reason: 'The map changed. Choose the tile again.' };
+        if (!result.choices?.some(choice => choice.id === areaId)) areaId = result.choices?.[0]?.id;
       })
       .catch(error => { if (!query.signal.aborted) result = { reason: error.message }; })
       .finally(() => {
@@ -63,6 +78,20 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
 
   element.addEventListener('change', event => {
     const { target } = event;
+    if (target.matches('[data-dispel-area]')) {
+      areaId = target.value;
+      redraw();
+      return;
+    }
+    if (target.matches('[data-web-placement], [data-web-height]')) {
+      const selector = target.matches('[data-web-placement]') ? '[data-web-placement]' : '[data-web-height]';
+      if (selector === '[data-web-placement]') webPlacement = target.value;
+      else webHeight = Number(target.value);
+      check();
+      element.querySelector(selector)?.focus();
+      redraw();
+      return;
+    }
     if (target.matches('[data-area-override]')) {
       override = target.checked ? new Set(result.targets.map(actor => actor.id)) : undefined;
       render();
@@ -82,6 +111,8 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     const payload = { actorId: actor.id, mapId: map.id, spellId: spell.id, slotLevel: slotLevel || undefined,
       point, confirmArea: true, previewRevision: result.revision };
     if (override) payload.targetOverrides = [...override];
+    if (spell.type === 'dispel-area') payload.areaId = areaId;
+    if (spell.id === 'web') Object.assign(payload, { webPlacement, webHeight });
     busy = true;
     render();
     try { await cast(payload); }
@@ -93,11 +124,17 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
       const identity = value => value && `${value.map.id}:${value.actor.id}:${value.spell.id}`;
       const changed = identity(next) !== identity(scope);
       const refresh = next?.revision !== scope?.revision || next?.slotLevel !== scope?.slotLevel;
-      if (changed) clearPoint();
+      if (changed) {
+        clearPoint();
+        webPlacement = 'floor';
+        webHeight = 0;
+      }
       scope = next;
       if (!changed && refresh && point) check();
       else if (changed) render();
-      return scope && { spell: scope.spell, caster: scope.actor, point, result, ids: override ? [...override] : result?.targets?.map(actor => actor.id) };
+      const area = scope?.spellAreas?.find(area => area.id === areaId);
+      const preview = result && area ? { ...result, tiles: area.cells } : result;
+      return scope && { spell: scope.spell, caster: scope.actor, point, result: preview, ids: override ? [...override] : result?.targets?.map(actor => actor.id) };
     },
     pick(tile) {
       if (!scope || busy) return;

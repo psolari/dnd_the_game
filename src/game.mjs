@@ -24,7 +24,7 @@ import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-r
 import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
 import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visibleTo } from './vision.mjs';
-import { endHiding, HIDE_DC, stealthScene } from './stealth.mjs';
+import { endHiding, HIDE_DC, stealthScene as buildStealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
 import { canDamageProp, canMoveProp, propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
@@ -42,10 +42,12 @@ import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers } f
 import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
 import { soundEmitterActions } from './sound-emitters.mjs';
 import { canBeAffected, planSpellArea } from './spell-area.mjs';
-import { isAreaSpell } from '../public/spell-area.mjs';
+import { isAreaSpell, spellFootprint } from '../public/spell-area.mjs';
 import {
-  addSpellArea, cleanSpellAreas, difficultSpellTiles, greaseAt, MAX_SPELL_AREAS, projectSpellAreas, tickSpellAreas,
+  addSpellArea, advanceWebFire, atSpellArea, beginConcentration, cleanSpellAreas, difficultSpellTiles, endConcentration,
+  greaseAt, igniteWeb, MAX_SPELL_AREAS, projectSpellAreas, releaseExitedWebs, removeSpellArea, spellAreasFor, tickSpellAreas,
 } from './persistent-spell-areas.mjs';
+import { planWeb, spellCellPosition } from './web-area.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
 import { isOffensiveSpell, needsAttackConfirmation } from '../public/targeting.mjs';
 import { DRUNK_DURATION, staggerStep } from '../public/drunkenness.mjs';
@@ -55,11 +57,11 @@ import { carryWeaponId } from '../public/weapon-carry.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
 import { gridWidth, sizeCategory, spaceGap, spaceTiles, spacesOverlap } from '../public/creature-size.mjs';
-import { canFlyStep, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
+import { canFlyStep, difficultFlightTile, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { groundObstructed, groundSpaceOpen, nearestGroundSpace, occupied, standsOn } from './creature-space.mjs';
 import {
-  TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasSpaceLineOfSight,
+  TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight, hasSpaceLineOfSight,
   isWalkable, isWalkableSpace, paintElevation, setElevationLink, stepCost, stepMovement,
 } from './maps.mjs';
 
@@ -202,16 +204,21 @@ function outOfPlayCharacter(state, id) {
   return state.outOfPlay?.find(character => character.id === id);
 }
 
+function stealthScene(state, map) {
+  const webs = spellAreasFor(state, map).filter(area => area.spellId === 'web');
+  return buildStealthScene(map, state.actors, incapacitated, point => webs.some(area => atSpellArea(map, point, area)));
+}
+
 function actorVisible(state, map, viewer, actor, field, stealth) {
   if (actor.id === viewer?.id) return true;
   if (actor.hidden || (field && !field.canSee(actor))) return false;
-  return !actor.stealth || (stealth ?? stealthScene(map, state.actors, incapacitated)).detects(viewer, actor);
+  return !actor.stealth || (stealth ?? stealthScene(state, map)).detects(viewer, actor);
 }
 
 function creatureInSight(state, map, viewer, actor) {
   if (actor.hidden && viewer.id !== actor.id) return false;
   if (actor.conditions?.includes('invisible') && !sceneVision(map).enabled) {
-    const stealth = stealthScene(map, state.actors, incapacitated);
+    const stealth = stealthScene(state, map);
     return stealth.observe(viewer, actor) > SIGHT.unseen && actorVisible(state, map, viewer, actor, null, stealth);
   }
   const field = sceneVision(map).enabled ? visibleTo(state, map, viewer) : null;
@@ -320,7 +327,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
   const scene = active && !full ? projectTravelMap(active, { restricted, now, player: true }) : null;
   const field = restricted ? visibleTo(state, scene, viewer) : null;
   const stealth = !full && active && state.actors.some(actor => actor.mapId === mapId && actor.stealth)
-    ? stealthScene(scene, state.actors, incapacitated) : null;
+    ? stealthScene(state, scene) : null;
   const positionKnown = position => !restricted || field.canSee(position);
   const maps = full ? state.maps.map(map => ({
     ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map, { director: true }),
@@ -417,6 +424,8 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     spellAreas: projectSpellAreas(state, full ? state.maps : scene ? [scene] : [], { full, canSee: positionKnown }),
+    webRestraints: (state.timedConditions ?? []).filter(row => row.spellAreaId && (full || row.targetId === viewerId))
+      .map(({ spellAreaId, targetId }) => ({ areaId: spellAreaId, actorId: targetId })),
     mapPings: mapPingView(state, mapPings, now, { full, active, viewer, field }),
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
@@ -552,7 +561,7 @@ function stealthMessage(state, actor, message, dice) {
 function detectHidingCreatures(state, map) {
   const hidden = state.actors.filter(actor => actor.mapId === map.id && actor.stealth);
   if (!hidden.length) return;
-  const stealth = stealthScene(map, state.actors, incapacitated);
+  const stealth = stealthScene(state, map);
   for (const actor of hidden) {
     if (actor.stealth.mapId !== actor.mapId || actor.hp <= 0 || incapacitated(actor)) {
       endHiding(actor);
@@ -620,7 +629,7 @@ function knownCoverGeometry(state, map, actor, session, field) {
   if (session.role === 'dm') return { map, actors: state.actors.filter(candidate => candidate.mapId === map.id) };
   const objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
   const perceived = field ? projectVision(state, { ...map, objects }, actor, field) : { ...map, objects };
-  const stealth = stealthScene(map, state.actors, incapacitated);
+  const stealth = stealthScene(state, map);
   const actors = state.actors.filter(candidate => candidate.mapId === map.id && actorVisible(state, map, actor, candidate, field, stealth));
   return { map: perceived, actors };
 }
@@ -979,7 +988,7 @@ function attackAdvantage(state, actor, target, requested, melee, effects = {}) {
   const conditions = target.conditions ?? [];
   const attackerConditions = actor.conditions ?? [];
   const map = findMap(state, actor.mapId);
-  const stealth = stealthScene(map, state.actors, incapacitated);
+  const stealth = stealthScene(state, map);
   const close = distance(map, actor, target) <= 5;
   const threatened = !melee && state.actors.some((other) => (
     !other.hidden && (!other.stealth || stealth.detects(actor, other))
@@ -1025,11 +1034,10 @@ function hurt(state, target, amount, critical = false, privateTo = null) {
   const absorbed = Math.min(target.temporaryHp ?? 0, amount);
   if (absorbed) target.temporaryHp -= absorbed;
   const net = amount - absorbed;
-  if (!net) return;
   const previous = target.hp;
-  updateHp(state, target, previous - net);
+  if (net) updateHp(state, target, previous - net);
   const saves = target.deathSaves;
-  if (saves && previous === 0 && !saves.dead) {
+  if (net && saves && previous === 0 && !saves.dead) {
     saves.stable = false;
     saves.failures += critical ? 2 : 1;
   }
@@ -1038,7 +1046,7 @@ function hurt(state, target, amount, critical = false, privateTo = null) {
     tell(state, `${target.name} dies.`, 'combat').sightActors = [target.id];
   }
   if (target.concentration) {
-    const dc = Math.min(30, Math.max(10, Math.floor(net / 2)));
+    const dc = Math.min(30, Math.max(10, Math.floor(amount / 2)));
     const check = target.hp > 0 ? rules.abilityCheck(target, { ability: 'con', save: true, dc }) : null;
     const passed = check && check.total >= dc;
     const dice = check && diceEvent(`${target.name} · Concentration`, check, {
@@ -1048,7 +1056,7 @@ function hurt(state, target, amount, critical = false, privateTo = null) {
       tell(state, `${target.name} maintains concentration (${check.total} vs DC ${dc}).`, 'magic', privateTo, dice).sightActors = [target.id];
     } else {
       tell(state, `${target.name} loses concentration on ${target.concentration}.`, 'magic', privateTo, dice ?? undefined).sightActors = [target.id];
-      delete target.concentration;
+      endConcentration(state, target);
     }
   }
 }
@@ -1095,7 +1103,10 @@ function flightOptions(state, map, actor) {
 
 function routeMovement(map, actor, path, difficult) {
   const result = { cost: 0, difficult: 0, climbing: 0, elevation: 0, crawling: 0 };
-  if (isAirborne(actor)) return { ...result, cost: path.length * flightMovementCost() };
+  if (isAirborne(actor)) {
+    const extra = 5 * path.filter(tile => difficultFlightTile(map, tile, actor.size, difficult)).length;
+    return { ...result, cost: path.length * flightMovementCost() + extra, difficult: extra };
+  }
   const options = { size: actor.size, prone: actor.conditions?.includes('prone'), difficult };
   for (const [index, point] of path.entries()) {
     const step = stepMovement(map, path[index - 1] ?? actor, point, options);
@@ -1105,12 +1116,12 @@ function routeMovement(map, actor, path, difficult) {
 }
 
 function planMove(state, map, actor, destination, {
-  directStep = false, remaining = Infinity, now = gameplayTime(), difficult = difficultSpellTiles(state, map),
+  directStep = false, remaining = Infinity, now = gameplayTime(), difficult = difficultSpellTiles(state, map, null, actor.altitude),
 } = {}) {
   const flying = isAirborne(actor);
   const prone = actor.conditions?.includes('prone');
   const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
-    : flying ? findFlightPath(map, actor, destination, flightOptions(state, map, actor))
+    : flying ? findFlightPath(map, actor, destination, { ...flightOptions(state, map, actor), difficult })
       : findPath(map, actor, destination, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt), { prone, difficult });
   const planned = routeMovement(map, actor, path, difficult);
   if (!path.length || directStep || flying || planned.cost > remaining) return { path, ...planned };
@@ -1149,10 +1160,10 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
     const known = field ? projectVision(state, map, actor, field) : { ...map };
     if (field) known.tiles = map.tiles.map((row, y) => row.map((tile, x) => field.at(x, y) >= SIGHT.darkvision ? tile : 'void'));
     known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
-    const stealth = stealthScene(map, state.actors, incapacitated);
+    const stealth = stealthScene(state, map);
     const visible = { actors: state.actors.filter(other => other.mapId === map.id
       && actorVisible(state, map, actor, other, field, stealth)) };
-    const difficult = difficultSpellTiles(state, map, field && (point => field.canSee(point)));
+    const difficult = difficultSpellTiles(state, map, field && (point => field.canSee(point)), actor.altitude);
     const perceived = planMove(visible, known, actor, destination, { remaining: budget, now, difficult });
     if (!perceived.path.length) return { ...common, status: 'blocked' };
     const actual = planMove(state, map, actor, destination, { remaining: budget, now });
@@ -1188,10 +1199,28 @@ function prepareAreaCast(state, session, data) {
     throw new GameError(error.message, 409);
   }
   const point = coordinates(map, data.point?.x, data.point?.y);
-  const plan = planSpellArea(map, actor, spell, point);
+  const context = { actor, spell, map, combat, prepared, field, point };
+  if (spell.type === 'dispel-area') return { ...context, ...planAreaDispel(state, context) };
+  const webPlacement = { placement: data.webPlacement, height: data.webHeight };
+  const plan = spell.id === 'web' ? planWeb(map, actor, spell, point, webPlacement) : planSpellArea(map, actor, spell, point);
   const outOfSight = !spell.area.direction && field && !field.canSee(point);
   const reason = outOfSight && plan.reason ? 'The spell cannot reach that point.' : plan.reason;
-  return { ...plan, actor, spell, map, combat, prepared, field, point, reason, outOfSight };
+  return { ...plan, ...context, reason, outOfSight, webPlacement };
+}
+
+function planAreaDispel(state, { actor, spell, map, field, point }) {
+  const airspace = describeAirspace(map);
+  const origins = spaceTiles(actor).map(tile => ({ ...tile, altitude: actor.altitude }));
+  const choices = spellAreasFor(state, map).flatMap(area => {
+    const cell = area.cells.find(cell => {
+      if (cell.x !== point.x || cell.y !== point.y) return false;
+      const at = spellCellPosition(map, cell);
+      return (!field || field.canSee(at)) && origins.some(from => distance(map, from, at) <= spell.range
+        && hasLineOfSight(map, from, at, { fromSeat: true, airspace, checkRoofs: true }));
+    });
+    return cell ? [{ id: area.id, name: catalogEntry('spells', area.spellId).name, level: cell.elevation, cell }] : [];
+  });
+  return { choices, reason: choices.length ? undefined : 'Choose a visible spell area within range.' };
 }
 
 export function previewAreaSpell(state, session, data) {
@@ -1199,16 +1228,21 @@ export function previewAreaSpell(state, session, data) {
   requireGame(!session.previewActorId, 'Exit player preview before casting a spell.', 409);
   const plan = prepareAreaCast(state, session, data);
   const { actor, spell, map, field, point, reason, shape, outOfSight } = plan;
+  if (spell.type === 'dispel-area') return {
+    revision: state.revision, range: spell.range, reason, choices: plan.choices, tiles: plan.choices.map(choice => choice.cell), targets: [],
+  };
   const common = { revision: state.revision, range: shape?.range ?? (spell.area.direction ? spell.area.size : spell.range),
     distance: outOfSight ? null : shape?.distance ?? null };
   if (reason) return { ...common, reason, tiles: [], targets: [] };
   const known = knownCoverGeometry(state, map, actor, session, field);
-  const preview = known.map === map ? plan : planSpellArea(known.map, actor, spell, point);
+  const preview = known.map === map ? plan : spell.id === 'web' ? planWeb(known.map, actor, spell, point, plan.webPlacement)
+    : planSpellArea(known.map, actor, spell, point);
   const targets = [], blocked = [];
-  const tiles = (preview.tiles?.() ?? []).filter(tile => !field || field.canSee(tile));
+  const tiles = (preview.tiles?.() ?? []).filter(tile => !field || field.canSee(tile.elevation === undefined ? tile : spellCellPosition(map, tile)));
   for (const other of known.actors) {
     if (spell.type === 'persistent-area') {
-      if (canBeAffected(other) && !isAirborne(other) && spaceTiles(other).some(tile => tiles.some(cell => cell.x === tile.x && cell.y === tile.y))) {
+      if (canBeAffected(other) && (spell.id === 'web' ? atSpellArea(map, other, { spellId: 'web', cells: tiles })
+        : !isAirborne(other) && spaceTiles(other).some(tile => tiles.some(cell => cell.x === tile.x && cell.y === tile.y)))) {
         targets.push({ id: other.id, name: other.name, friendly: isAlly(actor, other) });
       }
       continue;
@@ -1219,7 +1253,7 @@ export function previewAreaSpell(state, session, data) {
     if (cover === 'total') blocked.push(candidate);
     else targets.push(spell.type === 'area-save' && spell.save === 'dex' && COVER_BONUSES[cover] ? { ...candidate, cover } : candidate);
   }
-  return { ...common, tiles, targets, blocked };
+  return { ...common, tiles, targets, blocked, collapse: preview.collapse };
 }
 
 function pushFromArea(state, map, actor, source, fallback, feet) {
@@ -1237,13 +1271,16 @@ function pushFromArea(state, map, actor, source, fallback, feet) {
 function castAreaSpell(state, session, data, actor, spell) {
   if (data.targetOverrides !== undefined) requireGame(session.role === 'dm', 'Only the Dungeon Master can override an area’s targets.', 403);
   const persistent = spell.type === 'persistent-area';
-  requireGame(!persistent || data.targetOverrides === undefined, 'Persistent areas affect every eligible creature in their footprint.');
-  const legacy = !persistent && !data.point && data.targetId && !spell.area.direction;
+  const dispel = spell.type === 'dispel-area';
+  requireGame(!(persistent || dispel) || data.targetOverrides === undefined, 'Choose the spell area on the map.');
+  const legacy = !persistent && !dispel && !data.point && data.targetId && !spell.area.direction;
   const target = legacy ? targetFor(state, session, actor, data.targetId) : null;
   const plan = prepareAreaCast(state, session, target ? { ...data, point: target } : data);
   requireGame(!plan.reason, plan.reason, 409);
   const { map, combat, prepared, field, shape } = plan;
-  const cells = plan.tiles();
+  const choice = dispel ? plan.choices.find(option => option.id === data.areaId) : undefined;
+  requireGame(!dispel || choice, 'Choose a spell area to dispel.', 409);
+  const cells = dispel ? [choice.cell] : plan.tiles();
   requireGame(!persistent || cells.length > 0, 'Choose an area with an open ground surface.', 409);
   const forced = data.targetOverrides !== undefined;
   let candidates = state.actors;
@@ -1256,7 +1293,7 @@ function castAreaSpell(state, session, data, actor, spell) {
       return other;
     });
   }
-  const targets = persistent ? [] : candidates.flatMap(other => {
+  const targets = persistent || dispel ? [] : candidates.flatMap(other => {
     const cover = plan.cover(other, state.actors, forced);
     return cover != null && (forced || cover !== 'total') ? [{ other, cover }] : [];
   });
@@ -1276,7 +1313,8 @@ function castAreaSpell(state, session, data, actor, spell) {
   revealVerbalSpell(actor, spell);
   const strike = {
     mode: 'area', actorId: actor.id, targetId: actor.id, spellId: spell.id, prepared,
-    shape: { origin: shape.origin, direction: shape.direction }, cells,
+    shape: dispel ? { origin: spellCellPosition(map, choice.cell) } : { origin: shape.origin, direction: shape.direction }, cells, point: plan.point,
+    areaId: choice?.id, collapse: plan.collapse,
     targetIds: targets.map(({ other }) => other.id),
     targetCovers: Object.fromEntries(targets.filter(({ cover }) => spell.save === 'dex' && COVER_BONUSES[cover])
       .map(({ other, cover }) => [other.id, cover])),
@@ -1288,24 +1326,42 @@ function castAreaSpell(state, session, data, actor, spell) {
 function finishAreaCast(state,combat,strike){
   const actor=findActor(state,strike.actorId),map=findMap(state,actor.mapId),spell=catalogEntry('spells',strike.spellId);
   const {prepared,shape}=strike;
+  if (spell.type === 'dispel-area') {
+    const area = spellAreasFor(state, map).find(area => area.id === strike.areaId);
+    if (!area) return;
+    const original = catalogEntry('spells', area.spellId);
+    const level = area.slot ?? original.level;
+    const dc = 10 + level;
+    const check = level > prepared.slot ? rules.abilityCheck(actor, { ability: prepared.castAbility, dc }) : null;
+    const passed = !check || check.total >= dc;
+    if (passed) removeSpellArea(state, area);
+    spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'dispels' : 'fails to dispel'} ${original.name}.`,
+      check && diceEvent('Dispel Magic', check, { summary: `DC ${dc} · ${passed ? 'Dispelled' : 'Spell remains'}`, outcome: passed ? 'success' : 'failure' }));
+    return;
+  }
   const targets=strike.targetIds.map(id=>state.actors.find(a=>a.id===id&&a.mapId===map.id)).filter(Boolean);
   if (spell.type === 'persistent-area') {
-    const area = addSpellArea(state, map, actor, spell, strike.cells, prepared.saveDc);
-    const entry = tell(state, `${prepared.heading}. The ground becomes slick.`, 'magic');
-    entry.mapId = map.id;
-    entry.sightActors = [actor.id];
-    if (actor.hidden) entry.dmOnly = true;
-    for (const target of state.actors) {
+    const area = addSpellArea(state, map, actor, spell, strike.cells, prepared, strike.collapse);
+    spellAreaMessage(state, map, actor, `${prepared.heading}. ${spell.id === 'web'
+      ? 'Sticky strands span the area.' : 'The ground becomes slick.'}`);
+    if (spell.id === 'grease') for (const target of state.actors) {
       if (target.mapId === map.id) greaseSave(state, map, target, { only: area });
     }
     return;
   }
   const limited = sceneVision(map).enabled;
-  const stealth = stealthScene(map, state.actors, incapacitated);
+  const stealth = stealthScene(state, map);
   const viewers = state.actors.filter(other => other.kind === 'player' && other.mapId === map.id)
     .map(other => ({ other, sight: limited ? visibleTo(state, map, other) : null }));
   const targetCovers = new Map(Object.entries(strike.targetCovers ?? {}));
   const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets, targetCovers });
+  const damageType = spell.damageType ?? 'fire';
+  if (damageType === 'fire' && strike.point && spellAreasFor(state, map).some(area => area.spellId === 'web')) {
+    const footprint = spellFootprint(map, actor, spell, strike.point);
+    const airspace = describeAirspace(map);
+    if (footprint) igniteWeb(state, map, cell => footprint.contains(cell.x, cell.y, cell.elevation)
+      && hasLineOfSight(map, shape.origin, spellCellPosition(map, cell), { fromSeat: true, airspace, checkRoofs: true }));
+  }
 
   const outcomes = result.targetResults.map((outcome, index) => {
     const creature = targets[index];
@@ -1317,7 +1373,7 @@ function finishAreaCast(state,combat,strike){
     targetId: undefined,
     to: spell.area.direction ? shape.origin : shape.origin,
     bearing: shape.direction, cells: strike.cells, spellId: spell.id, school: spell.school,
-    spellType: spell.type, area: spell.area, mode: spell.area.direction ? 'melee' : 'ranged', damageType: spell.damageType ?? 'fire',
+    spellType: spell.type, area: spell.area, mode: spell.area.direction ? 'melee' : 'ranged', damageType,
     targets: outcomes.map(({ creature, damage }) => ({
       id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
     })),
@@ -1355,12 +1411,58 @@ function greaseSave(state, map, actor, { from, only } = {}) {
     clearSeat(actor);
   }
   const summary = passed ? 'Keeps footing' : 'Falls prone';
-  const entry = tell(state, `${actor.name} ${passed ? 'keeps their footing' : 'slips and falls prone'} in Grease.`, 'magic', null,
+  spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'keeps their footing' : 'slips and falls prone'} in Grease.`,
     save && diceEvent(`${actor.name} · Grease saving throw`, save, { summary, outcome: passed ? 'success' : 'failure' }));
+  return !passed;
+}
+
+function spellAreaMessage(state, map, actor, message, dice) {
+  const entry = tell(state, message, 'magic', null, dice);
   entry.mapId = map.id;
   entry.sightActors = [actor.id];
   if (actor.hidden) entry.dmOnly = true;
-  return !passed;
+}
+
+function webSave(state, map, actor, { from, checked } = {}) {
+  if (actor.mapId !== map.id || !canBeAffected(actor) || actor.conditionImmunities?.includes('restrained')) return;
+  const web = spellAreasFor(state, map).filter(area => area.spellId === 'web' && atSpellArea(map, actor, area))
+    .sort((a, b) => b.saveDc - a.saveDc)[0];
+  if (!web || (from && atSpellArea(map, { ...from, size: actor.size }, web))
+    || state.timedConditions?.some(effect => effect.spellAreaId === web.id && effect.targetId === actor.id)) return;
+  const combat = encounterAt(state, map.id);
+  const turnId = combat && (combat.turnId ?? `${combat.round}:${combat.activeId}`);
+  const key = `${web.id}:${actor.id}`;
+  if (turnId) {
+    if (web.turnId !== turnId) { web.turnId = turnId; web.checked = []; }
+    if (web.checked.includes(actor.id)) return;
+    web.checked.push(actor.id);
+  } else {
+    if (checked?.has(key)) return;
+    checked?.add(key);
+  }
+  const advantage = actor.dodging && currentSpeed(actor, combat) > 0 ? 'advantage' : undefined;
+  const save = rules.spellSavingThrow(actor, 'dex', web.saveDc, { advantage });
+  const passed = Boolean(save && save.total >= web.saveDc);
+  if (!passed) {
+    addEffect(state, { targetId: actor.id, condition: 'restrained', duration: 'manual' },
+      { requireGame, conditions: CONDITIONS, encounterAt }).spellAreaId = web.id;
+  }
+  spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'avoids the strands' : 'is restrained by Web'}.`,
+    save && diceEvent(`${actor.name} · Web saving throw`, save, {
+      summary: passed ? 'Save passed' : 'Restrained', outcome: passed ? 'success' : 'failure',
+    }));
+}
+
+function burningWebDamage(state, map, actor) {
+  if (!canBeAffected(actor)) return;
+  const burning = spellAreasFor(state, map).some(area => area.spellId === 'web'
+    && atSpellArea(map, actor, { ...area, cells: area.cells.filter(cell => cell.fire) }));
+  if (!burning) return;
+  const roll = rules.rollDice('2d4', { label: 'Web fire damage' });
+  const damage = rules.applyDamageDefenses(actor, 'fire', roll.total);
+  spellAreaMessage(state, map, actor, `${actor.name} takes ${damage} fire damage from burning Web.`,
+    diceEvent('Burning Web', roll, { total: damage, summary: 'Fire damage' }));
+  hurt(state, actor, damage);
 }
 
 function validateSizeChange(state, map, actor, size) {
@@ -1513,6 +1615,11 @@ function finishSpell(state, combat, strike) {
     };
   }
   tell(state, result.text + coverCaption(strike.cover) + coverCaption(result.save?.cover, 'DEX save'), 'magic', privateTo, dice, animation);
+  if (animation.damageType === 'fire' && animation.hit !== false && result.damage !== undefined) {
+    const map = findMap(state, actor.mapId);
+    igniteWeb(state, map, cell => spaceTiles(target).some(tile => tile.x === cell.x && tile.y === cell.y
+      && actorLevel(map, { ...tile, altitude: target.altitude }) === cell.elevation));
+  }
   if (affected) {
     for (const { creature, damage } of affected) hurt(state, creature, damage, false, privateTo);
   } else {
@@ -1520,7 +1627,7 @@ function finishSpell(state, combat, strike) {
   }
   if (result.healing) heal(state, target, result.healing);
   if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
-  if (spell.concentration) { actor.concentration = spell.name; actor.concentrationId = randomUUID(); }
+  if (spell.concentration) beginConcentration(state, actor, spell.name);
   offerRebuke(state,combat,actor,affected??[{creature:target,damage:result.damage}]);
 }
 
@@ -1719,7 +1826,8 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
   const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
   const air = flying ? flightOptions(state, map, actor) : null;
-  const difficult = flying ? undefined : difficultSpellTiles(state, map);
+  const difficult = difficultSpellTiles(state, map, null, actor.altitude);
+  const checked = new Set();
   const walked = [];
   let dragTrack;
   let blockedDrag;
@@ -1735,7 +1843,8 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
       break;
     }
     if (combat) {
-      const cost = (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost() : stepCost(map, previousPoint, point,
+      const flightDifficult = point.altitude === actor.altitude ? difficult : difficultSpellTiles(state, map, null, point.altitude);
+      const cost = (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
         { size: actor.size, prone: actor.conditions?.includes('prone'), difficult }));
       if (cost > remainingMovement(actor, combat, flying)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
@@ -1763,12 +1872,16 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
       dragged.lastMove = dragTrack;
       triggerTraps(state, map, dragged, previous);
       greaseSave(state, map, dragged, { from: previous });
+      releaseExitedWebs(state, map, dragged);
+      webSave(state, map, dragged, { from: previous, checked });
     }
     cleanGrapples(state, { distance, incapacitated });
     detectHidingCreatures(state, map);
-    if (combat) combat.movement = remainingMovement(actor, combat);
     if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
     greaseSave(state, map, actor, { from: previousPoint });
+    releaseExitedWebs(state, map, actor);
+    webSave(state, map, actor, { from: previousPoint, checked });
+    if (combat) combat.movement = remainingMovement(actor, combat);
     if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
   }
   if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked, ...(concealed ? { concealed } : {}) };
@@ -1801,6 +1914,8 @@ function startTurn(state, combat, index, round) {
   combat.round = round;
   combat.movementSpent = 0;
   combat.movementDashes = 0;
+  burningWebDamage(state, findMap(state, actor.mapId), actor);
+  webSave(state, findMap(state, actor.mapId), actor);
   combat.movement = actor.hp > 0 ? currentSpeed(actor, combat) : 0;
   combat.action = actor.hp > 0;
   combat.bonus = actor.hp > 0;
@@ -1846,6 +1961,12 @@ function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
     if (canTakeTurn(findActor(state, combat.order[nextIndex].id))) {
       expireEffects(state,{mapId,rounds:round-combat.round});
       const nextId = combat.order[nextIndex].id;
+      advanceWebFire(state, findMap(state, mapId), fire => {
+        if (fire.anchorId === nextId) return true;
+        return round !== combat.round && !combat.order.some(turn => turn.id === fire.anchorId
+          && canTakeTurn(findActor(state, turn.id)));
+      });
+      releaseExitedWebs(state, findMap(state, mapId), findActor(state, nextId));
       tickSpellAreas(state, mapId, area => {
         if (area.sourceId === nextId) return true;
         if (round === combat.round) return false;
@@ -1990,11 +2111,36 @@ const sharedActions = {
     resetLegendary(actor);
     if (actor.kind === 'player' && actor.ancestryId === 'human' && hadInspiration) offerInspiration(state, actor);
     delete actor.temporaryHp;
-    delete actor.concentration;
+    endConcentration(state, actor);
     delete actor.deathSaves;
     tell(state, `${actor.name} completes a long rest.`);
   },
 
+
+  endConcentration(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(actor.concentration, 'This creature is not concentrating.', 409);
+    const spell = actor.concentration;
+    endConcentration(state, actor);
+    spellAreaMessage(state, findMap(state, actor.mapId), actor, `${actor.name} ends concentration on ${spell}.`);
+  },
+
+  escapeWeb(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const area = spellAreasFor(state, map).find(area => area.id === data.areaId && area.spellId === 'web');
+    const effect = state.timedConditions?.find(effect => area && effect.spellAreaId === area.id && effect.targetId === actor.id);
+    requireGame(effect, 'This creature is not restrained by that Web.', 409);
+    const combat = turnFor(state, actor, 'action');
+    const check = rules.abilityCheck(actor, { skill: 'athletics', dc: area.saveDc });
+    const passed = check.total >= area.saveDc;
+    if (passed) removeEffect(state, effect.id);
+    spend(combat, 'action');
+    if (combat) combat.movement = remainingMovement(actor, combat);
+    spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'breaks free of' : 'remains caught in'} Web.`,
+      diceEvent(`${actor.name} · Escape Web`, check, { summary: passed ? 'Escaped' : 'Still restrained', outcome: passed ? 'success' : 'failure' }));
+  },
 
   ...tavernActions({requireGame,controlled,targetFor,validPair:validTavernPair,canDrink:canRoleplayDrink,rules}),
   ...rollRequestActions.player,
@@ -2441,7 +2587,9 @@ const sharedActions = {
     const bonusSpell = (spell.castingTime ?? '').toLowerCase().includes('bonus action');
     requireGame(bonusSpell || !encounterAt(state, actor.mapId)?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
     requireGame(!rules.isRaging(actor), 'You cannot cast spells while raging.', 409);
-    if (isAreaSpell(spell)) return castAreaSpell(state, session, data, actor, spell);
+    if (isAreaSpell(spell) && (spell.type !== 'dispel-area' || data.point !== undefined || data.areaId !== undefined)) {
+      return castAreaSpell(state, session, data, actor, spell);
+    }
     requireGame(data.point === undefined && data.targetOverrides === undefined, 'This spell targets a creature.');
     const target = spell.target === 'self' || !data.targetId
       ? actor : targetFor(state, session, actor, data.targetId);
@@ -2547,7 +2695,7 @@ const sharedActions = {
       r.prepared=rules.prepareSpell(actor,actor,spell.id,{slotLevel:data.slotLevel,holdOnly:true});
       rules.spendPreparedSlot(actor,r.prepared);if(spell.level>0)combat.spellSlotSpent=true;
       revealVerbalSpell(actor, spell);
-      r.concentrationId=randomUUID();actor.concentration='Readied '+spell.name;actor.concentrationId=r.concentrationId;
+      r.concentrationId=beginConcentration(state,actor,'Readied '+spell.name);
     }
     (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
     const e=tell(state,actor.name+' readies an action.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
@@ -2593,7 +2741,7 @@ const sharedActions = {
       // AoE targeting requires its existing preview transaction; Ready records the release
       // and slot use but the DM adjudicates an area effect instead of silently auto-targeting.
       consumeReady(combat,actor,r,requireGame,canReact);
-      if(spell.concentration){actor.concentration=spell.name;actor.concentrationId=randomUUID();}
+      if(spell.concentration)beginConcentration(state,actor,spell.name);
       const e=tell(state,actor.name+' releases a readied area spell; the DM resolves its effect.','magic',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;return;
     }
     consumeReady(combat,actor,r,requireGame,canReact);
@@ -2624,7 +2772,7 @@ const sharedActions = {
     requireGame(!data.override || session.role === 'dm', 'Only the DM can rule that a creature can attempt to hide.', 403);
     const map = findMap(state, actor.mapId);
     const combat = turnFor(state, actor, 'action');
-    const stealth = stealthScene(map, state.actors, incapacitated);
+    const stealth = stealthScene(state, map);
     requireGame(data.override === true || stealth.canHide(actor),
       'Hide requires heavy obscurement or strong cover and a position outside enemy sight.', 409);
     const roll = rules.abilityCheck(actor, { skill: 'stealth', dc: HIDE_DC });
@@ -2793,6 +2941,8 @@ const sharedActions = {
     const entry = tell(state, `${actor.name} ${wasLying ? 'gets' : 'stands'} up.`, 'system', actor.hidden ? session.id : null);
     if (wasLying) entry.sightActors = [actor.id];
     greaseSave(state, map, actor, { from });
+    releaseExitedWebs(state, map, actor);
+    webSave(state, map, actor, { from });
   },
 
   searchObjects(state, session, data) {
@@ -2801,7 +2951,7 @@ const sharedActions = {
     const map = findMap(state, actor.mapId);
     const combat = turnFor(state, actor, 'action');
     spend(combat, 'action');
-    const stealth = stealthScene(map, state.actors, incapacitated);
+    const stealth = stealthScene(state, map);
     // Low-light dice depend only on the search area, not the presence of a hidden creature.
     let nearDim = false;
     const extent = gridWidth(actor) + 1;
@@ -2954,6 +3104,8 @@ const sharedActions = {
       const from = actorPosition(actor);
       Object.assign(actor, point);
       if (greaseSave(state, map, actor, { from })) return;
+      releaseExitedWebs(state, map, actor);
+      webSave(state, map, actor, { from });
       if (lieDown) {
         actor.lyingDown = true;
         delete actor.emote;
@@ -3251,8 +3403,19 @@ const dmActions = {
     requireGame(area, 'That spell area is no longer active on this scene.', 404);
     requireGame(['advance', 'end'].includes(data.choice), 'Choose whether to advance or end the effect.');
     requireGame(data.choice === 'end' || !encounterAt(state, area.mapId), 'Combat rounds already advance the spell area.', 409);
-    if (data.choice === 'end') state.spellAreas = state.spellAreas.filter(other => other !== area);
-    else tickSpellAreas(state, area.mapId, other => other === area);
+    if (data.choice === 'end') removeSpellArea(state, area);
+    else {
+      advanceWebFire(state, findMap(state, area.mapId), () => true, area.id);
+      tickSpellAreas(state, area.mapId, other => other === area);
+    }
+  },
+
+  igniteWebCell(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const at = coordinates(map, data.cell?.x, data.cell?.y);
+    const level = integer(data.cell?.elevation, -20, 100, 'Web elevation');
+    requireGame(igniteWeb(state, map, (cell, area) => area.id === data.areaId && cell.x === at.x && cell.y === at.y
+      && cell.elevation === level), 'Choose an active Web cell that is not already burning.', 409);
   },
 
   assignCompanion(state, _session, data) {
@@ -3357,7 +3520,9 @@ const dmActions = {
     requireGame(!heldCreature(state,actor), 'Release the grapple before changing altitude.',409);
     const to = flightDestination(map, actor, dz);
     requireGame(to && canFlyStep(map, actor, to, flightOptions(state, map, actor)), 'There is no room to fly or land there.', 409);
-    requireGame(!combat || remainingMovement(actor, combat, true) >= flightMovementCost(), 'You do not have enough movement to change altitude.', 409);
+    const difficult = difficultSpellTiles(state, map, null, to.altitude);
+    requireGame(!combat || remainingMovement(actor, combat, true) >= flightMovementCost(difficultFlightTile(map, to, actor.size, difficult)),
+      'You do not have enough movement to change altitude.', 409);
     return walkPath(state, combat, map, actor, [to]);
   },
   ...soundscapeActions({ requireGame, findMap, integer }),
@@ -3949,7 +4114,7 @@ function performAction(state, session, data) {
     if (!map) continue;
     const limited = sceneVision(map).enabled;
     if (!limited && !subjects.some(subject => subject.stealth)) continue;
-    const stealth = stealthScene(map, state.actors, incapacitated);
+    const stealth = stealthScene(state, map);
     entry.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id
       && (entry.animation?.targetId === viewer.id || subjects.every(subject =>
         actorVisible(state, map, viewer, subject, limited ? visibleTo(state, map, viewer) : null, stealth))))

@@ -1002,7 +1002,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function markTile(mesh, tile, tint) {
     if (tile.x < 0 || tile.y < 0 || tile.x >= map.width || tile.y >= map.height) return;
-    const floor = elevationAt(map, tile.x, tile.y) + .061;
+    const floor = (tile.elevation ?? elevationAt(map, tile.x, tile.y)) + .061;
     for (const offset of [0.039, 0.961]) {
       mesh.box(tile.x + .5, floor, tile.y + offset, .93, .011, .031, tint);
       mesh.box(tile.x + offset, floor, tile.y + .5, .031, .011, .93, tint);
@@ -1115,7 +1115,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         marks.push({ tile, tint: friendly ? [1, .67, .36, .91] : [.92, .55, .91, .91] });
       }
     }
-    return marks.filter(({ tile }) => visibilityAt(tile.x, tile.y) >= 2 && !indoorsBlocked(tile.x, tile.y));
+    return marks.filter(({ tile }) => visibleSpellCell(tile));
   }
 
   function groupHighlights() {
@@ -1140,7 +1140,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function paintFlatArea(context, marks) {
     for (const { tile, tint } of marks) {
-      const height = elevationAt(map, tile.x, tile.y) + .06;
+      const height = (tile.elevation ?? elevationAt(map, tile.x, tile.y)) + .06;
       const points = [[.06, .06], [.94, .06], [.94, .94], [.06, .94]].map(([dx, dy]) =>
         project(camera, [tile.x + dx, height, tile.y + dy], width, height));
       if (!points.every(Boolean)) continue;
@@ -1157,23 +1157,40 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
-  function greaseHighlights(mesh) {
+  function visibleSpellCell(tile) {
+    const floor = elevationAt(map, tile.x, tile.y);
+    if (tile.elevation >= floor + ROOM_CEILING_HEIGHT) return true;
+    return !indoorsBlocked(tile.x, tile.y) && (tile.elevation > floor || visibilityAt(tile.x, tile.y) >= 2);
+  }
+
+  function spellAreaHighlights(mesh) {
     const marked = new Set();
     const flat = [];
     for (const area of spellAreas) {
-      if (area.spellId !== 'grease') continue;
       for (const cell of area.cells) {
         const { x, y, elevation } = cell;
-        const key = y * map.width + x;
-        if (marked.has(key) || indoorsBlocked(x, y) || visibilityAt(x, y) < 2) continue;
+        const key = `${area.spellId}:${x}:${y}:${elevation}:${Boolean(cell.burning)}`;
+        if (marked.has(key) || !visibleSpellCell(cell)) continue;
         marked.add(key);
-        const tint = [.66, .72, .36, .82];
+        const web = area.spellId === 'web';
+        const tint = cell.burning ? [.99, .53, .22, .88] : web ? [.79, .85, .92, .71] : [.66, .72, .36, .82];
         if (!graphics) {
           flat.push({ tile: cell, tint });
           continue;
         }
         const turn = (x * 13 + y * 7) % 9 * .41;
         const floor = elevation + .064;
+        if (web) {
+          const high = floor + .48;
+          mesh.beam([x + .05, floor, y + .11], [x + .95, high, y + .82], .022, tint, 3);
+          mesh.beam([x + .11, high, y + .95], [x + .88, floor, y + .05], .019, tint, 3);
+          mesh.ring(x + .51, floor + .18, y + .49, .30, .022, tint, 7, .82);
+          if (cell.burning) {
+            mesh.pillar(x + .46, floor, y + .48, .21, .027, .52, [.98, .35, .13, .86], 5);
+            mesh.pillar(x + .61, floor, y + .61, .13, .016, .34, [1, .69, .26, .86], 5);
+          }
+          continue;
+        }
         mesh.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], [.46, .44, .18, .58]);
         mesh.pillar(x + .49, floor + .002, y + .50, .49, .47, .004, [.34, .38, .16, .68], 9, turn, .77);
         mesh.box(x + .52, floor + .009, y + .45, .51, .003, .033, [.91, .86, .46, .70], turn);
@@ -1272,7 +1289,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const effects = new Mesh();
     const flyers = new Mesh();
     const aerialEffects = new Mesh();
-    const spellMarks = traveling ? [] : greaseHighlights(effects);
+    const spellMarks = traveling ? [] : spellAreaHighlights(effects);
     if (traveling) {
       objectHits = [];
       objectLabel.hidden = true;

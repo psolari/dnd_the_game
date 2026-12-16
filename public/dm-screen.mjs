@@ -1,6 +1,6 @@
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
 
-const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease'].includes(title));
+const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease', 'Web and Dispel Magic'].includes(title));
 
 export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'
@@ -116,15 +116,16 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
     }
     for (const area of areas) {
       const cell = area.cells[0];
-      const name = area.spellId === 'grease' ? 'Grease' : area.spellId;
+      const name = { grease: 'Grease', web: 'Web' }[area.spellId] ?? area.spellId;
       const card = el('article', null, 'dm-screen-card');
       const actions = el('div', null, 'button-row');
-      const update = async choice => {
+      const update = async (choice, selectedCell) => {
         if (areaBusy.has(area.id)) return;
         areaBusy.add(area.id);
         renderSpellAreas();
         try {
-          await run('resolveSpellArea', { mapId: area.mapId, areaId: area.id, choice });
+          if (choice === 'ignite') await run('igniteWebCell', { mapId: area.mapId, areaId: area.id, cell: selectedCell });
+          else await run('resolveSpellArea', { mapId: area.mapId, areaId: area.id, choice });
         } finally {
           areaBusy.delete(area.id);
           renderSpellAreas();
@@ -137,6 +138,20 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       actions.append(advance, end);
       card.append(el('strong', name),
         el('p', `Tile ${cell.x + 1}, ${cell.y + 1} · ${area.remaining} round${area.remaining === 1 ? '' : 's'} left · DC ${area.saveDc}`, 'empty'), actions);
+      if (area.spellId === 'web') {
+        const choices = area.cells.filter(cell => !cell.burning);
+        const label = el('label', 'Web cell', 'field');
+        const select = el('select');
+        for (const [index, cell] of choices.entries()) {
+          const option = el('option', `${cell.x + 1}, ${cell.y + 1} · elevation ${cell.elevation * 5} ft`);
+          option.value = index;
+          select.append(option);
+        }
+        const ignite = button('Ignite selected cell', () => update('ignite', choices[Number(select.value)]));
+        ignite.disabled = !choices.length || areaBusy.has(area.id);
+        label.append(select);
+        card.append(label, ignite);
+      }
       spellAreaList.append(card);
     }
   }

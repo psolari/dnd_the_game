@@ -836,7 +836,8 @@ function renderSpells(actor) {
     ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
     ${isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
     ${Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
-    <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}${action('Cancel', 'cancel-spell')}</div>
+    <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}
+      ${selectedSpell.type === 'dispel-area' ? action('Resolve another target with DM', 'dispel-manual') : ''}${action('Cancel', 'cancel-spell')}</div>
   </section>` : ''}
   <section class="sheet-section">
     <h3>Prepared spells and cantrips</h3>
@@ -923,6 +924,10 @@ function renderSheet(actor) {
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
+    ${actor.concentration && (isDM() || actor.id === view.characterId) ? action('End concentration', 'end-concentration', { value: actor.id }) : ''}
+    ${(view.webRestraints ?? []).filter(row => row.actorId === actor.id).map(row =>
+      action('Escape Web · Athletics', 'escape-web', { value: `${actor.id}:${row.areaId}`, disabled: Boolean(viewedCombat() &&
+        (viewedCombat().activeId !== actor.id || !viewedCombat().action || viewedCombat().reaction)) })).join('')}
     ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}
     ${sheetTab === 'actions' ? '<div data-sheet-actions></div>' : sheetTab === 'sheet' ? `<div class="sheet-section">
       ${actor.level ? `<p class="empty">${background ? `${escape(background)} · ` : ''}${escape(actor.xp ?? 0)} XP${actor.nextLevelXp ? ` / ${escape(actor.nextLevelXp)}` : ''} · Proficiency ${signed(actor.proficiency ?? 2)}</p>` : ''}
@@ -977,7 +982,9 @@ function renderDetail() {
   const partyAssignments = isDM() && view.actors.filter(actor => actor.kind === 'player')
     .map(({ id, name, mapId, travelWalking }) => [id, name, mapId, travelWalking]);
   const encounter = viewedCombat();
+  const webs = view?.webRestraints?.filter(row => row.actorId === actor?.id) ?? [];
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
+    webs, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
     inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
@@ -1150,14 +1157,17 @@ function renderMapControls(combatAnimations = []) {
   if (tool === 'ping' && !canPing) tool = 'select';
   const spell = data('spells', preparedSpell);
   const areaCaster = actorBy(areaCasterId);
+  const spellAreas = (view?.spellAreas ?? []).filter(area => area.mapId === map?.id);
   const areaTargeting = spellAreaPanel.update(isAreaSpell(spell) && areaCaster && map && areaCaster.mapId === map.id && !preview && !travelling && !inMapEditor()
-    ? { spell, actor: areaCaster, map, revision: view.revision, slotLevel: selectedSpellSlot, director: isDM(),
+    ? { spell, actor: areaCaster, map, revision: view.revision, slotLevel: selectedSpellSlot, director: isDM(), spellAreas,
       actors: view.actors.filter(candidate => candidate.mapId === map.id &&
         (candidate.hp > 0 || (candidate.kind === 'player' && !candidate.deathSaves?.dead))) } : undefined);
   const help = $('#map-help');
-  const spellAreas = (view?.spellAreas ?? []).filter(area => area.mapId === map?.id);
-  const activeGrease = spellAreas.some(area => area.spellId === 'grease');
-  $('#spell-area-status').hidden = !activeGrease;
+  const areaNames = [...new Set(spellAreas.map(area => lookupName('spells', area.spellId)))];
+  const areaStatus = $('#spell-area-status');
+  const areaLabel = areaNames.length ? `${areaNames.join(' and ')} · Difficult terrain` : '';
+  if (areaStatus.textContent !== areaLabel) areaStatus.textContent = areaLabel;
+  areaStatus.hidden = !areaNames.length;
   if (!view) help.innerHTML = '';
   else if (view.characterOutOfPlay) help.textContent = '';
   else if (preview) help.textContent = 'Player vision preview · Drag to orbit';
@@ -2297,6 +2307,11 @@ document.addEventListener('click', async (event) => {
   }
   if (command === 'rest' && !isDM() && value === view.characterId && await confirmAction('Complete a long rest?', 'Long rest', 'Restore your character’s rest resources. Only proceed when the table has agreed a long rest has elapsed.')) return run('rest', { actorId: value });
   if (command === 'end-turn') run('endTurn', { actorId: value, mapId: viewedMap()?.id });
+  if (command === 'end-concentration') return run('endConcentration', { actorId: value });
+  if (command === 'escape-web') {
+    const [actorId, areaId] = value.split(':');
+    return run('escapeWeb', { actorId, areaId });
+  }
   if (command === 'stand') run('stand', { actorId: currentActor()?.id });
   if (command === 'death-save') run('deathSave', { actorId: currentActor()?.id });
   if (command === 'combat-action') run('combatAction', { actorId: currentActor()?.id, action: value });
@@ -2338,6 +2353,10 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (command === 'cast-self') castAt(currentActor()?.id);
+  if (command === 'dispel-manual' && preparedSpell === 'dispel-magic' && areaCasterId) {
+    if (!await confirmAction('Cast Dispel Magic?', 'Spend spell slot', 'The DM resolves the spell on the creature or object you choose.')) return;
+    if (await run('cast', { actorId: areaCasterId, spellId: preparedSpell, slotLevel: selectedSpellSlot || undefined })) cancelPreparedSpell();
+  }
   if (command === 'cancel-spell') {
     preparedSpell = null;
     selectedSpellSlot = '';
