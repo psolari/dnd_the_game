@@ -50,7 +50,7 @@ import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
 import { carryWeaponId } from '../public/weapon-carry.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
-import { gridWidth, sizeCategory, spaceGap, spaceTiles } from '../public/creature-size.mjs';
+import { gridWidth, sizeCategory, spaceGap, spaceTiles, spacesOverlap } from '../public/creature-size.mjs';
 import { canFlyStep, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { groundObstructed, groundSpaceOpen, nearestGroundSpace, occupied, standsOn } from './creature-space.mjs';
@@ -3131,6 +3131,48 @@ function resolveLegendary(state,session,data){
   entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
 }
 
+function planGroupRelocation(state, data) {
+  const map = findMap(state, data.mapId);
+  requireGame(!map.travel && !encounterAt(state, map.id), 'Group relocation is available only on static maps outside combat.', 409);
+  requireGame(Array.isArray(data.actorIds) && data.actorIds.length >= 2 && data.actorIds.length <= 50
+    && new Set(data.actorIds).size === data.actorIds.length, 'Select 2–50 distinct creatures.');
+  const ids = new Set(data.actorIds);
+  const actors = data.actorIds.map(id => findActor(state, id));
+  requireGame(actors.every(actor => actor.mapId === map.id && actor.kind !== 'player' && actor.hp > 0
+    && !isAirborne(actor)), 'Select living, grounded non-player creatures on this scene.', 409);
+  const anchor = actors[0];
+  const target = data.target == null ? null : coordinates(map, data.target.x, data.target.y);
+  const dx = target ? target.x - anchor.x : integer(data.dx, -map.width, map.width, 'Horizontal offset');
+  const dy = target ? target.y - anchor.y : integer(data.dy, -map.height, map.height, 'Vertical offset');
+  requireGame(dx !== 0 || dy !== 0, 'Choose a destination away from the current formation.');
+  const remaining = { ...state, actors: state.actors.filter(actor => !ids.has(actor.id)) };
+  const reserved = [];
+  const members = actors.map(actor => {
+    const from = { x: actor.x, y: actor.y, size: actor.size };
+    const to = { x: actor.x + dx, y: actor.y + dy, size: actor.size };
+    const blocked = !groundSpaceOpen(remaining, map, to, actor.id, reserved);
+    reserved.push(to);
+    return { id: actor.id, name: actor.name, from, to, blocked, canMove: !blocked };
+  });
+  // A creature left behind still occupies its starting footprint. A newly
+  // blocked member can prevent others from moving, so propagate until stable.
+  const staying = members.filter(member => member.blocked);
+  for (const stationary of staying) {
+    for (const member of members) {
+      if (!member.canMove || !spacesOverlap(member.to, stationary.from)) continue;
+      member.canMove = false;
+      staying.push(member);
+    }
+  }
+  const key = createHash('sha256').update(JSON.stringify([map.id, members])).digest('hex');
+  return { actors, preview: { dx, dy, members, key } };
+}
+
+export function previewGroupRelocation(state, session, data) {
+  requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master outside player preview can place a formation.', 403);
+  return planGroupRelocation(state, data).preview;
+}
+
 const dmActions = {
   assignCompanion(state, _session, data) {
     const creature = findActor(state, data.actorId);
@@ -3143,31 +3185,20 @@ const dmActions = {
   },
 
   relocateGroup(state, _session, data) {
-    const map = findMap(state, data.mapId);
-    requireGame(!map.travel && !encounterAt(state, map.id), 'Group relocation is available only on static maps outside combat.', 409);
-    requireGame(Array.isArray(data.actorIds) && data.actorIds.length >= 2 && data.actorIds.length <= 50
-      && new Set(data.actorIds).size === data.actorIds.length, 'Select 2–50 distinct creatures.');
-    const ids = new Set(data.actorIds);
-    const actors = data.actorIds.map(id => findActor(state, id));
-    requireGame(actors.every(actor => actor.mapId === map.id && actor.kind !== 'player' && actor.hp > 0
-      && !isAirborne(actor)), 'Select living, grounded non-player creatures on this scene.', 409);
-    const dx = integer(data.dx, -map.width, map.width, 'Horizontal offset');
-    const dy = integer(data.dy, -map.height, map.height, 'Vertical offset');
-    requireGame(dx !== 0 || dy !== 0, 'Choose a nonzero relocation offset.');
-    const remaining = { ...state, actors: state.actors.filter(actor => !ids.has(actor.id)) };
-    const reserved = [];
-    const blocked = [];
-    for (const actor of actors) {
-      const point = { x: actor.x + dx, y: actor.y + dy, size: actor.size };
-      if (point.x < 0 || point.y < 0 || point.x >= map.width || point.y >= map.height
-        || !groundSpaceOpen(remaining, map, point, actor.id, reserved)) blocked.push(actor.name);
-      reserved.push(point);
+    requireGame(data.partial === undefined || typeof data.partial === 'boolean', 'Choose a valid relocation mode.');
+    const { actors, preview } = planGroupRelocation(state, data);
+    if (data.partial || data.target || data.previewKey !== undefined) {
+      requireGame(data.previewKey === preview.key, 'The formation or its destinations changed. Review the new preview before moving.', 409);
     }
-    requireGame(!blocked.length, 'Group not moved; blocked destinations: ' + blocked.join(', '), 409);
-    for (let i = 0; i < actors.length; i++) {
-      const actor = actors[i];
-      actor.x = reserved[i].x;
-      actor.y = reserved[i].y;
+    const blocked = preview.members.filter(member => member.blocked);
+    requireGame(data.partial || !blocked.length, 'Group not moved. Blocked destinations: ' + blocked.map(member => member.name).join(', '), 409);
+    const destinations = new Map(preview.members.filter(member => member.canMove).map(member => [member.id, member.to]));
+    requireGame(destinations.size > 0, 'No creature can move to its destination.', 409);
+    for (const actor of actors) {
+      const point = destinations.get(actor.id);
+      if (!point) continue;
+      actor.x = point.x;
+      actor.y = point.y;
       delete actor.lastMove;
       clearSeat(actor);
       delete actor.altitude;

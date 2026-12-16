@@ -14,6 +14,7 @@ import { portableState, validatePortableState } from './portable-campaign.mjs';
 import { restorable } from './checkpoints.mjs';
 import { TILE_TYPES } from './maps.mjs';
 import { travelDistance } from '../public/travel-route.mjs';
+import { previewGroupRelocation } from './game.mjs';
 
 const publicDirectory = fileURLToPath(new URL('../public/', import.meta.url));
 const saveFile = resolve(process.env.SAVE_FILE ?? fileURLToPath(new URL('../data/campaign.json', import.meta.url)));
@@ -335,6 +336,17 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, previewAttackCover(campaign, session, {
         actorId: query.get('actorId'), targetId: query.get('targetId'),
         attackId: query.get('attackId') ?? undefined, spellId: query.get('spellId') ?? undefined,
+      }));
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/group-relocation-preview') {
+      const session = sessionFor(bearer(request));
+      rateLimit(movementQueries, session.id, 120, 10_000);
+      const query = url.searchParams;
+      const number = name => Number(query.get(name) || NaN);
+      const target = query.has('x') || query.has('y') ? { x: number('x'), y: number('y') } : undefined;
+      sendJson(response, 200, previewGroupRelocation(campaign, session, {
+        mapId: query.get('mapId'), actorIds: query.getAll('actorId'), target, dx: number('dx'), dy: number('dy'),
       }));
       return;
     }

@@ -546,6 +546,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let objectHits = [];
   let editor;
   let areaTargeting;
+  let groupRelocation;
   let director = false;
   let hideRoofs = false;
   let roofKey;
@@ -807,6 +808,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     combat = state.combat;
     editor = state.editor;
     areaTargeting = state.areaTargeting;
+    groupRelocation = state.groupRelocation;
     director = Boolean(state.director);
     hideRoofs = Boolean(state.hideRoofs);
     drunkEndsAt = state.drunkEndsAt ?? 0;
@@ -1114,6 +1116,26 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     return marks.filter(({ tile }) => visibilityAt(tile.x, tile.y) >= 2 && !indoorsBlocked(tile.x, tile.y));
   }
 
+  function groupHighlights() {
+    if (!groupRelocation || traveling) return [];
+    const { sources, members, partial } = groupRelocation;
+    const marks = new Map();
+    const highlight = (space, tint) => {
+      for (const tile of spaceTiles(space)) {
+        if (tile.x < 0 || tile.x >= map.width || tile.y < 0 || tile.y >= map.height) continue;
+        marks.set(`${tile.x},${tile.y}`, { tile, tint });
+      }
+    };
+    for (const [index, actor] of sources.entries()) {
+      highlight(actor, index === 0 ? [.98, .77, .44, .91] : [.62, .68, .83, .77]);
+    }
+    for (const member of members ?? []) {
+      const blocked = member.blocked || (partial && !member.canMove);
+      highlight(member.to, blocked ? [.99, .43, .32, .94] : [.65, .87, .56, .94]);
+    }
+    return [...marks.values()];
+  }
+
   function paintFlatArea(context, marks) {
     for (const { tile, tint } of marks) {
       const height = elevationAt(map, tile.x, tile.y) + .06;
@@ -1397,7 +1419,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
     hitBoxes = seen;
-    const marks = areaHighlights();
+    const marks = groupRelocation ? groupHighlights() : areaHighlights();
     if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
     const route = previewRoute();
     if (route && graphics) paintRoute(route, route.airborne ? aerialEffects : effects);

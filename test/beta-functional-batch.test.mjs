@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
+import { newCampaign, perform, previewGroupRelocation, register, viewFor } from '../src/game.mjs';
 import { createMap, isWalkable } from '../src/maps.mjs';
 import { propBlocks, propOccludes } from '../public/prop-catalog.mjs';
 import { previewTrigger } from '../public/trigger-schema.mjs';
@@ -41,6 +41,72 @@ test('group relocation preserves formation and rejects the entire blocked move a
   assert.throws(() => act(dm, 'relocateGroup', request), /Group not moved/);
   assert.deepEqual([actor(a).x, actor(b).x], [5,6]);
   assert.throws(() => act(dm, 'relocateGroup', { ...request, actorIds: [a,a] }));
+});
+
+test('group preview uses the first selected anchor and validates the entire mixed-size footprint', () => {
+  const { state, dm, one, act, actor, spawn, mapId } = table();
+  const guard = spawn('Guard', 3, 5);
+  act(dm, 'spawnActor', { mapId, name: 'Ogre', monsterId: 'ogre', kind: 'enemy', hidden: true, x: 4, y: 5 });
+  const ogre = state.actors.find(actor => actor.name === 'Ogre');
+  const move = { mapId, actorIds: [ogre.id, guard], target: { x: 7, y: 7 } };
+  act(dm, 'setTile', { mapId, x: 8, y: 8, tile: 'wall' });
+  assert.throws(() => previewGroupRelocation(state, one, move), { status: 403 });
+  act(dm, 'setVisionPreview', { actorId: one.characterId });
+  assert.throws(() => previewGroupRelocation(state, dm, move), { status: 403 });
+  act(dm, 'setVisionPreview', { actorId: null });
+  const preview = previewGroupRelocation(state, dm, move);
+  assert.deepEqual([preview.dx, preview.dy], [3, 2]);
+  assert.deepEqual(preview.members.map(({ to, blocked }) => [to.x, to.y, to.size, blocked]), [
+    [7, 7, 'Large', true], [6, 7, 'Medium', false],
+  ]);
+  assert.equal(actor(guard).x, 3);
+  assert.equal(ogre.x, 4);
+  assert.throws(() => act(dm, 'relocateGroup', { ...move, previewKey: preview.key }), /Blocked destinations: Ogre/);
+  const edge = previewGroupRelocation(state, dm, { ...move, target: { x: 13, y: 7 } });
+  assert.equal(edge.members[0].blocked, true);
+  act(dm, 'setTile', { mapId, x: 8, y: 8, tile: 'grass' });
+  assert.throws(() => act(dm, 'relocateGroup', { ...move, previewKey: preview.key }), /destinations changed/);
+  const clear = previewGroupRelocation(state, dm, move);
+  act(dm, 'relocateGroup', { ...move, previewKey: clear.key });
+  assert.deepEqual([actor(ogre.id).x, actor(ogre.id).y, actor(guard).x, actor(guard).y], [7, 7, 6, 7]);
+});
+
+test('partial relocation explicitly preserves stationary footprints, including cascading blockers', () => {
+  const { state, dm, one, act, actor, spawn, mapId } = table();
+  const trail = [spawn('Scout', 4, 5), spawn('Guard', 5, 5), spawn('Captain', 6, 5)];
+  const free = spawn('Runner', 4, 7);
+  act(dm, 'setTile', { mapId, x: 7, y: 5, tile: 'wall' });
+  const move = { mapId, actorIds: [...trail, free], dx: 1, dy: 0 };
+  const preview = previewGroupRelocation(state, dm, move);
+  assert.deepEqual(preview.members.map(member => [member.blocked, member.canMove]), [
+    [false, false], [false, false], [true, false], [false, true],
+  ]);
+  assert.throws(() => act(dm, 'relocateGroup', { ...move, partial: true }), /Review the new preview/);
+  assert.throws(() => act(dm, 'relocateGroup', { ...move, previewKey: preview.key }), /Group not moved/);
+  assert.deepEqual(trail.map(id => actor(id).x), [4, 5, 6]);
+  act(dm, 'relocateGroup', { ...move, previewKey: preview.key, partial: true });
+  assert.deepEqual([...trail, free].map(id => actor(id).x), [4, 5, 6, 5]);
+  assert.throws(() => previewGroupRelocation(state, dm, { ...move, actorIds: [one.characterId, free] }), /non-player creatures/);
+  act(dm, 'startCombat', { mapId, actorIds: [free, ...trail] });
+  assert.throws(() => previewGroupRelocation(state, dm, move), /outside combat/);
+  assert.throws(() => act(dm, 'relocateGroup', move), /outside combat/);
+});
+
+test('group placement rejects cross-scene and airborne members and travel scenes', () => {
+  const { state, dm, act, actor, spawn, mapId } = table();
+  const scout = spawn('Scout', 4, 4), guard = spawn('Guard', 6, 4);
+  const move = { mapId, actorIds: [scout, guard], dx: 0, dy: 2 };
+  act(dm, 'createMap', { name: 'Upper Hall', width: 12, height: 12 });
+  const other = state.maps.at(-1).id;
+  act(dm, 'updateActor', { actorId: guard, mapId: other, x: 6, y: 4 });
+  assert.throws(() => previewGroupRelocation(state, dm, move), /on this scene/);
+  act(dm, 'updateActor', { actorId: guard, mapId, x: 6, y: 4 });
+  actor(guard).altitude = 3;
+  assert.throws(() => previewGroupRelocation(state, dm, move), /grounded/);
+  act(dm, 'createTravelMap', { name: 'The Road' });
+  const travelMap = state.maps.at(-1);
+  assert(travelMap.travel);
+  assert.throws(() => previewGroupRelocation(state, dm, { ...move, mapId: travelMap.id }), /static maps/);
 });
 
 test('only an assigned player may move a visible companion and cannot take over unrelated creatures', () => {
