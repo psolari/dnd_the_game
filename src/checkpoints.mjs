@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from 'node:crypto';
 
-const OMIT=new Set(['sessions','revision','checkpoints','checkpointSafety','combatUndo']);
+const OMIT=new Set(['sessions','revision','checkpoints','checkpointSafety','combatUndo','playerAccountRequests']);
 const clone=structuredClone;
 const maxBytes=4*1024*1024;
 const bytes=value=>Buffer.byteLength(JSON.stringify(value),'utf8');
