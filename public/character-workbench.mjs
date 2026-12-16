@@ -1,3 +1,4 @@
+import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
 import { levelGain, fixedLevelHp } from './level-up.mjs';
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
 import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
@@ -57,7 +58,7 @@ const sheetFields = [
   'hp', 'maxHp', 'temporaryHp', 'hitDiceUsed', 'exhaustion', 'heroicInspiration', 'deathSaves', 'overrides',
   'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
   'skillBonuses', 'saveIds', 'saveBonuses', 'trainingIds', 'masteredWeaponIds', 'toolProficiencies',
-  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems',
+  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
   'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells',
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
   'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'concentration', 'resources',
@@ -111,6 +112,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const optionAt = category => entry('classes', category.classId)?.levels?.[(Number(category.level) || 1) - 1];
   const nameOf = (key, id) => entry(key, id)?.name ?? trainingLabel(id || '');
   const isEdit = () => Boolean(original);
+  const fightingStyleClasses = classes => (classes ?? []).filter(c => (c.classId === 'fighter' && c.level >= 1) || (['paladin','ranger'].includes(c.classId) && c.level >= 2));
   const toolChoices = () => deck('items').filter(entry => toolCategories.has(entry.category)).map(item => item.name);
   const classTraining = entry => (entry?.proficiencies ?? []).map(id => deck('weapons').find(item => `${item.id}s` === id)?.id ?? id)
     .filter(id => armorTraining.includes(id) || ['simple-weapons', 'martial-weapons'].includes(id) || entry?.proficiencies.includes(`${id}s`) || Boolean(deck('weapons').find(item => item.id === id)));
@@ -123,7 +125,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
       color: '#c9a35c', miniature: { ...DEFAULT_MINIATURE }, abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
       expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
-      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], customSpells: [], customFeats: [],
+      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customFeats: [],
       customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
       inventory: [], knownSpellIds: [], spellIds: [], maxSlots: {}, slots: {}, autoSlots: true,
       currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
@@ -469,24 +471,38 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function customEntryForm(key, label, quantity = false) {
     return (quantity ? '' : '<div class="wb-list" id="wb-' + key + '">' + customEntryRows(key) + '</div>')
       + grid(field(label, '<input id="wb-custom-name" maxlength="85" placeholder="' + escape(label) + '">')
-        + (quantity ? field('Quantity', '<input id="wb-custom-quantity" type="number" min="1" max="999" value="1">') : field('Level / ritual (optional)', '<input id="wb-custom-detail" maxlength="12" placeholder="Level 1, ritual">')))
+        + (quantity ? field('Quantity', '<input id="wb-custom-quantity" type="number" min="1" max="999" value="1">') + field('Weight per item (lb)', '<input id="wb-custom-weight" type="number" min="0" max="100000" step="any" value="0">') : field('Level / ritual (optional)', '<input id="wb-custom-detail" maxlength="12" placeholder="Level 1, ritual">')))
       + button(quantity ? 'Add custom item' : 'Add custom spell', 'custom-add', key);
+  }
+
+  function catalogWeight(id) {
+    return entry('weapons', id)?.weight ?? entry('armor', id)?.weight ?? entry('items', id)?.weight ?? 0;
+  }
+
+  function weightField(kind, key, name, weight) {
+    return '<label class="wb-item-weight"><span class="wb-item-weight-unit">lb each</span><input type="number" min="0" max="100000" step="any" data-weight-kind="' + kind + '" data-weight-key="' + escape(key) + '" aria-label="' + escape(name + ' weight per item in pounds') + '" value="' + escape(weight) + '"></label>';
+  }
+
+  function inventoryRow(name, count, weight, kind, key, actionId) {
+    return '<div class="wb-item wb-inventory-item"><span>' + escape(name) + (kind === 'custom' ? ' <small>Custom</small>' : '') + '</span>' + weightField(kind, key, name, weight) + '<small class="wb-item-quantity">×' + count + '</small>' + button('Add one', kind === 'custom' ? 'custom-item-add-one' : 'item-add', actionId) + button('Remove one', kind === 'custom' ? 'custom-item-remove-one' : 'item-remove', actionId) + '</div>';
   }
 
   function inventoryRows() {
     const counts = new Map();
     for (const id of draft.inventory) counts.set(id, (counts.get(id) ?? 0) + 1);
-    return ([...counts.entries()].map(([id, count]) =>
-      `<div class="wb-item"><span>${escape(nameOf('items', id))}</span><small>×${count}</small>
-      ${button('Add one', 'item-add', id)}${button('Remove one', 'item-remove', id)}</div>`).join('') + customEntryRows('customItems'))
-      || '<p class="wb-note">No equipment yet.</p>';
+    const normal = [...counts.entries()].map(([id, count]) => inventoryRow(nameOf('items', id), count, itemWeight(draft, id, catalogWeight(id)), 'catalog', id, id));
+    const custom = draft.customItems.map((value, index) => {
+      const { name, quantity } = parseCustomItem(value);
+      return inventoryRow(name, quantity, customItemWeight(draft, name), 'custom', customItemKey(name), index);
+    });
+    return [...normal, ...custom].join('') || '<p class="wb-note">No equipment yet.</p>';
   }
 
   function equipment() {
     const equipment = deck('items').map(item => ({ ...item, note: item.cost ? `${item.cost.quantity} ${item.cost.unit}` : item.rarity }));
     return group('Equipment and inventory',
       `<div class="wb-tools">${button('Load class kit', 'kit')}${button('Clear inventory', 'kit-clear')}</div>`
-      + `<div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
+      + `<p class="wb-note">Edit the weight per item in pounds for house rules. Clear a weight to restore its default (custom items default to 0 lb).</p><div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
       + `${catalogField('Find equipment', 'equipmentItem', equipment, { blank: 'Choose item', category: equipmentCategory, fieldClass: 'wb-field' })}
         <div class="wb-tools">${button('Add equipment', 'item-add-selected')}</div>`
       + customEntryForm('customItems', 'Item name', true))
@@ -597,9 +613,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${button('Remove', 'remove-resource', index)}
     </div>`).join('');
     const styles = deck('feats').filter(feat => feat.type === 'fighting-style');
-    const eligible = draft.classLevels.filter(c => c.classId === 'fighter' && c.level >= 1 || ['paladin','ranger'].includes(c.classId) && c.level >= 2);
+    const eligible = fightingStyleClasses(draft.classLevels);
     const originFeats = deck('feats').filter(feat => feat.type === 'origin');
-    return group('Fighting style', (eligible.length ? '<p class="wb-note">' + escape(eligible.map(c => nameOf('classes', c.classId)).join(', ')) + ' · Select your class fighting style here.</p>' : '<p class="wb-note">No Fighting Style feature from your current class levels. Existing or house-rule choices can still be recorded.</p>') + featTable(styles, 'style'))
+    return (eligible.length ? group('Fighting style', '<p class="wb-note">' + escape(eligible.map(c => nameOf('classes', c.classId)).join(', ')) + ' · Select your class fighting style here.</p>' + featTable(styles, 'style')) : '')
       + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
       + group('Feats', featTable(deck('feats').filter(feat => feat.type === 'general'), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
       + group('Epic boons', featTable(deck('feats').filter(feat => feat.type === 'epic-boon'), 'general'))
@@ -641,6 +657,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function render(restoreFocus = false) {
+    // Don't carry a new fighting style selection into an ineligible class.
+    // Preserve previously saved house-rule styles when editing an unchanged class.
+    const originalClasses = original?.classLevels ?? (original ? [{ classId: original.classId, level: original.level }] : []);
+    if (!fightingStyleClasses(draft.classLevels).length && (!original || fightingStyleClasses(originalClasses).length)) {
+      draft.featIds = draft.featIds.filter(id => entry('feats', id)?.type !== 'fighting-style');
+    }
     const index = stages.findIndex(([id]) => id === step);
     const current = document.activeElement?.dataset.bind;
     dialog.querySelector('#workbench-title').textContent = levelUpMode ? 'Level up · '+draft.name : isEdit() ? draft.name || 'Character sheet' : 'Create character';
@@ -712,6 +734,16 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('input', event => {
     if (!draft) return;
     const control = event.target;
+    if (control.dataset.weightKind) {
+      const field = control.dataset.weightKind === 'catalog' ? 'itemWeightOverrides' : 'customItemWeights';
+      const key = control.dataset.weightKey;
+      if (control.value === '' && !control.validity.badInput) {
+        draft[field] = Object.fromEntries(Object.entries(draft[field] ?? {}).filter(([id]) => id !== key));
+      } else {
+        draft[field] = { ...draft[field], [key]: control.valueAsNumber };
+      }
+      return;
+    }
     const key = control.dataset.bind;
     if (!key) {
       if (control.id === 'wb-spell-query') {
@@ -730,6 +762,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('change', event => {
     if (!draft) return;
     const control = event.target;
+    if (control.dataset.weightKind) {
+      const key = control.dataset.weightKey;
+      const weight = control.dataset.weightKind === 'catalog' ? itemWeight(draft, key, catalogWeight(key)) : customItemWeight(draft, key);
+      if (control.value === '' && !control.validity.badInput) control.value = weight;
+      return;
+    }
     const key = control.dataset.bind;
     if (control.dataset.list) {
       const id = control.dataset.list;
@@ -872,24 +910,49 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (!name || name.length > 85 || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
         warning.textContent = 'Enter a name and a valid quantity.'; return;
       }
-      const label = id === 'customItems' ? name + ' ×' + quantity : name + (detail ? ' (' + detail + ')' : '');
-      if (label.length > 100 || (draft[id].length >= 60 && !draft[id].includes(label) && !(id === 'customItems' && draft.customItems.some(value => value.replace(/ ×\d+$/, '').toLowerCase() === name.toLowerCase())))) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
+      const label = id === 'customItems' ? formatCustomItem(name, quantity) : name + (detail ? ' (' + detail + ')' : '');
       if (id === 'customItems') {
-        const index = draft.customItems.findIndex(value => value.replace(/ ×\d+$/, '').toLowerCase() === name.toLowerCase());
+        const weight = Number(content.querySelector('#wb-custom-weight').value);
+        if (!validItemWeight(weight)) { warning.textContent = 'Enter a weight from 0 to 100000 lb.'; return; }
+        const key = customItemKey(name);
+        const index = draft.customItems.findIndex(value => customItemKey(parseCustomItem(value).name) === key);
         if (index >= 0) {
-          const existing = Number(draft.customItems[index].match(/ ×(\d+)$/)?.[1] ?? 1);
-          if (existing + quantity > 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
-          draft.customItems[index] = name + ' ×' + (existing + quantity);
-        } else draft.customItems.push(label);
-      } else if (!draft[id].includes(label)) draft[id].push(label);
+          const existing = parseCustomItem(draft.customItems[index]);
+          if (existing.quantity + quantity > 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
+          draft.customItems[index] = formatCustomItem(existing.name, existing.quantity + quantity);
+        } else {
+          if (draft.customItems.length >= 60) { warning.textContent = 'Maximum 60 custom items.'; return; }
+          draft.customItems.push(label);
+        }
+        draft.customItemWeights = { ...draft.customItemWeights, [key]: weight };
+      } else if (!draft.customSpells.includes(label)) {
+        if (draft.customSpells.length >= 60 || label.length > 100) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
+        draft.customSpells.push(label);
+      }
       render(true);
+    }
+    if (wb === 'custom-item-add-one' || wb === 'custom-item-remove-one') {
+      const index = Number(id);
+      if (!Number.isInteger(index) || index < 0 || index >= draft.customItems.length) return;
+      const { name, quantity } = parseCustomItem(draft.customItems[index]);
+      if (wb === 'custom-item-add-one' && quantity >= 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
+      const next = quantity + (wb === 'custom-item-add-one' ? 1 : -1);
+      if (next > 0) draft.customItems[index] = formatCustomItem(name, next);
+      else {
+        draft.customItems.splice(index, 1);
+        const key = customItemKey(name);
+        if (!draft.customItems.some(value => customItemKey(parseCustomItem(value).name) === key)) {
+          draft.customItemWeights = Object.fromEntries(Object.entries(draft.customItemWeights ?? {}).filter(([id]) => id !== key));
+        }
+      }
+      inventoryChanged();
     }
     if (wb === 'custom-remove') {
       const [key, index] = id.split(':');
-      if (['customItems','customSpells'].includes(key)) { draft[key].splice(Number(index), 1); render(true); }
+      if (key === 'customSpells') { draft[key].splice(Number(index), 1); render(true); }
     }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
-    if (wb === 'kit-clear') { draft.inventory = []; inventoryChanged(); }
+    if (wb === 'kit-clear') { draft.inventory = []; draft.customItems = []; draft.customItemWeights = {}; inventoryChanged(); }
     if (wb === 'item-add-selected') {
       const selected = content.querySelector('[name="equipmentItem"]').value;
       if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
@@ -985,6 +1048,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (draft.hp !== null && draft.maxHp !== null && draft.hp > draft.maxHp && (!initial || initial.hp !== draft.hp)) {
       return ['abilities', 'Current hit points exceed maximum hit points.'];
     }
+    if ([...Object.values(draft.itemWeightOverrides ?? {}), ...Object.values(draft.customItemWeights ?? {})].some(weight => !validItemWeight(weight))) return ['equipment', 'Enter valid per-item weights between 0 and 100000 lb.'];
     if (draft.resources.some(resource => !resource.name.trim() || !Number.isInteger(resource.current) || !Number.isInteger(resource.max)
       || resource.current < 0 || resource.max > 1000 || resource.current > resource.max)) {
       return ['features', 'Give each resource a name and enter remaining uses from zero to its maximum.'];
