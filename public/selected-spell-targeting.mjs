@@ -40,9 +40,9 @@ export function createSelectedSpellTargeting(element, { request, cast, cancel, r
     if (!scope) return;
     const query = new AbortController();
     controller = query;
-    const { actorId, spell, readyId, revision } = scope;
+    const { actorId, spell, readyId, revision, ritualId } = scope;
     try {
-      const data = await request({ actorId, spellId: spell.id, ...(readyId ? { readyId } : {}) }, query.signal);
+      const data = await request({ actorId, spellId: spell.id, ...(readyId ? { readyId } : {}), ...(ritualId ? { ritualId } : {}) }, query.signal);
       if (query.signal.aborted) return;
       if (data.revision !== revision) {
         message = 'The scene changed. Waiting for the updated table.';
@@ -80,17 +80,17 @@ export function createSelectedSpellTargeting(element, { request, cast, cancel, r
     if (command === 'cancel') return cancel();
     if (command !== 'confirm' || busy || !result || !scope || !chosen.size) return;
     const key = identity(scope);
-    const { actorId, spell, readyId } = scope;
+    const { actorId, spell, readyId, ritualId } = scope;
     const targetIds = [...chosen];
     const friends = result.targets.filter(target => target.warn && chosen.has(target.id)).map(target => target.name);
-    const payload = { actorId, spellId: spell.id, targetIds, previewRevision: result.revision };
+    const payload = { actorId, spellId: spell.id, targetIds, ...(ritualId ? { ritualId } : {}), previewRevision: result.revision };
     busy = true;
     render();
     try { await cast(payload, { readyId, friends, key, spellName: spell.name }); }
     finally { busy = false; render(); }
   });
 
-  const identity = next => next && `${next.mapId}:${next.actorId}:${next.spell.id}:${next.readyId ?? ''}`;
+  const identity = next => next && `${next.mapId}:${next.actorId}:${next.spell.id}:${next.readyId ?? ''}:${next.ritualId ?? ''}`;
   return {
     update(next) {
       const changed = identity(next) !== identity(scope);

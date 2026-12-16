@@ -1,5 +1,5 @@
 import { MAX_MOVEMENT_WAYPOINTS } from '../public/movement-planning.mjs';
-import { hasSelectedTargets, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
+import { customRitualDuration, hasSelectedTargets, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
 import { COVER_BONUSES, COVER_LABELS, COVER_LEVELS } from '../public/cover.mjs';
@@ -272,7 +272,17 @@ function visibleReaction(combat, actors, viewerId, full) {
   return {
     id: reaction.id, kind: reaction.kind, responderId: reaction.responderId, responderName: responder?.name,
     targetName: actors.find(actor => actor.id === targetId)?.name,
-    weaponName: reaction.profile?.name, spellId: reaction.kind==='counterspell'&&!full?undefined:reaction.strike?.spellId, checkTotal: reaction.checkTotal, canChoose,
+    weaponName: reaction.profile?.name, spellId: ['counterspell', 'custom-spell'].includes(reaction.kind) && !full ? undefined : reaction.strike?.spellId,
+    checkTotal: reaction.checkTotal, canChoose,
+    ...(reaction.kind === 'custom-spell' ? {
+      trigger: reaction.trigger,
+      options: reaction.spellIds.flatMap(id => {
+        const spell = rules.spellFor(responder, id);
+        const target = spell?.target === 'self' ? responder : actors.find(actor => actor.id === targetId);
+        return spell && target ? [{ id, level: spell.level, name: spell.name, targetName: target.name,
+          warn: !full && isOffensiveSpell(spell) && needsAttackConfirmation(responder, target) }] : [];
+      }),
+    } : {}),
   };
 }
 
@@ -694,9 +704,10 @@ export function previewSelectedSpell(state, session, data) {
   const map = findMap(state, actor.mapId);
   const combat = encounterAt(state, map.id);
   const held = data.readyId && combat?.readyActions?.[actor.id];
+  const ritual = spell && !data.readyId && ritualCast(state, actor, spell, data);
   requireGame(hasSelectedTargets(spell) && (data.readyId
     ? held?.id === data.readyId && held.spellId === spell.id && readyValid(combat, actor, held, incapacitated) && !combat.reaction && canReact(combat, actor)
-    : actor.spellIds?.includes(spell.id)), 'Choose an available custom spell with individual targets.', 404);
+    : (actor.spellIds?.includes(spell.id) || ritual && actor.knownSpellIds?.includes(spell.id))), 'Choose an available custom spell with individual targets.', 404);
   requireGame(map.travel?.startedAt == null, 'Pause the journey before casting.', 409);
   const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
   const known = knownCoverGeometry(state, map, actor, session, field);
@@ -1397,6 +1408,43 @@ function groundSpellCells(map, tiles) {
     .map(tile => ({ ...tile, elevation: elevationAt(map, tile.x, tile.y) }));
 }
 
+function ritualCast(state, actor, spell, data) {
+  const ritual = actor.spellRitual;
+  if (data.ritualId === undefined) {
+    requireGame(!ritual, 'Finish or cancel your ritual before casting another spell.', 409);
+    return false;
+  }
+  requireGame(spell.custom && spell.ritual && ritual?.id === data.ritualId && ritual.spellId === spell.id
+    && ritual.mapId === actor.mapId && actor.concentrationId === ritual.id,
+  'That ritual is unavailable. Start it again from the spellbook.', 409);
+  requireGame(!encounterAt(state, actor.mapId) && ritual.readyAt <= gameplayTime(),
+    'The ritual needs ten minutes of uninterrupted casting outside combat.', 409);
+  return true;
+}
+
+function cleanSpellRituals(state) {
+  const active = new Set(state.actors.map(actor => actor.id));
+  const actors = [...state.actors, ...(state.outOfPlay ?? []),
+    ...Object.values(state.playerAccounts ?? {}).flatMap(account => account.inactiveCharacters ?? [])];
+  for (const actor of actors) {
+    const ritual = actor.spellRitual;
+    if (!ritual) continue;
+    if (actor.concentrationId !== ritual.id) {
+      delete actor.spellRitual;
+      continue;
+    }
+    const map = state.maps.find(map => map.id === ritual.mapId);
+    if (!active.has(actor.id) || actor.mapId !== ritual.mapId || !map || map.travel?.startedAt != null || encounterAt(state, ritual.mapId)
+      || actor.hp <= 0 || incapacitated(actor) || rules.isRaging(actor) || actor.shortRest?.status === 'pending'
+      || !(actor.knownSpellIds?.includes(ritual.spellId) || actor.spellIds?.includes(ritual.spellId))) endConcentration(state, actor);
+  }
+}
+
+function commitCastCosts(state, actor, prepared) {
+  rules.commitSpellCosts(actor, prepared);
+  if (prepared.ritual) endConcentration(state, actor);
+}
+
 function prepareAreaCast(state, session, data) {
   const actor = controlled(state, session, data.actorId);
   liveActor(actor);
@@ -1409,6 +1457,7 @@ function prepareAreaCast(state, session, data) {
     requireGame(!map.travel, 'Persistent areas require a static scene.', 409);
     requireGame((state.spellAreas?.length ?? 0) < MAX_SPELL_AREAS, 'End an existing spell area before placing another.', 409);
   }
+  const ritual = ritualCast(state, actor, spell, data);
   const resource = spell.castingTime?.toLowerCase().includes('bonus action') ? 'bonus' : 'action';
   const combat = turnFor(state, actor, resource);
   requireGame(resource === 'bonus' || !combat?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
@@ -1416,7 +1465,7 @@ function prepareAreaCast(state, session, data) {
   const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
   let prepared;
   try {
-    prepared = rules.prepareSpell(actor, actor, spell.id, { slotLevel: data.slotLevel });
+    prepared = rules.prepareSpell(actor, actor, spell.id, { slotLevel: data.slotLevel, ritual });
   } catch (error) {
     throw new GameError(error.message, 409);
   }
@@ -1537,7 +1586,7 @@ function castAreaSpell(state, session, data, actor, spell) {
     requireGame(data.previewRevision === state.revision, 'The map changed. Review the updated spell area before casting.', 409);
   }
 
-  rules.spendPreparedSlot(actor, prepared);
+  commitCastCosts(state, actor, prepared);
   spend(combat, resource);
   if (combat && spell.level > 0) combat.spellSlotSpent = true;
   revealVerbalSpell(actor, spell);
@@ -2014,14 +2063,90 @@ function offerExtraReaction(state,combat,kind,strike,ids) {
   return false;
 }
 function reactionOrder(combat){return combat?.order.map(t=>t.id)??[];}
-function offerCounterspell(state,combat,spell,strike){
-  if(!combat||!spell.components?.some(c=>['V','S','M'].includes(c)))return false;
-  return offerExtraReaction(state,combat,'counterspell',strike,reactionOrder(combat));
+function customReactionTarget(state, combat, actor, source, spell, trigger) {
+  if (!actor || !source || !spell?.custom || spell.castingTime !== '1 Reaction' || spell.reactionTrigger !== trigger
+    || actor.id === source.id || actor.mapId !== source.mapId || actor.conditions?.includes('blinded') || !canReact(combat, actor)
+    || (spell.level > 0 && combat.activeId === actor.id && combat.spellSlotSpent) || !rules.canCastSpell(actor, spell.id)) return;
+  const map = findMap(state, actor.mapId);
+  const reach = spell.target === 'self' ? spell.triggerRange : spell.range;
+  if (distance(map, actor, source) > reach || !hasSpaceLineOfSight(map, actor, source, { reach })
+    || !creatureInSight(state, map, actor, source)) return;
+  const target = spell.target === 'self' ? actor : source;
+  if (selectedSpellTargetIssue(actor, target, spell) || target.deathSaves?.dead) return;
+  try {
+    const coverage = targetedSpellCover(state, actor, target, spell);
+    return { target, ...coverage };
+  } catch (error) {
+    if (!(error instanceof GameError)) throw error;
+  }
 }
-function offerRebuke(state,combat,source,affected){
-  if(!combat||combat.reaction)return;
-  const damaged=new Set(affected.filter(x=>x.damage>0).map(x=>x.creature.id));
-  offerExtraReaction(state,combat,'hellish-rebuke',{actorId:source.id,targetId:source.id},reactionOrder(combat).filter(id=>damaged.has(id)));
+
+function offerCustomReaction(state, combat, trigger, strike, ids, fallbackIds = ids) {
+  const source = state.actors.find(actor => actor.id === strike.actorId);
+  const remaining = [...ids];
+  while (remaining.length) {
+    const responderId = remaining.shift();
+    const actor = state.actors.find(actor => actor.id === responderId);
+    if (!actor) continue;
+    const spellIds = (actor.spellIds ?? []).filter(id => isCustomSpellId(id)
+      && customReactionTarget(state, combat, actor, source, rules.spellFor(actor, id), trigger));
+    if (!spellIds.length) continue;
+    combat.reaction = { id: randomUUID(), kind: 'custom-spell', responderId, strike, trigger, spellIds, remaining, fallbackIds };
+    return true;
+  }
+  return false;
+}
+
+function offerCounterspell(state, combat, spell, strike) {
+  if (!combat || !spell.components?.some(c => ['V', 'S', 'M'].includes(c))) return false;
+  const ids = reactionOrder(combat);
+  return offerCustomReaction(state, combat, 'spell-cast', strike, ids)
+    || offerExtraReaction(state, combat, 'counterspell', strike, ids);
+}
+
+function offerRebuke(state, combat, source, affected) {
+  if (!combat || combat.reaction) return;
+  const damaged = new Set(affected.filter(x => x.damage > 0).map(x => x.creature.id));
+  const ids = reactionOrder(combat).filter(id => damaged.has(id));
+  const strike = { actorId: source.id, targetId: source.id };
+  if (!offerCustomReaction(state, combat, 'damaged', strike, ids)) {
+    offerExtraReaction(state, combat, 'hellish-rebuke', strike, ids);
+  }
+}
+
+function resolveCustomReaction(state, combat, session, data, reaction, responder) {
+  const { strike, trigger, spellIds, remaining, fallbackIds } = reaction;
+  const source = findActor(state, strike.actorId);
+  if (data.choice === 'use') {
+    requireGame(spellIds.includes(data.spellId), 'Choose a spell from this reaction prompt.', 409);
+    const spell = rules.spellFor(responder, data.spellId);
+    const choice = customReactionTarget(state, combat, responder, source, spell, trigger);
+    requireGame(choice, 'This reaction is unavailable. Choose Pass to continue.', 409);
+    const { target, cover, saveCover } = choice;
+    if (isOffensiveSpell(spell)) confirmAttack(session, responder, target, data);
+    const map = findMap(state, responder.mapId);
+    const prepared = rules.prepareSpell(responder, defenseFor(target, combat, cover), spell.id, {
+      slotLevel: data.slotLevel, distance: distance(map, responder, target),
+      context: attackAdvantage(state, responder, target, undefined, spell.attackMode !== 'ranged'),
+    });
+    rules.commitSpellCosts(responder, prepared);
+    (combat.reactionsUsed ??= []).push(responder.id);
+    if (spell.level > 0 && combat.activeId === responder.id) combat.spellSlotSpent = true;
+    revealVerbalSpell(responder, spell);
+    if (prepared.attackRolls?.length) endHiding(responder);
+    const result = finishSpell(state, combat, {
+      actorId: responder.id, targetId: target.id, spellId: spell.id, prepared, cover, saveCover,
+      privateTo: responder.hidden || target.hidden ? session.id : null,
+    }, true);
+    finishSpellConditions(state, responder, spell, prepared, [{ target, result }]);
+  }
+  delete combat.reaction;
+  if (offerCustomReaction(state, combat, trigger, strike, remaining, fallbackIds)) return;
+  if (trigger === 'damaged') {
+    offerExtraReaction(state, combat, 'hellish-rebuke', strike, fallbackIds);
+  } else if (!offerExtraReaction(state, combat, 'counterspell', strike, fallbackIds)) {
+    resumeCast(state, combat, strike);
+  }
 }
 // Lock attack rolls before prompting for Shield. All target effects commit
 // together after the reaction chain, and Counterspell applies to the entire cast.
@@ -2776,7 +2901,7 @@ const sharedActions = {
       const definitions = normalizeCustomSpells(data.sheet.customSpellDefinitions);
       const combat = encounterAt(state, actor.mapId);
       const strike = combat?.reaction?.strike;
-      const pending = [combat?.readyActions?.[actor.id]?.spellId, strike?.actorId === actor.id ? strike.spellId : undefined];
+      const pending = [actor.spellRitual?.spellId, combat?.readyActions?.[actor.id]?.spellId, strike?.actorId === actor.id ? strike.spellId : undefined];
       for (const id of pending.filter(isCustomSpellId)) {
         const current = actor.customSpellDefinitions?.find(spell => spell.id === id);
         requireGame(JSON.stringify(definitions.find(spell => spell.id === id)) === JSON.stringify(current),
@@ -3004,11 +3129,28 @@ const sharedActions = {
     beginAttack(state, combat, session, actor, target, profile, data.advantage, cover);
   },
 
+  beginSpellRitual(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    liveActor(actor);
+    const spell = rules.spellFor(actor, data.spellId);
+    requireGame(spell?.custom && spell.ritual, 'Choose a custom spell with the Ritual tag.', 404);
+    requireGame(!actor.spellRitual, 'Finish or cancel your current ritual first.', 409);
+    requireGame(!encounterAt(state, actor.mapId) && actor.shortRest?.status !== 'pending'
+      && findMap(state, actor.mapId).travel?.startedAt == null, 'Start rituals outside combat, rests and active travel.', 409);
+    rules.prepareSpell(actor, actor, spell.id, { ritual: true, holdOnly: true });
+    const startedAt = gameplayTime();
+    const id = beginConcentration(state, actor, `Ritual · ${spell.name}`);
+    actor.spellRitual = { id, spellId: spell.id, mapId: actor.mapId, startedAt, readyAt: startedAt + customRitualDuration };
+    revealVerbalSpell(actor, spell);
+  },
+
   cast(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const spell = rules.spellFor(actor, data.spellId);
     requireGame(spell, 'Choose a spell available to this character.', 404);
+    requireGame(!spell.custom || spell.castingTime !== '1 Reaction', 'Cast this spell from its reaction prompt during an encounter.', 409);
+    const ritual = ritualCast(state, actor, spell, data);
     const bonusSpell = (spell.castingTime ?? '').toLowerCase().includes('bonus action');
     requireGame(bonusSpell || !encounterAt(state, actor.mapId)?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
     requireGame(!rules.isRaging(actor), 'You cannot cast spells while raging.', 409);
@@ -3019,8 +3161,8 @@ const sharedActions = {
       const combat = turnFor(state, actor, bonusSpell ? 'bonus' : 'action');
       requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
       const recipients = selectedSpellRecipients(state, session, actor, spell, data);
-      const prepared = rules.prepareSpell(actor, actor, spell.id, { slotLevel: data.slotLevel, holdOnly: true });
-      rules.spendPreparedSlot(actor, prepared);
+      const prepared = rules.prepareSpell(actor, actor, spell.id, { slotLevel: data.slotLevel, holdOnly: true, ritual });
+      commitCastCosts(state, actor, prepared);
       spend(combat, bonusSpell ? 'bonus' : 'action');
       if (combat && spell.level > 0) combat.spellSlotSpent = true;
       revealVerbalSpell(actor, spell);
@@ -3046,10 +3188,10 @@ const sharedActions = {
 
     requireGame(!combat || !['shield','counterspell','hellish-rebuke','feather-fall'].includes(spell.id), 'Cast this spell from its reaction prompt during an encounter.', 409);
     const prepared = rules.prepareSpell(actor, defenseFor(target, combat), spell.id, {
-      slotLevel: data.slotLevel, holdOnly:true, distance: distance(map, actor, target),
+      slotLevel: data.slotLevel, holdOnly: true, ritual, distance: distance(map, actor, target),
       context: attackAdvantage(state, actor, target, data.advantage, spell.attackMode !== 'ranged'),
     });
-    rules.spendPreparedSlot(actor, prepared);
+    commitCastCosts(state, actor, prepared);
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
     revealVerbalSpell(actor, spell);
@@ -3068,6 +3210,11 @@ const sharedActions = {
     requireGame(session.role === 'dm' || session.characterId === reaction.responderId, 'You do not control this reaction.', 403);
     requireGame(data.choice === 'use' || data.choice === 'pass', 'Choose to use the reaction or pass.');
     const responder = findActor(state, reaction.responderId);
+    if (reaction.kind === 'custom-spell') {
+      resolveCustomReaction(state, combat, session, data, reaction, responder);
+      if (!combat.reaction) continueInterruptedMove(state, combat, map);
+      return;
+    }
     if(['counterspell','hellish-rebuke','feather-fall'].includes(reaction.kind)){
       resolveExtraReaction(state,combat,session,data,reaction,responder);
       if(!combat.reaction)continueInterruptedMove(state,combat,map);
@@ -3128,7 +3275,6 @@ const sharedActions = {
     const trigger=text(data.trigger,160,'a perceptible trigger');
     requireGame(typeof data.trigger==='string'&&data.trigger.trim().length<=160,'Keep the trigger within 160 characters.');
     const r={id:randomUUID(),mapId:actor.mapId,kind:data.kind,trigger,description:data.kind==='manual'?text(data.description,100,'an action or movement description'):data.kind==='attack'?'One attack':'Spell'};
-    clearReady(combat,actor);
     if(data.kind==='spell'){
       const spell=rules.spellFor(actor,data.spellId);
       requireGame(spell&&/^(?:1 )?action$/i.test((spell.castingTime??'').trim()),'Choose a spell with a casting time of one action.');
@@ -3136,10 +3282,12 @@ const sharedActions = {
       requireGame(!combat.spellSlotSpent||spell.level===0,'You already expended a spell slot this turn.',409);
       r.spellId=spell.id;r.description=spell.name;
       r.prepared=rules.prepareSpell(actor,actor,spell.id,{slotLevel:data.slotLevel,holdOnly:true});
-      rules.spendPreparedSlot(actor,r.prepared);if(spell.level>0)combat.spellSlotSpent=true;
+      rules.commitSpellCosts(actor,r.prepared);if(spell.level>0)combat.spellSlotSpent=true;
       revealVerbalSpell(actor, spell);
+      clearReady(combat, actor);
       r.concentrationId=beginConcentration(state,actor,'Readied '+spell.name);
     }
+    if (data.kind !== 'spell') clearReady(combat, actor);
     (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
     const e=tell(state,actor.name+' readies an action.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
     if(r.kind==='spell')offerCounterspell(state,combat,rules.spellFor(actor,r.spellId),{mode:'ready',actorId:actor.id,targetId:actor.id,spellId:r.spellId,prepared:r.prepared});
@@ -4436,6 +4584,13 @@ const dmActions = {
     takeCharacterOutOfPlay(state, actor);
   },
 
+  advanceSpellRitual(state, session, data) {
+    const actor = findActor(state, data.actorId);
+    const ritual = actor.spellRitual;
+    requireGame(ritual && data.ritualId === ritual.id, 'That ritual is no longer pending.', 409);
+    ritual.readyAt = Math.min(ritual.readyAt, gameplayTime());
+  },
+
   startCombat(state, session, data) {
     const map = findMap(state, data.mapId);
     requireGame(!encounterAt(state, map.id), 'An encounter is already in progress on this map.', 409);
@@ -4568,6 +4723,7 @@ function performAction(state, session, data) {
   cleanReady(state,incapacitated);
   cleanEffects(state,encounterAt);
   cleanSpellAreas(state);
+  cleanSpellRituals(state);
   cleanTriggerQueue(state);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;

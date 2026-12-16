@@ -1,4 +1,4 @@
-import { customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
+import { customRitualDuration, customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 
 export function portableState(state){
   const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
@@ -54,6 +54,16 @@ export function validatePortableState(s,tiles,check){
     for (const list of [a.knownSpellIds, a.spellIds]) {
       check(list == null || Array.isArray(list) && list.every(id => !isCustomSpellId(id) || spellIds.has(id)),
         'Custom spell list references an unknown definition.');
+    }
+    if (a.spellRitual !== undefined) {
+      const ritual = a.spellRitual;
+      check(placed === true && obj(ritual) && id(ritual.id) && ritual.id === a.concentrationId
+        && ritual.mapId === a.mapId && a.hp > 0 && a.customSpellDefinitions?.some(spell => spell.id === ritual.spellId
+          && spell.ritual && a.concentration === `Ritual · ${spell.name}`)
+        && (a.knownSpellIds?.includes(ritual.spellId) || a.spellIds?.includes(ritual.spellId))
+        && Number.isSafeInteger(ritual.startedAt) && Number.isSafeInteger(ritual.readyAt)
+        && ritual.startedAt > 0 && ritual.readyAt >= ritual.startedAt && ritual.readyAt <= ritual.startedAt + customRitualDuration,
+      'Invalid pending ritual.');
     }
     seen.add(a.id);if(a.kind==='player'&&placed!==null)active.add(a.id);
   }

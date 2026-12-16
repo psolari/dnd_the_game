@@ -294,6 +294,8 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .reaction-copy h2 { margin-bottom: 3px; color: var(--gold-light); font: 600 17px/1.22 var(--serif); }
 .reaction-copy p { color: var(--text); font-size: 12px; line-height: 1.45; }
 .reaction-prompt .button-row { margin: 0; }
+.reaction-spell-choices { display: grid; gap: 6px; max-height: 27vh; overflow-y: auto; }
+.reaction-spell-choices select { width: auto; }
 .active-actor { display: flex; align-items: center; gap: 7px; margin-right: auto; padding-inline: 3px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .active-actor strong { color: var(--text); }
 .active-actor svg { color: var(--gold); }

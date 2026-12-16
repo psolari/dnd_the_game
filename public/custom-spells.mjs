@@ -19,6 +19,11 @@ export const customSpellDurationLimit = 600;
 export const customSpellConditions = ['blinded', 'deafened', 'incapacitated', 'invisible', 'paralyzed', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious'];
 export const customSpellSaveAbilities = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 export const customSpellTargetLimit = 8;
+export const customRitualDuration = 10 * 60 * 1000;
+export const customReactionTriggers = [
+  ['damaged', 'After taking damage from a creature'],
+  ['spell-cast', 'When you see another creature cast a spell'],
+];
 export const hasSelectedTargets = spell => (spell?.targetCount ?? 1) > 1;
 
 export function isCustomSpellId(id) {
@@ -73,6 +78,29 @@ function normalizeOngoing(input, target, type) {
   return { kind, rounds, condition };
 }
 
+function normalizeMaterialRequirement(input) {
+  if (input == null) return;
+  requireField(typeof input === 'object' && !Array.isArray(input), 'Choose a material requirement.');
+  const name = prose(input.name ?? '', 100, 'the component name');
+  const quantity = integer(input.quantity ?? 1, 1, 100, 'Component quantity');
+  const costGp = integer(input.costGp ?? 0, 0, 1000000, 'Component value in GP');
+  requireField(typeof input.consumed === 'boolean', 'Choose whether the component is consumed.');
+  requireField(!/[\r\n\t]/.test(name) && (name || !costGp && !input.consumed && quantity === 1),
+    'Enter a single-line inventory component name for costly, consumed or multiple materials.');
+  return { name, quantity, costGp, consumed: input.consumed };
+}
+
+export function spellMaterialLabel(requirement) {
+  if (!requirement) return '';
+  const { name, quantity, costGp, consumed } = requirement;
+  return [
+    name ? `${quantity} × ${name}` : 'Component pouch or spellcasting focus',
+    costGp ? `${costGp} gp each` : '',
+    consumed ? 'consumed on casting' : '',
+    name && !costGp && !consumed && quantity === 1 ? 'pouch or focus can substitute' : '',
+  ].filter(Boolean).join(' · ');
+}
+
 export function normalizeCustomSpell(input) {
   requireField(input && typeof input === 'object' && !Array.isArray(input) && isCustomSpellId(input.id), 'Invalid custom spell ID.');
   const { id } = input;
@@ -90,10 +118,20 @@ export function normalizeCustomSpell(input) {
   requireField(Array.isArray(input.components) && input.components.length <= 3 && input.components.every(component => ['V', 'S', 'M'].includes(component)),
     'Choose Verbal, Somatic or Material components.');
   requireField(typeof input.concentration === 'boolean', 'Choose whether the spell requires concentration.');
+  const castingTime = option(input.castingTime, ['1 Action', '1 Bonus Action', '1 Reaction'], 'casting time');
+  const reaction = castingTime === '1 Reaction';
+  requireField(input.ritual === undefined || typeof input.ritual === 'boolean', 'Choose whether this spell is a ritual.');
+  requireField(!input.ritual || level > 0 && !reaction, 'Rituals require a leveled action or bonus-action spell.');
+  requireField(!reaction || !area && targetCount === 1, 'Reaction spells target yourself or the triggering creature.');
   const spell = {
     id, name, level, type, target,
     school: option(input.school, customSpellSchools, 'school'),
-    castingTime: option(input.castingTime, ['1 Action', '1 Bonus Action'], 'casting time'),
+    castingTime,
+    ...(input.ritual ? { ritual: true } : {}),
+    ...(reaction ? {
+      reactionTrigger: option(input.reactionTrigger, customReactionTriggers.map(([value]) => value), 'reaction trigger'),
+      ...(target === 'self' ? { triggerRange: integer(input.triggerRange, 5, 300, 'Trigger range in feet') } : {}),
+    } : {}),
     range: target === 'self' || customSpellAreaIsDirectional(area?.type) ? 0 : integer(input.range, 5, 300, 'Range in feet'),
     ...(area ? { area } : {}),
     ...(ongoing ? { ongoing } : {}),
@@ -103,7 +141,11 @@ export function normalizeCustomSpell(input) {
     animation: option(input.animation, customSpellAnimations, 'animation'),
     description: prose(input.description ?? '', 1600, 'the description'),
   };
-  if (spell.components.includes('M')) spell.material = prose(input.material ?? '', 180, 'materials');
+  if (spell.components.includes('M')) {
+    spell.material = prose(input.material ?? '', 180, 'materials');
+    const requirement = normalizeMaterialRequirement(input.materialRequirement);
+    if (requirement) spell.materialRequirement = requirement;
+  } else requireField(input.materialRequirement == null, 'Select the Material component to require materials.');
   if (type === 'attack') spell.attackMode = option(input.attackMode, ['melee', 'ranged'], 'spell attack mode');
   if (type === 'save' && (!zone || ongoing.condition)) {
     spell.save = option(input.save, customSpellSaveAbilities, 'saving throw ability');

@@ -1,5 +1,5 @@
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
-import { customSpellFor, hasSelectedTargets } from './custom-spells.mjs';
+import { customReactionTriggers, customSpellFor, hasSelectedTargets, spellMaterialLabel } from './custom-spells.mjs';
 import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
 import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
@@ -191,6 +191,8 @@ let mapBusy = false;
 let objectSnapshot = '';
 let readySpellTargets;
 let preparedSpell = null;
+let preparedRitualId;
+let ritualClock;
 let areaCasterId = null;
 let activeMapId = null;
 let editorMapId = null;
@@ -821,10 +823,32 @@ function renderInventory(actor) {
     ${actor.attunements?.length ? `<p class="empty">Attuned · ${escape(actor.attunements.map(id => lookupName('items', id)).join(', '))}</p>` : ''}</section>`;
 }
 
+function ritualSeconds(ritual) {
+  return Math.max(0, Math.ceil((ritual.readyAt - view.serverTime - (performance.now() - viewReceivedAt)) / 1000));
+}
+
+function renderRitualClock() {
+  clearTimeout(ritualClock);
+  const clock = $('[data-ritual-clock]', detail);
+  const ritual = displayActor()?.spellRitual;
+  if (!clock || !ritual || clock.dataset.ritualClock !== ritual.id) return;
+  const seconds = ritualSeconds(ritual);
+  clock.textContent = seconds ? `Casting · ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} left` : 'Ready to finish';
+  if (seconds) ritualClock = setTimeout(renderRitualClock, 250);
+  else {
+    const finish = $('[data-action="finish-spell-ritual"]', detail);
+    if (finish) finish.disabled = false;
+  }
+}
+
 function renderSpells(actor) {
   const spellIds = actor.spellIds || [];
   const slots = Object.entries(actor.maxSlots || {}).filter(([, value]) => value > 0);
   const selectedSpell = preparedSpell && spellForActor(actor, preparedSpell);
+  const ritual = actor.spellRitual;
+  const canRitual = !viewedCombat() && !viewedMap()?.travel?.startedAt && !ritual && actor.hp > 0;
+  const ritualButtons = spell => spell?.custom && spell.ritual && canRitual
+    ? action('Begin ritual', 'begin-spell-ritual', { value: spell.id, icon: 'book' }) : '';
   const pact = actor.pactMagic;
   const unprepared = (actor.knownSpellIds ?? []).filter(id => !spellIds.includes(id));
   const slotOptions = slots.filter(([level]) => Number(level) >= Number(selectedSpell?.level)).map(([level, max]) => {
@@ -841,15 +865,23 @@ function renderSpells(actor) {
       ${pact ? slotCounter('pact', `Pact Magic · Level ${escape(pact.level)}`, pact.current, pact.max) : ''}` : '<p class="empty">No spell slots available.</p>'}
     ${actor.spellAttack != null || actor.spellSaveDc != null ? `<p class="empty">${actor.spellAttack != null ? `Spell attack ${signed(actor.spellAttack)}` : ''}${actor.spellSaveDc != null ? ` · Save DC ${escape(actor.spellSaveDc)}` : ''}</p>` : ''}
   </section>
+  ${ritual ? `<section class="sheet-section"><h3>${escape(spellForActor(actor, ritual.spellId)?.name ?? 'Custom ritual')}</h3>
+    <p class="empty" data-ritual-clock="${escape(ritual.id)}"></p>
+    <div class="button-row">
+      ${action('Finish ritual', 'finish-spell-ritual', { value: ritual.spellId, disabled: ritualSeconds(ritual) > 0, icon: 'wand' })}
+      ${action('Cancel ritual', 'end-concentration', { value: actor.id })}
+    </div></section>` : ''}
   ${selectedSpell ? `<section class="sheet-section">
     <h3>${escape(selectedSpell.name)}</h3>
     <p class="empty">${escape([selectedSpell.castingTime, selectedSpell.rangeLabel, selectedSpell.concentration ? 'Concentration' : ''].filter(Boolean).join(' · '))}</p>
     ${selectedSpell.type === 'manual' ? '<p class="empty">The Dungeon Master resolves this spell’s effects.</p>' : ''}
     ${selectedSpell.custom && selectedSpell.description ? `<p class="empty">${escape(selectedSpell.description)}</p>` : ''}
     ${selectedSpell.custom && selectedSpell.components.length ? `<p class="empty">${escape(selectedSpell.components.join(', '))}${selectedSpell.material ? ` · ${escape(selectedSpell.material)}` : ''}</p>` : ''}
+    ${selectedSpell.materialRequirement ? `<p class="empty">${escape(spellMaterialLabel(selectedSpell.materialRequirement))}</p>` : ''}
+    ${preparedRitualId ? '<p class="empty">Ritual · Base level · No spell slot</p>' : ''}
     ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
     ${hasSelectedTargets(selectedSpell) ? '<p class="empty">Select creatures in the map panel, then confirm the cast.</p>' : isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
-    ${Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
+    ${!preparedRitualId && Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
     ${dispelTargets.length ? field('Dispel on creature', `<select id="dispel-creature-target"><option value="">Choose a creature</option>
       ${dispelTargets.map(target => option(target.id, target.name)).join('')}</select>`) : ''}
     <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) && !hasSelectedTargets(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}
@@ -864,13 +896,17 @@ function renderSpells(actor) {
       const spell = spellForActor(actor, id);
       const level = spell?.level ?? 0;
       const label = spell?.name || title(id);
-      const prompted = id === 'shield' && viewedCombat();
+      const prompted = spell?.custom && spell.reactionTrigger || id === 'shield' && viewedCombat();
+      const trigger = customReactionTriggers.find(([value]) => value === spell?.reactionTrigger)?.[1];
       const rule = [level ? `Level ${level}` : 'Cantrip', spell?.school, spell?.custom ? 'Custom' : '',
-        prompted ? 'Cast from the reaction prompt' : spell?.type === 'manual' ? 'DM adjudicates' : spell?.rangeLabel].filter(Boolean);
+        prompted ? trigger ?? 'Cast from the reaction prompt' : spell?.type === 'manual' ? 'DM adjudicates' : spell?.rangeLabel].filter(Boolean);
       const keywords = `${label} ${rule.join(' ')}`.toLowerCase();
-      return `<div class="sheet-item" data-spell-search="${escape(keywords)}"${keywords.includes(spellQuery.trim().toLowerCase()) ? '' : ' hidden'}><div><strong>${escape(label)}</strong><small>${escape(rule.join(' · '))}</small></div>${prompted ? '' : action(preparedSpell === id ? 'Selected' : 'Cast', 'prepare-spell', { value: id, icon: 'wand' })}</div>`;
+      return `<div class="sheet-item" data-spell-search="${escape(keywords)}"${keywords.includes(spellQuery.trim().toLowerCase()) ? '' : ' hidden'}><div><strong>${escape(label)}</strong><small>${escape(rule.join(' · '))}</small></div><div class="button-row">${prompted || ritual ? '' : action(preparedSpell === id ? 'Selected' : 'Cast', 'prepare-spell', { value: id, icon: 'wand' })}${ritualButtons(spell)}</div></div>`;
     }).join('')}</div>` : '<p class="empty">This character has no available spells.</p>'}
-    ${unprepared.length ? `<details><summary>Other known spells (${unprepared.length})</summary><p class="empty">${escape(unprepared.map(id => spellForActor(actor, id)?.name ?? title(id)).join(', '))}</p></details>` : ''}
+    ${unprepared.length ? `<details><summary>Other known spells (${unprepared.length})</summary>
+      ${unprepared.map(id => { const spell = spellForActor(actor, id);
+        return `<div class="sheet-item"><strong>${escape(spell?.name ?? title(id))}</strong>${ritualButtons(spell)}</div>`;
+      }).join('')}</details>` : ''}
     ${actor.customSpells?.length ? `<details><summary>Legacy manual spell notes</summary>${actor.customSpells.map(spell => `<div class="sheet-item"><div><strong>${escape(spell)}</strong><small>Custom spell · DM adjudicates</small></div></div>`).join('')}</details>` : ''}
   </section>`;
 }
@@ -1006,7 +1042,7 @@ function renderDetail() {
   const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
-    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
+    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
     isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId]) : null,
@@ -1017,6 +1053,7 @@ function renderDetail() {
     buildingCategory, buildingId, buildingRotation, storeyTargetId, objectDetail, Object.keys(catalog)]);
   if (detailSnapshot === key) return;
   detailSnapshot = key;
+  queueMicrotask(renderRitualClock);
 
   // Preserve open drawers and drafts when the shared scene changes.
   const prior = new Map();
@@ -1106,22 +1143,39 @@ function renderReactionPrompt(reaction) {
   if (!reaction) return;
   const extraNames={'counterspell':'Counterspell','hellish-rebuke':'Hellish Rebuke','feather-fall':'Feather Fall'};
   const extra=extraNames[reaction.kind];
-  const heading = extra ? 'Cast '+extra+'?' : reaction.kind === 'shield' ? 'Cast Shield?' : reaction.kind === 'opportunity' ? 'Opportunity attack' : 'Reaction pending';
+  const custom = reaction.kind === 'custom-spell';
+  const heading = extra ? 'Cast '+extra+'?' : reaction.kind === 'shield' ? 'Cast Shield?' : reaction.kind === 'opportunity' ? 'Opportunity attack' : custom ? 'Cast a reaction spell?' : 'Reaction pending';
   let description;
   if (!reaction.canChoose) {
     description = reaction.responderName ? `Waiting for ${reaction.responderName} to choose.` : 'Waiting for a reaction to resolve.';
   } else if (reaction.kind === 'shield') {
     const trigger = reaction.spellId === 'magic-missile' ? 'Magic Missile is incoming.' : `An attack hits${reaction.checkTotal == null ? '' : ` with a roll of ${reaction.checkTotal}`}.`;
     description = `${trigger} Shield costs one spell slot and grants +5 AC until the start of the caster’s next turn.`;
+  } else if (custom) {
+    const target = reaction.targetName ?? 'A creature';
+    description = reaction.trigger === 'damaged' ? `${target} just dealt damage to the caster.` : `${target} is casting a spell.`;
   } else if(extra) {
     const target=reaction.targetName??'A creature';
     description=reaction.kind==='counterspell'?target+' is casting a spell. Use a slot to try to interrupt it.':reaction.kind==='hellish-rebuke'?target+' just dealt damage to you. Retaliate with fire damage.':target+' is falling. Use a slot to prevent damage from this fall.';
   } else {
     description = `${reaction.targetName ?? 'A creature'} is about to leave reach. Make an attack with ${reaction.weaponName ?? 'a melee strike'} or let it move.`;
   }
+  const responder = custom && reaction.canChoose ? actorBy(reaction.responderId) : undefined;
+  const customChoices = reaction.options?.map(spell => {
+    const slots = Object.entries(responder?.slots ?? {}).filter(([level, uses]) => uses > 0 && Number(level) >= spell.level);
+    const pact = responder?.pactMagic;
+    const choices = slots.map(([level, uses]) => option(level, `Level ${level} (${uses} left)`)).join('')
+      + (pact?.current > 0 && pact.level >= spell.level ? option('pact', `Pact Magic · Level ${pact.level} (${pact.current} left)`) : '');
+    return `<div class="button-row" data-reaction-cast>
+      ${action(`Cast ${spell.name}`, 'custom-reaction-use', { value: spell.id, variant: 'primary', icon: 'wand' })}
+      ${spell.level > 0 && choices ? `<select aria-label="${escape(`Spell slot for ${spell.name}`)}" data-reaction-slot>${option('', 'Default slot')}${choices}</select>` : ''}
+    </div>`;
+  }).join('');
   const markup = `<div class="reaction-copy" role="status"><h2>${heading}${reaction.canChoose && isDM() ? ` · ${escape(reaction.responderName)}` : ''}</h2><p>${escape(description)}</p></div>
     ${reaction.canChoose ? `<div class="button-row">
-      ${action(extra ? 'Cast '+extra : reaction.kind === 'shield' ? 'Cast Shield' : 'Take attack', 'reaction-use', { value: reaction.id, variant: 'primary', icon: reaction.kind === 'shield' ? 'shield' : 'swords' })}
+      ${custom ? `<div class="reaction-spell-choices">${customChoices}</div>`
+        : action(extra ? 'Cast '+extra : reaction.kind === 'shield' ? 'Cast Shield' : 'Take attack', 'reaction-use',
+          { value: reaction.id, variant: 'primary', icon: reaction.kind === 'shield' ? 'shield' : 'swords' })}
       ${action(isDM() ? 'Pass for creature' : 'Pass', 'reaction-pass', { value: reaction.id })}
     </div>` : ''}`;
   if (box.dataset.prompt !== markup) {
@@ -1204,6 +1258,7 @@ function cancelPreparedSpell() {
   readySpellTargets = undefined;
   areaCasterId = null;
   preparedSpell = null;
+  preparedRitualId = undefined;
   selectedSpellSlot = '';
   render();
 }
@@ -1223,7 +1278,7 @@ function renderMapControls(combatAnimations = []) {
   const areaCaster = actorBy(areaCasterId);
   const spellAreas = (view?.spellAreas ?? []).filter(area => area.mapId === map?.id);
   const areaTargeting = spellAreaPanel.update(isAreaSpell(spell) && areaCaster && map && areaCaster.mapId === map.id && !preview && !travelling && !inMapEditor()
-    ? { spell, actor: areaCaster, map, revision: view.revision, slotLevel: selectedSpellSlot, director: isDM(), spellAreas,
+    ? { spell, actor: areaCaster, map, revision: view.revision, slotLevel: selectedSpellSlot, ritualId: preparedRitualId, director: isDM(), spellAreas,
       actors: view.actors.filter(candidate => candidate.mapId === map.id &&
         (candidate.hp > 0 || (candidate.kind === 'player' && !candidate.deathSaves?.dead))) } : undefined);
   const readyActor = actorBy(readySpellTargets?.actorId);
@@ -1235,7 +1290,7 @@ function renderMapControls(combatAnimations = []) {
     && !preview && !travelling && !inMapEditor() && tool === 'select'
     && !combat?.reaction && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM())
     && (readySpellTargets || !combat || ownTurn)
-    ? { spell: selectingSpell, actorId: selectingActor.id, mapId: map.id, revision: view.revision, readyId: readySpellTargets?.readyId }
+    ? { spell: selectingSpell, actorId: selectingActor.id, mapId: map.id, revision: view.revision, readyId: readySpellTargets?.readyId, ritualId: readySpellTargets ? undefined : preparedRitualId }
     : undefined);
   const canPlan = ownTurn && actor.mapId === map?.id && !preview && !travelling && !inMapEditor() && tool === 'select'
     && !preparedSpell && !readySpellTargets && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM());
@@ -1391,6 +1446,11 @@ function renderMapControls(combatAnimations = []) {
 
 
 function render(combatAnimations = []) {
+  if (preparedRitualId && (!preparedSpell || (actorBy(areaCasterId) ?? currentActor())?.spellRitual?.id !== preparedRitualId)) {
+    preparedRitualId = undefined;
+    preparedSpell = null;
+    areaCasterId = null;
+  }
   const combat = viewedCombat();
   const map = viewedMap();
   const preview = isVisionPreview();
@@ -1756,7 +1816,8 @@ async function castAt(targetId) {
   const spell = targetingSpell();
   if (hasSelectedTargets(spell)) return selectedSpellPanel.pick(targetId);
   if (!spell || isAreaSpell(spell)) return;
-  const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId, advantage: quickRollMode() };
+  const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId, advantage: quickRollMode(),
+    ...(preparedRitualId ? { ritualId: preparedRitualId } : {}) };
   const target = actorBy(targetId);
   if (selectedSpellSlot) payload.slotLevel = selectedSpellSlot === 'pact' ? 'pact' : Number(selectedSpellSlot);
   if (!isDM() && isOffensiveSpell(spell) && needsAttackConfirmation(currentActor(), target)) {
@@ -1764,9 +1825,7 @@ async function castAt(targetId) {
     payload.confirmNonHostile = true;
   }
   if (await run('cast', payload)) {
-    preparedSpell = null;
-    selectedSpellSlot = '';
-    render();
+    cancelPreparedSpell();
   }
 }
 
@@ -2240,6 +2299,20 @@ document.addEventListener('click', async (event) => {
   if (!view) return;
   if (command === 'exit-player-preview') return run('setVisionPreview', { actorId: null });
   if (isVisionPreview()) return;
+  if (command === 'custom-reaction-use') {
+    const reaction = viewedCombat()?.reaction;
+    const spell = reaction?.options?.find(spell => spell.id === value);
+    if (!spell) return;
+    const slotLevel = $('[data-reaction-slot]', button.closest('[data-reaction-cast]'))?.value;
+    button.disabled = true;
+    try {
+      if (spell.warn && !await confirmAction(`Cast ${spell.name} at ${spell.targetName}?`, 'Cast reaction', 'This target is friendly or neutral.')) return;
+      return await run('resolveReaction', { mapId: viewedMap()?.id, reactionId: reaction.id,
+        choice: 'use', spellId: value, slotLevel: slotLevel || undefined, confirmNonHostile: spell.warn });
+    } finally {
+      button.disabled = false;
+    }
+  }
   if (command === 'reaction-use' || command === 'reaction-pass') {
     button.disabled = true;
     try {
@@ -2454,7 +2527,12 @@ document.addEventListener('click', async (event) => {
     render();
     if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-  if (command === 'prepare-spell') {
+  if (command === 'begin-spell-ritual') {
+    const actor = displayActor();
+    if (await run('beginSpellRitual', { actorId: actor?.id, spellId: value })) cancelPreparedSpell();
+    return;
+  }
+  if (command === 'prepare-spell' || command === 'finish-spell-ritual') {
     const spell = spellForActor(displayActor(), value);
     if (!spell) return;
     if (isDM() && displayActor()?.id !== pilotId && !isAreaSpell(spell)) {
@@ -2465,12 +2543,13 @@ document.addEventListener('click', async (event) => {
     areaCasterId = isAreaSpell(spell) ? displayActor()?.id : null;
     if (areaCasterId) tool = 'select';
     preparedSpell = value;
+    preparedRitualId = command === 'finish-spell-ritual' ? displayActor()?.spellRitual?.id : undefined;
     selectedSpellSlot = '';
     if (spell.target === 'self' && !spell.level && !spell.custom) castAt(currentActor()?.id);
     else {
       render();
       if (isAreaSpell(spell)) notice('');
-      else if (spell.target === 'self') notice(spell.level ? 'Choose a spell slot and cast on yourself.' : 'Confirm the spell to cast on yourself.');
+      else if (spell.target === 'self') notice(spell.level && !preparedRitualId ? 'Choose a spell slot and cast on yourself.' : 'Confirm the spell to cast on yourself.');
       else if (!hasSelectedTargets(spell)) notice('Choose a target for the spell.');
     }
   }

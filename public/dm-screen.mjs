@@ -1,3 +1,4 @@
+import { customSpellFor } from './custom-spells.mjs';
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
 
 const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease', 'Web and Dispel Magic', 'Custom spells', 'Combat movement planning'].includes(title));
@@ -107,7 +108,12 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
     const areas = (view.spellAreas ?? []).filter(area => area.mapId === map?.id);
     const inCombat = Boolean(view.encounters?.[map?.id]);
     const conditions = (view.timedConditions ?? []).filter(row => row.mapId === map?.id && row.duration === 'spell');
-    const signature = JSON.stringify([areas, conditions, inCombat, [...areaBusy]]);
+    const rituals = view.actors.filter(actor => actor.mapId === map?.id && actor.spellRitual).map(actor => ({
+      actorId: actor.id, name: actor.name, id: actor.spellRitual.id,
+      spellName: customSpellFor(actor, actor.spellRitual.spellId)?.name ?? 'Custom ritual',
+      ready: actor.spellRitual.readyAt <= view.serverTime,
+    }));
+    const signature = JSON.stringify([areas, conditions, rituals, inCombat, [...areaBusy]]);
     if (signature === spellAreaSignature) return;
     spellAreaSignature = signature;
     spellAreaList.replaceChildren(el('h3', 'Active spell areas'));
@@ -173,6 +179,21 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       actions.append(advance, end);
       card.append(el('strong', `${effect.spellEffect.name} · ${target}`),
         el('p', `${effect.condition} · ${effect.remaining} round${effect.remaining === 1 ? '' : 's'} left`, 'empty'), actions);
+      spellAreaList.append(card);
+    }
+    if (rituals.length) spellAreaList.append(el('h3', 'Rituals in progress'));
+    for (const ritual of rituals) {
+      const card = el('article', null, 'dm-screen-card');
+      const actions = el('div', null, 'button-row');
+      const advance = button('Advance ritual time', async () => {
+        advance.disabled = true;
+        try { await run('advanceSpellRitual', { actorId: ritual.actorId, ritualId: ritual.id }); }
+        finally { advance.disabled = false; }
+      });
+      advance.disabled = ritual.ready;
+      actions.append(advance, button('Cancel ritual', () => run('endConcentration', { actorId: ritual.actorId })));
+      card.append(el('strong', `${ritual.spellName} · ${ritual.name}`),
+        el('p', ritual.ready ? 'Ready for the caster to finish' : 'Casting', 'empty'), actions);
       spellAreaList.append(card);
     }
   }

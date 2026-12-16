@@ -1,3 +1,4 @@
+import { customReactionTriggers, spellMaterialLabel } from './custom-spells.mjs';
 // Read-only spell reference and character-builder calculations.
 // No effect is inferred or executed from reference descriptions.
 const esc = value => String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'",'&#39;');
@@ -46,11 +47,14 @@ export function spellDetailRows(spell) {
     ['Area',area ? [title(area.type),area.size!=null?area.size+(spell.custom && area.type === 'sphere' ? ' ft radius' : ' ft'):'',area.width!=null?area.width+' ft wide':''].filter(Boolean).join(' · ') : '—'],
     ['Components',(spell.components ?? []).join(', ')],
     ['Materials',ref.material ?? spell.material],
+    ['Inventory requirement',spellMaterialLabel(spell.materialRequirement)],
+    ['Reaction trigger',customReactionTriggers.find(([id]) => id === spell.reactionTrigger)?.[1]],
+    ['Trigger range',spell.triggerRange ? `${spell.triggerRange} ft` : ''],
     ['Duration',spell.ongoing ? `${spell.ongoing.rounds} rounds` : spell.duration],
     ['Condition',title(spell.ongoing?.condition)],
     ['Terrain',spell.ongoing?.difficult ? 'Difficult terrain' : ''],
     ['Concentration',spell.concentration ? 'Yes' : 'No'],
-    ['Ritual',spell.ritual ? 'Yes' : 'No'],
+    ['Ritual',spell.ritual ? spell.custom ? '10 extra minutes · no spell slot' : 'Yes' : 'No'],
     ['Attack',title(spell.attackMode)],
     ['Saving throw',ref.save?.ability ?? (spell.save ? title(spell.save) : '')],
     ['Save DC',spell.fixedDc],

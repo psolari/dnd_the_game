@@ -1,4 +1,5 @@
 import spellReference from './spell-reference.json' with { type: 'json' };
+import { consumeSpellMaterials, prepareSpellMaterials } from './spell-materials.mjs';
 import { customSpellFor } from '../public/custom-spells.mjs';
 import { itemWeight, customInventoryWeight } from '../public/inventory-weight.mjs';
 import { featCatalog } from './feat-catalog.mjs';
@@ -703,6 +704,7 @@ export function canCastSpell(actor, spellId) {
   if (!spell || !actor.spellIds?.includes(spellId) || impairedByArmor(actor) || isRaging(actor)) return false;
   try {
     chooseSlot(actor, spell);
+    prepareSpellMaterials(actor, spell.materialRequirement, byId.items);
     return true;
   } catch {
     return false;
@@ -721,13 +723,18 @@ function spellDamage(actor, target, spell, slot, { critical = false, multiplier 
 export function prepareSpell(actor, target, spellId, options = {}) {
   if (isRaging(actor)) throw new Error('You cannot cast spells while raging.');
   const spell = spellFor(actor, spellId);
-  if (!spell || !actor.spellIds?.includes(spellId)) throw new Error('This spell is not available to this character.');
+  if (!spell || !(actor.spellIds?.includes(spellId) || options.ritual && actor.knownSpellIds?.includes(spellId))) {
+    throw new Error('This spell is not available to this character.');
+  }
   if (impairedByArmor(actor)) throw new Error('Remove any armor or shield you cannot use proficiently before casting.');
   if (!target && spell.type !== 'manual' && spell.target !== 'self') throw new Error('Choose a creature to target.');
   target ??= actor;
 
-  const { slot, pact } = chooseSlot(actor, spell, options.slotLevel);
-  const heading = `${actor.name} casts ${spell.name}${slot ? ` (${pact ? 'pact ' : ''}slot ${slot})` : ''}`;
+  if (options.ritual && (!spell.custom || !spell.ritual || options.slotLevel)) throw new Error('Choose a custom ritual at its base level.');
+  const { slot, pact } = options.ritual ? { slot: spell.level, pact: false } : chooseSlot(actor, spell, options.slotLevel);
+  const materials = prepareSpellMaterials(actor, spell.materialRequirement, byId.items);
+  const caption = options.ritual ? ' (ritual)' : slot ? ` (${pact ? 'pact ' : ''}slot ${slot})` : '';
+  const heading = `${actor.name} casts ${spell.name}${caption}`;
   const additionalClass = actor.classLevels?.find(entry => spell.classes.includes(entry.classId) && byId.classes.get(entry.classId)?.spellAbility);
   const ability = actor.sheetOverrides?.spellAbility ?? byId.classes.get(additionalClass?.classId)?.spellAbility
     ?? actor.spellAbility ?? byId.classes.get(actor.classId)?.spellAbility;
@@ -740,7 +747,8 @@ export function prepareSpell(actor, target, spellId, options = {}) {
     const count = spellId === 'eldritch-blast' ? 1 + [5, 11, 17].filter(level => actor.level >= level).length : 1;
     attackRolls = Array.from({ length: count }, () => rollAttackCheck(actor, target, profile, options));
   }
-  return { slot, pact, heading, castAbility: ability, castModifier, attackBonus, saveDc, attackRolls };
+  return { slot, pact, heading, castAbility: ability, castModifier, attackBonus, saveDc, attackRolls,
+    ...(options.ritual ? { ritual: true } : {}), ...(materials ? { materials } : {}) };
 }
 
 // A Ready spell spends its chosen slot when held; attack dice are rolled only on release.
@@ -759,6 +767,12 @@ export function releaseHeldSpell(actor,target,spellId,prepared,options={}){
 export function spendPreparedSlot(actor, { slot, pact }) {
   if (pact) actor.pactMagic.current -= 1;
   else if (slot > 0) actor.slots[slot] -= 1;
+}
+
+export function commitSpellCosts(actor, prepared) {
+  consumeSpellMaterials(actor, prepared.materials);
+  delete prepared.materials;
+  if (!prepared.ritual) spendPreparedSlot(actor, prepared);
 }
 
 export function spellSavingThrow(target, ability, dc, { advantage, cover } = {}) {
@@ -869,7 +883,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     result = { damage, text: `${heading} at ${target.name} for ${damage} damage.` };
   }
 
-  if (!options.prepared) spendPreparedSlot(actor, prepared);
+  if (!options.prepared) commitSpellCosts(actor, prepared);
   if (spell.note && (result.damage > 0 || result.healing > 0)) result.text += ` ${spell.note}`;
   return { ...result, slotLevel: slot, diceGroups };
 }

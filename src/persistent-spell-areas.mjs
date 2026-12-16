@@ -18,6 +18,7 @@ export function endConcentration(state, actor) {
   const id = actor.concentrationId;
   delete actor.concentration;
   delete actor.concentrationId;
+  delete actor.spellRitual;
   if (!id) return;
   for (const area of state.spellAreas ?? []) {
     if (area.sourceId === actor.id && area.concentrationId === id) removeSpellArea(state, area);

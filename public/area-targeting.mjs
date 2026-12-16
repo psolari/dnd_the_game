@@ -63,10 +63,10 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     if (!scope || !point) { render(); return; }
     const query = new AbortController();
     controller = query;
-    const { actor, map, spell, revision, slotLevel } = scope;
+    const { actor, map, spell, revision, slotLevel, ritualId } = scope;
     render();
     const placement = spell.id === 'web' ? { webPlacement, webHeight } : {};
-    request({ actorId: actor.id, mapId: map.id, spellId: spell.id, slotLevel, ...point, ...placement }, query.signal)
+    request({ actorId: actor.id, mapId: map.id, spellId: spell.id, slotLevel, ...(ritualId ? { ritualId } : {}), ...point, ...placement }, query.signal)
       .then(next => {
         if (query.signal.aborted) return;
         result = next.revision === revision ? next : { reason: 'The map changed. Choose the tile again.' };
@@ -111,9 +111,9 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     const command = event.target.closest('[data-area-action]')?.dataset.areaAction;
     if (command === 'cancel') return cancel();
     if (command !== 'confirm' || !scope || !point || !result || result.reason || busy) return;
-    const { actor, map, spell, slotLevel } = scope;
+    const { actor, map, spell, slotLevel, ritualId } = scope;
     const payload = { actorId: actor.id, mapId: map.id, spellId: spell.id, slotLevel: slotLevel || undefined,
-      point, confirmArea: true, previewRevision: result.revision };
+      point, ...(ritualId ? { ritualId } : {}), confirmArea: true, previewRevision: result.revision };
     if (override) payload.targetOverrides = [...override];
     if (spell.type === 'dispel-area') payload.areaId = areaId;
     if (spell.id === 'web') Object.assign(payload, { webPlacement, webHeight });
@@ -125,7 +125,7 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
 
   return {
     update(next) {
-      const identity = value => value && `${value.map.id}:${value.actor.id}:${value.spell.id}`;
+      const identity = value => value && `${value.map.id}:${value.actor.id}:${value.spell.id}:${value.ritualId ?? ''}`;
       const changed = identity(next) !== identity(scope);
       const refresh = next?.revision !== scope?.revision || next?.slotLevel !== scope?.slotLevel;
       if (changed) {

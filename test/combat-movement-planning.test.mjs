@@ -158,7 +158,7 @@ test('large footprints and flight reach match their actual movement mode', () =>
   act(dm, 'endCombat', { mapId: map.id });
   act(dm, 'spawnActor', { kind: 'enemy', mapId: map.id, monsterId: 'owl', x: 5, y: 4 });
   const flyer = state.actors.at(-1);
-  Object.assign(flyer, { altitude: 2, sheetOverrides: { initiative: 65 } });
+  Object.assign(flyer, { altitude: 2, sheetOverrides: { initiative: 90 } });
   act(dm, 'startCombat', { mapId: map.id, actorIds: [flyer.id, actor().id] });
   const extent = range(dm, { actorId: flyer.id });
   assert.equal(extent.flying, true);
