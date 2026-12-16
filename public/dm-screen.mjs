@@ -1,6 +1,6 @@
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
 
-const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities'].includes(title));
+const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation'].includes(title));
 
 export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'

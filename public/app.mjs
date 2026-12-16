@@ -39,6 +39,7 @@ import { createWeather } from './world-weather.mjs';
 import { movementPreviewEnabled } from './movement-preview.mjs';
 import { createAreaTargeting } from './area-targeting.mjs';
 import { createMapPingDialog } from './map-pings.mjs';
+import { createGroupRelocation } from './group-relocation.mjs';
 import { createEmoteWheel } from './emote-wheel.mjs';
 import { fuelTimeLabel, itemLight, remainingLightMs } from './light-sources.mjs';
 import {
@@ -70,6 +71,15 @@ const mapPreparation = createPreparationPanel(controlNodes['map-preparation'], {
 const npcPreparation = createPreparationPanel(controlNodes['npc-preparation'], {...prepOptions,heading:'NPC generator',tabs:[['npc','NPC generator']]});
 const objectPreparation = createPreparationPanel(controlNodes['object-preparation'], {...prepOptions,heading:'Locks, discoveries and puzzles',tabs:[['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic']],getObjectId:()=>selectedObjectId});
 const legendaryConfiguration = createPreparationPanel(controlNodes['legendary-configuration'], {...prepOptions,heading:'Legendary configuration',tabs:[['legendary','Legendary configuration']],getActorId:()=>selectedActor()?.id});
+const groupRelocation = createGroupRelocation(controlNodes['group-relocation'], {
+  request({ mapId, actorIds, target, dx, dy }, signal) {
+    const query = new URLSearchParams({ mapId, ...(target ?? { dx, dy }) });
+    for (const id of actorIds) query.append('actorId', id);
+    return request(`/api/group-relocation-preview?${query}`, { signal });
+  },
+  run, activate: () => setTool('group-relocate'), cancel: () => setTool('select'),
+  redraw: () => renderMapControls(), notice,
+});
 function mountContextControls() {
   const prompts = $('#context-prompts');
   const mount = (id,target) => {
@@ -89,6 +99,7 @@ function mountContextControls() {
   mount('map-preparation',fullDM && inMapEditor() && panel==='maps' ? detail.querySelector('.detail-content') : null);
   mount('object-preparation',fullDM && inMapEditor() && panel==='objects' && selectedObject() ? detail.querySelector('.detail-content') : null);
   mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' && !selectedActor() ? detail.querySelector('.detail-content') : null);
+  mount('group-relocation', fullDM ? detail.querySelector('[data-group-relocation]') : null);
   mount('legendary-configuration',fullDM && !inMapEditor() && panel==='actors' && selectedActor()?.kind && selectedActor().kind!=='player' ? detail.querySelector('.detail-content') : null);
 }
 const quickRollMode = () => $('#quick-roll-mode').value;
@@ -700,17 +711,8 @@ function renderActors() {
         : creatureEditor.snapshot() ? action('Place again', 'map-tool', { value: 'place', disabled: map?.travel?.startedAt != null }) : ''}
     </div>
     ${tool === 'place' ? creatureEditor.renderPlacement() : ''}
+    <div data-group-relocation></div>
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">No creatures on this map yet.</p>'}</div>
-    <details><summary>Group relocation</summary>
-      <form data-form="relocate-group" class="form-stack" data-map-id="${escape(map?.id ?? '')}">
-        <p class="empty">Select living ground creatures. Move the whole formation by a tile offset; if any destination is blocked, nobody moves. Static scenes outside combat only.</p>
-        <div class="form-grid">${actors.filter(entry => entry.kind !== 'player' && entry.hp > 0 && !entry.altitude).map(entry => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"> ${escape(entry.name)} (${entry.x + 1}, ${entry.y + 1})</label>`).join('') || '<p class="empty">No eligible creatures.</p>'}</div>
-        <div class="form-grid">${field('Horizontal tiles (+ east)', `<input name="dx" type="number" min="-${map?.width ?? 1}" max="${map?.width ?? 1}" value="0" required>`)}
-        ${field('Vertical tiles (+ south)', `<input name="dy" type="number" min="-${map?.height ?? 1}" max="${map?.height ?? 1}" value="0" required>`)}</div>
-        <button type="submit" class="button compact"${map?.travel || view.encounters?.[map?.id] ? ' disabled' : ''}>Relocate selected creatures</button>
-        ${feedback()}
-      </form>
-    </details>
     ${renderOutOfPlayCharacters()}`}
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
@@ -1156,6 +1158,7 @@ function renderMapControls(combatAnimations = []) {
   else if (view.characterOutOfPlay) help.textContent = '';
   else if (preview) help.textContent = 'Player vision preview · Drag to orbit';
   else if (travelling) help.textContent = 'Travelling · Pause to explore this part of the route';
+  else if (tool === 'group-relocate') help.textContent = 'Click the formation anchor’s destination · Esc cancels';
   else if (tool === 'ping') help.textContent = 'Click a tile to ping · Esc cancels';
   else if (areaTargeting) help.textContent = 'Click the map to preview the spell · Esc cancels';
   else if (preparedSpell) help.textContent = data('spells', preparedSpell)?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
@@ -1267,10 +1270,11 @@ function renderMapControls(combatAnimations = []) {
     map, showInteriors: canSeeInside, director, drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
     serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
-    controlledId: editing ? undefined : actor?.id,
+    controlledId: editing || tool === 'group-relocate' ? undefined : actor?.id,
     selectedId,
     mode: actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, areaTargeting, allowSelfTarget: Boolean(preparedSpell && !areaTargeting),
+    groupRelocation: groupRelocation.overlay(),
     movementPreview: canPreviewMovement && showMovementPreview && !preparedSpell
       ? { mapId: map.id, actorId: actor.id, revision: view.revision } : null,
     editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
@@ -1291,6 +1295,14 @@ function render(combatAnimations = []) {
   const preview = isVisionPreview();
   const editing = inMapEditor();
   const travelling = Boolean(map?.travel?.startedAt);
+  const groupScene = Boolean(isDM() && !preview && !editing && panel === 'actors' && !selectedActor() && map);
+  const groupUnavailable = combat || map?.travel ? 'Group relocation is available on static maps outside combat.'
+    : view?.gameplayReview?.waiting ? 'Resolve the pending roll before relocating creatures.' : '';
+  if (tool === 'group-relocate' && (!groupScene || groupUnavailable)) tool = 'select';
+  groupRelocation.update(groupScene ? {
+    map, actors: view.actors.filter(actor => actor.mapId === map.id), active: tool === 'group-relocate',
+    unavailable: groupUnavailable, revision: view.revision,
+  } : null);
   const preparing = Boolean(isDM() && !combat && map?.id !== view.mapId && !view.actors.some(actor => actor.kind === 'player' && actor.mapId === map?.id));
   const campaignName = view?.campaignName || 'TABLETOP ADVENTURE';
   $('#campaign-name').textContent = campaignName;
@@ -1768,6 +1780,7 @@ function addressMapPing(point) {
 
 async function clickTile(x, y) {
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
+  if (tool === 'group-relocate') return groupRelocation.pick({ x, y });
   if (tool === 'ping') return addressMapPing({ x, y });
   if (preparedSpell) {
     if (data('spells', preparedSpell)?.type === 'area-save') return spellAreaPanel.pick({ x, y });
@@ -1966,7 +1979,13 @@ $('#chat-form').addEventListener('submit', async (event) => {
   if (message && await run('chat', { text: message, actorId: isDM() ? pilotId : undefined }) && input.value.trim() === message) input.value = '';
 });
 document.addEventListener('keydown', (event) => {
-  if (document.querySelector('dialog[open]') || event.target.closest?.('input, textarea, select, [contenteditable]') || event.altKey) return;
+  if (document.querySelector('dialog[open]') || event.altKey) return;
+  if (event.key === 'Escape' && tool === 'group-relocate') {
+    setTool('select');
+    groupRelocation.focus();
+    return;
+  }
+  if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
   if (event.metaKey || event.ctrlKey) {
     const key = event.key.toLowerCase();
     if (inMapEditor() && ['z', 'y'].includes(key)) {
@@ -2347,15 +2366,6 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'move-companion' && !isDM()) {
     if (await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form)) clearDraft(formName);
-    return;
-  }
-  if (formName === 'relocate-group' && isDM()) {
-    if (form.dataset.mapId !== viewedMap()?.id) return;
-    if (await run('relocateGroup', { mapId: viewedMap()?.id, actorIds: fields.getAll('actorIds'), dx: number('dx'), dy: number('dy') }, form)) {
-      clearDraft(formName);
-      notice('Group relocated.');
-      render();
-    }
     return;
   }
   if (formName === 'scene-vision' && isDM()) {

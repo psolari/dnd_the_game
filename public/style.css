@@ -33,6 +33,25 @@ button, input, textarea, select, summary { outline-offset: 3px; }
 :focus-visible { outline: 2px solid var(--gold-light); }
 h1, h2, h3, p, dl, dd { margin: 0; }
 
+#group-relocation { padding: 0; }
+.group-relocation > summary { cursor: pointer; color: var(--gold-light); font-weight: 600; }
+.group-relocation > .form-stack { padding-top: 12px; }
+.group-relocation-list, .group-relocation-results {
+  display: grid;
+  max-height: 12rem;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 9px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius);
+  background: var(--input);
+}
+.group-relocation-list:empty { display: none; }
+.group-relocation-list > label { display: flex; align-items: center; gap: 6px; min-height: 30px; }
+.group-relocation-list small { color: var(--muted); margin-left: auto; text-align: right; }
+.group-relocation-results { padding-left: 24px; color: var(--green); font-size: .86rem; line-height: 1.6; }
+.group-relocation-results [data-blocked="true"] { color: var(--red); }
+
 [data-icon] { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 [data-icon] svg, svg.icon { width: 17px; height: 17px; display: block; fill: none; stroke: currentColor; stroke-width: 1.55; stroke-linecap: round; stroke-linejoin: round; }
 .masthead {
