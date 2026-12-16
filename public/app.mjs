@@ -1317,6 +1317,11 @@ function render(combatAnimations = []) {
   if (dialog.open && view) renderSession();
   $('#open-journal').hidden = !view;
   $('#open-accounts').hidden = !isDM() || preview;
+  const pendingAccounts = isDM() && !preview ? view.pendingAccountRequests ?? 0 : 0;
+  const accountBadge = $('#pending-account-count');
+  accountBadge.hidden = !pendingAccounts;
+  accountBadge.textContent = pendingAccounts ? String(pendingAccounts) : '';
+  $('#open-accounts').setAttribute('aria-label', pendingAccounts ? 'Accounts, '+pendingAccounts+' pending requests' : 'Accounts');
   $('#open-campaign-settings').hidden = !isDM() || preview;
   if ((!isDM() || preview) && $('#campaign-settings-dialog').open) $('#campaign-settings-dialog').close();
   journalPanel.update(view, map);
@@ -1535,7 +1540,18 @@ async function join(form, fields) {
   submit.disabled = true;
   message.textContent = '';
   try {
-    const result = await request('/api/join', { method: 'POST', body: JSON.stringify({ role: roleChoice, name: fields.get('name'), code: fields.get('code') }) });
+    const credentials = { role: roleChoice, name: fields.get('name'), code: fields.get('code') };
+    const send = extra => request('/api/join', { method: 'POST', body: JSON.stringify({ ...credentials, ...extra }) });
+    let result = await send({});
+    if (result.status === 'account-required') {
+      if (!await confirmAction('Create a new account?', 'Request account', 'This account does not exist. Send a request to the Dungeon Master? You can sign in once the DM approves it.')) return;
+      result = await send({ requestAccount: true });
+    }
+    if (result.status === 'pending') {
+      message.textContent = 'Your account request is awaiting Dungeon Master approval. Try signing in again once approved.';
+      return;
+    }
+    if (!result.token || !result.view) throw new Error('Unable to sign in. Please try again.');
     saveToken(result.token);
     dialog.close();
     lastRevision = -1;
