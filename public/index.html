@@ -103,6 +103,21 @@
             </div>
           </div>
           <section id="gameplay-review-panel" class="gameplay-review-panel" aria-label="Heroic Inspiration decision" aria-live="polite" hidden></section>
+          <section id="combat-movement-panel" class="area-targeting movement-plan" aria-label="Movement plan" hidden>
+            <div class="area-target-heading"><strong>Movement plan</strong><button class="button ghost compact" type="button" data-motion="cancel">Cancel plan</button></div>
+            <p class="movement-plan-hint">Click or right-click tiles to pin them in order.</p>
+            <ol aria-label="Pinned waypoints"></ol>
+            <form aria-label="Add waypoint by coordinates">
+              <label>Column <input name="column" type="number" min="1" required></label>
+              <label>Row <input name="row" type="number" min="1" required></label>
+              <button class="button ghost compact" type="submit">Pin tile</button>
+            </form>
+            <p role="status"></p>
+            <div class="button-row">
+              <button class="button ghost compact" type="button" data-motion="clear">Clear</button>
+              <button class="button primary compact" type="button" data-motion="confirm">Move along route</button>
+            </div>
+          </section>
           <section id="area-targeting" class="area-targeting" aria-label="Area spell targeting" hidden></section>
           <section id="object-focus" class="object-focus" aria-label="Object interaction" hidden></section>
           <section id="dice-tray" class="dice-tray" aria-label="Dice result" data-state="idle" hidden>
@@ -119,6 +134,7 @@
             <div class="map-indicators">
               <div id="drunk-status" class="map-help" role="status" hidden>Drunk <span data-drunk-countdown aria-hidden="true"></span></div>
               <div id="map-ping-status" class="map-help map-ping-status" role="status"></div>
+              <div id="movement-range-status" class="map-help movement-range-status" role="status"></div>
               <div id="spell-area-status" class="map-help" role="status" hidden>Grease · Difficult terrain</div>
               <div id="map-help" class="map-help"></div>
             </div>
@@ -128,6 +144,9 @@
         <div class="action-bar" id="action-bar">
           <div id="active-actor" class="active-actor"><span data-icon="compass" aria-hidden="true"></span><span>Campaign table</span></div>
           <div id="action-buttons" class="action-buttons"></div>
+          <button class="button ghost compact movement-control" id="plan-movement" type="button" aria-controls="combat-movement-panel" aria-pressed="false" hidden>Plan movement</button>
+          <button class="button ghost compact movement-control" id="movement-range-toggle" type="button" aria-pressed="false" hidden
+            title="Outline reachable tiles using visible terrain and remaining movement">Reachable range</button>
           <button type="button" class="button ghost compact emote-opener" id="open-emotes" aria-haspopup="dialog" aria-controls="emote-dialog" hidden>Emotes</button>
         </div>
         <details id="attack-cover" class="attack-cover" hidden>

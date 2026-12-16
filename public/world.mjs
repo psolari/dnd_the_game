@@ -14,6 +14,7 @@ import { drunkCameraSway } from './drunkenness.mjs';
 import { actorLevel, isAirborne } from './flight.mjs';
 import { gridWidth, sizeModelScale, spaceContains, spaceGap, spaceTiles, spaceWidth } from './creature-size.mjs';
 import { createMovementPreview, movementTone } from './movement-preview.mjs';
+import { movementBoundary } from './movement-planning.mjs';
 import { createMapPingMarkers } from './map-pings.mjs';
 import { createTavernTimeline } from './tavern-motion.mjs';
 import { drawTavernProps, tavernBlocking } from './world-tavern.mjs';
@@ -488,7 +489,7 @@ function cameraInputsAllowed(target) {
   return !target?.closest?.('input,select,textarea,[contenteditable],dialog') && !document.querySelector('dialog[open]');
 }
 
-export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onAudioListener, mapPingStatus } = {}) {
+export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onWaypoint, onAudioListener, mapPingStatus } = {}) {
   const canvas = document.createElement('canvas');
   const labels = document.createElement('div');
   canvas.tabIndex = 0;
@@ -565,6 +566,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let ratio = 1;
   let camera;
   let hover;
+  let movementPlan;
+  let movementRange;
+  let planningMovement;
+  let rangeEdges;
   let hoverPointer;
   let journalTile;
   let hitBoxes = [];
@@ -804,6 +809,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     controlledId = state.controlledId;
     allowSelfTarget = state.allowSelfTarget;
     movementPreview.setScope(state.movementPreview);
+    movementPlan = state.movementPlan;
+    movementRange = state.movementRange;
+    planningMovement = state.planningMovement;
     selectedId = state.selectedId;
     mode = nextMode;
     combat = state.combat;
@@ -1201,23 +1209,27 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function previewRoute() {
+    let preview;
     if (!movementPreview.enabled || !hoverPointer || pointer || document.querySelector('dialog[open]')) {
       movementPreview.clear();
-      return;
+    } else {
+      const bounds = element.getBoundingClientRect();
+      const cursor = { x: hoverPointer.x - bounds.left, y: hoverPointer.y - bounds.top, width, height };
+      const target = hitAt(hoverPointer.x, hoverPointer.y);
+      const overBoard = cursor.x >= 0 && cursor.y >= 0 && cursor.x < width && cursor.y < height;
+      const { tile } = target;
+      const onTile = overBoard && tile && (planningMovement || !target.actor && !target.object) && !indoorsBlocked(tile.x, tile.y);
+      preview = movementPreview.track(onTile ? tile : null, cursor);
     }
-    const bounds = element.getBoundingClientRect();
-    const cursor = { x: hoverPointer.x - bounds.left, y: hoverPointer.y - bounds.top, width, height };
-    const target = hitAt(hoverPointer.x, hoverPointer.y);
-    const overBoard = cursor.x >= 0 && cursor.y >= 0 && cursor.x < width && cursor.y < height;
-    const { tile } = target;
-    const preview = movementPreview.track(overBoard && tile && !target.actor && !target.object && !indoorsBlocked(tile.x, tile.y) ? tile : null, cursor);
+    preview ??= movementPlan;
     if (!preview?.path?.length) return;
     const actor = actors.find(entry => entry.id === controlledId);
     if (!actor) return;
     const points = [actor, ...preview.path].map(tile => tileCenter({ ...tile, size: actor.size }, actorLevel(map, tile) + .10));
+    const pins = movementPlan?.segments?.flatMap(({ step }) => points[step] ? [points[step]] : []) ?? [];
     const tone = movementTone(preview);
     const tint = tone === 'over' ? [.94, .51, .38, .90] : tone === 'ready' ? [.61, .88, .78, .91] : [.94, .78, .50, .91];
-    return { points, tint, airborne: preview.flying, destination: { ...preview.path.at(-1), size: actor.size } };
+    return { points, pins, tint, airborne: preview.flying, destination: { ...preview.path.at(-1), size: actor.size } };
   }
 
   function paintRoute(route, effects) {
@@ -1228,8 +1240,24 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       effects.beam(at(.12), at(.88), .022, tint, 4);
       effects.ring(...to, .085, .085, tint, 12);
     }
+    for (const pin of route.pins) {
+      effects.ring(...pin, .28, .035, [1, .79, .42, .98], 20);
+      effects.beam(pin, [pin[0], pin[1] + .34, pin[2]], .039, [1, .79, .42, .98], 5);
+    }
     if (airborne) effects.ring(...points.at(-1), .24, .033, tint, 20);
     else for (const tile of spaceTiles(destination)) markTile(effects, tile, tint);
+  }
+
+  function reachableEdges() {
+    if (!movementRange?.tiles?.length) return [];
+    if (rangeEdges?.movementRange !== movementRange || rangeEdges.map !== map || rangeEdges.uncovered !== uncovered) {
+      const visible = movementRange.tiles.filter(tile => visibilityAt(tile.x, tile.y) >= 2
+        && (movementRange.flying || !indoorsBlocked(tile.x, tile.y)));
+      const edges = movementBoundary(visible, tile => actorLevel(map, tile)).map(({ from, to, level }) =>
+        [[from[0], level + .075, from[1]], [to[0], level + .075, to[1]]]);
+      rangeEdges = { movementRange, map, uncovered, edges };
+    }
+    return rangeEdges.edges;
   }
 
   function paint(now) {
@@ -1467,6 +1495,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     hitBoxes = seen;
     const marks = groupRelocation ? groupHighlights() : areaHighlights();
     if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
+    const range = reachableEdges();
+    const rangeMesh = movementRange?.flying ? aerialEffects : effects;
+    if (graphics) for (const [from, to] of range) rangeMesh.beam(from, to, .035, [.38, .91, .84, .86], 4);
     const route = previewRoute();
     if (route && graphics) paintRoute(route, route.airborne ? aerialEffects : effects);
     const atTile = tile => {
@@ -1515,6 +1546,20 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
       paintFlatArea(context2d, [...spellMarks, ...marks]);
+      if (range.length) {
+        context2d.save();
+        context2d.strokeStyle = '#69dfd4';
+        context2d.lineWidth = 2;
+        context2d.beginPath();
+        for (const edge of range) {
+          const [from, to] = edge.map(point => project(camera, point, width, height));
+          if (!from || !to) continue;
+          context2d.moveTo(from.x, from.y);
+          context2d.lineTo(to.x, to.y);
+        }
+        context2d.stroke();
+        context2d.restore();
+      }
       if (route) {
         const screen = route.points.map(point => project(camera, point, width, height));
         if (screen.every(Boolean)) {
@@ -1531,6 +1576,14 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.beginPath();
           context2d.arc(last.x, last.y, 5, 0, 2 * Math.PI);
           context2d.stroke();
+          context2d.strokeStyle = '#ffc96e';
+          for (const pin of route.pins) {
+            const point = project(camera, pin, width, height);
+            if (!point) continue;
+            context2d.beginPath();
+            context2d.arc(point.x, point.y, 6, 0, 2 * Math.PI);
+            context2d.stroke();
+          }
           context2d.restore();
         }
       }
@@ -1772,12 +1825,17 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       schedule();
       return;
     }
-    const wasClick = event.button === 0 && !pointer.dragging && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 7;
+    const wasClick = !pointer.dragging && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 7;
     pointer = undefined;
     hoverAt(event);
     if (!wasClick || map === PREVIEW || traveling) return;
+    if (event.button === 2 && !event.altKey && hover.tile && !indoorsBlocked(hover.tile.x, hover.tile.y)) {
+      onWaypoint?.(hover.tile);
+      return;
+    }
+    if (event.button !== 0) return;
     journalTile = undefined;
-    const tileOnly = areaTargeting || event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
+    const tileOnly = planningMovement || areaTargeting || event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
     if (!tileOnly && hover.actor) onActor?.(hover.actor);
     else if (!tileOnly && hover.object) onObject?.(hover.object);
     else if (hover.tile) onTile?.(hover.tile.x, hover.tile.y);

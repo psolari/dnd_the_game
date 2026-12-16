@@ -1,3 +1,4 @@
+import { MAX_MOVEMENT_WAYPOINTS } from '../public/movement-planning.mjs';
 import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
@@ -58,12 +59,12 @@ import { carryWeaponId } from '../public/weapon-carry.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
 import { gridWidth, sizeCategory, spaceGap, spaceTiles, spacesOverlap } from '../public/creature-size.mjs';
-import { canFlyStep, difficultFlightTile, findFlightPath, flightDestination, flightMovementCost, flightSpeed, sameLevelOccupied } from './flight.mjs';
+import { canFlyStep, difficultFlightTile, findFlightPath, flightDestination, flightMovementCost, flightSpeed, reachableFlight, sameLevelOccupied } from './flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { groundObstructed, groundSpaceOpen, nearestGroundSpace, occupied, standsOn } from './creature-space.mjs';
 import {
   TILE_TYPES, acceptsProp, canTraverse, createMap, createStarterCampaign, elevationAt, findPath, hasLineOfSight, hasSpaceLineOfSight,
-  isWalkable, isWalkableSpace, paintElevation, setElevationLink, stepCost, stepMovement,
+  isWalkable, isWalkableSpace, paintElevation, reachableGround, setElevationLink, stepCost, stepMovement,
 } from './maps.mjs';
 
 export class GameError extends Error {
@@ -1158,6 +1159,146 @@ function planMove(state, map, actor, destination, {
   return { path, ...planned };
 }
 
+function knownMovement(state, map, actor) {
+  const field = sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
+  const known = field ? projectVision(state, map, actor, field) : { ...map };
+  const seen = (x, y) => !field || field.at(x, y) >= SIGHT.darkvision;
+  if (field) known.tiles = map.tiles.map((row, y) => row.map((tile, x) => seen(x, y) ? tile : 'void'));
+  known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
+  const stealth = stealthScene(state, map);
+  return {
+    map: known,
+    state: { actors: state.actors.filter(other => other.mapId === map.id && actorVisible(state, map, actor, other, field, stealth)) },
+    difficult: difficultSpellTiles(state, map, field && (point => field.canSee(point)), actor.altitude),
+    canSee: point => spaceTiles({ ...point, size: actor.size }).every(({ x, y }) => seen(x, y)),
+  };
+}
+
+function movementTraversal(state, map, actor, difficult) {
+  const flying = isAirborne(actor);
+  if (flying) {
+    const air = flightOptions(state, map, actor);
+    return {
+      path: (from, to) => findFlightPath(map, from, to, { ...air, difficult }),
+      reachable: budget => reachableFlight(map, actor, budget, { ...air, difficult }),
+      allows: (from, to) => canFlyStep(map, from, to, air),
+      extra: 0,
+    };
+  }
+
+  const dragged = heldCreature(state, actor);
+  const extra = dragged ? dragExtra(actor, dragged) : 0;
+  const others = dragged ? { actors: state.actors.filter(other => other.id !== dragged.id) } : state;
+  const companionScene = dragged ? { actors: others.actors.filter(other => other.id !== actor.id) } : undefined;
+  const occupied = (x, y) => groundMovementBlocked(others, map, actor, x, y);
+  const pairAllows = dragged ? (from, to) => {
+    const moving = { ...actor, ...from };
+    const companion = { ...dragged, x: dragged.x + from.x - actor.x, y: dragged.y + from.y - actor.y,
+      seatedAt: from.x === actor.x && from.y === actor.y ? dragged.seatedAt : undefined };
+    const next = dragPoint(map, moving, companion, to);
+    // The mover must stay clear of the companion's current space, including
+    // side steps for large diagonal moves.
+    const overlaps = (x, y) => spacesOverlap({ x, y, size: actor.size }, companion);
+    return next && !overlaps(to.x, to.y)
+      && !(gridWidth(actor) > 1 && from.x !== to.x && from.y !== to.y && (overlaps(to.x, from.y) || overlaps(from.x, to.y)))
+      && groundStep(companionScene, map, companion, companion, next);
+  } : undefined;
+  const options = { difficult, prone: actor.conditions?.includes('prone'), allowStep: pairAllows, extra };
+  return {
+    path: (from, to) => findPath(map, from, to, occupied, Boolean(from.seatedAt), options),
+    reachable: budget => reachableGround(map, actor, budget, occupied, Boolean(actor.seatedAt), options),
+    allows: (from, to) => groundStep(others, map, { ...actor, seatedAt: from.seatedAt }, from, to)
+      && (!pairAllows || pairAllows(from, to)),
+    extra,
+  };
+}
+
+function orderedMovement(geometry, actor, points) {
+  const { map, state, difficult, canSee } = geometry;
+  const traversal = movementTraversal(state, map, actor, difficult);
+  const path = [];
+  const segments = [];
+  let from = actor;
+  let cumulative = 0;
+  for (const point of points) {
+    if (!canSee(point)) return { status: 'unseen', path, segments, invalidSegment: segments.length + 1 };
+    const leg = traversal.path(from, point);
+    if (!leg.length) return { status: 'blocked', path, segments, invalidSegment: segments.length + 1 };
+    const cost = routeMovement(map, from, leg, difficult).cost + leg.length * traversal.extra;
+    cumulative += cost;
+    path.push(...leg);
+    segments.push({ ...point, cost, cumulative, step: path.length });
+    from = { ...from, ...leg.at(-1), seatedAt: undefined };
+  }
+  const movement = routeMovement(map, actor, path, difficult);
+  return { status: path.length ? 'ready' : 'here', path, segments, ...movement,
+    dragging: path.length * traversal.extra, cost: cumulative };
+}
+
+function readWaypoints(map, points) {
+  requireGame(Array.isArray(points) && points.length <= MAX_MOVEMENT_WAYPOINTS, `Choose up to ${MAX_MOVEMENT_WAYPOINTS} waypoints.`);
+  return points.map(point => coordinates(map, point?.x, point?.y));
+}
+
+function previewPlannedMovement(state, session, map, combat, actor, data) {
+  requireGame(combat.activeId === actor.id, 'Plan movement on your turn.', 409);
+  const points = readWaypoints(map, data.waypoints ?? []);
+  if (data.x !== undefined || data.y !== undefined) points.push(coordinates(map, data.x, data.y));
+  const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || currentSpeed(actor, combat) === 0;
+  const remaining = immobile ? 0 : remainingMovement(actor, combat);
+  const geometry = movementGeometry(state, session, map, actor);
+  const result = orderedMovement(geometry, actor, points);
+  return { ...result, revision: state.revision, turnId: combat.turnId ?? null, remaining, immobile,
+    paused: Boolean(combat.reaction), flying: isAirborne(actor), staggering: !isAirborne(actor) && actor.drunkUntil > Date.now() };
+}
+
+function movementGeometry(state, session, map, actor) {
+  return session.role === 'player' ? knownMovement(state, map, actor)
+    : { state, map, difficult: difficultSpellTiles(state, map, null, actor.altitude), canSee: () => true };
+}
+
+export function previewMovementRange(state, session, data) {
+  requireGame(pauseAllows(session, state.gamePaused === true, 'previewMovement'), 'Gameplay is paused.', 409);
+  requireGame(!session.previewActorId, 'Exit player preview to check movement range.', 409);
+  const actor = controlled(state, session, data.actorId);
+  const map = findMap(state, actor.mapId);
+  const combat = encounterAt(state, map.id);
+  requireGame(combat?.activeId === actor.id && map.travel?.startedAt == null, 'Check movement range on your turn.', 409);
+  const geometry = movementGeometry(state, session, map, actor);
+  const remaining = actor.hp > 0 && !incapacitated(actor) ? remainingMovement(actor, combat) : 0;
+  const tiles = remaining > 0 && !combat.reaction
+    ? movementTraversal(geometry.state, geometry.map, actor, geometry.difficult).reachable(remaining).filter(geometry.canSee)
+    : [];
+  return { revision: state.revision, remaining, tiles, flying: isAirborne(actor) };
+}
+
+function commitPlannedMovement(state, session, actor, map, combat, data) {
+  requireGame(combat && map.travel?.startedAt == null, 'Plan movement during combat.', 409);
+  requireGame(data.previewRevision === state.revision && data.turnId === (combat.turnId ?? null),
+    'The turn or map changed. Review the movement plan again.', 409);
+  const points = readWaypoints(map, data.waypoints);
+  requireGame(points.length > 0, 'Choose a waypoint.');
+  const known = orderedMovement(movementGeometry(state, session, map, actor), actor, points);
+  const remaining = remainingMovement(actor, combat);
+  requireGame(known.status === 'ready' && known.cost <= remaining, 'Choose a reachable route within your remaining movement.', 409);
+
+  const difficult = difficultSpellTiles(state, map, null, actor.altitude);
+  const actual = movementTraversal(state, map, actor, difficult);
+  const valid = path => path.every((point, index) => actual.allows(path[index - 1] ?? actor, point))
+    && routeMovement(map, actor, path, difficult).cost + path.length * actual.extra <= remaining;
+  requireGame(valid(known.path), 'That route is unavailable. Choose another path.', 409);
+
+  let path = known.path;
+  // Tipsy movement can sway on the first step while still passing through
+  // every confirmed waypoint.
+  if (!isAirborne(actor) && known.segments[0].step > 1) {
+    const drift = staggerStep(actor, path[0], actor.drunkUntil, gameplayTime());
+    const staggered = [drift, ...path.slice(1)];
+    if (drift !== path[0] && valid(staggered)) path = staggered;
+  }
+  return walkPath(state, combat, map, actor, path, { reportBlockedDrag: true });
+}
+
 export function previewMovement(state, session, data, { now = Date.now() } = {}) {
   requireGame(pauseAllows(session,state.gamePaused===true,'previewMovement'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview to plan movement.', 409);
@@ -1165,6 +1306,7 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
   const map = findMap(state, actor.mapId);
   const combat = encounterAt(state, map.id);
   requireGame(combat && !map.travel?.startedAt, 'Movement previews are available during combat.', 409);
+  if (data.plan === true) return previewPlannedMovement(state, session, map, combat, actor, data);
   const destination = coordinates(map, data.x, data.y);
   const ownTurn = combat.activeId === actor.id;
   const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || currentSpeed(actor, ownTurn ? combat : null) === 0;
@@ -1177,18 +1319,9 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
   if (actor.x === destination.x && actor.y === destination.y) return { ...common, status: 'here', cost: 0, path: [] };
 
   if (session.role === 'player') {
-    const field = sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
-    if (field && !spaceTiles({ ...destination, size: actor.size }).every(({ x, y }) => field.at(x, y) >= SIGHT.darkvision)) {
-      return { ...common, status: 'unseen' };
-    }
-    const known = field ? projectVision(state, map, actor, field) : { ...map };
-    if (field) known.tiles = map.tiles.map((row, y) => row.map((tile, x) => field.at(x, y) >= SIGHT.darkvision ? tile : 'void'));
-    known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
-    const stealth = stealthScene(state, map);
-    const visible = { actors: state.actors.filter(other => other.mapId === map.id
-      && actorVisible(state, map, actor, other, field, stealth)) };
-    const difficult = difficultSpellTiles(state, map, field && (point => field.canSee(point)), actor.altitude);
-    const perceived = planMove(visible, known, actor, destination, { remaining: budget, now, difficult });
+    const known = knownMovement(state, map, actor);
+    if (!known.canSee(destination)) return { ...common, status: 'unseen' };
+    const perceived = planMove(known.state, known.map, actor, destination, { remaining: budget, now, difficult: known.difficult });
     if (!perceived.path.length) return { ...common, status: 'blocked' };
     const actual = planMove(state, map, actor, destination, { remaining: budget, now });
     // A difference can involve hidden actors or tiles. Keep the undisclosed route off the client.
@@ -2476,13 +2609,14 @@ const sharedActions = {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
-    const destination = coordinates(map, data.x, data.y);
-    if (actor.x === destination.x && actor.y === destination.y) return false;
+    const destination = data.waypoints === undefined ? coordinates(map, data.x, data.y) : null;
+    if (destination && actor.x === destination.x && actor.y === destination.y) return false;
     const combat = turnFor(state, actor);
     const flying = isAirborne(actor);
     const overloaded = actor.kind === 'player' && rules.carryingLoad(actor).overloaded;
     requireGame(!overloaded && currentSpeed(actor, combat) > 0,
       overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
+    if (!destination) return commitPlannedMovement(state, session, actor, map, combat, data);
     const remaining = combat ? remainingMovement(actor, combat) : Infinity;
     const plan = planMove(state, map, actor, destination, { directStep, remaining });
     const path = plan.path;

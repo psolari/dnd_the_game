@@ -265,6 +265,21 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .movement-tooltip [data-move-details] { color: #c3baab; }
 .movement-tooltip :is(strong, p):empty { display: none; }
 @media (max-width: 540px) { .movement-toggle-label { display: none; } }
+.movement-plan { border-color: #78a18d; background: #1a2621f5; }
+.movement-plan .area-target-heading strong { color: #c4e9d9; }
+.movement-plan-hint, .movement-plan [role="status"], .movement-plan ol { font-size: 11px; color: #e2ddc7; }
+.movement-plan [data-error="true"] { color: #ffbcaa; }
+.movement-plan form { display: flex; gap: 6px; align-items: end; }
+.movement-plan form label { display: grid; gap: 4px; font-size: 10px; min-width: 0; max-width: 65px; }
+.movement-plan form input { width: 100%; padding: 5px; font-size: 12px; }
+.movement-plan ol { padding-inline-start: 20px; margin: 0; max-height: 86px; overflow: auto; }
+.movement-plan ol:empty { display: none; }
+.movement-plan li > span { margin-inline-end: 6px; }
+.movement-plan li button { padding: 3px 5px; font-size: 10px; }
+.movement-range-status { color: #c4e9d9; border-color: #78a18d; background: #25392ff2; }
+.movement-control { white-space: nowrap; }
+.movement-control[aria-pressed="true"] { color: #c4e9d9; border-color: #78a18d; background: #25392f; }
+.action-bar:has(.movement-control:not([hidden])) { flex-wrap: wrap; }
 .action-notice { max-width: min(360px, 70%); margin-left: auto; font-size: 12px; line-height: 1.4; }
 .action-notice.error { color: #ffd3c6; background: #492b22ee; border-color: #916355; }
 .action-bar { min-height: 47px; padding: 7px 8px; display: flex; align-items: center; gap: 8px; }
