@@ -3,5 +3,6 @@ export function needsAttackConfirmation(attacker, target) {
 }
 
 export function isOffensiveSpell(spell) {
-  return spell?.target === 'enemy' || spell?.type === 'area-save';
+  return spell?.target === 'enemy' || spell?.type === 'area-save'
+    || Boolean(spell?.custom && ['attack', 'save', 'damage'].includes(spell.type));
 }

@@ -136,12 +136,21 @@ To change size during play, open **Characters & Creatures**, select any creature
 4. In **Skills and proficiencies**, choose skills and Expertise (initially unchecked for new characters), saving throws, armor and weapon training, masteries, tools and languages. Class, species and background guidance helps you choose.
 5. In **Traits and features**, select fighting styles (shown only for eligible class levels), origin feats, general feats and epic boons from separate tables. The catalog lists the 75 core 2024 feat names and prerequisites, with automation status; non-SRD entries are reference metadata only. Select manual ability increases and other effects with the existing sheet controls. The page also holds class features, custom traits and resource counters.
 6. In **Equipment**, load the suggested kit or start with an empty inventory. Search for items, set quantities, choose equipment to wear or wield, and edit coins or attunement. Add custom items by name, quantity and weight. They use the same quantity controls as catalog items. Edit each item's weight in pounds per unit; overrides are per character and count toward carrying capacity. Clear the weight to restore the catalog default (custom items default to zero). Custom equipment effects remain manual.
-7. In **Magic**, choose known and prepared spells and cantrips. Review your class slot limits and change remaining uses or maximums as needed. Add custom spells and rituals by name and optional level or ritual note; they are manual records.
+7. In **Magic**, choose known and prepared spells and cantrips. Review your class slot limits and change remaining uses or maximums as needed. Use **Custom spells** to define your own single-target spells. Older name-only entries appear under **Legacy manual spell notes**.
 8. In **Journal**, record character biography and notes. Click **Review**, then **Create character** to enter the map.
 
 Open **Edit sheet** at any time to update these choices, including XP, level, abilities, gear, spells, and conditions. **Adjust HP** opens the current, maximum, and temporary HP fields directly. Blank combat overrides use the calculated values. The Dungeon Master can also open a player’s sheet and make adjustments.
 
 The **Spells** tab shows remaining slots for each level and Pact Magic. Casting a spell through the game spends the selected slot automatically. Use **Spend** or **Restore** when recording a table ruling manually. A player-completed long rest replenishes slots. The **Abilities** section of **Edit sheet** tracks exhaustion. Each level of exhaustion reduces d20 tests by 2 and Speed by 5 feet. Carrying capacity uses Strength and size, and the sheet displays the total weight of gear, custom items and coins, including character-specific weight overrides. A character carrying more than their capacity has Speed 0 until the load drops below or meets the limit.
+
+### Build and cast a custom spell
+
+1. Open **Spells → Manage custom spells → New custom spell**, or use the **Magic** stage during character creation.
+2. Set the level, school, action or bonus action, target, range and Verbal, Somatic or Material components. Choose a spell attack, saving throw, automatic damage, healing or DM adjudication. For an automated effect, pick the dice and any bonus. For a save, choose the ability, leave **Fixed save DC** blank to use your caster’s DC, and set what happens on success.
+3. Select an animation or use **Automatic**. Choose **Apply spell** and **Save character sheet**. A new definition starts known and prepared. Change those choices under **Spellbook and preparation**. Reopen **Custom spells** to edit or remove it. The DM can edit the definition through the character’s sheet.
+4. In **Spells**, choose **Cast**, pick a regular or Pact Magic slot if applicable, and select a creature on the map or confirm a self cast. A higher slot adds the configured extra dice per slot level. One-action spells can also be held with **Ready** in combat.
+
+The game enforces targeting, cover, action and slot costs, rolls, basic concentration tracking and standard reaction prompts. Use **DM adjudicates** for a spell whose effect you resolve at the table. Description and material notes are plain text. The DM handles material costs, duration and follow-on effects at the table. Custom rituals, reaction spells and area targeting are backlog items.
 
 ### Build an interactive map
 

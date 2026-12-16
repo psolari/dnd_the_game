@@ -1,3 +1,4 @@
+import { customSpellFor } from '../public/custom-spells.mjs';
 import { itemWeight, customInventoryWeight } from '../public/inventory-weight.mjs';
 import { featCatalog } from './feat-catalog.mjs';
 import { gameplayDie } from './gameplay-dice.mjs';
@@ -686,8 +687,18 @@ function chooseSlot(actor, spell, requested) {
   return { slot, pact: false };
 }
 
+export function spellFor(actor, spellId) {
+  return byId.spells.get(spellId) ?? customSpellFor(actor, spellId);
+}
+
+function customSpellRoll(spell, slot, castModifier) {
+  const count = spell.diceCount + Math.max(0, slot - spell.level) * spell.upcastDice;
+  const modifier = spell.modifier + (spell.addModifier ? castModifier : 0);
+  return `${count}d${spell.die}${modifier < 0 ? '' : '+'}${modifier}`;
+}
+
 export function canCastSpell(actor, spellId) {
-  const spell = byId.spells.get(spellId);
+  const spell = spellFor(actor, spellId);
   if (!spell || !actor.spellIds?.includes(spellId) || impairedByArmor(actor) || isRaging(actor)) return false;
   try {
     chooseSlot(actor, spell);
@@ -698,7 +709,7 @@ export function canCastSpell(actor, spellId) {
 }
 
 function spellDamage(actor, target, spell, slot, { critical = false, multiplier = 1, castModifier = modifierFor(actor, actor.spellAbility) } = {}) {
-  const parts = (spell.damage ?? []).map(part => {
+  const parts = spell.custom ? [{ type: spell.damageType, dice: customSpellRoll(spell, slot, castModifier) }] : (spell.damage ?? []).map(part => {
     const content = valueAtOrBefore(part.byLevel, actor.level)
       ?? valueAtOrBefore(part.bySlot, slot);
     return { type: part.type, dice: spellDice(content, castModifier) };
@@ -708,7 +719,7 @@ function spellDamage(actor, target, spell, slot, { critical = false, multiplier 
 
 export function prepareSpell(actor, target, spellId, options = {}) {
   if (isRaging(actor)) throw new Error('You cannot cast spells while raging.');
-  const spell = byId.spells.get(spellId);
+  const spell = spellFor(actor, spellId);
   if (!spell || !actor.spellIds?.includes(spellId)) throw new Error('This spell is not available to this character.');
   if (impairedByArmor(actor)) throw new Error('Remove any armor or shield you cannot use proficiently before casting.');
   if (!target && spell.type !== 'manual' && spell.target !== 'self') throw new Error('Choose a creature to target.');
@@ -721,7 +732,7 @@ export function prepareSpell(actor, target, spellId, options = {}) {
     ?? actor.spellAbility ?? byId.classes.get(actor.classId)?.spellAbility;
   const castModifier = modifierFor(actor, ability);
   const attackBonus = actor.sheetOverrides?.spellAttack ?? actor.proficiency + castModifier;
-  const saveDc = actor.sheetOverrides?.spellSaveDc ?? 8 + attackBonus;
+  const saveDc = spell.fixedDc ?? actor.sheetOverrides?.spellSaveDc ?? 8 + attackBonus;
   let attackRolls;
   if (spell.type === 'attack' && !options.holdOnly) {
     const profile = { bonus: attackBonus, mode: spell.attackMode, range: spell.range };
@@ -733,7 +744,7 @@ export function prepareSpell(actor, target, spellId, options = {}) {
 
 // A Ready spell spends its chosen slot when held; attack dice are rolled only on release.
 export function releaseHeldSpell(actor,target,spellId,prepared,options={}){
-  const spell=byId.spells.get(spellId);
+  const spell=spellFor(actor, spellId);
   if(!spell)throw Error('The readied spell is unavailable.');
   const release={...prepared};
   if(spell.type==='attack'){
@@ -757,7 +768,7 @@ export function spellSavingThrow(target, ability, dc, { advantage, cover } = {})
 }
 
 export function resolveSpell(actor, target, spellId, options = {}) {
-  const spell = byId.spells.get(spellId);
+  const spell = spellFor(actor, spellId);
   const prepared = options.prepared ?? prepareSpell(actor, target, spellId, options);
   const { slot, heading, castModifier, saveDc, attackRolls } = prepared;
   target ??= actor;
@@ -795,7 +806,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
   } else if (spell.type === 'manual' || spell.type === 'dispel-area') {
     result = { text: `${heading}. The DM resolves its effect.`, manual: true };
   } else if (spell.type === 'heal') {
-    const dice = spellDice(valueAtOrBefore(spell.healBySlot, slot), castModifier);
+    const dice = spell.custom ? customSpellRoll(spell, slot, castModifier) : spellDice(valueAtOrBefore(spell.healBySlot, slot), castModifier);
     const roll = rollDice(dice, { label: 'Healing', roller: actor });
     const healing = Math.max(1, roll.total);
     diceGroups.push(...roll.diceGroups);

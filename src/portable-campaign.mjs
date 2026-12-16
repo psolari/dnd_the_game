@@ -1,3 +1,5 @@
+import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
+
 export function portableState(state){
   const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
   const s=JSON.parse(JSON.stringify(Object.fromEntries(keys.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]))));
@@ -44,6 +46,15 @@ export function validatePortableState(s,tiles,check){
     check(!playerOnly||a.kind==='player','Stored character must be a player.');
     check(maps.has(a.mapId)&&(!placed||point(maps.get(a.mapId),a)),'Invalid actor scene or position.');
     check(Number.isFinite(a.hp)&&Number.isFinite(a.maxHp)&&a.hp>=0&&a.maxHp>=1&&a.hp<=a.maxHp&&!a.shortRest?.pendingDie,'Invalid HP or pending rest dice.');
+    if (a.customSpellDefinitions !== undefined) {
+      try { a.customSpellDefinitions = normalizeCustomSpells(a.customSpellDefinitions); }
+      catch (error) { check(false, error.message); }
+    }
+    const spellIds = new Set(a.customSpellDefinitions?.map(spell => spell.id));
+    for (const list of [a.knownSpellIds, a.spellIds]) {
+      check(list == null || Array.isArray(list) && list.every(id => !isCustomSpellId(id) || spellIds.has(id)),
+        'Custom spell list references an unknown definition.');
+    }
     seen.add(a.id);if(a.kind==='player'&&placed!==null)active.add(a.id);
   }
   for(const a of s.actors)actor(a,true,false);

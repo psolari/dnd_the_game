@@ -1,3 +1,4 @@
+import { customSpellAnimations } from './custom-spells.mjs';
 import { cross, mix, normalize } from './world-mesh.mjs';
 
 const TAU = Math.PI * 2;
@@ -65,6 +66,7 @@ const schools = {
 
 export function combatEffectFamily(event) {
   if (event.kind !== 'spell') return palettes[event.damageType] && event.damageType !== 'missiles' && event.damageType !== 'ward' ? event.damageType : 'steel';
+  if (event.customSpell && customSpellAnimations.includes(event.effectFamily) && event.effectFamily !== 'auto') return event.effectFamily;
   if (['heal', 'healing'].includes(event.spellType)) return 'heal';
   if (['temp-hp', 'temphp', 'temporary-hp'].includes(event.spellType)) return 'ward';
   return idEffects[event.spellId] || (palettes[event.damageType] && event.damageType) || schools[String(event.school).toLowerCase()] || 'force';

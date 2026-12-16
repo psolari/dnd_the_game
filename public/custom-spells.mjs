@@ -1,0 +1,90 @@
+export const customSpellEffects = [
+  ['attack', 'Spell attack'], ['save', 'Saving throw'], ['damage', 'Automatic damage'],
+  ['heal', 'Healing'], ['manual', 'DM adjudicates'],
+];
+export const customSpellTargets = [
+  ['self', 'Self'], ['ally', 'Self or an ally'], ['enemy', 'Another creature'], ['any', 'Any creature'],
+];
+export const customSpellSchools = ['abjuration', 'conjuration', 'divination', 'enchantment', 'evocation', 'illusion', 'necromancy', 'transmutation'];
+export const customSpellDamageTypes = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
+export const customSpellAnimations = ['auto', 'acid', 'cold', 'fire', 'force', 'heal', 'lightning', 'missiles', 'necrotic', 'poison', 'psychic', 'radiant', 'thunder', 'ward'];
+export const customSpellDice = [4, 6, 8, 10, 12, 20];
+export const customSpellLimit = 32;
+
+export function isCustomSpellId(id) {
+  return typeof id === 'string' && /^custom-spell-[0-9a-f]{32}$/.test(id);
+}
+
+function requireField(valid, error) {
+  if (!valid) throw new Error(error);
+}
+
+function option(value, choices, label) {
+  requireField(choices.includes(value), `Choose a valid ${label}.`);
+  return value;
+}
+
+function integer(value, min, max, label) {
+  requireField(Number.isInteger(value) && value >= min && value <= max, `${label} must be a whole number from ${min} to ${max}.`);
+  return value;
+}
+
+function prose(value, limit, label) {
+  requireField(typeof value === 'string' && value.length <= limit && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value),
+    `Enter up to ${limit} characters for ${label}.`);
+  return value.trim();
+}
+
+export function normalizeCustomSpell(input) {
+  requireField(input && typeof input === 'object' && !Array.isArray(input) && isCustomSpellId(input.id), 'Invalid custom spell ID.');
+  const { id } = input;
+  const name = prose(input.name, 60, 'the spell name');
+  requireField(name && !/[\r\n\t]/.test(name), 'Enter a single-line spell name.');
+  const level = integer(input.level, 0, 9, 'Spell level');
+  const type = option(input.type, customSpellEffects.map(([id]) => id), 'effect');
+  const target = option(input.target, customSpellTargets.map(([id]) => id), 'target');
+  requireField(Array.isArray(input.components) && input.components.length <= 3 && input.components.every(component => ['V', 'S', 'M'].includes(component)),
+    'Choose Verbal, Somatic or Material components.');
+  requireField(typeof input.concentration === 'boolean', 'Choose whether the spell requires concentration.');
+  const spell = {
+    id, name, level, type, target,
+    school: option(input.school, customSpellSchools, 'school'),
+    castingTime: option(input.castingTime, ['1 Action', '1 Bonus Action'], 'casting time'),
+    range: target === 'self' ? 0 : integer(input.range, 5, 300, 'Range in feet'),
+    components: ['V', 'S', 'M'].filter(component => input.components.includes(component)),
+    concentration: input.concentration,
+    animation: option(input.animation, customSpellAnimations, 'animation'),
+    description: prose(input.description ?? '', 1600, 'the description'),
+  };
+  if (spell.components.includes('M')) spell.material = prose(input.material ?? '', 180, 'materials');
+  if (type === 'attack') spell.attackMode = option(input.attackMode, ['melee', 'ranged'], 'spell attack mode');
+  if (type === 'save') {
+    spell.save = option(input.save, ['str', 'dex', 'con', 'int', 'wis', 'cha'], 'saving throw ability');
+    spell.saveSuccess = option(input.saveSuccess, ['none', 'half'], 'effect on a successful save');
+    if (input.fixedDc != null) spell.fixedDc = integer(input.fixedDc, 1, 40, 'Fixed save DC');
+  }
+  if (type !== 'manual') {
+    spell.diceCount = integer(input.diceCount, 1, 12, 'Dice count');
+    spell.die = option(input.die, customSpellDice, 'die size');
+    spell.modifier = integer(input.modifier, -20, 40, 'Flat modifier');
+    spell.upcastDice = level > 0 ? integer(input.upcastDice, 0, 4, 'Extra dice per slot level') : 0;
+    if (type === 'heal') {
+      requireField(typeof input.addModifier === 'boolean', 'Choose whether to add the spellcasting ability modifier.');
+      spell.addModifier = input.addModifier;
+    } else spell.damageType = option(input.damageType, customSpellDamageTypes, 'damage type');
+  }
+  return spell;
+}
+
+export function normalizeCustomSpells(input) {
+  requireField(Array.isArray(input) && input.length <= customSpellLimit, `Use up to ${customSpellLimit} custom spell definitions per character.`);
+  const spells = input.map(normalizeCustomSpell);
+  requireField(new Set(spells.map(spell => spell.id)).size === spells.length, 'Custom spell IDs must be unique on this character.');
+  return spells;
+}
+
+export function customSpellFor(actor, id) {
+  if (!isCustomSpellId(id)) return;
+  const definition = actor?.customSpellDefinitions?.find(spell => spell.id === id);
+  if (definition) return { ...definition, custom: true, classes: [], rangeLabel: definition.target === 'self' ? 'Self' : `${definition.range} ft` };
+}
