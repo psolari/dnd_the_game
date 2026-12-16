@@ -430,8 +430,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function training() {
     const klass = mainClass();
+    const backgroundSkills = (background()?.skills ?? []).map(id => nameOf('skills', id));
+    const speciesNote = draft.ancestryId === 'human' ? ' Human: choose one additional skill.' : draft.ancestryId === 'elf' ? ' Elf: choose Insight, Perception or Survival.' : '';
     const suggestion = !isEdit() && klass?.skillOptions ? `${klass.name} chooses ${klass.recommended.skills.length} from ${klass.skillOptions.length === deck('skills').length
-      ? 'any skills' : klass.skillOptions.map(id => nameOf('skills', id)).join(', ')}. Select your background, species and class skill proficiencies yourself.` : '';
+      ? 'any skills' : klass.skillOptions.map(id => nameOf('skills', id)).join(', ')}. Background skills: ${backgroundSkills.join(', ') || 'choose according to your background' }.${speciesNote} Select your proficiencies yourself.` : '';
     const skillRows = deck('skills').map(skill => `<div class="wb-training-row">
       <span>${escape(skill.name)} <small>${skill.ability.toUpperCase()}</small></span>
       ${pill('skillIds', skill.id, 'Proficient', draft.skillIds)}
@@ -599,14 +601,14 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const originFeats = deck('feats').filter(feat => feat.type === 'origin');
     return group('Fighting style', (eligible.length ? '<p class="wb-note">' + escape(eligible.map(c => nameOf('classes', c.classId)).join(', ')) + ' · Select your class fighting style here.</p>' : '<p class="wb-note">No Fighting Style feature from your current class levels. Existing or house-rule choices can still be recorded.</p>') + featTable(styles, 'style'))
       + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
-      + group('Feats', featTable(deck('feats').filter(feat => ['general','epic-boon'].includes(feat.type)), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
-      + group('Traits and features', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
+      + group('Feats', featTable(deck('feats').filter(feat => feat.type === 'general'), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
+      + group('Epic boons', featTable(deck('feats').filter(feat => feat.type === 'epic-boon'), 'general'))
+      + group('Class features and other traits', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
         ${toggle('overrideFeatures', draft.overrideFeatures, 'Edit the class feature list')}
         ${draft.overrideFeatures ? field('Class features', area('featureOverrides', draft.featureOverrides.join('\n'), 4000, 'One feature per line')) : ''}
         ${field('Additional features', area('customFeatures', draft.customFeatures.join('\n'), 4000, 'One feature or house rule per line'))}
         ${grid(field('Senses', text('senses', draft.senses, 250)) + field('Other movement speeds', text('movement', draft.movement, 250)))}`)
-      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign. Counters are manual unless you choose a short-rest recovery rule; configured counters refill on a long rest.')
-;
+      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign. Counters are manual unless you choose a short-rest recovery rule; configured counters refill on a long rest.');
   }
 
   function record() {
@@ -871,7 +873,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         warning.textContent = 'Enter a name and a valid quantity.'; return;
       }
       const label = id === 'customItems' ? name + ' ×' + quantity : name + (detail ? ' (' + detail + ')' : '');
-      if (draft[id].length >= 60 || label.length > 100) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
+      if (label.length > 100 || (draft[id].length >= 60 && !draft[id].includes(label) && !(id === 'customItems' && draft.customItems.some(value => value.replace(/ ×\d+$/, '').toLowerCase() === name.toLowerCase())))) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
       if (id === 'customItems') {
         const index = draft.customItems.findIndex(value => value.replace(/ ×\d+$/, '').toLowerCase() === name.toLowerCase());
         if (index >= 0) {
@@ -887,7 +889,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (['customItems','customSpells'].includes(key)) { draft[key].splice(Number(index), 1); render(true); }
     }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
-    if (wb === 'kit-clear') { draft.inventory = []; draft.customItems = []; inventoryChanged(); }
+    if (wb === 'kit-clear') { draft.inventory = []; inventoryChanged(); }
     if (wb === 'item-add-selected') {
       const selected = content.querySelector('[name="equipmentItem"]').value;
       if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
