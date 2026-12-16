@@ -1,3 +1,4 @@
+import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
   customSpellAnimations, customSpellDamageTypes, customSpellDice, customSpellEffects, customSpellLimit,
@@ -105,6 +106,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   let appearanceView = 'equipped';
   let spellQuery = '';
   let customSpellDraft;
+  let abilityRolls = [], rollAssignments = {};
   let spellGroup = 'class';
   let spellLevel = '';
   let busy = false;
@@ -211,7 +213,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function loadDefaults() {
-    assignClassScores();
+    if (draft.abilityMethod === 'standard') assignClassScores();
     assignBackgroundBonuses();
     applyTraining();
     applyKit();
@@ -221,6 +223,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!deck('classes').length) return;
     original = actor ?? null;
     draft = buildSpecs(original);
+    abilityRolls = []; rollAssignments = {};
     if (!actor) loadDefaults();
     initial = original ? payload() : null;
     levelUpMode=Boolean(actor&&options.levelUp);levelUpRevision=options.revision??null;
@@ -400,21 +403,40 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     setMiniatureView({ body: 'equipped', clothing: 'outfit', hair: 'face', face: 'face' }[tab]);
   }
 
+  function rolledScoresActive() { return !isEdit() && draft.abilityMethod === 'rolled'; }
+
+  function rollPool() {
+    const assigned = Object.values(rollAssignments).length;
+    if (!abilityRolls.length) return '<p class="wb-note">Roll six sets of four six-sided dice. The lowest die in each set is discarded. Then assign each result once.</p>';
+    return '<div class="wb-roll-pool">'+abilityRolls.map((roll,index)=>{
+      const ability = abilityKeys.find(id=>rollAssignments[id]===index);
+      return '<div class="wb-roll-card"><div class="wb-roll-heading"><span>Roll '+(index+1)+'</span><strong>'+roll.total+'</strong></div><div class="wb-roll-dice">'+roll.dice.map((die,i)=>'<span class="wb-roll-die'+(i===roll.dropped?' dropped':'')+'" aria-label="'+die+(i===roll.dropped?' discarded':' kept')+'">'+die+'</span>').join('')+'</div><small>'+(ability?escape(nameOf('abilities',ability)):'Unassigned')+'</small></div>';
+    }).join('')+'</div><p class="wb-note">'+assigned+' / 6 rolls assigned. Crossed-out dice are discarded. Each roll can be used once, including identical totals.</p>';
+  }
+
+  function rolledAbilityField(id, name) {
+    const selected = rollAssignments[id];
+    return field(name, '<select data-roll-ability="'+escape(id)+'" aria-label="Assign roll to '+escape(name)+'"'+(!abilityRolls.length?' disabled':'')+'><option value="">Choose a roll</option>'+abilityRolls.map((roll,index)=>{
+      const used = abilityKeys.some(other=>other!==id&&rollAssignments[other]===index);
+      return '<option value="'+index+'"'+(index===selected?' selected':'')+(used?' disabled':'')+'>Roll '+(index+1)+' · '+roll.total+(used?' (assigned)':'')+'</option>';
+    }).join('')+'</select>');
+  }
+
   function scores() {
     const focus = isEdit() ? '' : `<div class="wb-tools">
       ${field('Score method', choice('abilityMethod', [['standard', 'Standard array'], ['point-buy', '27-point buy'], ['rolled', 'Rolled'], ['manual', 'Manual']].map(([id, name]) => ({ id, name })), draft.abilityMethod))}
-      ${button(draft.abilityMethod === 'rolled' ? 'Roll 4d6, keep three' : draft.abilityMethod === 'point-buy' ? 'Recommended 27 points' : 'Recommended array', 'ability-default')}
+      ${button(draft.abilityMethod === 'rolled' ? (abilityRolls.length ? 'Reroll all six' : 'Roll six scores (4d6)') : draft.abilityMethod === 'point-buy' ? 'Recommended 27 points' : 'Recommended array', 'ability-default')}
       <span id="wb-budget" class="wb-note"></span></div>`;
     const range = draft.abilityMethod === 'point-buy' && !isEdit() ? [8, 15] : isEdit() ? [1, 30] : [3, 18];
     const abilities = deck('abilities').map(({ id, name }) => `<div class="wb-ability">
-      ${field(name, number(`abilities.${id}`, draft.abilities[id], ...range))}
+      ${rolledScoresActive() ? rolledAbilityField(id,name) : field(name, number(`abilities.${id}`, draft.abilities[id], ...range))}
       <small data-wb-ability="${id}"></small>
     </div>`).join('');
     const bonuses = !isEdit() ? group('Background ability bonuses', grid((background()?.abilityOptions ?? []).map(id =>
       field(nameOf('abilities', id), choice(`abilityBonuses.${id}`, [0, 1, 2].map(value => ({ id: value, name: signed(value) })), draft.abilityBonuses[id] ?? 0))).join('')),
     'Assign +2 and +1 to two scores or +1 to three scores.') : '';
 
-    return group('Ability scores', focus + `<div class="wb-ability-grid">${abilities}</div>`) + bonuses
+    return group('Ability scores', focus + (rolledScoresActive() ? rollPool() : '') + `<div class="wb-ability-grid">${abilities}</div>`) + bonuses
       + group('Health and resources', (levelUpMode?button('Suggest fixed HP for selected class','level-hp')+'<p class="wb-note">Use the suggested fixed increase or enter your DM-approved rolled result. Review spell choices, feats, resources and custom overrides before saving.</p>':'')+grid(
         field('Current HP', number('hp', draft.hp, 0, 2000, isEdit() ? '' : 'Full')) +
         field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000, isEdit() ? '' : 'Class average')) +
@@ -789,8 +811,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function guidance() {
     for (const element of content.querySelectorAll('[data-wb-ability]')) {
-      const score = finalScore(element.dataset.wbAbility);
-      element.textContent = `${score} final · ${signed(modifier(score))}`;
+      const id = element.dataset.wbAbility;
+      const score = finalScore(id);
+      element.textContent = rolledScoresActive() && !Number.isInteger(draft.abilities[id]) ? 'Assign a roll' : `${score}${isEdit() ? '' : ' after bonuses'} · ${signed(modifier(score))}`;
     }
     const budget = content.querySelector('#wb-budget');
     if (budget && draft.abilityMethod === 'point-buy') {
@@ -881,6 +904,20 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     const key = control.dataset.bind;
+    if (control.dataset.rollAbility) {
+      const id = control.dataset.rollAbility;
+      if (!rolledScoresActive() || !abilityKeys.includes(id)) return;
+      if (control.value === '') delete rollAssignments[id];
+      else {
+        const index = Number(control.value);
+        if (!Number.isInteger(index) || index < 0 || index >= abilityRolls.length || abilityKeys.some(other=>other!==id&&rollAssignments[other]===index)) return;
+        rollAssignments[id] = index;
+      }
+      draft.abilities = assignedAbilityScores(abilityRolls,rollAssignments);
+      render(true);
+      content.querySelector('[data-roll-ability="'+id+'"]')?.focus({preventScroll:true});
+      return;
+    }
     if (control.dataset.list) {
       const id = control.dataset.list;
       const update = (key, include) => {
@@ -964,6 +1001,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     } else if (key === 'abilityMethod') {
       if (control.value === 'standard') assignClassScores();
       if (control.value === 'point-buy') draft.abilities = Object.fromEntries(abilityKeys.map(key => [key, 8]));
+      if (control.value === 'rolled') draft.abilities = assignedAbilityScores(abilityRolls,rollAssignments);
+      if (control.value === 'manual' && abilityKeys.some(id=>!Number.isInteger(draft.abilities[id]))) assignClassScores();
       render(true);
     } else if (['overrideFeatures', 'customPact'].includes(key)) {
       if (key === 'overrideFeatures' && control.checked && !draft.featureOverrides.length) draft.featureOverrides = featureList();
@@ -1012,10 +1051,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }
     if (wb === 'ability-default') {
       if (draft.abilityMethod === 'rolled') {
-        draft.abilities = Object.fromEntries(abilityKeys.map(key => {
-          const results = [...crypto.getRandomValues(new Uint32Array(4))].map(value => value % 6 + 1).sort((a, b) => b - a);
-          return [key, results[0] + results[1] + results[2]];
-        }));
+        abilityRolls = rollAbilityScores();
+        rollAssignments = {};
+        draft.abilities = assignedAbilityScores(abilityRolls,rollAssignments);
       } else assignClassScores(draft.abilityMethod === 'point-buy' ? recommendedBuy : standard);
       render();
     }
@@ -1145,6 +1183,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!draft.classLevels.every(entry => Number.isInteger(entry.level) && entry.level >= 1) || level() > 20) {
       return ['origins', 'Choose class levels totaling 1 to 20.'];
     }
+    if (rolledScoresActive() && !completeAbilityAssignment(abilityRolls,rollAssignments)) return ['abilities', 'Roll six scores and assign each result to exactly one ability.'];
     const range = isEdit() ? [1, 30] : [3, 18];
     if (abilityKeys.some(id => !Number.isInteger(draft.abilities[id]) || draft.abilities[id] < range[0] || draft.abilities[id] > range[1])) {
       return ['abilities', `Enter six whole-number ability scores from ${range[0]} to ${range[1]}.`];
