@@ -341,7 +341,11 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
-    if (!full && (entry.dmOnly === true || (entry.privateTo && entry.privateTo !== viewerSessionId))) return [];
+    if (!full && entry.dmOnly === true) return [];
+    const privateForViewer = !full && entry.privateTo && entry.privateTo !== viewerSessionId;
+    const visibleEscape = privateForViewer && entry.playerPrivateRoll
+      && animation?.kind === 'manoeuvre' && animation.verb === 'escape';
+    if (privateForViewer && !visibleEscape) return [];
     const eventMapId = entry.mapId ?? animation?.mapId;
     if (!full && eventMapId && eventMapId !== mapId) return [];
     if (entry.areaResults) {
@@ -363,11 +367,15 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       return [{ id, text, kind, dice: { ...dice, summary, groups }, animation: { ...animation, targets,
         cells: animation.cells.filter(positionKnown) } }];
     }
-    if (!full && audience && !audience.includes(viewerId)) return [];
-    if (!full && (restricted || audience) && animation && (!actorIds.has(animation.actorId)
-      || !actorIds.has(animation.targetId) || !positionKnown(animation.from) || !positionKnown(animation.to))) {
-      return animation.targetId === viewerId ? [{ id, kind, text: 'Something happens beyond your vision.' }] : [];
+    const ownsEscape = animation?.kind === 'manoeuvre' && animation.verb === 'escape' && animation.actorId === viewerId && !privateForViewer;
+    if (!full && audience && !audience.includes(viewerId) && !ownsEscape) return [];
+    if (!full && animation && (restricted || audience || animation.kind === 'manoeuvre') && (!actorIds.has(animation.actorId)
+      || !actorIds.has(animation.targetId) || !positionKnown(animation.from) || !positionKnown(animation.to)
+      || (animation.destination && !positionKnown(animation.destination)))) {
+      if (ownsEscape) return [{ id, kind, text, dice, playerPrivateRoll: true }];
+      return !privateForViewer && animation.targetId === viewerId ? [{ id, kind, text: 'Something happens beyond your vision.' }] : [];
     }
+    if (visibleEscape) return [{ id, kind, text, animation }];
     let publicDice = !full && dice?.groups.some(group => group.actorId)
       ? { ...dice, groups: dice.groups.filter(group => !group.actorId || actorIds.has(group.actorId)) } : dice;
     const targets = restricted && animation?.targets?.filter(target => actorIds.has(target.id) && positionKnown(target));
@@ -1651,12 +1659,14 @@ function continueInterruptedMove(state, combat, map) {
   }
 }
 
-function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false } = {}) {
+function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false } = {}) {
   const from = actorPosition(actor);
   const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
   const air = flying ? flightOptions(state, map, actor) : null;
   const walked = [];
+  let dragTrack;
+  let blockedDrag;
   for (const [index, point] of path.entries()) {
     const previousPoint = actorPosition(actor);
     if (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point)) break;
@@ -1664,7 +1674,10 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     const dragTo = dragged && dragPoint(map, actor, dragged, point);
     // Validate the pair before charging movement. Exclude the moving source from
     // the target's collision test; their new footprints cannot overlap.
-    if (dragged && (!dragTo || !groundStep({ ...state, actors: state.actors.filter(other => other.id !== actor.id) }, map, dragged, dragged, dragTo))) break;
+    if (dragged && (!dragTo || !groundStep({ ...state, actors: state.actors.filter(other => other.id !== actor.id) }, map, dragged, dragged, dragTo))) {
+      blockedDrag = dragged;
+      break;
+    }
     if (combat) {
       const cost = (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost() : stepCost(map, previousPoint, point,
         { size: actor.size, prone: actor.conditions?.includes('prone') }));
@@ -1687,7 +1700,11 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
       const previous = actorPosition(dragged);
       clearSeat(dragged);
       dragged.x = dragTo.x; dragged.y = dragTo.y;
-      dragged.lastMove = { id: randomUUID(), from: previous, path: [actorPosition(dragged)] };
+      // Keep the same route length and cadence for both miniatures, including
+      // the partial path committed before an interruption.
+      dragTrack ??= { id: randomUUID(), from: previous, path: [], ...(dragged.stealth ? { concealed: true } : {}) };
+      dragTrack.path.push(actorPosition(dragged));
+      dragged.lastMove = dragTrack;
       triggerTraps(state, map, dragged, previous);
     }
     cleanGrapples(state, { distance, incapacitated });
@@ -1697,6 +1714,13 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
   }
   if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked, ...(concealed ? { concealed } : {}) };
+  if (blockedDrag && walked.length) {
+    tell(state, `${actor.name} cannot drag ${blockedDrag.name} farther.`, 'combat',
+      actor.hidden || blockedDrag.hidden ? '__dm_only__' : null, undefined,
+      { ...animationLocation('manoeuvre', actor, blockedDrag), verb: 'drag', outcome: 'blocked' });
+  } else if (blockedDrag && reportBlockedDrag) {
+    throw new GameError('There is no open path for the grappled pair.', 409);
+  }
   return Boolean(walked.length || combat?.reaction);
 }
 
@@ -2209,7 +2233,7 @@ const sharedActions = {
     const cost = plan.cost + (dragged ? path.length * dragExtra(actor, dragged) : 0);
     requireGame(path.length, 'There is no open path to that square.', 409);
     requireGame(cost <= remaining, `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
-    return walkPath(state, combat, map, actor, path);
+    return walkPath(state, combat, map, actor, path, { reportBlockedDrag: true });
   },
 
   step(state, session, data) {
@@ -2263,16 +2287,33 @@ const sharedActions = {
     const roll = autoFail ? null : rules.abilityCheck(target, { ability, save: true, dc,
       advantage: ability === 'dex' && target.conditions?.includes('restrained') ? 'disadvantage' : ability === 'dex' && target.dodging ? 'advantage' : 'normal' });
     const failed = !roll || roll.total < dc;
+    const animation = { ...animationLocation('manoeuvre', actor, target), verb: data.option, outcome: 'resisted' };
     let outcome = failed ? 'fails the save' : 'resists';
-    if (failed && data.option === 'grapple') { applyGrapple(target, actor); clearSeat(target); outcome = 'is grappled'; }
-    if (failed && data.option === 'prone') { target.conditions = [...new Set([...(target.conditions ?? []),'prone'])]; clearSeat(target); outcome = 'falls prone'; }
+    if (failed && data.option === 'grapple') {
+      applyGrapple(target, actor);
+      clearSeat(target);
+      outcome = 'is grappled';
+      animation.outcome = 'grappled';
+    }
+    if (failed && data.option === 'prone') {
+      target.conditions = [...new Set([...(target.conditions ?? []),'prone'])];
+      clearSeat(target);
+      outcome = 'falls prone';
+      animation.outcome = 'prone';
+    }
     if (failed && data.option === 'push') {
       const point = pushPoint(actor,target);
-      if (walkPath(state,null,map,target,[point],{forced:true})) outcome = 'is pushed 5 ft';
-      else outcome = 'fails the save, but terrain blocks the push';
+      if (walkPath(state,null,map,target,[point],{forced:true})) {
+        outcome = 'is pushed 5 ft';
+        Object.assign(animation, { outcome: 'pushed', destination: actorPosition(target), moveId: target.lastMove.id });
+      } else {
+        outcome = 'fails the save, but terrain blocks the push';
+        animation.outcome = 'blocked';
+      }
     }
     const entry = tell(state, actor.name + ' attempts ' + data.option + ': ' + target.name + ' ' + outcome + '.', 'combat',
-      actor.hidden || target.hidden ? session.id : null, roll ? diceEvent('Unarmed manoeuvre · '+ability.toUpperCase()+' save',roll,{summary:'DC '+dc+' · '+outcome}) : undefined);
+      actor.hidden || target.hidden ? session.id : null,
+      roll ? diceEvent('Unarmed manoeuvre · '+ability.toUpperCase()+' save',roll,{summary:'DC '+dc+' · '+outcome}) : undefined, animation);
     entry.sightActors = [actor.id,target.id];
   },
 
@@ -2282,14 +2323,16 @@ const sharedActions = {
     requireGame(actor.grapple && actor.conditions?.includes('grappled'), 'There is no tracked grapple to escape.', 409);
     requireGame(['athletics','acrobatics'].includes(data.skill), 'Choose Athletics or Acrobatics.');
     const combat = turnFor(state,actor,'action');
+    const holder = state.actors.find(other => other.id === actor.grapple.sourceId && other.mapId === actor.mapId);
     const dc = actor.grapple.dc;
     const roll = rules.abilityCheck(actor,{skill:data.skill,dc});
     spend(combat,'action');
     const passed = roll.total>=dc;
     if (passed) clearGrapple(actor);
     const account = playerAccountForCharacter(state,actor.id);
+    const animation = holder && { ...animationLocation('manoeuvre', actor, holder), verb: 'escape', outcome: passed ? 'escaped' : 'held' };
     const entry = tell(state, actor.name + (passed?' escapes the grapple.':' fails to escape the grapple.'), 'combat', account?.id ?? session.id,
-      diceEvent('Escape grapple',roll,{summary:passed?'Escaped':'Still grappled'}));
+      diceEvent('Escape grapple',roll,{summary:passed?'Escaped':'Still grappled'}), animation);
     entry.playerPrivateRoll = true;
   },
 
@@ -2299,7 +2342,8 @@ const sharedActions = {
     requireGame(target,'No tracked grapple to release.',409);
     requireGame(!encounterAt(state,actor.mapId)?.reaction,'Resolve the pending reaction first.',409);
     clearGrapple(target);
-    const entry=tell(state,actor.name+' releases '+target.name+'.','combat',actor.hidden||target.hidden?session.id:null);
+    const entry=tell(state,actor.name+' releases '+target.name+'.','combat',actor.hidden||target.hidden?session.id:null,
+      undefined,{ ...animationLocation('manoeuvre',actor,target),verb:'release',outcome:'released' });
     entry.sightActors=[actor.id,target.id];
   },
 
@@ -3712,8 +3756,18 @@ export function perform(state, session, data) {
     return true;
   }
   const before=beforeCombatUndo(state,session,data);
+  const lastLogId = state.log.at(-1)?.id;
   const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
-  if (changed !== false) { afterCombatUndo(state,before); resetVisibilityCache(state); }
+  if (changed !== false) {
+    // Gameplay review replays drafts at the original roll time. Stamp visual
+    // events only once the resulting log is committed to the live campaign.
+    for (let index = state.log.length - 1; index >= 0 && state.log[index].id !== lastLogId; index--) {
+      const animation = state.log[index].animation;
+      if (animation?.kind === 'manoeuvre') animation.startedAt ??= Date.now();
+    }
+    afterCombatUndo(state,before);
+    resetVisibilityCache(state);
+  }
   return changed;
 }
 

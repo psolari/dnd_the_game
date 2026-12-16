@@ -93,3 +93,98 @@ test('combat grapple uses one attack and escape uses the action; DM can clear',(
   act(dm,'clearGrapple',{actorId:two.characterId});
   assert.equal(get(two).grapple,undefined);
 });
+
+const manoeuvres = (state, seat) => viewFor(state, seat).log.filter(entry => entry.animation?.kind === 'manoeuvre');
+
+test('manoeuvre outcomes are published once after the pending save commits', () => {
+  const { state, dm, one, two, act, get, decide, map } = table();
+  const use = option => act(one, 'unarmedControl', { targetId: two.characterId, option, confirmNonHostile: true });
+  use('grapple');
+  assert.equal(manoeuvres(state, dm).length, 0);
+  const pending = viewFor(state, dm).gameplayReview;
+  act(dm, 'cancelGameplayRoll', { transactionId: pending.id, decisionId: pending.decisionId });
+  assert.equal(manoeuvres(state, one).length, 0);
+
+  get(two).saveBonuses.str = 100;
+  use('grapple');
+  decide(two, 'str');
+  assert.equal(manoeuvres(state, one).at(-1).animation.outcome, 'resisted');
+  assert.equal(get(two).grapple, undefined);
+
+  get(two).saveBonuses.str = -100;
+  act(dm, 'setTile', { mapId: map.id, x: 6, y: 4, tile: 'wall' });
+  use('push');
+  decide(two, 'str');
+  const blocked = manoeuvres(state, two).at(-1).animation;
+  assert.equal(blocked.outcome, 'blocked');
+  assert.equal(blocked.destination, undefined);
+  assert.equal(get(two).x, 5);
+
+  act(dm, 'setTile', { mapId: map.id, x: 6, y: 4, tile: 'grass' });
+  use('push');
+  decide(two, 'str');
+  const pushed = manoeuvres(state, one).at(-1);
+  assert.equal(pushed.animation.outcome, 'pushed');
+  assert.deepEqual(pushed.animation.to, { x: 5, y: 4 });
+  assert.deepEqual(pushed.animation.destination, { x: 6, y: 4 });
+  assert.equal(pushed.animation.moveId, get(two).lastMove.id);
+  assert(Number.isFinite(pushed.animation.startedAt));
+  assert.equal(manoeuvres(state, dm).filter(entry => entry.id === pushed.id).length, 1);
+
+  act(one, 'move', { x: 5, y: 4 });
+  use('prone');
+  decide(two, 'str');
+  assert.equal(manoeuvres(state, two).at(-1).animation.outcome, 'prone');
+  act(two, 'stand');
+  assert(!get(two).conditions.includes('prone'));
+});
+
+test('drag projects both routes and escape dice stay with the rolling account', () => {
+  const { state, dm, one, two, act, get, decide, map } = table();
+  act(one, 'unarmedControl', { targetId: two.characterId, option: 'grapple', confirmNonHostile: true });
+  decide(two, 'str');
+  assert.equal(manoeuvres(state, one).at(-1).animation.outcome, 'grappled');
+  act(dm, 'setTile', { mapId: map.id, x: 5, y: 7, tile: 'wall' });
+  act(one, 'move', { x: 4, y: 7 });
+  assert.deepEqual(get(one).lastMove.path, [{ x: 4, y: 5 }, { x: 4, y: 6 }]);
+  assert.deepEqual(get(two).lastMove.from, { x: 5, y: 4 });
+  assert.deepEqual(get(two).lastMove.path, [{ x: 5, y: 5 }, { x: 5, y: 6 }]);
+  assert.equal(manoeuvres(state, one).at(-1).animation.verb, 'drag');
+  assert.throws(() => act(one, 'move', { x: 4, y: 7 }), /no open path for the grappled pair/);
+  assert.equal(get(one).y, 6);
+  assert.equal(get(two).y, 6);
+
+  get(two).skillBonuses = { athletics: -100 };
+  act(two, 'escapeGrapple', { skill: 'athletics' });
+  const visible = manoeuvres(state, one).at(-1);
+  assert.equal(visible.animation.outcome, 'held');
+  assert.equal(visible.dice, undefined);
+  assert.equal(manoeuvres(state, two).at(-1).dice.label, 'Escape grapple');
+  assert.equal(manoeuvres(state, dm).at(-1).id, visible.id);
+  assert(get(two).grapple);
+
+  get(two).skillBonuses.athletics = 100;
+  act(two, 'escapeGrapple', { skill: 'athletics' });
+  assert.equal(manoeuvres(state, one).at(-1).animation.outcome, 'escaped');
+  assert.equal(get(two).grapple, undefined);
+  act(one, 'unarmedControl', { targetId: two.characterId, option: 'grapple', confirmNonHostile: true });
+  decide(two, 'str');
+  act(one, 'releaseGrapple');
+  assert.equal(manoeuvres(state, two).at(-1).animation.outcome, 'released');
+});
+
+test('a manoeuvre never discloses hidden actors or actors in another scene', () => {
+  const { state, dm, one, two, act, get, decide } = table();
+  act(one, 'unarmedControl', { targetId: two.characterId, option: 'grapple', confirmNonHostile: true });
+  decide(two, 'str');
+  get(two).skillBonuses = { athletics: -100 };
+  act(two, 'escapeGrapple', { skill: 'athletics' });
+  const escape = manoeuvres(state, dm).at(-1);
+  get(two).hidden = true;
+  assert(!viewFor(state, one).log.some(entry => entry.id === escape.id));
+  get(two).hidden = false;
+  act(dm, 'createMap', { name: 'Other scene', width: 12, height: 12 });
+  act(dm, 'sendCharacters', { mapId: state.maps.at(-1).id, actorIds: [one.characterId] });
+  assert.equal(get(two).grapple, undefined);
+  assert(!viewFor(state, one).log.some(entry => entry.id === escape.id));
+});
