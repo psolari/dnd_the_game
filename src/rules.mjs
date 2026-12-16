@@ -1,3 +1,4 @@
+import spellReference from './spell-reference.json' with { type: 'json' };
 import { customSpellFor } from '../public/custom-spells.mjs';
 import { itemWeight, customInventoryWeight } from '../public/inventory-weight.mjs';
 import { featCatalog } from './feat-catalog.mjs';
@@ -134,7 +135,7 @@ export const catalog = {
   armor,
   items: items.sort((left, right) => left.name.localeCompare(right.name)),
   monsters: [...srd.monsters, ...homebrewCreatures],
-  spells: srd.spells.map(spell => ({ ...spell, ...specialSpellRules[spell.id] })),
+  spells: srd.spells.map(spell => ({ ...spell, reference: spellReference[spell.id], ...specialSpellRules[spell.id] })),
 };
 
 const byId = Object.fromEntries(Object.entries(catalog).map(([key, entries]) => [

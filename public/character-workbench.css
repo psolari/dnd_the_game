@@ -344,3 +344,16 @@
   .wb-inventory-item > .button { grid-row:2; }
   .wb-inventory-item > .button:last-child { grid-column:2 / -1; }
 }
+
+/* Compact per-spell disclosure; descriptions stay out of the list until requested. */
+.wb-spell-entry { border-bottom:1px solid var(--edge); }
+.wb-spell-entry > .wb-spell { border-bottom:0; }
+.wb-spell-info { padding:0 7px 6px; font-size:12px; }
+.wb-spell-info > summary { width:max-content; max-width:100%; cursor:pointer; color:var(--gold-light); font-size:11px; }
+.wb-spell-info[open] > summary { margin-bottom:8px; }
+.wb-spell-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px 12px; margin:6px 0 10px; }
+.wb-spell-facts > div { min-width:0; }
+.wb-spell-facts dt { color:var(--muted); font-size:11px; }
+.wb-spell-facts dd { margin:2px 0 0; overflow-wrap:anywhere; }
+.wb-spell-description { line-height:1.55; margin:7px 0; white-space:pre-wrap; }
+#wb-spell-results { max-height:min(480px,55vh); }
