@@ -1,3 +1,4 @@
+import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
 import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
 import { createRollRequestPanel } from './roll-requests.mjs';
@@ -800,6 +801,7 @@ function renderInventory(actor) {
     const lightInfo = profile ? (held?.hooded ? 'Hooded · 5 ft dim' : `${profile.bright} ft bright · ${profile.dim} ft total${profile.cone ? ' · cone' : ''}`) : '';
     return `<div class="sheet-item">
       <div><strong>${escape(item?.name || title(id))}${count > 1 ? ` ×${count}` : ''}</strong><small>${profile ? `${lit ? 'Lit · ' : ''}${lightInfo}` : equipped ? 'Equipped' : equipment ? 'Equipment' : 'Item'}</small>
+      <small>${escape(itemWeight(actor, id, equipment?.weight ?? item?.weight ?? 0))} lb each · ${escape(itemWeight(actor, id, equipment?.weight ?? item?.weight ?? 0)*count)} lb total</small>
       ${profile?.oil ? `<small>Oil · <span data-fuel-until="${lit ? held.startedAt + held.fuelMs : ''}">${fuelTimeLabel(fuel)}</span></small>` : ''}</div>
       ${equipment ? action(equipped ? 'Unequip' : 'Equip', equipped ? 'unequip' : 'equip', { value: id }) : usable && !profile ? action(usable, 'use-item', { value: id }) : ''}
       ${lightButtons ? `<div class="item-light-actions">${lightButtons}</div>` : ''}
@@ -809,7 +811,7 @@ function renderInventory(actor) {
   return `<section class="sheet-section"><h3>Inventory</h3>
     <p class="empty">Coin purse · ${['cp', 'sp', 'ep', 'gp', 'pp'].filter(unit => unit === 'gp' || coins[unit]).map(unit => `${escape(coins[unit])} ${unit}`).join(' · ')}</p>
     ${counts.size ? [...counts].map(renderItem).join('') : actor.customItems?.length ? '' : '<p class="empty">Your inventory is empty.</p>'}
-    ${actor.customItems?.length ? actor.customItems.map(item => `<div class="sheet-item"><div><strong>${escape(item)}</strong><small>Custom item · manual</small></div></div>`).join('') : ''}
+    ${actor.customItems?.length ? actor.customItems.map(value => { const {name, quantity}=parseCustomItem(value); const weight=customItemWeight(actor,name); return `<div class="sheet-item"><div><strong>${escape(name)} ×${quantity}</strong><small>Custom item · ${escape(weight)} lb each · ${escape(weight*quantity)} lb total</small></div></div>`; }).join('') : ''}
     ${actor.attunements?.length ? `<p class="empty">Attuned · ${escape(actor.attunements.map(id => lookupName('items', id)).join(', '))}</p>` : ''}</section>`;
 }
 
