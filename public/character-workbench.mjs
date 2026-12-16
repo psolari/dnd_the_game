@@ -465,7 +465,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function customEntryForm(key, label, quantity = false) {
-    return '<div class="wb-list" id="wb-' + key + '">' + customEntryRows(key) + '</div>'
+    return (quantity ? '' : '<div class="wb-list" id="wb-' + key + '">' + customEntryRows(key) + '</div>')
       + grid(field(label, '<input id="wb-custom-name" maxlength="85" placeholder="' + escape(label) + '">')
         + (quantity ? field('Quantity', '<input id="wb-custom-quantity" type="number" min="1" max="999" value="1">') : field('Level / ritual (optional)', '<input id="wb-custom-detail" maxlength="12" placeholder="Level 1, ritual">')))
       + button(quantity ? 'Add custom item' : 'Add custom spell', 'custom-add', key);
@@ -474,9 +474,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function inventoryRows() {
     const counts = new Map();
     for (const id of draft.inventory) counts.set(id, (counts.get(id) ?? 0) + 1);
-    return [...counts.entries()].map(([id, count]) =>
+    return ([...counts.entries()].map(([id, count]) =>
       `<div class="wb-item"><span>${escape(nameOf('items', id))}</span><small>×${count}</small>
-      ${button('Add one', 'item-add', id)}${button('Remove one', 'item-remove', id)}</div>`).join('')
+      ${button('Add one', 'item-add', id)}${button('Remove one', 'item-remove', id)}</div>`).join('') + customEntryRows('customItems'))
       || '<p class="wb-note">No equipment yet.</p>';
   }
 
@@ -579,12 +579,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       'boon-of-irresistible-offense': 'STR or DEX +1', 'boon-of-spell-recall': 'INT, WIS or CHA +1' };
     const prerequisites = { grappler: 'Level 4; STR or DEX 13+', 'boon-of-spell-recall': 'Level 19; Spellcasting' };
     const rows = items.slice().sort((a,b) => a.name.localeCompare(b.name)).map(feat => {
-      const requirement = prerequisites[feat.id] ?? ({ origin: 'None', general: 'Level 4', 'epic-boon': 'Level 19', 'fighting-style': 'Fighting Style feature' }[feat.type] ?? 'See rules');
-      const ability = abilities[feat.id] ?? (feat.type === 'epic-boon' ? 'Any +1' : '—');
-      const selected = mode === 'origin' ? draft.originFeatId === feat.id || draft.featIds.includes(feat.id) : draft.featIds.includes(feat.id);
-      return '<tr><td><input type="checkbox" data-list="featIds" value="' + escape(feat.id) + '" aria-label="Select ' + escape(feat.name) + '"' + (draft.featIds.includes(feat.id) ? ' checked' : '') + (mode === 'origin' && draft.originFeatId === feat.id ? ' disabled checked' : '') + '></td><td>' + escape(feat.name) + (mode === 'origin' && draft.originFeatId === feat.id ? ' (background)' : '') + '</td><td>' + escape(ability) + '</td><td>' + escape(requirement) + '</td><td>' + (['alert','defense','archery'].includes(feat.id) ? 'Partial automation' : 'See rules / manual') + '</td></tr>';
+      const requirement = feat.prerequisite ?? prerequisites[feat.id] ?? ({ origin: 'None', general: 'Level 4', 'epic-boon': 'Level 19', 'fighting-style': 'Fighting Style feature' }[feat.type] ?? 'See rules');
+      const ability = feat.ability ?? abilities[feat.id] ?? (feat.type === 'epic-boon' ? 'Any +1' : '—');
+      return '<tr><td><input type="checkbox" data-list="featIds" value="' + escape(feat.id) + '" aria-label="Select ' + escape(feat.name) + '"' + (draft.featIds.includes(feat.id) ? ' checked' : '') + (mode === 'origin' && draft.originFeatId === feat.id ? ' disabled checked' : '') + '></td><td>' + escape(feat.name) + (mode === 'origin' && draft.originFeatId === feat.id ? ' (background)' : '') + '</td><td>' + escape(ability) + '</td><td>' + escape(requirement) + '</td><td>' + escape(feat.support ?? 'Manual') + '</td><td>' + escape(feat.source ?? 'SRD 5.2.1') + '</td></tr>';
     }).join('');
-    return '<div class="wb-feat-scroll"><table class="wb-feat-table"><thead><tr><th scope="col">Select</th><th scope="col">Name</th><th scope="col">Ability</th><th scope="col">Prerequisite</th><th scope="col">Effect support</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+    return '<div class="wb-feat-scroll"><table class="wb-feat-table"><thead><tr><th scope="col">Select</th><th scope="col">Name</th><th scope="col">Ability</th><th scope="col">Prerequisite</th><th scope="col">Effect support</th><th scope="col">Source</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
   }
 
   function features() {
@@ -633,6 +632,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
       <div><span>Skills and proficiencies</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
+      <div><span>Feats and fighting styles</span><strong>${escape([...new Set([draft.originFeatId, ...draft.featIds].filter(Boolean))].map(id => nameOf('feats', id)).join(', ') || 'None')}</strong></div>
       <div><span>Equipment</span><strong>${draft.inventory.length} ${draft.inventory.length === 1 ? 'item' : 'items'} · ${draft.currencies.gp || 0} gp</strong></div>
       <div><span>Magic</span><strong>${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared</strong></div>
     </div>`);
@@ -778,6 +778,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         else starterSpells();
       }
       render(true);
+    } else if (key === 'originFeatId') {
+      render(true);
     } else if (key === 'backgroundId') {
       if (!isEdit()) {
         assignBackgroundBonuses();
@@ -870,7 +872,14 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       }
       const label = id === 'customItems' ? name + ' ×' + quantity : name + (detail ? ' (' + detail + ')' : '');
       if (draft[id].length >= 60 || label.length > 100) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
-      if (!draft[id].includes(label)) draft[id].push(label);
+      if (id === 'customItems') {
+        const index = draft.customItems.findIndex(value => value.replace(/ ×\d+$/, '').toLowerCase() === name.toLowerCase());
+        if (index >= 0) {
+          const existing = Number(draft.customItems[index].match(/ ×(\d+)$/)?.[1] ?? 1);
+          if (existing + quantity > 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
+          draft.customItems[index] = name + ' ×' + (existing + quantity);
+        } else draft.customItems.push(label);
+      } else if (!draft[id].includes(label)) draft[id].push(label);
       render(true);
     }
     if (wb === 'custom-remove') {
@@ -878,7 +887,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (['customItems','customSpells'].includes(key)) { draft[key].splice(Number(index), 1); render(true); }
     }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
-    if (wb === 'kit-clear') { draft.inventory = []; inventoryChanged(); }
+    if (wb === 'kit-clear') { draft.inventory = []; draft.customItems = []; inventoryChanged(); }
     if (wb === 'item-add-selected') {
       const selected = content.querySelector('[name="equipmentItem"]').value;
       if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
