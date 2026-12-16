@@ -1,3 +1,4 @@
+import { customSpellFor } from './custom-spells.mjs';
 import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
 import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
@@ -223,6 +224,8 @@ const objectBy = id => viewedMap()?.objects?.find(object => object.id === id);
 const selectedObject = () => objectBy(selectedObjectId);
 const currentActor = () => actorBy(view?.previewActorId ?? (isDM() ? pilotId : view?.characterId));
 const displayActor = () => heldHealth(isDM() ? selectedActor() || currentActor() : currentActor());
+const spellForActor = (actor, id) => data('spells', id) ?? customSpellFor(actor, id);
+const targetingSpell = () => spellForActor(actorBy(areaCasterId) ?? currentActor(), preparedSpell);
 const signed = (value) => value >= 0 ? `+${value}` : `${value}`;
 const mod = (score) => Math.floor((Number(score) - 10) / 2);
 const title = (value) => String(value || '').replaceAll('-', ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
@@ -818,7 +821,7 @@ function renderInventory(actor) {
 function renderSpells(actor) {
   const spellIds = actor.spellIds || [];
   const slots = Object.entries(actor.maxSlots || {}).filter(([, value]) => value > 0);
-  const selectedSpell = preparedSpell && data('spells', preparedSpell);
+  const selectedSpell = preparedSpell && spellForActor(actor, preparedSpell);
   const pact = actor.pactMagic;
   const unprepared = (actor.knownSpellIds ?? []).filter(id => !spellIds.includes(id));
   const slotOptions = slots.filter(([level]) => Number(level) >= Number(selectedSpell?.level)).map(([level, max]) => {
@@ -838,6 +841,8 @@ function renderSpells(actor) {
     <h3>${escape(selectedSpell.name)}</h3>
     <p class="empty">${escape([selectedSpell.castingTime, selectedSpell.rangeLabel, selectedSpell.concentration ? 'Concentration' : ''].filter(Boolean).join(' · '))}</p>
     ${selectedSpell.type === 'manual' ? '<p class="empty">The Dungeon Master resolves this spell’s effects.</p>' : ''}
+    ${selectedSpell.custom && selectedSpell.description ? `<p class="empty">${escape(selectedSpell.description)}</p>` : ''}
+    ${selectedSpell.custom && selectedSpell.components.length ? `<p class="empty">${escape(selectedSpell.components.join(', '))}${selectedSpell.material ? ` · ${escape(selectedSpell.material)}` : ''}</p>` : ''}
     ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
     ${isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
     ${Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
@@ -846,19 +851,21 @@ function renderSpells(actor) {
   </section>` : ''}
   <section class="sheet-section">
     <h3>Prepared spells and cantrips</h3>
+    ${!isVisionPreview() && actor.kind === 'player' && (isDM() || actor.id === view?.characterId)
+      ? `<div class="button-row">${action('Manage custom spells', 'edit-magic', { value: actor.id, icon: 'book' })}</div>` : ''}
     ${spellIds.length ? `${field('Search spells', `<input type="search" id="spell-search" value="${escape(spellQuery)}" placeholder="Name, school, or level" autocomplete="off">`)}
     <div class="spell-list">${spellIds.map((id) => {
-      const spell = data('spells', id);
+      const spell = spellForActor(actor, id);
       const level = spell?.level ?? 0;
       const label = spell?.name || title(id);
       const prompted = id === 'shield' && viewedCombat();
-      const rule = [level ? `Level ${level}` : 'Cantrip', spell?.school,
+      const rule = [level ? `Level ${level}` : 'Cantrip', spell?.school, spell?.custom ? 'Custom' : '',
         prompted ? 'Cast from the reaction prompt' : spell?.type === 'manual' ? 'DM adjudicates' : spell?.rangeLabel].filter(Boolean);
       const keywords = `${label} ${rule.join(' ')}`.toLowerCase();
       return `<div class="sheet-item" data-spell-search="${escape(keywords)}"${keywords.includes(spellQuery.trim().toLowerCase()) ? '' : ' hidden'}><div><strong>${escape(label)}</strong><small>${escape(rule.join(' · '))}</small></div>${prompted ? '' : action(preparedSpell === id ? 'Selected' : 'Cast', 'prepare-spell', { value: id, icon: 'wand' })}</div>`;
     }).join('')}</div>` : '<p class="empty">This character has no available spells.</p>'}
-    ${unprepared.length ? `<details><summary>Other known spells (${unprepared.length})</summary><p class="empty">${escape(unprepared.map(id => lookupName('spells', id)).join(', '))}</p></details>` : ''}
-    ${actor.customSpells?.length ? `<details><summary>Custom spells and rituals</summary>${actor.customSpells.map(spell => `<div class="sheet-item"><div><strong>${escape(spell)}</strong><small>Custom spell · DM adjudicates</small></div></div>`).join('')}</details>` : ''}
+    ${unprepared.length ? `<details><summary>Other known spells (${unprepared.length})</summary><p class="empty">${escape(unprepared.map(id => spellForActor(actor, id)?.name ?? title(id)).join(', '))}</p></details>` : ''}
+    ${actor.customSpells?.length ? `<details><summary>Legacy manual spell notes</summary>${actor.customSpells.map(spell => `<div class="sheet-item"><div><strong>${escape(spell)}</strong><small>Custom spell · DM adjudicates</small></div></div>`).join('')}</details>` : ''}
   </section>`;
 }
 
@@ -1160,7 +1167,7 @@ function renderMapControls(combatAnimations = []) {
   const canPing = Boolean(isDM() && map && !preview && !travelling && !inMapEditor());
   mapPingDialog.clearUnless(canPing ? map.id : undefined);
   if (tool === 'ping' && !canPing) tool = 'select';
-  const spell = data('spells', preparedSpell);
+  const spell = targetingSpell();
   const areaCaster = actorBy(areaCasterId);
   const spellAreas = (view?.spellAreas ?? []).filter(area => area.mapId === map?.id);
   const areaTargeting = spellAreaPanel.update(isAreaSpell(spell) && areaCaster && map && areaCaster.mapId === map.id && !preview && !travelling && !inMapEditor()
@@ -1180,7 +1187,7 @@ function renderMapControls(combatAnimations = []) {
   else if (tool === 'group-relocate') help.textContent = 'Click the formation anchor’s destination · Esc cancels';
   else if (tool === 'ping') help.textContent = 'Click a tile to ping · Esc cancels';
   else if (areaTargeting) help.textContent = 'Click the map to preview the spell · Esc cancels';
-  else if (preparedSpell) help.textContent = data('spells', preparedSpell)?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
+  else if (preparedSpell) help.textContent = spell?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
   else if (isDM() && presetPanel.ownsTool(tool)) help.textContent = presetPanel.help(tool);
   else if (isDM() && tool !== 'select') help.textContent = ({
     paint: `Paint ${title(tileType)} · ${brushSize} × ${brushSize} · Click or drag`,
@@ -1261,7 +1268,7 @@ function renderMapControls(combatAnimations = []) {
   }
 
   coverPreview.update(actor?.hp > 0 && actor.mapId === map?.id && !preview && !travelling && !inMapEditor()
-    && (!preparedSpell || spell?.type === 'attack' || (spell?.type === 'save' && spell.save === 'dex')) ? {
+    && (!preparedSpell || spell?.target !== 'self' && (spell?.type === 'attack' || (spell?.type === 'save' && spell.save === 'dex'))) ? {
       actorId: actor.id, spellId: preparedSpell, revision: view.revision,
       attackId: actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined,
       targets: view.actors.filter(target => target.id !== actor.id && target.mapId === map.id
@@ -1670,10 +1677,10 @@ function chooseActor(id) {
 }
 
 async function castAt(targetId) {
-  if (!preparedSpell || isAreaSpell(data('spells', preparedSpell))) return;
+  const spell = targetingSpell();
+  if (!spell || isAreaSpell(spell)) return;
   const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId, advantage: quickRollMode() };
   const target = actorBy(targetId);
-  const spell = data('spells', preparedSpell);
   if (selectedSpellSlot) payload.slotLevel = selectedSpellSlot === 'pact' ? 'pact' : Number(selectedSpellSlot);
   if (!isDM() && isOffensiveSpell(spell) && needsAttackConfirmation(currentActor(), target)) {
     if (!await confirmAction(`Cast ${spell.name} at ${target.name}?`, 'Cast spell', 'This target is friendly or neutral.')) return;
@@ -1819,7 +1826,7 @@ async function clickTile(x, y) {
   if (tool === 'group-relocate') return groupRelocation.pick({ x, y });
   if (tool === 'ping') return addressMapPing({ x, y });
   if (preparedSpell) {
-    if (isAreaSpell(data('spells', preparedSpell))) return spellAreaPanel.pick({ x, y });
+    if (isAreaSpell(targetingSpell())) return spellAreaPanel.pick({ x, y });
     notice('Click a creature to target this spell.');
     return;
   }
@@ -1918,7 +1925,7 @@ async function clickActor(id) {
     return;
   }
   if (preparedSpell) {
-    if (isAreaSpell(data('spells', preparedSpell))) return spellAreaPanel.pick({ x: target.x, y: target.y });
+    if (isAreaSpell(targetingSpell())) return spellAreaPanel.pick({ x: target.x, y: target.y });
     castAt(id);
     return;
   }
@@ -1938,7 +1945,7 @@ async function clickActor(id) {
 async function step(dx, dy) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!actor || moving || isAreaSpell(data('spells', preparedSpell)) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
+  if (!actor || moving || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
     || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('step', { actorId: actor.id, dx, dy }); }
@@ -2090,7 +2097,7 @@ detail.addEventListener('change', (event) => {
   setDirty(event);
   if (event.target.id === 'spell-slot') {
     selectedSpellSlot = event.target.value;
-    if (isAreaSpell(data('spells', preparedSpell))) renderMapControls();
+    if (isAreaSpell(targetingSpell())) renderMapControls();
   }
   if (event.target.name === 'mapId' && isDM()) reviewMap(event.target.value);
   if (event.target.id === 'editor-map' && inMapEditor()) reviewMap(event.target.value);
@@ -2216,9 +2223,9 @@ document.addEventListener('click', async (event) => {
   if(command==='level-up'){
     const actor=actorBy(value);if(actor?.kind==='player'&&actor.level<20&&!viewedCombat()&&(isDM()||actor.id===view.characterId))workbench.show(actor,'origins',{levelUp:true,revision:view.revision});
   }
-  if (['edit-sheet', 'edit-health', 'edit-appearance'].includes(command)) {
+  if (['edit-sheet', 'edit-health', 'edit-appearance', 'edit-magic'].includes(command)) {
     const actor = actorBy(value);
-    const step = { 'edit-sheet': 'origins', 'edit-health': 'abilities', 'edit-appearance': 'appearance' }[command];
+    const step = { 'edit-sheet': 'origins', 'edit-health': 'abilities', 'edit-appearance': 'appearance', 'edit-magic': 'magic' }[command];
     if (actor?.kind === 'player' && (isDM() || actor.id === view.characterId)) workbench.show(actor, step);
   }
   if (command === 'map-tool') setTool(value);
@@ -2359,7 +2366,8 @@ document.addEventListener('click', async (event) => {
     if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   if (command === 'prepare-spell') {
-    const spell = data('spells', value);
+    const spell = spellForActor(displayActor(), value);
+    if (!spell) return;
     if (isDM() && displayActor()?.id !== pilotId && !isAreaSpell(spell)) {
       notice('Pilot this actor before casting a spell.', true);
       return;
@@ -2368,10 +2376,12 @@ document.addEventListener('click', async (event) => {
     if (areaCasterId) tool = 'select';
     preparedSpell = value;
     selectedSpellSlot = '';
-    if (spell?.target === 'self' && !Number(spell.level)) castAt(currentActor()?.id);
+    if (spell.target === 'self' && !spell.level && !spell.custom) castAt(currentActor()?.id);
     else {
       render();
-      notice(isAreaSpell(spell) ? '' : spell?.target === 'self' ? 'Choose a spell slot and cast on yourself.' : 'Choose a target for the spell.');
+      if (isAreaSpell(spell)) notice('');
+      else if (spell.target === 'self') notice(spell.level ? 'Choose a spell slot and cast on yourself.' : 'Confirm the spell to cast on yourself.');
+      else notice('Choose a target for the spell.');
     }
   }
   if (command === 'cast-self') castAt(currentActor()?.id);

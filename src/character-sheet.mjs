@@ -1,3 +1,4 @@
+import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 import { parseCustomItem, customItemKey, validItemWeight } from '../public/inventory-weight.mjs';
 import { abilityModifier, catalog, makeCharacter, refreshProgression, standardArray } from './rules.mjs';
 import { pruneCarriedLights } from './scene-objects.mjs';
@@ -130,10 +131,21 @@ function applyEquipment(actor, input) {
 }
 
 function applyCasting(actor, input, recalculate) {
-  const previousKnown = actor.knownSpellIds ?? actor.spellIds ?? [];
-  if (present(input.knownSpellIds)) actor.knownSpellIds = available(input.knownSpellIds, lookups.spells, 'known spells');
+  const definitions = present(input.customSpellDefinitions) ? normalizeCustomSpells(input.customSpellDefinitions) : actor.customSpellDefinitions;
+  const ids = new Set(definitions?.map(spell => spell.id));
+  const lookup = { has: id => lookups.spells.has(id) || ids.has(id) };
+  const keep = id => !isCustomSpellId(id) || ids.has(id);
+  const previousKnown = (actor.knownSpellIds ?? actor.spellIds ?? []).filter(keep);
+  const known = present(input.knownSpellIds) ? available(input.knownSpellIds, lookup, 'known spells') : previousKnown;
+  const prepared = present(input.spellIds) ? available(input.spellIds, lookup, 'prepared spells') : (actor.spellIds ?? []).filter(keep);
+  if (present(input.customSpellDefinitions)) {
+    actor.customSpellDefinitions = definitions;
+    if (actor.knownSpellIds) actor.knownSpellIds = previousKnown;
+    if (actor.spellIds) actor.spellIds = actor.spellIds.filter(keep);
+  }
+  if (present(input.knownSpellIds)) actor.knownSpellIds = known;
   if (present(input.spellIds)) {
-    actor.spellIds = available(input.spellIds, lookups.spells, 'prepared spells');
+    actor.spellIds = prepared;
     actor.knownSpellIds = [...new Set([...(actor.knownSpellIds ?? previousKnown), ...actor.spellIds])];
     actor.manualSpells = true;
   } else if (present(input.knownSpellIds)) {
