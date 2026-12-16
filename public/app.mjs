@@ -915,7 +915,7 @@ function renderSheet(actor) {
     <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
     ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
-    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div></dl>
+    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
     ${!isDM() && player && actor.id === view.characterId && !viewedCombat() && !viewedMap()?.travel ? `<details><summary>Party and companions</summary>
       <form data-form="approach-party-member" class="form-stack">
         ${field('Party member', `<select name="targetId">${view.actors.filter(entry=>entry.kind==='player'&&entry.id!==actor.id&&entry.hp>0).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
@@ -942,9 +942,9 @@ function renderSheet(actor) {
         (viewedCombat().activeId !== actor.id || !viewedCombat().action || viewedCombat().reaction)) })).join('')}
     ${actor.hp === 0 && actor.deathSaves ? `<p class="empty">${actor.deathSaves.dead ? 'Dead' : actor.deathSaves.stable ? 'Stable' : `Death saves · ${actor.deathSaves.successes || 0} successes · ${actor.deathSaves.failures || 0} failures`}</p>` : ''}
     ${sheetTab === 'actions' ? '<div data-sheet-actions></div>' : sheetTab === 'sheet' ? `<div class="sheet-section">
-      ${actor.level ? `<p class="empty">${background ? `${escape(background)} · ` : ''}${escape(actor.xp ?? 0)} XP${actor.nextLevelXp ? ` / ${escape(actor.nextLevelXp)}` : ''} · Proficiency ${signed(actor.proficiency ?? 2)}</p>` : ''}
+      ${actor.level ? `<p class="empty">${background ? `${escape(background)} · ` : ''}${escape(actor.xp ?? 0)} XP${actor.nextLevelXp ? ` / ${escape(actor.nextLevelXp)}` : ''}</p>` : ''}
       ${actor.weaponId ? `<p class="empty">Weapon · ${escape(lookupName('weapons', actor.weaponId))}</p>` : ''}
-      ${actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map((entry) => title(entry.name || entry.id || entry)).join(', '))}</p>` : ''}
+      ${player && (isDM() || actor.id === view.characterId) ? `<details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ' ('+actor.conditions.length+') · '+escape(actor.conditions.map(title).join(', ')) : ' · None'}</summary><div class="sheet-condition-pills">${conditionIds.map(id=>`<button type="button" class="button compact ghost" data-action="toggle-sheet-condition" data-value="${escape(actor.id+':'+id)}" aria-pressed="${Boolean(actor.conditions?.includes(id))}">${escape(title(id))}</button>`).join('')}</div></details>` : actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map(title).join(', '))}</p>` : ''}
       ${player ? sheetFacts([['Subclass', levelList.map(entry => entry.subclassName).filter(Boolean)],
         ['Lineage', data('ancestries', actor.ancestryId)?.subspecies?.find(entry => entry.id === actor.lineageId)?.name],
         ['Heroic inspiration', actor.heroicInspiration ? 'Available' : ''],
@@ -2292,6 +2292,14 @@ document.addEventListener('click', async (event) => {
   if (command === 'object-stand') run('standFromSeat', { actorId: currentActor()?.id });
   if (command === 'offer-contest') return tavernPanel.open();
   if (command === 'open-actions') { if (isDM()) { selectedId = currentActor()?.id; panel='sheet'; } sheetTab='actions'; render(); return; }
+  if (command === 'toggle-sheet-condition') {
+    const split=value.lastIndexOf(':');
+    const actor=actorBy(value.slice(0,split)), condition=value.slice(split+1);
+    if (!actor || actor.kind!=='player' || !(isDM()||actor.id===view.characterId) || !conditionIds.includes(condition)) return;
+    const conditions=new Set(actor.conditions??[]);
+    if (conditions.has(condition)) conditions.delete(condition); else conditions.add(condition);
+    return run('editCharacter',{actorId:actor.id,sheet:{conditions:[...conditions]}});
+  }
   if (command === 'set-inspiration') { const actor=actorBy(value); if (actor?.kind==='player' && (isDM()||actor.id===view.characterId)) return run('setHeroicInspiration',{actorId:actor.id,available:!actor.heroicInspiration}); }
   if (command === 'show-nearby') {
     if (isDM()) notice('Click an object on the map while piloting.');
