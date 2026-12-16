@@ -10,6 +10,7 @@ User acceptance testing is paused after initial DM interface review. These are e
 
 - [ ] **UAT05-A — Codex only: tavern animations.** All tavern activities, both participants, success/failure/tie outcomes, synchronized transitions, stale events and reduced motion. Build on J02/current main, not reverted prototype code.
 - [ ] **UAT06-A — Codex only: unarmed manoeuvre animations.** Unarmed attacks, grappling, holding, release, escaping, shoving/pushing and prone transitions, including failed attempts, cleanup and synchronization. Preserve the existing combat rules and visual behavior until implemented.
+  - Implementation is ready for owner acceptance on `feature/codex-uat06-a-unarmed-animations`.
 
 
 - [ ] **UAT01 — Verify initial UI improvements.** Chronicle open on initial load and new session; Characters & Creatures label; actor list-to-detail navigation with Back, closed DM notes, group builder flat row styling; weather before vision; Campaign settings header modal; no standalone Travel tab. Verify DM/player sign-in, map selection, actor selection/piloting, focus, keyboard, note drafts, enemy group editing, and mobile layout. Ensure travel setup and live journey start/pause/resume/pace remain accessible; move route preparation to Map editor and runtime journey controls to the appropriate map/action UI (interim Scene journey controls). Update stale help/README terminology and references. 
