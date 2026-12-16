@@ -1,3 +1,4 @@
+import { featureResources } from './class-features.mjs';
 import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
@@ -310,7 +311,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     appearanceView = 'equipped';
     spellQuery = '';
     customSpellDraft = null;
-    spellGroup = actor ? 'known' : 'class';
+    spellGroup = actor && !levelUpMode ? 'known' : 'class';
     spellLevel = '';
     busy = false;
     preview?.resetView();
@@ -864,11 +865,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const pact = draft.customPact ? draft.pactMagic : autoPact();
     const slotRows = Array.from({length:9},(_,i)=>i+1).filter(i=>(original.maxSlots?.[i]??0)!==(slots?.[i]??0)).map(i=>summary('Level '+i+' spell slots',original.maxSlots?.[i]??0,slots?.[i]??0)).join('');
     const pactRow = (pact?.max??0)!==(original.pactMagic?.max??0)||(pact?.level??0)!==(original.pactMagic?.level??0) ? summary('Pact slots',(original.pactMagic?.max??0)+' at level '+(original.pactMagic?.level??0),(pact?.max??0)+' at level '+(pact?.level??0)) : '';
+    const oldResources = new Map(featureResources(original).map(row=>[row.id,row]));
+    const resourceRows = featureResources({...original,classLevels:draft.classLevels,abilities:draft.abilities}).filter(row=>row.max!==(oldResources.get(row.id)?.max??0)).map(row=>summary(row.name+' maximum uses',oldResources.get(row.id)?.max??0,row.max)).join('');
     const featOpportunity = grants.some(name=>/ability score improvement|epic boon/i.test(name));
     const caster = Boolean(definition?.spellAbility);
     const featuresText = grants.length ? grants.map(name=>'<li>'+escape(name)+'</li>').join('') : '<li>No additional named class features in the catalogue.</li>';
     return group('Advancement',field('Class to advance','<select data-level-class>'+select(choices,gained)+'</select>','Changing the class to advance resets the unsaved advancement choices.')+
-      '<div class="wb-review">'+summary('Character level',original.level,level())+summary('Class level',previousLevel,current?.level??1)+summary('Proficiency bonus',signed(original.proficiency??2),signed(proficiency))+summary('Maximum HP',original.maxHp,draft.maxHp)+summary('Current HP',original.hp,draft.hp)+(attacksRow?summary('Attacks per action',original.attacksPerAction??1,attacks):'')+slotRows+pactRow+'</div>')+
+      '<div class="wb-review">'+summary('Character level',original.level,level())+summary('Class level',previousLevel,current?.level??1)+summary('Proficiency bonus',signed(original.proficiency??2),signed(proficiency))+summary('Maximum HP',original.maxHp,draft.maxHp)+summary('Current HP',original.hp,draft.hp)+(attacksRow?summary('Attacks per action',original.attacksPerAction??1,attacks):'')+slotRows+pactRow+resourceRows+'</div>')+
       group('Hit points',grid(field('Maximum HP',number('maxHp',draft.maxHp,1,2000))+field('Current HP',number('hp',draft.hp,0,2000)))+button('Use fixed HP increase','level-hp'),'The fixed class Hit Die increase, Constitution modifier and Dwarf bonus are applied automatically. Edit HP for a DM-approved roll.')+
       group('New class features','<ul class="wb-level-features">'+featuresText+'</ul>','Listed features follow the class progression. Some require manual adjudication.')+
       (current && current.level>=3 && !old?.subclassName ? group('Choose subclass',subclassField(current,index)) : '')+
@@ -1093,9 +1096,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }
     if (!key) return;
     if (levelUpMode && ['hp','maxHp'].includes(key)) levelHpManual = true;
-    if (levelUpMode && key === 'abilities.con' && !levelHpManual) {
-      Object.assign(draft,fixedLevelHp(original,entry('classes',levelGain(original,draft.classLevels)),draft.abilities.con)); render(true); return;
-    }
     if (key === 'autoSpellcasting') {
       if (control.checked) {
         for (const field of spellOverrideKeys) draft.overrides[field] = null;
@@ -1117,6 +1117,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const previousDefaults = ['ancestryId', 'lineageId'].includes(key) ? normalizeMiniature(undefined, draft) : null;
     const numeric = ['number', 'range'].includes(control.type) || key.startsWith('abilityBonuses.');
     setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (levelUpMode && key.startsWith('abilities.') && Number.isInteger(draft.abilities[key.split('.')[1]])) {
+      if (key === 'abilities.con' && !levelHpManual) Object.assign(draft,fixedLevelHp(original,entry('classes',levelGain(original,draft.classLevels)),draft.abilities.con));
+      render(true); return;
+    }
     if (key === 'ancestryId') draft.lineageId = '';
     if (previousDefaults) {
       const defaults = normalizeMiniature(undefined, draft);
