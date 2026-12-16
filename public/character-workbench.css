@@ -332,3 +332,15 @@
 .wb-feat-table tbody tr:hover { background:var(--raised); }
 .wb-feat-table td:first-child { width:44px; text-align:center; }
 .wb-feat-table td:nth-child(2) { font-weight:650; }
+
+/* Shared layout for catalog and custom inventory rows. */
+.wb-item.wb-inventory-item { grid-template-columns: minmax(0, 1fr) minmax(76px, 112px) 43px auto auto; }
+.wb-item-weight { display:flex; flex-direction:column; min-width:0; gap:2px; }
+.wb-item-weight-unit { color:var(--muted); font-size:10px; }
+.wb-item-weight input { width:100%; min-width:0; padding:4px 6px; }
+.wb-item-quantity { text-align:center; }
+@media (max-width:580px) {
+  .wb-item.wb-inventory-item { grid-template-columns: minmax(0,1fr) minmax(65px,88px) 35px; }
+  .wb-inventory-item > .button { grid-row:2; }
+  .wb-inventory-item > .button:last-child { grid-column:2 / -1; }
+}
