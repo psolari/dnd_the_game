@@ -538,7 +538,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       + group('Combat overrides', grid([
         ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
         ['initiative', 'Initiative modifier', -40, 60], ['attacksPerAction', 'Attacks per action', 1, 12],
-      ].map(([id, name, min, max]) => field(name, number(`overrides.${id}`, draft.overrides[id], min, max, 'Automatic'))).join('')),
+      ].map(([id, name, min, max]) => field(name, number(`overrides.${id}`, draft.overrides[id], min, max, id === 'proficiency' ? String(2+Math.floor((level()-1)/4))+' (auto)' : 'Automatic'))).join('')),
       'Leave a field blank to use the value from your class, abilities, and equipment.')
       + group('Conditions and damage defenses', `<div class="wb-pills">${deck('conditions').filter(item => item.id !== 'exhaustion').map(item => pill('conditions', item.id, item.name, draft.conditions)).join('')}</div>`
         + [['resistances', 'Damage resistances'], ['immunities', 'Damage immunities'], ['vulnerabilities', 'Damage vulnerabilities']].map(([id, label]) =>
@@ -896,6 +896,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${levelUpMode?`<div><span>Level</span><strong>${original.level} → ${level()}</strong></div><div><span>Maximum HP</span><strong>${original.maxHp} → ${draft.maxHp}</strong></div><div><span>Current HP</span><strong>${original.hp} → ${draft.hp}</strong></div><div><span>Feats</span><strong>${escape(draft.featIds.map(id=>nameOf('feats',id)).join(', ')||'None')}</strong></div><div><span>Resource counters</span><strong>${escape(draft.resources.map(r=>r.name+' '+r.current+'/'+r.max).join(', ')||'None')}</strong></div>`:''}
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
+      <div><span>Proficiency bonus</span><strong>${signed(draft.overrides.proficiency ?? 2+Math.floor((level()-1)/4))}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
       <div><span>Skills and proficiencies</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
       <div><span>Feats and fighting styles</span><strong>${escape([...new Set([draft.originFeatId, ...draft.featIds].filter(Boolean))].map(id => nameOf('feats', id)).join(', ') || 'None')}</strong></div>
@@ -1287,6 +1288,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       } else warning.textContent = 'Total character level cannot exceed 20.';
     }
     if (wb === 'remove-class') {
+      customSubclassRows = new Set([...customSubclassRows].filter(index=>index!==Number(id)).map(index=>index>Number(id)?index-1:index));
       draft.classLevels.splice(Number(id), 1);
       render();
     }
