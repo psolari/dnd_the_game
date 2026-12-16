@@ -10,6 +10,8 @@ const list = $('#account-list');
 const campaign = $('#admin-campaign');
 const submit = form.querySelector('button[type="submit"]');
 let busy = false;
+let pendingCount = null;
+let events;
 
 function accountRow(account) {
   const row = document.createElement('li');
@@ -31,7 +33,23 @@ function accountRow(account) {
   control.textContent = account.removed ? 'Restore' : 'Remove';
   control.setAttribute('aria-label', `${control.textContent} ${account.name}`);
   control.addEventListener('click', () => changeAccess(account));
-  row.append(identity, access, control);
+  const controls = document.createElement('div');
+  controls.className = 'button-row';
+  controls.append(control);
+  if (account.removed) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button danger';
+    remove.textContent = 'Delete permanently';
+    remove.setAttribute('aria-label', 'Permanently delete ' + account.name);
+    remove.addEventListener('click', async () => {
+      if (busy || !await confirmAction('Permanently delete ' + account.name + '?', 'Delete permanently',
+        'This deletes the account and its saved characters. Campaign journal history is retained. This cannot be undone; the same name can only return through a new approved account.')) return;
+      await loadAccounts({ type: 'deletePlayerAccount', accountId: account.id, confirm: true }, account.name + ' was permanently deleted.');
+    });
+    controls.append(remove);
+  }
+  row.append(identity, access, controls);
   return row;
 }
 
@@ -46,10 +64,39 @@ async function changeAccess(account) {
   }
 }
 
+function requestRow(request) {
+  const row = document.createElement('li');
+  const identity = document.createElement('div');
+  const name = document.createElement('strong');
+  name.textContent = request.name;
+  const date = document.createElement('p');
+  date.textContent = 'Requested ' + new Date(request.requestedAt).toLocaleString();
+  identity.append(name, date);
+  const status = document.createElement('span');
+  status.className = 'admin-access';
+  status.textContent = 'Pending';
+  const controls = document.createElement('div');
+  controls.className = 'button-row';
+  for (const [label, type, cls] of [['Approve','approvePlayerRequest','button'],['Decline','rejectPlayerRequest','button ghost']]) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = cls; button.textContent = label;
+    button.setAttribute('aria-label', label + ' ' + request.name);
+    button.addEventListener('click', () => loadAccounts({ type, requestId: request.id },
+      request.name + (type === 'approvePlayerRequest' ? ' can now sign in.' : ' was declined.')));
+    controls.append(button);
+  }
+  row.append(identity, status, controls);
+  return row;
+}
+
 function showRoster(result) {
   campaign.textContent = result.campaignName;
   campaign.hidden = false;
   list.replaceChildren(...result.accounts.map(accountRow));
+  const requests = result.pendingRequests ?? [];
+  $('#pending-account-list').replaceChildren(...requests.map(requestRow));
+  $('#pending-accounts').hidden = requests.length === 0;
+  pendingCount = requests.length;
   $('#no-accounts').hidden = result.accounts.length > 0;
   admin.hidden = false;
 }
@@ -74,6 +121,8 @@ async function loadAccounts(action, message = '') {
     if ([401, 403].includes(error.status) || (error.status === 409 && !action)) {
       admin.hidden = campaign.hidden = refresh.hidden = true;
       list.replaceChildren();
+      $('#pending-account-list').replaceChildren();
+      $('#pending-accounts').hidden = true;
     }
     feedback.classList.add('error');
     feedback.textContent = error.status === 401 ? 'Sign in again at the campaign table.' : error.message;
@@ -96,4 +145,15 @@ window.addEventListener('storage', event => {
   if (event.key === sessionStorageKey || event.key === null) location.reload();
 });
 
-loadAccounts();
+loadAccounts().then(ok => {
+  if (!ok || !storedToken()) return;
+  events = new EventSource('/api/events?token=' + encodeURIComponent(storedToken()));
+  events.onmessage = event => {
+    try {
+      const view = JSON.parse(event.data);
+      if (view.role !== 'dm' || view.previewActorId) { events.close(); if (!busy) loadAccounts(); return; }
+      if (!busy && (view.pendingAccountRequests ?? 0) !== pendingCount) loadAccounts();
+    } catch {}
+  };
+  window.addEventListener('pagehide', () => events.close(), { once: true });
+});
