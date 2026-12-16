@@ -5,6 +5,11 @@ export function playerAccountNamed(state, name) {
   return Object.values(state.playerAccounts ?? {}).find(account => nameKey(account.name) === key);
 }
 
+export function pendingPlayerRequestNamed(state, name) {
+  const key = nameKey(name);
+  return (state.playerAccountRequests ?? []).find(request => nameKey(request.name) === key);
+}
+
 export function playerAccountForCharacter(state, characterId) {
   return Object.values(state.playerAccounts ?? {}).find(account => account.characterId === characterId);
 }
@@ -38,7 +43,7 @@ export function playerAccountAdminView(state) {
     };
   });
   accounts.sort((left, right) => Number(left.removed) - Number(right.removed) || left.name.localeCompare(right.name));
-  return { campaignName: state.name, accounts };
+  return { campaignName: state.name, accounts, pendingRequests: (state.playerAccountRequests ?? []).map(({ id, name, requestedAt }) => ({ id, name, requestedAt })) };
 }
 
 export function migratePlayerAccounts(state) {
