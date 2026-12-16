@@ -1,3 +1,4 @@
+import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
 import { levelGain, fixedLevelHp } from './level-up.mjs';
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
@@ -61,7 +62,7 @@ const sheetFields = [
   'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
   'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells',
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
-  'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'concentration', 'resources',
+  'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'resources',
 ];
 const mergeFields = new Set(['abilities', 'overrides', 'currencies', 'slots', 'miniature']);
 const trainingLabel = id => id.replaceAll('-', ' ').replace(/^./, letter => letter.toUpperCase());
@@ -131,7 +132,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
       vulnerabilities: [], conditionImmunities: [], heroicInspiration: true, exhaustion: 0, hitDiceUsed: 0,
       xp: 0, temporaryHp: 0, hp: null, maxHp: null, deathSaves: { successes: 0, failures: 0, stable: false, dead: false },
-      customPact: false, resources: [],
+      customPact: false, autoSpellcasting: true, resources: [],
     };
     if (!actor) return empty;
     return {
@@ -140,6 +141,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       classLevels: copy(actor.classLevels ?? [{ classId: actor.classId, level: actor.level, subclassName: actor.subclassName ?? '' }]),
       knownSpellIds: [...(actor.knownSpellIds ?? actor.spellIds ?? [])], spellIds: [...(actor.spellIds ?? [])],
       overrides: copy(actor.sheetOverrides ?? {}), autoSlots: !actor.slotMaximums,
+      autoSpellcasting: !spellOverrideKeys.some(key => actor.sheetOverrides?.[key] != null),
       trainingIds: [...(actor.trainingIds ?? classTraining(entry('classes', actor.classId)))],
       toolProficiencies: [...(actor.toolProficiencies ?? [...new Set([...(entry('backgrounds', actor.backgroundId)?.tools ?? []).map(id => nameOf('items', id)), ...classTools(entry('classes', actor.classId))])])],
       currencies: { ...empty.currencies, ...actor.currencies, gp: actor.gold ?? 0 },
@@ -208,7 +210,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     assignBackgroundBonuses();
     applyTraining();
     applyKit();
-    starterSpells();
   }
 
   function show(actor, section = 'origins', options = {}) {
@@ -539,8 +540,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const levels = new Map();
     for (const spell of spells) {
       if (!levels.has(spell.level)) levels.set(spell.level, []);
-      levels.get(spell.level).push(`<div class="wb-spell"><span>${escape(spell.name)}<small>${escape(trainingLabel(spell.school))}</small></span>
-        ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>`);
+      levels.get(spell.level).push(`<div class="wb-spell-entry"><div class="wb-spell"><span>${escape(spell.name)}<small>${escape(trainingLabel(spell.school))}${spell.ritual ? ' · Ritual' : ''}${spell.concentration ? ' · Concentration' : ''}</small></span>
+        ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>${spellDetailsMarkup(spell)}</div>`);
     }
     return [...levels].map(([level, rows], index) => `<details class="wb-drawer spell-level-drawer"${query || spellGroup !== 'all' || spellLevel !== '' || index === 0 ? ' open' : ''}>
       <summary>${level ? `Level ${level}` : 'Cantrips'}</summary>${rows.join('')}</details>`).join('')
@@ -560,6 +561,22 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     return max ? { level: Number(level), max, current: max } : null;
   }
 
+  function castingStats(automatic = draft.autoSpellcasting) {
+    return spellcastingPreview({ classes: draft.classLevels, catalog: deck('classes'),
+      scores: Object.fromEntries(abilityKeys.map(id => [id, finalScore(id)])),
+      overrides: draft.overrides, automatic });
+  }
+
+  function castingFields() {
+    const stats = castingStats();
+    const labels = spellStatsLabel(stats);
+    const automatic = draft.autoSpellcasting;
+    return grid(
+      field('Casting ability', automatic ? '<output>'+escape(labels.ability)+'</output>' : choice('overrides.spellAbility', deck('abilities'), stats.ability, 'None / automatic')) +
+      field('Spell attack', automatic ? '<output>'+escape(labels.attack)+'</output>' : number('overrides.spellAttack', stats.attack, -30, 60)) +
+      field('Spell save DC', automatic ? '<output>'+escape(labels.dc)+'</output>' : number('overrides.spellSaveDc', stats.dc, 0, 60)));
+  }
+
   function magic() {
     const counters = draft.classLevels.map(category => {
       const options = optionAt(category);
@@ -575,11 +592,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${field('Find a spell', `<input id="wb-spell-query" type="search" value="${escape(spellQuery)}" placeholder="Healing Word, Fire Bolt…">`)}
       <div id="wb-spell-results" class="wb-list wb-search">${spellOptions()}</div>
       ${customEntryForm('customSpells', 'Spell or ritual name')}`)
-      + group('Spellcasting overrides', grid(
-        field('Casting ability', choice('overrides.spellAbility', deck('abilities'), draft.overrides.spellAbility, 'Automatic')) +
-        field('Spell attack', number('overrides.spellAttack', draft.overrides.spellAttack, -30, 60, 'Automatic')) +
-        field('Spell save DC', number('overrides.spellSaveDc', draft.overrides.spellSaveDc, 0, 60, 'Automatic')) +
-        field('Concentrating on', text('concentration', draft.concentration, 100))))
+      + group('Spellcasting statistics', toggle('autoSpellcasting', draft.autoSpellcasting, 'Calculate spellcasting statistics automatically') + castingFields())
       + group('Spell slots', `${toggle('autoSlots', draft.autoSlots, 'Calculate slot maximums from classes')}
         <div class="wb-slot-grid">${Array.from({ length: 9 }, (_, index) => index + 1).map(slot =>
           `<div><strong>Level ${slot}</strong>
@@ -792,6 +805,17 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return;
     }
     if (!key) return;
+    if (key === 'autoSpellcasting') {
+      if (control.checked) {
+        for (const field of spellOverrideKeys) draft.overrides[field] = null;
+      } else {
+        const stats = castingStats(true);
+        Object.assign(draft.overrides, { spellAbility: stats.ability, spellAttack: stats.attack, spellSaveDc: stats.dc });
+      }
+      draft.autoSpellcasting = control.checked;
+      render(true);
+      return;
+    }
     if (key === 'autoSlots') {
       if (!control.checked) draft.maxSlots = { ...autoMaximums() };
       setBinding(key, control.checked);
@@ -815,7 +839,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       draft.classLevels[Number(key.split('.')[1])].subclassName = '';
       if (!isEdit()) {
         if (key === 'classLevels.0.classId') loadDefaults();
-        else starterSpells();
       }
       render(true);
     } else if (key === 'originFeatId') {
@@ -839,7 +862,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     } else if (key.startsWith('classLevels.') && key.endsWith('.level')) {
       const output = content.querySelector('output');
       if (output) output.textContent = String(level());
-      if (!isEdit()) starterSpells();
     } else if (key === 'abilityMethod') {
       if (control.value === 'standard') assignClassScores();
       if (control.value === 'point-buy') draft.abilities = Object.fromEntries(abilityKeys.map(key => [key, 8]));
@@ -967,13 +989,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       const unused = deck('classes').find(item => !draft.classLevels.some(category => category.classId === item.id));
       if (unused && level() < 20) {
         draft.classLevels.push({ classId: unused.id, level: 1, subclassName: '' });
-        if (!isEdit()) starterSpells();
-        render();
+          render();
       } else warning.textContent = 'Total character level cannot exceed 20.';
     }
     if (wb === 'remove-class') {
       draft.classLevels.splice(Number(id), 1);
-      if (!isEdit()) starterSpells();
       render();
     }
     if (wb === 'add-resource' && draft.resources.length < 20) {
@@ -1010,6 +1030,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     } else if (Object.keys(draft.slots).length) {
       output.slots = { ...(draft.autoSlots ? autoMaximums() : output.maxSlots), ...output.slots };
     } else delete output.slots;
+    if (draft.autoSpellcasting) for (const field of spellOverrideKeys) output.overrides[field] = null;
     if (output.autoSlots) delete output.maxSlots;
     return output;
   }
