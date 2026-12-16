@@ -96,6 +96,7 @@ const specialSpellRules = {
   'burning-hands': { type: 'area-save', area: { type: 'cone', size: 15, direction: true }, save: 'dex', damageDice: 3, die: 6, damageType: 'fire' },
   'cone-of-cold': { type: 'area-save', area: { type: 'cone', size: 60, direction: true }, save: 'con', damageDice: 8, die: 8, damageType: 'cold' },
   'thunderwave': { type: 'area-save', area: { type: 'cube', size: 15, direction: true }, save: 'con', damageDice: 2, die: 8, damageType: 'thunder', push: 10 },
+  grease: { type: 'persistent-area', area: { type: 'square', size: 10 }, target: 'any', save: 'dex', durationRounds: 10 },
   'finger-of-death': { note: 'The DM resolves any creature raised by this spell.' },
   'false-life': { type: 'temporary-hp', target: 'self' },
   harm: { note: 'Reduce the target’s maximum hit points by the damage dealt. The DM tracks the reduction.' },
@@ -785,6 +786,8 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     result = options.targets
       ? { targetResults, damageDiceGroups: damageRoll.diceGroups, text }
       : { damage: targetResults[0]?.damage ?? 0, text };
+  } else if (spell.type === 'persistent-area') {
+    result = { text: `${heading}. Use the spell's map placement to resolve the area.`, manual: true };
   } else if (spell.type === 'manual') {
     result = { text: `${heading}. The DM resolves its effect.`, manual: true };
   } else if (spell.type === 'heal') {

@@ -17,8 +17,10 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     if (!scope) return;
     const { spell, director, actors } = scope;
     const { size, type, width, direction } = spell.area;
+    const persistent = spell.type === 'persistent-area';
     const description = `${size} ft ${type}${width ? ` · ${width} ft wide` : ''}`;
-    const aim = point ? `Column ${point.x + 1}, row ${point.y + 1}` : direction ? 'Click a tile to aim.' : 'Click a tile to place the spell.';
+    const aim = point ? `Column ${point.x + 1}, row ${point.y + 1}`
+      : direction ? 'Click a tile to aim.' : type === 'square' ? 'Choose the northwest tile of the square.' : 'Click a tile to place the spell.';
     const range = direction ? 'From caster' : result?.distance != null ? `${result.distance} / ${result.range} ft` : `${spell.range} ft range`;
     const valid = result && !result.reason;
     const targets = valid ? result.targets : [];
@@ -31,7 +33,8 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
       <div class="area-target-heading"><div><strong>${escape(spell.name)}</strong><small>${description} · ${range}</small></div>
       <button type="button" class="button ghost compact" data-area-action="cancel">Cancel</button></div>
       <p class="area-target-status${result?.reason ? ' error' : ''}" role="status">${escape(result?.reason ?? (point && !result ? 'Checking placement…' : aim))}</p>
-      ${director && valid ? `<label class="area-override-toggle"><input type="checkbox" data-area-override ${override ? 'checked' : ''}> Override affected creatures</label>` : ''}
+      ${persistent ? '<p class="empty">Difficult terrain persists here after casting.</p>' : ''}
+      ${director && valid && !persistent ? `<label class="area-override-toggle"><input type="checkbox" data-area-override ${override ? 'checked' : ''}> Override affected creatures</label>` : ''}
       ${override && valid ? `<fieldset class="area-target-list"><legend class="visually-hidden">Affected creatures</legend>${actors.map(actor =>
         `<label><input type="checkbox" value="${escape(actor.id)}" data-area-creature ${override.has(actor.id) ? 'checked' : ''}> ${escape(actor.name)}</label>`).join('')}</fieldset>` : list}
       <button type="button" class="button primary compact" data-area-action="confirm" ${!valid || busy ? 'disabled' : ''}>Confirm cast</button>`;

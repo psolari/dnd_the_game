@@ -1,6 +1,6 @@
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
 
-const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation'].includes(title));
+const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease'].includes(title));
 
 export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'
@@ -61,6 +61,8 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
   const buttons = new Map();
   let view = null, map = null, allowed = false, tab = 'rolls', noteSignature = '', notesRoot = null;
   let generation = 0, busy = false;
+  let spellAreaList, spellAreaSignature = '';
+  const areaBusy = new Set();
   const el = (tag, text, className) => {
     const node = document.createElement(tag);
     if (text != null) node.textContent = text;
@@ -75,6 +77,7 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
   }
   function close(restoreFocus = false) {
     dock(); generation++; busy = false; root.hidden = true; live.hidden = true; body.replaceChildren(); notesRoot = null; noteSignature = '';
+    spellAreaList = null;
     opener.setAttribute('aria-expanded', 'false');
     if (restoreFocus && allowed) opener.focus();
   }
@@ -99,9 +102,48 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       notesRoot.append(card);
     }
   }
+  function renderSpellAreas() {
+    if (!spellAreaList || tab !== 'tools' || root.hidden) return;
+    const areas = (view.spellAreas ?? []).filter(area => area.mapId === map?.id);
+    const inCombat = Boolean(view.encounters?.[map?.id]);
+    const signature = JSON.stringify([areas, inCombat, [...areaBusy]]);
+    if (signature === spellAreaSignature) return;
+    spellAreaSignature = signature;
+    spellAreaList.replaceChildren(el('h3', 'Active spell areas'));
+    if (!areas.length) {
+      spellAreaList.append(el('p', 'No active spell areas on this scene.', 'empty'));
+      return;
+    }
+    for (const area of areas) {
+      const cell = area.cells[0];
+      const name = area.spellId === 'grease' ? 'Grease' : area.spellId;
+      const card = el('article', null, 'dm-screen-card');
+      const actions = el('div', null, 'button-row');
+      const update = async choice => {
+        if (areaBusy.has(area.id)) return;
+        areaBusy.add(area.id);
+        renderSpellAreas();
+        try {
+          await run('resolveSpellArea', { mapId: area.mapId, areaId: area.id, choice });
+        } finally {
+          areaBusy.delete(area.id);
+          renderSpellAreas();
+        }
+      };
+      const advance = button('Advance one round', () => update('advance'));
+      const end = button('End effect', () => update('end'));
+      advance.disabled = inCombat || areaBusy.has(area.id);
+      end.disabled = areaBusy.has(area.id);
+      actions.append(advance, end);
+      card.append(el('strong', name),
+        el('p', `Tile ${cell.x + 1}, ${cell.y + 1} · ${area.remaining} round${area.remaining === 1 ? '' : 's'} left · DC ${area.saveDc}`, 'empty'), actions);
+      spellAreaList.append(card);
+    }
+  }
   function render() {
     if (!allowed || root.hidden) return;
     generation++; busy = false; body.replaceChildren(); notesRoot = null; noteSignature = '';
+    spellAreaList = null;
     for (const [id, node] of buttons) node.setAttribute('aria-pressed', String(id === tab));
     placePanels(true);
     const showLive = panels.has(tab);
@@ -143,6 +185,10 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
     }
     body.append(el('p','Pause or resume gameplay for the table. Chat remains available.','empty'));
     body.append(button(view?.gamePaused?'Resume gameplay':'Pause gameplay',async()=>{ if(await run('setGamePause',{paused:!view?.gamePaused}))render(); }));
+    spellAreaList = el('section', null, 'dm-screen-list');
+    spellAreaSignature = '';
+    body.append(spellAreaList);
+    renderSpellAreas();
     for (const [title, description] of sessionGuides) {
       const guide = el('details', null, 'dm-screen-card');
       guide.append(el('summary', title), el('p', description, 'dm-screen-note'));
@@ -206,5 +252,6 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
     if(pauseChanged && tab==='tools' && !root.hidden) render();
     find('[data-scene]').textContent = (map?.name ?? 'No scene') + ' · DM only';
     renderNotes();
+    renderSpellAreas();
   }};
 }

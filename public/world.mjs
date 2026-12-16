@@ -546,6 +546,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let objectHits = [];
   let editor;
   let areaTargeting;
+  let spellAreas = [];
   let groupRelocation;
   let director = false;
   let hideRoofs = false;
@@ -808,6 +809,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     combat = state.combat;
     editor = state.editor;
     areaTargeting = state.areaTargeting;
+    spellAreas = state.spellAreas ?? [];
     groupRelocation = state.groupRelocation;
     director = Boolean(state.director);
     hideRoofs = Boolean(state.hideRoofs);
@@ -1155,6 +1157,32 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
+  function greaseHighlights(mesh) {
+    const marked = new Set();
+    const flat = [];
+    for (const area of spellAreas) {
+      if (area.spellId !== 'grease') continue;
+      for (const cell of area.cells) {
+        const { x, y, elevation } = cell;
+        const key = y * map.width + x;
+        if (marked.has(key) || indoorsBlocked(x, y) || visibilityAt(x, y) < 2) continue;
+        marked.add(key);
+        const tint = [.66, .72, .36, .82];
+        if (!graphics) {
+          flat.push({ tile: cell, tint });
+          continue;
+        }
+        const turn = (x * 13 + y * 7) % 9 * .41;
+        const floor = elevation + .064;
+        mesh.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], [.46, .44, .18, .58]);
+        mesh.pillar(x + .49, floor + .002, y + .50, .49, .47, .004, [.34, .38, .16, .68], 9, turn, .77);
+        mesh.box(x + .52, floor + .009, y + .45, .51, .003, .033, [.91, .86, .46, .70], turn);
+        mesh.box(x + .57, floor + .009, y + .52, .37, .003, .020, [.74, .83, .52, .67], turn);
+      }
+    }
+    return flat;
+  }
+
   function previewRoute() {
     if (!movementPreview.enabled || !hoverPointer || pointer || document.querySelector('dialog[open]')) {
       movementPreview.clear();
@@ -1244,6 +1272,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const effects = new Mesh();
     const flyers = new Mesh();
     const aerialEffects = new Mesh();
+    const spellMarks = traveling ? [] : greaseHighlights(effects);
     if (traveling) {
       objectHits = [];
       objectLabel.hidden = true;
@@ -1465,7 +1494,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
-      paintFlatArea(context2d, marks);
+      paintFlatArea(context2d, [...spellMarks, ...marks]);
       if (route) {
         const screen = route.points.map(point => project(camera, point, width, height));
         if (screen.every(Boolean)) {

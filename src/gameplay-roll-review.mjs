@@ -5,7 +5,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { hasBardicInspiration } from '../public/class-features.mjs';
 
 const ACTIONS = new Set(['attack', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
-  'move', 'step', 'fly', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'applyHazard', 'resolveReady']);
+  'move', 'step', 'fly', 'moveCompanion', 'endTurn', 'standFromSeat', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'applyHazard', 'resolveReady']);
 const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);
 const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGameplayDice === true
@@ -19,7 +19,7 @@ class SuspendRoll extends Error {}
 function contextDigest(state) {
   const actorData = ({ heroicInspiration, inspirationAwardPending, ...actor }) => actor;
   return createHash('sha256').update(JSON.stringify([state.mapId, state.maps,
-    state.actors.map(actorData), (state.outOfPlay ?? []).map(actorData), state.encounters, state.combat])).digest('hex');
+    state.actors.map(actorData), (state.outOfPlay ?? []).map(actorData), state.encounters, state.combat, state.spellAreas ?? []])).digest('hex');
 }
 
 export function gameplayReviewView(state, session, full) {
