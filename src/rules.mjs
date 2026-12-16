@@ -188,7 +188,7 @@ function d20(modifier, advantage = 'normal', actor, label) {
 }
 
 export function initiativeRoll(actor) {
-  const alert = actor.originFeatId === 'alert' ? actor.proficiency : 0;
+  const alert = actor.originFeatId === 'alert' || actor.featIds?.includes('alert') ? actor.proficiency : 0;
   const modifier = actor.sheetOverrides?.initiative ?? modifierFor(actor, 'dex') + alert;
   const advantage = actor.stealth || actor.conditions?.includes('invisible') ? 'advantage' : 'normal';
   return d20(modifier, advantage, actor, 'Initiative');
