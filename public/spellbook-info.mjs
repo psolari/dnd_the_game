@@ -42,6 +42,7 @@ export function spellDetailRows(spell) {
     ['Casting time',spell.castingTime],
     ['Range',spell.rangeLabel ?? (spell.range != null ? spell.range+' ft' : '')],
     ['Target',title(target)],
+    ['Maximum targets',spell.targetCount],
     ['Area',area ? [title(area.type),area.size!=null?area.size+(spell.custom && area.type === 'sphere' ? ' ft radius' : ' ft'):'',area.width!=null?area.width+' ft wide':''].filter(Boolean).join(' · ') : '—'],
     ['Components',(spell.components ?? []).join(', ')],
     ['Materials',ref.material ?? spell.material],

@@ -1,5 +1,7 @@
+import { hasSelectedTargets } from './custom-spells.mjs';
+
 // Readied trigger and spell details are shown only in an authorised encounter projection.
-export function createReadyPanel(root,{run,confirmAction,catalog}){
+export function createReadyPanel(root,{run,confirmAction,catalog,targetSpell}){
   root.innerHTML='<details><summary>Ready action</summary><div data-ready-body class="class-feature-list"></div></details>';
   const details=root.querySelector('details'),body=root.querySelector('[data-ready-body]');
   let latest,signature,actorId=null,busy=false;
@@ -25,6 +27,16 @@ export function createReadyPanel(root,{run,confirmAction,catalog}){
     }
     if(r){
       body.append(el('p',r.description+' · Trigger: '+r.trigger,'empty'));
+      const heldSpell = r.kind === 'spell' && actor.customSpellDefinitions?.find(spell => spell.id === r.spellId);
+      if (hasSelectedTargets(heldSpell)) {
+        const open = el('button', 'Select targets for held spell', 'button compact ghost');
+        open.type = 'button';
+        open.disabled = waiting || !alive || !r.available;
+        open.addEventListener('click', () => targetSpell(actor, r, heldSpell));
+        body.append(open);
+        button('Cancel held action','resolveReady',()=>({readyId:r.id,choice:'cancel'}),waiting,['Cancel readied action?','Cancel','Any spell slot already spent is not refunded.']);
+        return;
+      }
       const target=pick('Target at release',[['','Default / none'],...targets.map(a=>[a.id,a.name])]);
       button('Resolve when trigger occurs','resolveReady',()=>({readyId:r.id,choice:'use',targetId:target.value||undefined,confirmTrigger:true,confirmNonHostile:true}),waiting||!alive||!r.available,['Resolve readied action?','Use reaction','Confirm the declared trigger occurred and spend your reaction. Review the selected target; area and other manual effects are adjudicated by the DM.']);
       button('Cancel held action','resolveReady',()=>({readyId:r.id,choice:'cancel'}),waiting,['Cancel readied action?','Cancel','Any spell slot already spent is not refunded.']);return;

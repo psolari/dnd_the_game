@@ -1,4 +1,5 @@
-import { customSpellFor } from './custom-spells.mjs';
+import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
+import { customSpellFor, hasSelectedTargets } from './custom-spells.mjs';
 import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
 import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
@@ -65,7 +66,7 @@ const gameplayReviewPanel = createGameplayReviewPanel($('#gameplay-review-panel'
 const encounterCalculator = createEncounterCalculator($('#encounter-calculator'), { catalog });
 const classFeaturePanel = createClassFeaturePanel($('#class-feature-panel'), { run });
 const grapplePanel = createGrapplePanel($('#grapple-panel'), { run, confirmAction });
-const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, catalog });
+const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, catalog, targetSpell: openReadySpellTargets });
 const parking = $('#control-parking');
 const controlNodes = Object.fromEntries([...parking.children].map(node => [node.id,node]));
 const prepOptions = {run,confirmAction,transfer:transferCampaign};
@@ -188,6 +189,7 @@ let propCopyId = null;
 let selectedObjectId = null;
 let mapBusy = false;
 let objectSnapshot = '';
+let readySpellTargets;
 let preparedSpell = null;
 let areaCasterId = null;
 let activeMapId = null;
@@ -845,9 +847,9 @@ function renderSpells(actor) {
     ${selectedSpell.custom && selectedSpell.description ? `<p class="empty">${escape(selectedSpell.description)}</p>` : ''}
     ${selectedSpell.custom && selectedSpell.components.length ? `<p class="empty">${escape(selectedSpell.components.join(', '))}${selectedSpell.material ? ` · ${escape(selectedSpell.material)}` : ''}</p>` : ''}
     ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
-    ${isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
+    ${hasSelectedTargets(selectedSpell) ? '<p class="empty">Select creatures in the map panel, then confirm the cast.</p>' : isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
     ${Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
-    <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}
+    <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) && !hasSelectedTargets(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}
       ${selectedSpell.type === 'dispel-area' ? action('Resolve another target with DM', 'dispel-manual') : ''}${action('Cancel', 'cancel-spell')}</div>
   </section>` : ''}
   <section class="sheet-section">
@@ -1151,6 +1153,38 @@ const combatMovement = createCombatMovement({
   redraw: () => renderMapControls(),
 });
 
+const selectedSpellPanel = createSelectedSpellTargeting($('#selected-spell-targeting'), {
+  request: (query, signal) => request(`/api/spell-target-preview?${new URLSearchParams(query)}`, { signal }),
+  cast: async (payload, { readyId, friends, key, spellName }) => {
+    if (readyId || friends.length) {
+      const label = readyId ? 'Release spell' : 'Cast spell';
+      const warning = friends.length ? ` This can harm ${friends.join(', ')}.` : '';
+      const trigger = readyId ? 'Confirm the declared trigger occurred and spend your reaction.' : 'Confirm the selected creatures.';
+      if (!await confirmAction(`${label}: ${spellName}?`, label, trigger + warning)) return;
+    }
+    if (!selectedSpellPanel.current(key, payload.previewRevision)) {
+      notice('The scene changed. Review the targets again.', true);
+      return;
+    }
+    payload.confirmNonHostile = Boolean(friends.length);
+    if (readyId) {
+      if (await run('resolveReady', { ...payload, readyId, choice: 'use', confirmTrigger: true })) cancelPreparedSpell();
+    } else {
+      Object.assign(payload, { slotLevel: selectedSpellSlot || undefined, advantage: quickRollMode() });
+      if (await run('cast', payload)) cancelPreparedSpell();
+    }
+  },
+  cancel: cancelPreparedSpell, redraw: renderMapControls, escape,
+});
+
+function openReadySpellTargets(actor, ready, spell) {
+  areaCasterId = null;
+  preparedSpell = null;
+  readySpellTargets = { actorId: actor.id, readyId: ready.id, spellId: spell.id };
+  tool = 'select';
+  render();
+}
+
 const spellAreaPanel = createAreaTargeting($('#area-targeting'), {
   request: (query, signal) => request(`/api/area-spell-preview?${new URLSearchParams(query)}`, { signal }),
   cast: async payload => {
@@ -1161,6 +1195,7 @@ const spellAreaPanel = createAreaTargeting($('#area-targeting'), {
 const emoteWheel = createEmoteWheel($('#emote-dialog'), $('#open-emotes'), run);
 
 function cancelPreparedSpell() {
+  readySpellTargets = undefined;
   areaCasterId = null;
   preparedSpell = null;
   selectedSpellSlot = '';
@@ -1185,8 +1220,19 @@ function renderMapControls(combatAnimations = []) {
     ? { spell, actor: areaCaster, map, revision: view.revision, slotLevel: selectedSpellSlot, director: isDM(), spellAreas,
       actors: view.actors.filter(candidate => candidate.mapId === map.id &&
         (candidate.hp > 0 || (candidate.kind === 'player' && !candidate.deathSaves?.dead))) } : undefined);
+  const readyActor = actorBy(readySpellTargets?.actorId);
+  const held = combat?.readyActions?.[readyActor?.id];
+  if (!held?.available || held.id !== readySpellTargets?.readyId || readyActor?.mapId !== map?.id) readySpellTargets = undefined;
+  const selectingActor = readySpellTargets ? readyActor : actor;
+  const selectingSpell = readySpellTargets ? spellForActor(readyActor, readySpellTargets.spellId) : spell;
+  const selectedTargeting = selectedSpellPanel.update(hasSelectedTargets(selectingSpell) && selectingActor?.mapId === map?.id
+    && !preview && !travelling && !inMapEditor() && tool === 'select'
+    && !combat?.reaction && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM())
+    && (readySpellTargets || !combat || ownTurn)
+    ? { spell: selectingSpell, actorId: selectingActor.id, mapId: map.id, revision: view.revision, readyId: readySpellTargets?.readyId }
+    : undefined);
   const canPlan = ownTurn && actor.mapId === map?.id && !preview && !travelling && !inMapEditor() && tool === 'select'
-    && !preparedSpell && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM());
+    && !preparedSpell && !readySpellTargets && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM());
   combatMovement.update(canPlan ? {
     actorId: actor.id, mapId: map.id, turnId: combat.turnId, revision: view.revision, width: map.width, height: map.height,
     origin: `${actor.x},${actor.y},${actor.altitude ?? ''}`,
@@ -1204,6 +1250,7 @@ function renderMapControls(combatAnimations = []) {
   else if (tool === 'group-relocate') help.textContent = 'Click the formation anchor’s destination · Esc cancels';
   else if (tool === 'ping') help.textContent = 'Click a tile to ping · Esc cancels';
   else if (combatMovement.active) help.textContent = 'Pin tiles in order · Esc cancels';
+  else if (selectedTargeting) help.textContent = 'Select creatures · Esc cancels';
   else if (areaTargeting) help.textContent = 'Click the map to preview the spell · Esc cancels';
   else if (preparedSpell) help.textContent = spell?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
   else if (isDM() && presetPanel.ownsTool(tool)) help.textContent = presetPanel.help(tool);
@@ -1285,7 +1332,7 @@ function renderMapControls(combatAnimations = []) {
     $('#action-buttons').innerHTML = markup;
   }
 
-  coverPreview.update(actor?.hp > 0 && actor.mapId === map?.id && !preview && !travelling && !inMapEditor()
+  coverPreview.update(actor?.hp > 0 && actor.mapId === map?.id && !selectedTargeting && !preview && !travelling && !inMapEditor()
     && (!preparedSpell || spell?.target !== 'self' && (spell?.type === 'attack' || (spell?.type === 'save' && spell.save === 'dex'))) ? {
       actorId: actor.id, spellId: preparedSpell, revision: view.revision,
       attackId: actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined,
@@ -1293,7 +1340,7 @@ function renderMapControls(combatAnimations = []) {
         && (target.hp > 0 || (target.kind === 'player' && !target.deathSaves?.dead)))
         .map(({ id, name }) => ({ id, name })),
     } : undefined);
-  renderObjectFocus(preview || travelling || inMapEditor() || combatMovement.active ? null : actor);
+  renderObjectFocus(preview || travelling || inMapEditor() || combatMovement.active || selectedTargeting ? null : actor);
   renderReactionPrompt(preview ? null : combat?.reaction);
   weatherLayer?.update(map?.weather);
   $('#roof-switch').hidden = !isDM() || preview || travelling;
@@ -1317,9 +1364,9 @@ function renderMapControls(combatAnimations = []) {
     controlledId: editing || tool === 'group-relocate' ? undefined : actor?.id,
     selectedId,
     mode: actor && !editing ? playerCamera : 'overhead',
-    combat, selectedObjectId, areaTargeting, spellAreas, allowSelfTarget: Boolean(preparedSpell && !areaTargeting),
+    combat, selectedObjectId, areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
-    movementPreview: canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell
+    movementPreview: canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
       ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
         waypoints: combatMovement.active ? combatMovement.waypoints : undefined } : null,
     movementPlan: combatMovement.active ? combatMovement.plan : null,
@@ -1587,6 +1634,7 @@ function leave() {
   tavernPanel.update(null);
   playerCamera = 'follow';
   preparedSpell = null;
+  readySpellTargets = undefined;
   spellQuery = '';
   dialog.close();
   connection('Ready to join');
@@ -1700,6 +1748,7 @@ function chooseActor(id) {
 
 async function castAt(targetId) {
   const spell = targetingSpell();
+  if (hasSelectedTargets(spell)) return selectedSpellPanel.pick(targetId);
   if (!spell || isAreaSpell(spell)) return;
   const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId, advantage: quickRollMode() };
   const target = actorBy(targetId);
@@ -1824,7 +1873,7 @@ async function paintTiles(centers) {
 }
 
 async function clickObject(id) {
-  if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || preparedSpell || !objectBy(id)) return;
+  if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || preparedSpell || readySpellTargets || !objectBy(id)) return;
   if (isDM() && tool === 'erase-prop') {
     await run('deleteObject', { mapId: viewedMap()?.id, objectId: id });
     return;
@@ -1845,6 +1894,7 @@ function addressMapPing(point) {
 
 async function clickTile(x, y) {
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
+  if (readySpellTargets) return;
   if (combatMovement.active) return combatMovement.add({ x, y });
   if (tool === 'group-relocate') return groupRelocation.pick({ x, y });
   if (tool === 'ping') return addressMapPing({ x, y });
@@ -1943,6 +1993,7 @@ async function clickActor(id) {
   const target = actorBy(id);
   if (!target) return;
   const actor = currentActor();
+  if (readySpellTargets) return selectedSpellPanel.pick(id);
   if (isDM() && tool !== 'select') {
     clickTile(target.x, target.y);
     return;
@@ -1968,7 +2019,7 @@ async function clickActor(id) {
 async function step(dx, dy) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!actor || moving || combatMovement.active || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
+  if (!actor || moving || combatMovement.active || readySpellTargets || hasSelectedTargets(targetingSpell()) || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
     || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('step', { actorId: actor.id, dx, dy }); }
@@ -2104,11 +2155,7 @@ document.addEventListener('keydown', (event) => {
     selectedObjectId = null;
     render();
   }
-  if (event.key === 'Escape' && preparedSpell) {
-    preparedSpell = null;
-    selectedSpellSlot = '';
-    render();
-  }
+  if (event.key === 'Escape' && (preparedSpell || readySpellTargets)) cancelPreparedSpell();
 });
 detail.addEventListener('input', (event) => {
   setDirty(event);
@@ -2408,6 +2455,7 @@ document.addEventListener('click', async (event) => {
       notice('Pilot this actor before casting a spell.', true);
       return;
     }
+    readySpellTargets = undefined;
     areaCasterId = isAreaSpell(spell) ? displayActor()?.id : null;
     if (areaCasterId) tool = 'select';
     preparedSpell = value;
@@ -2417,7 +2465,7 @@ document.addEventListener('click', async (event) => {
       render();
       if (isAreaSpell(spell)) notice('');
       else if (spell.target === 'self') notice(spell.level ? 'Choose a spell slot and cast on yourself.' : 'Confirm the spell to cast on yourself.');
-      else notice('Choose a target for the spell.');
+      else if (!hasSelectedTargets(spell)) notice('Choose a target for the spell.');
     }
   }
   if (command === 'cast-self') castAt(currentActor()?.id);
@@ -2425,11 +2473,7 @@ document.addEventListener('click', async (event) => {
     if (!await confirmAction('Cast Dispel Magic?', 'Spend spell slot', 'The DM resolves the spell on the creature or object you choose.')) return;
     if (await run('cast', { actorId: areaCasterId, spellId: preparedSpell, slotLevel: selectedSpellSlot || undefined })) cancelPreparedSpell();
   }
-  if (command === 'cancel-spell') {
-    preparedSpell = null;
-    selectedSpellSlot = '';
-    render();
-  }
+  if (command === 'cancel-spell') cancelPreparedSpell();
 });
 
 document.addEventListener('submit', async (event) => {

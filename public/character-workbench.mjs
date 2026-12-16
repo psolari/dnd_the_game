@@ -4,7 +4,7 @@ import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMa
 import {
   customSpellAnimations, customSpellAreaIsDirectional, customSpellAreaShapes, customSpellAreaSizeLabel,
   customSpellDamageTypes, customSpellDice, customSpellEffects, customSpellFor, customSpellLimit,
-  customSpellSchools, customSpellTargets, isCustomSpellId, normalizeCustomSpell,
+  customSpellSchools, customSpellTargetLimit, customSpellTargets, isCustomSpellId, normalizeCustomSpell,
 } from './custom-spells.mjs';
 import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
 import { levelGain, fixedLevelHp } from './level-up.mjs';
@@ -702,6 +702,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         + numberField('area.size', `${customSpellAreaSizeLabel(area.type)} (ft)`, 5, 60, '', area.size, 5)
         + (area.type === 'line' ? numberField('area.width', 'Line width (ft)', 5, 30, '', area.width, 5) : '') : '')
       + (spell.target === 'self' || directional ? '' : numberField('range', 'Range (ft)', 5, 300))
+      + (spell.target === 'self' || area ? '' : numberField('targetCount', 'Maximum targets', 1, customSpellTargetLimit))
       + picker('type', 'Effect', pairs(area ? customSpellEffects.filter(([id]) => id === 'save') : customSpellEffects))
       + (type === 'attack' ? picker('attackMode', 'Attack mode', options(['melee', 'ranged'])) : '')
       + (type === 'save' ? picker('save', 'Saving throw ability', deck('abilities'))
@@ -735,7 +736,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
       const definition = draft.customSpellDefinitions.find(spell => spell.id === id);
       customSpellDraft = { id: 'custom-spell-' + hex, name: '', level: 0, type: 'attack', school: 'evocation', castingTime: '1 Action',
-        target: 'enemy', range: 60, components: ['V', 'S'], concentration: false, animation: 'auto', description: '', material: '',
+        target: 'enemy', targetCount: 1, range: 60, components: ['V', 'S'], concentration: false, animation: 'auto', description: '', material: '',
         diceCount: 1, die: 6, modifier: 0, upcastDice: 0, addModifier: false, damageType: 'force', attackMode: 'ranged',
         save: 'dex', saveSuccess: 'half', fixedDc: null, ...copy(definition) };
       customSpellDraft.area = { type: 'sphere', size: 15, width: 5, ...customSpellDraft.area };
@@ -747,7 +748,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (customSpellDraft?.id === id) customSpellDraft = null;
     } else if (command === 'custom-spell-apply' && customSpellDraft) {
       let spell;
-      try { spell = normalizeCustomSpell(customSpellDraft); }
+      try { spell = normalizeCustomSpell(['self', 'area'].includes(customSpellDraft.target)
+        ? { ...customSpellDraft, targetCount: 1 } : customSpellDraft); }
       catch (error) { warning.textContent = error.message; return; }
       const index = draft.customSpellDefinitions.findIndex(entry => entry.id === spell.id);
       if (index >= 0) draft.customSpellDefinitions[index] = spell;

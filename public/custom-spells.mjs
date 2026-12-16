@@ -15,6 +15,8 @@ export const customSpellDamageTypes = ['acid', 'bludgeoning', 'cold', 'fire', 'f
 export const customSpellAnimations = ['auto', 'acid', 'cold', 'fire', 'force', 'heal', 'lightning', 'missiles', 'necrotic', 'poison', 'psychic', 'radiant', 'thunder', 'ward'];
 export const customSpellDice = [4, 6, 8, 10, 12, 20];
 export const customSpellLimit = 32;
+export const customSpellTargetLimit = 8;
+export const hasSelectedTargets = spell => (spell?.targetCount ?? 1) > 1;
 
 export function isCustomSpellId(id) {
   return typeof id === 'string' && /^custom-spell-[0-9a-f]{32}$/.test(id);
@@ -61,6 +63,8 @@ export function normalizeCustomSpell(input) {
   const level = integer(input.level, 0, 9, 'Spell level');
   const type = option(input.type, customSpellEffects.map(([id]) => id), 'effect');
   const target = option(input.target, customSpellTargets.map(([id]) => id), 'target');
+  const targetCount = integer(input.targetCount ?? 1, 1, customSpellTargetLimit, 'Maximum targets');
+  requireField(targetCount === 1 || !['self', 'area'].includes(target), 'Choose individual creatures to set a target count.');
   const area = target === 'area' ? normalizeArea(input.area) : undefined;
   requireField(!area || type === 'save', 'Map areas use a saving throw effect.');
   requireField(Array.isArray(input.components) && input.components.length <= 3 && input.components.every(component => ['V', 'S', 'M'].includes(component)),
@@ -72,6 +76,7 @@ export function normalizeCustomSpell(input) {
     castingTime: option(input.castingTime, ['1 Action', '1 Bonus Action'], 'casting time'),
     range: target === 'self' || customSpellAreaIsDirectional(area?.type) ? 0 : integer(input.range, 5, 300, 'Range in feet'),
     ...(area ? { area } : {}),
+    ...(targetCount > 1 ? { targetCount } : {}),
     components: ['V', 'S', 'M'].filter(component => input.components.includes(component)),
     concentration: input.concentration,
     animation: option(input.animation, customSpellAnimations, 'animation'),

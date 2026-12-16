@@ -547,6 +547,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let objectHits = [];
   let editor;
   let areaTargeting;
+  let selectedTargeting;
   let spellAreas = [];
   let groupRelocation;
   let director = false;
@@ -817,6 +818,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     combat = state.combat;
     editor = state.editor;
     areaTargeting = state.areaTargeting;
+    selectedTargeting = state.selectedTargeting;
     spellAreas = state.spellAreas ?? [];
     groupRelocation = state.groupRelocation;
     director = Boolean(state.director);
@@ -1106,7 +1108,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function areaHighlights() {
-    if (!areaTargeting || traveling) return [];
+    if (traveling) return [];
+    if (selectedTargeting) return actors.filter(actor => selectedTargeting.ids.includes(actor.id)).flatMap(actor =>
+      spaceTiles(actor).map(tile => ({ ...tile, elevation: actorLevel(map, { ...tile, altitude: actor.altitude }) }))
+        .filter(visibleSpellCell).map(tile => ({ tile, tint: [.91, .67, .98, .92] })));
+    if (!areaTargeting) return [];
     const { spell, caster, point, result, ids } = areaTargeting;
     const aim = point ?? hover?.tile;
     if (!aim) return [];

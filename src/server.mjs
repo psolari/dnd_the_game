@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -336,6 +336,15 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, previewAreaSpell(campaign, session, { actorId: query.get('actorId'), spellId: query.get('spellId'),
         mapId: query.get('mapId') ?? undefined, slotLevel: query.get('slotLevel'), webPlacement: query.get('webPlacement') ?? undefined,
         webHeight: query.has('webHeight') ? Number(query.get('webHeight')) : undefined, point }));
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/spell-target-preview') {
+      const session = sessionFor(bearer(request));
+      rateLimit(movementQueries, session.id, 120, 10_000);
+      const query = url.searchParams;
+      sendJson(response, 200, previewSelectedSpell(campaign, session, {
+        actorId: query.get('actorId'), spellId: query.get('spellId'), readyId: query.get('readyId') ?? undefined,
+      }));
       return;
     }
     if (request.method === 'GET' && pathname === '/api/attack-cover') {
