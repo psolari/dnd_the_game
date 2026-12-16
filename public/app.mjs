@@ -50,8 +50,9 @@ import {
 const $ = (selector, root = document) => root.querySelector(selector);
 const detail = $('#detail-panel');
 const dialog = $('#session-dialog');
-const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack });
+const diceTray = createDiceTray($('#dice-tray'), { readout: $('#dice-readout'), onAttackReveal: revealAttack, onRollReveal: () => queueMicrotask(renderChronicle) });
 const pendingAttacks = new Map();
+const pendingChronicleFollowUps = new Map();
 const catalog = {};
 const rollRequestPanel = createRollRequestPanel($('#roll-request-panel'), { catalog, run, confirmAction });
 const secretRollPanel = createSecretRollPanel($('#secret-roll-controls'), { run, confirmAction });
@@ -320,6 +321,7 @@ function acceptView(next) {
   if (changedPerspective) {
     cancelConfirmation();
     pendingAttacks.clear();
+    pendingChronicleFollowUps.clear();
     diceTray.reset();
     world?.clearCombatAnimations();
   }
@@ -343,6 +345,7 @@ function acceptView(next) {
       const followed = fresh.slice(fresh.findIndex(entry => entry.id === id) + 1).filter(entry =>
         !entry.animation && ['combat', 'magic'].includes(entry.kind)).map(entry => entry.id);
       pendingAttacks.set(id, { actor, label: dice.label, followed });
+      pendingChronicleFollowUps.set(id, followed);
     }
     return { ...animation, id, waitForRoll };
   });
@@ -570,11 +573,11 @@ function renderChronicle() {
   unread.hidden = unreadChat === 0 || !view;
   unread.textContent = unreadChat ? String(unreadChat) : '';
   if (view) diceTray.observe(log);
-  const followUps = new Set([...pendingAttacks.values()].flatMap(entry => entry.followed));
-  const visibleLog = log.filter(({ id }) => !followUps.has(id)).map(entry => {
-    const pending = pendingAttacks.get(entry.id);
-    return pending ? { ...entry, text: `${pending.label} · rolling to hit…` } : entry;
-  });
+  for (const id of pendingChronicleFollowUps.keys()) {
+    if (!diceTray.isPending(id)) pendingChronicleFollowUps.delete(id);
+  }
+  const followUps = new Set([...pendingChronicleFollowUps.values()].flat());
+  const visibleLog = log.filter(({ id }) => !diceTray.isPending(id) && !followUps.has(id));
   const snapshot = JSON.stringify(visibleLog);
   if (snapshot === logSnapshot) return;
   logSnapshot = snapshot;
@@ -1501,6 +1504,7 @@ function leave() {
   stream = null;
   diceTray.reset();
   pendingAttacks.clear();
+  pendingChronicleFollowUps.clear();
   cancelConfirmation();
   world?.clearCombatAnimations();
   unreadChat = 0;
