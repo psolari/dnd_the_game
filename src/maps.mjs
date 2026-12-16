@@ -3,6 +3,7 @@ import { gridWidth, spaceTiles } from '../public/creature-size.mjs';
 import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
 import { actorLevel, isAirborne } from '../public/flight.mjs';
 import { describeAirspace } from './airspace.mjs';
+import { searchMovement } from './movement-search.mjs';
 import { applyPreset, furnishStarter } from './map-prefabs.mjs';
 
 export { elevationAt } from '../public/map-geometry.mjs';
@@ -261,56 +262,39 @@ export function setElevationLink(map, from, to, type) {
   return true;
 }
 
-export function findPath(map, from, to, isOccupied = () => false, allowBlockedStart = false, { prone = false, difficult } = {}) {
+export function findPath(map, from, to, isOccupied = () => false, allowBlockedStart = false, options = {}) {
+  return groundSearch(map, from, to, isOccupied, allowBlockedStart, options);
+}
+
+export function reachableGround(map, from, budget, isOccupied, allowBlockedStart, options = {}) {
+  return groundSearch(map, from, null, isOccupied, allowBlockedStart, { ...options, budget });
+}
+
+function groundSearch(map, from, to, isOccupied, allowBlockedStart, { prone = false, difficult, budget, allowStep, extra = 0 }) {
   const keyOf = (x, y) => y * map.width + x;
   const props = (map.objects ?? []).filter(object => propBlocks(object) || propType(object.type)?.bridge);
-  const covers = (filter) => new Set(props.filter(filter).flatMap(propTiles).map(({ x, y }) => keyOf(x, y)));
+  const covers = filter => new Set(props.filter(filter).flatMap(propTiles).map(({ x, y }) => keyOf(x, y)));
   const blocked = covers(propBlocks);
   const bridges = covers(object => propType(object.type).bridge);
   const walkable = (x, y) => acceptsProp(map, x, y, bridges.has(keyOf(x, y))) && !blocked.has(keyOf(x, y));
   const { size } = from;
-  if ((!allowBlockedStart && !walkableSpace(map, from, walkable)) || !walkableSpace(map, { ...to, size }, walkable)) return [];
-  if ((from.x === to.x && from.y === to.y) || isOccupied(to.x, to.y)) return [];
-
-  const estimatedRemainingCost = (x, y) => 5 * Math.max(Math.abs(to.x - x), Math.abs(to.y - y));
-  const start = keyOf(from.x, from.y);
-  const goal = keyOf(to.x, to.y);
-  const costs = new Map([[start, 0]]);
-  const previous = new Map();
-  const frontier = [{ ...from, key: start, cost: 0, estimate: estimatedRemainingCost(from.x, from.y) }];
-
-  while (frontier.length) {
-    let best = 0;
-    for (let index = 1; index < frontier.length; index += 1) {
-      if (frontier[index].estimate < frontier[best].estimate) best = index;
-    }
-    const [current] = frontier.splice(best, 1);
-    if (current.cost !== costs.get(current.key)) continue;
-
-    if (current.key === goal) {
-      const path = [];
-      for (let key = goal; key !== start; key = previous.get(key)) {
-        path.push({ x: key % map.width, y: Math.floor(key / map.width) });
+  if (!allowBlockedStart && !walkableSpace(map, from, walkable)) return [];
+  if (to && (!walkableSpace(map, { ...to, size }, walkable) || isOccupied(to.x, to.y))) return [];
+  return searchMovement(map, from, to, {
+    budget,
+    estimate: to ? ({ x, y }) => 5 * Math.max(Math.abs(to.x - x), Math.abs(to.y - y)) : undefined,
+    *neighbors(current) {
+      const atStart = current.x === from.x && current.y === from.y;
+      for (const [dx, dy] of neighborOffsets) {
+        const x = current.x + dx, y = current.y + dy;
+        const next = { x, y };
+        if (isOccupied(x, y) || (gridWidth(from) > 1 && dx && dy && (isOccupied(x, current.y) || isOccupied(current.x, y)))) continue;
+        if (!traverseSpace(map, current, next, size, walkable, allowBlockedStart && atStart)) continue;
+        if (allowStep && !allowStep(current, next)) continue;
+        yield { point: next, cost: stepCost(map, current, next, { size, prone, difficult }) + extra };
       }
-      return path.reverse();
-    }
-
-    for (const [dx, dy] of neighborOffsets) {
-      const x = current.x + dx;
-      const y = current.y + dy;
-      if (isOccupied(x, y) || (gridWidth(from) > 1 && dx && dy && (isOccupied(x, current.y) || isOccupied(current.x, y)))) continue;
-      if (!traverseSpace(map, current, { x, y }, size, walkable, allowBlockedStart && current.key === start)) continue;
-
-      const key = keyOf(x, y);
-      const cost = current.cost + stepCost(map, current, { x, y }, { size, prone, difficult });
-      if (cost >= (costs.get(key) ?? Infinity)) continue;
-      costs.set(key, cost);
-      previous.set(key, current.key);
-      frontier.push({ x, y, key, cost, estimate: cost + estimatedRemainingCost(x, y) });
-    }
-  }
-
-  return [];
+    },
+  });
 }
 
 export const sightObstacleHeight = tile => tile === 'wall' ? 1.05 : tile === 'tree' ? 2.35 : 0;

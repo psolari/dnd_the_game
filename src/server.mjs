@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -359,13 +359,22 @@ const server = createServer(async (request, response) => {
       }));
       return;
     }
-    if (request.method === 'GET' && pathname === '/api/movement-preview') {
+    if (request.method === 'GET' && ['/api/movement-preview', '/api/movement-range'].includes(pathname)) {
       const session = sessionFor(bearer(request));
       rateLimit(movementQueries, session.id, 120, 10_000);
-      const actorId = url.searchParams.get('actorId');
-      const x = Number(url.searchParams.get('x') ?? NaN);
-      const y = Number(url.searchParams.get('y') ?? NaN);
-      sendJson(response, 200, previewMovement(campaign, session, { actorId, x, y }));
+      const query = url.searchParams;
+      const actorId = query.get('actorId');
+      if (pathname === '/api/movement-range') {
+        sendJson(response, 200, previewMovementRange(campaign, session, { actorId }));
+      } else {
+        const number = key => query.has(key) ? Number(query.get(key) || NaN) : undefined;
+        const plan = query.get('plan') === '1';
+        const waypoints = plan ? query.getAll('waypoint').map(value => {
+          const pair = /^([0-9]+),([0-9]+)$/.exec(value);
+          return pair ? { x: Number(pair[1]), y: Number(pair[2]) } : null;
+        }) : undefined;
+        sendJson(response, 200, previewMovement(campaign, session, { actorId, x: number('x'), y: number('y'), plan, waypoints }));
+      }
       return;
     }
     if (request.method === 'POST' && pathname === '/api/music') {

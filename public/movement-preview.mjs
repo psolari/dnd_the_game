@@ -56,7 +56,9 @@ export function createMovementPreview(element, request, redraw) {
     tooltip.dataset.tone = movementTone(result);
     label.textContent = result.flying ? 'Flying movement' : 'Movement';
     cost.textContent = result.cost == null ? '' : `${result.cost} ft`;
-    if (result.status === 'here') status.textContent = 'Current square';
+    if (result.invalidSegment) status.textContent = result.status === 'unseen'
+      ? `Waypoint ${result.invalidSegment} is out of sight` : `No known route to waypoint ${result.invalidSegment}`;
+    else if (result.status === 'here') status.textContent = 'Current square';
     else if (result.status === 'unseen') status.textContent = 'Square is out of sight';
     else if (result.status === 'blocked') status.textContent = 'No known route';
     else if (result.status === 'uncertain') status.textContent = 'Exact route unavailable';
@@ -66,7 +68,7 @@ export function createMovementPreview(element, request, redraw) {
     else if (result.cost > result.remaining) status.textContent = `${result.cost - result.remaining} ft over your remaining movement`;
     else status.textContent = `${result.remaining - result.cost} ft left after moving`;
     details.textContent = [
-      ['Difficult terrain', result.difficult], ['Climbing', result.climbing], ['Elevation', result.elevation], ['Crawling', result.crawling],
+      ['Difficult terrain', result.difficult], ['Climbing', result.climbing], ['Elevation', result.elevation], ['Crawling', result.crawling], ['Dragging', result.dragging],
     ].filter(([, feet]) => feet > 0).map(([reason, feet]) => `${reason} +${feet} ft`)
       .concat(result.staggering && result.status === 'ready' ? ['Tipsy footing may shift the route'] : []).join(' · ');
     tooltip.hidden = false;
@@ -75,7 +77,7 @@ export function createMovementPreview(element, request, redraw) {
 
   return {
     setScope(next) {
-      const key = next && `${next.mapId}:${next.actorId}:${next.revision}`;
+      const key = next && `${next.mapId}:${next.actorId}:${next.revision}:${next.plan}:${JSON.stringify(next.waypoints)}`;
       if (scopeKey === key) return;
       scope = next;
       scopeKey = key;
@@ -100,10 +102,10 @@ export function createMovementPreview(element, request, redraw) {
       }
       const query = new AbortController();
       controller = query;
-      const { actorId, revision } = scope;
+      const { actorId, revision, plan, waypoints } = scope;
       timer = setTimeout(async () => {
         try {
-          const result = await request({ actorId, x: tile.x, y: tile.y }, query.signal);
+          const result = await request({ actorId, x: tile.x, y: tile.y, plan, waypoints }, query.signal);
           if (query.signal.aborted || result.revision !== revision) return;
           if (!result.staggering) cache.set(key, result);
           show(result);

@@ -422,6 +422,14 @@ As DM, open **Sound → Object and tile emitters → Add emitter**. Choose a sou
 
 An attached emitter follows the prop when it moves. Hidden props and **DM only** emitters stay private. With line of sight enabled, players hear only emitters they can see. **Stop** keeps the emitter's settings so you can start it again, while **Remove** deletes it. If the prop is removed, the emitter stays silent until you restore the prop or choose a new source. On scrolling maps, tile emitters stay anchored to the board and prop emitters are silent while the journey is moving.
 
+### Plan combat movement
+
+On your turn, **right-click** a tile to pin the first waypoint. Right-click and drag still moves the camera. You can also open **Plan movement** below the map, then click or tap tiles or enter a column and row with the keyboard. Pin up to eight tiles, hover to preview a further leg, and review the cumulative cost and remaining movement. Remove waypoints individually, clear them all, or press **Esc** to cancel. Choose **Move along route** to execute the pinned route in order.
+
+Turn on **Reachable range** below the map to outline the squares you can reach on the current turn. It uses your current movement budget. Taking the **Dash** action expands that budget immediately. The outline marks possible anchor squares for your miniature’s full footprint. A flying creature’s outline is at its current altitude.
+
+Both controls use the visible map and account for diagonals, terrain, doors, climbing, crawling, occupied space and elevation. The server checks a route again when you confirm. Hidden obstacles can make an apparent route unavailable. Traps, opportunity attacks and other effects resolve during movement and can interrupt the route. Plans clear when you change scene or controlled creature, move from the starting square, or end your turn. The DM can use the same controls while piloting the active creature.
+
 ### Aim area spells
 
 In **Spells**, choose **Cast** and select a slot if needed. For **Fireball**, **Shatter**, and **Acid Splash**, click the tile where you want the sphere centered. For **Burning Hands**, **Cone of Cold**, **Lightning Bolt**, and **Thunderwave**, click a tile beyond the caster to aim from their space. The preview shows range, placement, and visible creatures in the area, with friendly creatures marked in gold. Choose **Confirm cast** to roll and spend the slot. Click a different tile to adjust the preview, or press **Esc** to cancel.

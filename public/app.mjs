@@ -39,6 +39,7 @@ import { createJournalPanel } from './journal-panel.mjs';
 import { WEATHER_INTENSITIES, WEATHER_OPTIONS, normalizeWeather } from './weather.mjs';
 import { createWeather } from './world-weather.mjs';
 import { movementPreviewEnabled } from './movement-preview.mjs';
+import { createCombatMovement, movementPreviewQuery } from './combat-movement.mjs';
 import { createAreaTargeting } from './area-targeting.mjs';
 import { isAreaSpell } from './spell-area.mjs';
 import { createMapPingDialog } from './map-pings.mjs';
@@ -1140,6 +1141,16 @@ function renderDrunkStatus(endsAt = drunkEnd()) {
   }
 }
 
+const combatMovement = createCombatMovement({
+  panel: $('#combat-movement-panel'),
+  planButton: $('#plan-movement'),
+  rangeButton: $('#movement-range-toggle'),
+  rangeStatus: $('#movement-range-status'),
+  request: (path, signal) => request(path, { signal }),
+  move: payload => run('move', payload),
+  redraw: () => renderMapControls(),
+});
+
 const spellAreaPanel = createAreaTargeting($('#area-targeting'), {
   request: (query, signal) => request(`/api/area-spell-preview?${new URLSearchParams(query)}`, { signal }),
   cast: async payload => {
@@ -1174,6 +1185,12 @@ function renderMapControls(combatAnimations = []) {
     ? { spell, actor: areaCaster, map, revision: view.revision, slotLevel: selectedSpellSlot, director: isDM(), spellAreas,
       actors: view.actors.filter(candidate => candidate.mapId === map.id &&
         (candidate.hp > 0 || (candidate.kind === 'player' && !candidate.deathSaves?.dead))) } : undefined);
+  const canPlan = ownTurn && actor.mapId === map?.id && !preview && !travelling && !inMapEditor() && tool === 'select'
+    && !preparedSpell && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM());
+  combatMovement.update(canPlan ? {
+    actorId: actor.id, mapId: map.id, turnId: combat.turnId, revision: view.revision, width: map.width, height: map.height,
+    origin: `${actor.x},${actor.y},${actor.altitude ?? ''}`,
+  } : null);
   const help = $('#map-help');
   const areaNames = [...new Set(spellAreas.map(area => lookupName('spells', area.spellId)))];
   const areaStatus = $('#spell-area-status');
@@ -1186,6 +1203,7 @@ function renderMapControls(combatAnimations = []) {
   else if (travelling) help.textContent = 'Travelling · Pause to explore this part of the route';
   else if (tool === 'group-relocate') help.textContent = 'Click the formation anchor’s destination · Esc cancels';
   else if (tool === 'ping') help.textContent = 'Click a tile to ping · Esc cancels';
+  else if (combatMovement.active) help.textContent = 'Pin tiles in order · Esc cancels';
   else if (areaTargeting) help.textContent = 'Click the map to preview the spell · Esc cancels';
   else if (preparedSpell) help.textContent = spell?.target === 'self' ? 'Confirm your spell in the character panel. Esc cancels.' : 'Click a creature to cast the selected spell. Esc cancels.';
   else if (isDM() && presetPanel.ownsTool(tool)) help.textContent = presetPanel.help(tool);
@@ -1275,7 +1293,7 @@ function renderMapControls(combatAnimations = []) {
         && (target.hp > 0 || (target.kind === 'player' && !target.deathSaves?.dead)))
         .map(({ id, name }) => ({ id, name })),
     } : undefined);
-  renderObjectFocus(preview || travelling || inMapEditor() ? null : actor);
+  renderObjectFocus(preview || travelling || inMapEditor() || combatMovement.active ? null : actor);
   renderReactionPrompt(preview ? null : combat?.reaction);
   weatherLayer?.update(map?.weather);
   $('#roof-switch').hidden = !isDM() || preview || travelling;
@@ -1301,8 +1319,12 @@ function renderMapControls(combatAnimations = []) {
     mode: actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, areaTargeting, spellAreas, allowSelfTarget: Boolean(preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
-    movementPreview: canPreviewMovement && showMovementPreview && !preparedSpell
-      ? { mapId: map.id, actorId: actor.id, revision: view.revision } : null,
+    movementPreview: canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell
+      ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
+        waypoints: combatMovement.active ? combatMovement.waypoints : undefined } : null,
+    movementPlan: combatMovement.active ? combatMovement.plan : null,
+    movementRange: combatMovement.range,
+    planningMovement: combatMovement.active,
     editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
       anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
@@ -1823,6 +1845,7 @@ function addressMapPing(point) {
 
 async function clickTile(x, y) {
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
+  if (combatMovement.active) return combatMovement.add({ x, y });
   if (tool === 'group-relocate') return groupRelocation.pick({ x, y });
   if (tool === 'ping') return addressMapPing({ x, y });
   if (preparedSpell) {
@@ -1945,7 +1968,7 @@ async function clickActor(id) {
 async function step(dx, dy) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!actor || moving || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
+  if (!actor || moving || combatMovement.active || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
     || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('step', { actorId: actor.id, dx, dy }); }
@@ -2023,6 +2046,11 @@ $('#chat-form').addEventListener('submit', async (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]') || event.altKey) return;
+  if (event.key === 'Escape' && combatMovement.active) {
+    event.preventDefault();
+    combatMovement.close(true);
+    return;
+  }
   if (event.key === 'Escape' && tool === 'group-relocate') {
     setTool('select');
     groupRelocation.focus();
@@ -2590,7 +2618,8 @@ async function start() {
       mapPingStatus: $('#map-ping-status'),
       onError: message => notice(message, true),
       onAudioListener: soundPanel.listen,
-      onMovementPreview: (point, signal) => request(`/api/movement-preview?${new URLSearchParams(point)}`, { signal }),
+      onMovementPreview: (point, signal) => request(`/api/movement-preview?${movementPreviewQuery(point)}`, { signal }),
+      onWaypoint: tile => combatMovement.add(tile),
     });
     weatherLayer = createWeather($('#viewport'), element);
     renderMapControls();
