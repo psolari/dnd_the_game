@@ -282,7 +282,7 @@ function rollForEntry(entry) {
   return checkStage;
 }
 
-export function createDiceTray(element, { readout, onAttackReveal } = {}) {
+export function createDiceTray(element, { readout, onAttackReveal, onRollReveal } = {}) {
   const canvas = element.querySelector('canvas');
   const context = canvas.getContext('2d');
   const label = readout.querySelector('[data-dice-label]');
@@ -293,6 +293,7 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
   const narration = element.querySelector('[data-dice-narration]');
   const motion = matchMedia('(prefers-reduced-motion: reduce)');
   const seen = new Set();
+  const pending = new Set();
   let queue = [];
   let primed = false;
   let active = null;
@@ -359,6 +360,14 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
       scheduleNext();
     }
     revealCheck(active);
+    if (!active.follow) revealResult(active);
+  }
+
+  // An attack check can reveal combat motion before its damage dice settle.
+  // Chronicle results are released only after the final stage.
+  function revealResult(roll) {
+    const id = roll?.entryId;
+    if (id && pending.delete(id)) onRollReveal?.(id);
   }
 
   function revealCheck(roll) {
@@ -423,6 +432,7 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
 
   readout.querySelector('[data-dice-dismiss]').addEventListener('click', () => {
     revealCheck(active);
+    revealResult(active);
     next();
   });
   new ResizeObserver(paint).observe(canvas);
@@ -434,7 +444,12 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
         seen.add(entry.id);
         if (primed) {
           const roll = rollForEntry(entry);
-          if (roll) queue.push(roll);
+          if (roll) {
+            roll.entryId = entry.id;
+            if (roll.follow) roll.follow.entryId = entry.id;
+            pending.add(entry.id);
+            queue.push(roll);
+          }
           else if (entry.dice.attack) queueMicrotask(() => onAttackReveal?.(entry.id));
         }
       }
@@ -442,14 +457,21 @@ export function createDiceTray(element, { readout, onAttackReveal } = {}) {
       while (seen.size > 512) seen.delete(seen.values().next().value);
       primed = true;
       let excess = queue.filter(roll => !roll.attackReveal).length - MAX_PENDING_NON_ATTACKS;
-      if (excess > 0) queue = queue.filter(roll => roll.attackReveal || excess-- <= 0);
+      if (excess > 0) queue = queue.filter(roll => {
+        if (roll.attackReveal || excess-- <= 0) return true;
+        // Overload protection skips these animations; never strand their log results.
+        revealResult(roll);
+        return false;
+      });
       if (!queue.length) return;
       if (!active) next();
       else if (settledAt !== null && !active.follow) scheduleNext();
     },
+    isPending(id) { return pending.has(id); },
     reset() {
       primed = false;
       seen.clear();
+      pending.clear();
       queue.length = 0;
       narration.replaceChildren();
       next();
