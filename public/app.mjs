@@ -808,8 +808,8 @@ function renderInventory(actor) {
   const coins = { ...actor.currencies, gp: actor.gold ?? 0 };
   return `<section class="sheet-section"><h3>Inventory</h3>
     <p class="empty">Coin purse · ${['cp', 'sp', 'ep', 'gp', 'pp'].filter(unit => unit === 'gp' || coins[unit]).map(unit => `${escape(coins[unit])} ${unit}`).join(' · ')}</p>
-    ${counts.size ? [...counts].map(renderItem).join('') : '<p class="empty">Your inventory is empty.</p>'}
-    ${actor.customItems?.length ? `<p class="empty multiline">${escape(actor.customItems.join('\n'))}</p>` : ''}
+    ${counts.size ? [...counts].map(renderItem).join('') : actor.customItems?.length ? '' : '<p class="empty">Your inventory is empty.</p>'}
+    ${actor.customItems?.length ? actor.customItems.map(item => `<div class="sheet-item"><div><strong>${escape(item)}</strong><small>Custom item · manual</small></div></div>`).join('') : ''}
     ${actor.attunements?.length ? `<p class="empty">Attuned · ${escape(actor.attunements.map(id => lookupName('items', id)).join(', '))}</p>` : ''}</section>`;
 }
 
@@ -855,7 +855,7 @@ function renderSpells(actor) {
       return `<div class="sheet-item" data-spell-search="${escape(keywords)}"${keywords.includes(spellQuery.trim().toLowerCase()) ? '' : ' hidden'}><div><strong>${escape(label)}</strong><small>${escape(rule.join(' · '))}</small></div>${prompted ? '' : action(preparedSpell === id ? 'Selected' : 'Cast', 'prepare-spell', { value: id, icon: 'wand' })}</div>`;
     }).join('')}</div>` : '<p class="empty">This character has no available spells.</p>'}
     ${unprepared.length ? `<details><summary>Other known spells (${unprepared.length})</summary><p class="empty">${escape(unprepared.map(id => lookupName('spells', id)).join(', '))}</p></details>` : ''}
-    ${actor.customSpells?.length ? `<details><summary>Custom spells and rituals</summary><p class="empty multiline">${escape(actor.customSpells.join('\n'))}</p></details>` : ''}
+    ${actor.customSpells?.length ? `<details><summary>Custom spells and rituals</summary>${actor.customSpells.map(spell => `<div class="sheet-item"><div><strong>${escape(spell)}</strong><small>Custom spell · DM adjudicates</small></div></div>`).join('')}</details>` : ''}
   </section>`;
 }
 
