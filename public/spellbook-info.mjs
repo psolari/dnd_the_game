@@ -32,7 +32,9 @@ export function spellDetailRows(spell) {
   const referenceDamage = damageFormula(ref.damage);
   const area = spell.area;
   const target = spell.target;
-  const damageDice = spell.damageDice && spell.die ? spell.damageDice+'d'+spell.die+(spell.damageType?' '+spell.damageType:'') : '';
+  const diceCount = spell.custom ? spell.diceCount : spell.damageDice;
+  const flat = spell.custom && spell.modifier ? ` ${signed(spell.modifier)}` : '';
+  const damageDice = diceCount && spell.die ? diceCount+'d'+spell.die+flat+(spell.damageType?' '+spell.damageType:'') : '';
   const healing = spell.healBySlot ? Object.entries(spell.healBySlot).map(([level,dice])=>'Slot '+level+': '+dice).join(', ') : '';
   return [
     ['Level',spell.level === 0 ? 'Cantrip' : spell.level],
@@ -40,7 +42,7 @@ export function spellDetailRows(spell) {
     ['Casting time',spell.castingTime],
     ['Range',spell.rangeLabel ?? (spell.range != null ? spell.range+' ft' : '')],
     ['Target',title(target)],
-    ['Area',area ? [title(area.type),area.size!=null?area.size+' ft':'',area.width!=null?area.width+' ft wide':''].filter(Boolean).join(' · ') : '—'],
+    ['Area',area ? [title(area.type),area.size!=null?area.size+(spell.custom && area.type === 'sphere' ? ' ft radius' : ' ft'):'',area.width!=null?area.width+' ft wide':''].filter(Boolean).join(' · ') : '—'],
     ['Components',(spell.components ?? []).join(', ')],
     ['Materials',ref.material ?? spell.material],
     ['Duration',spell.duration],
@@ -48,12 +50,14 @@ export function spellDetailRows(spell) {
     ['Ritual',spell.ritual ? 'Yes' : 'No'],
     ['Attack',title(spell.attackMode)],
     ['Saving throw',ref.save?.ability ?? (spell.save ? title(spell.save) : '')],
+    ['Save DC',spell.fixedDc],
     ['Successful save',ref.save?.success ?? spell.saveSuccess],
     ['Damage',referenceDamage || damage || (spell.type !== 'heal' ? damageDice : '')],
     ['Healing',healing || (spell.type === 'heal' ? damageDice : '')],
+    ['Extra dice per slot level',spell.upcastDice || undefined],
     ['Animation',spell.animation ? title(spell.animation) : ''],
     ['Classes',(spell.classes ?? []).map(title).join(', ')],
-    ['Game resolution',spell.type === 'manual' ? 'DM adjudicates' : spell.type ? title(spell.type) : 'See effect'],
+    ['Game resolution',spell.type === 'manual' ? 'DM adjudicates' : spell.type === 'area-save' ? 'Area saving throws' : spell.type ? title(spell.type) : 'See effect'],
   ].filter(([,value])=>value !== undefined && value !== null && value !== '');
 }
 export function spellDetailsMarkup(spell) {

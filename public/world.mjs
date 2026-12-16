@@ -3,7 +3,7 @@ import { advancePose, createPose, displayedPose, sleepingPose, SLEEP_TRANSITION_
 import { createCombatTimeline, tileCenter } from './world-combat.mjs';
 import { createManoeuvreTimeline, drawManoeuvreCues, isRecentManoeuvre, MANOEUVRE_CONTACT, poseGrapples } from './world-manoeuvres.mjs';
 import { bakeLighting, describeRooms, makeRoofs, roofView, ROOM_CEILING_HEIGHT } from './world-lighting.mjs';
-import { drawCombatEffect } from './world-effects.mjs';
+import { customSpellAreaColor, drawCombatEffect } from './world-effects.mjs';
 import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
@@ -1485,10 +1485,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         const along = tile => (tile.x - event.from.x) * event.bearing.x + (tile.y - event.from.y) * event.bearing.y;
         const last = event.cells.filter(tile => !obscured(tile)).reduce((far, tile) => !far || along(tile) > along(far) ? tile : far, null);
         if (last) target = atTile(last);
+      }
+      if (event.cells?.length && (event.bearing || event.customSpell)) {
         const strength = reducedMotion.matches ? .43 : Math.max(0, 1 - (elapsed - impactAt) / 425);
         if (elapsed >= impactAt && strength > 0) {
           const palette = { fire: [1, .49, .24], cold: [.5, .85, 1], thunder: [.78, .58, 1], lightning: [.66, .77, 1] };
-          const tint = [...(palette[event.damageType] ?? [.76, .63, 1]), strength * .55];
+          const color = event.customSpell ? customSpellAreaColor(event) : palette[event.damageType] ?? [.76, .63, 1];
+          const tint = [...color, strength * .55];
           for (const tile of event.cells) if (!obscured(tile)) markTile(effects, tile, tint);
         }
       }

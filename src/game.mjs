@@ -1203,7 +1203,7 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
 function prepareAreaCast(state, session, data) {
   const actor = controlled(state, session, data.actorId);
   liveActor(actor);
-  const spell = catalogEntry('spells', data.spellId);
+  const spell = rules.spellFor(actor, data.spellId);
   requireGame(isAreaSpell(spell), 'Choose a supported area spell.', 404);
   const map = findMap(state, actor.mapId);
   requireGame(data.mapId === undefined || data.mapId === map.id, 'Choose a point on the caster’s map.', 409);
@@ -1212,8 +1212,9 @@ function prepareAreaCast(state, session, data) {
     requireGame(!map.travel, 'Persistent areas require a static scene.', 409);
     requireGame((state.spellAreas?.length ?? 0) < MAX_SPELL_AREAS, 'End an existing spell area before placing another.', 409);
   }
-  const combat = turnFor(state, actor, 'action');
-  requireGame(!combat?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
+  const resource = spell.castingTime?.toLowerCase().includes('bonus action') ? 'bonus' : 'action';
+  const combat = turnFor(state, actor, resource);
+  requireGame(resource === 'bonus' || !combat?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
   requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
   const field = session.role !== 'dm' && sceneVision(map).enabled ? visibleTo(state, map, actor) : null;
   let prepared;
@@ -1223,7 +1224,10 @@ function prepareAreaCast(state, session, data) {
     throw new GameError(error.message, 409);
   }
   const point = coordinates(map, data.point?.x, data.point?.y);
-  const context = { actor, spell, map, combat, prepared, field, point };
+  const context = { actor, spell, map, combat, resource, prepared, field, point };
+  if (spell.custom && !spell.area.direction && field && !field.canSee(point)) {
+    return { ...context, reason: 'Choose a tile the caster can see.' };
+  }
   if (spell.type === 'dispel-area') return { ...context, ...planAreaDispel(state, context) };
   const webPlacement = { placement: data.webPlacement, height: data.webHeight };
   const plan = spell.id === 'web' ? planWeb(map, actor, spell, point, webPlacement) : planSpellArea(map, actor, spell, point);
@@ -1297,11 +1301,11 @@ function castAreaSpell(state, session, data, actor, spell) {
   const persistent = spell.type === 'persistent-area';
   const dispel = spell.type === 'dispel-area';
   requireGame(!(persistent || dispel) || data.targetOverrides === undefined, 'Choose the spell area on the map.');
-  const legacy = !persistent && !dispel && !data.point && data.targetId && !spell.area.direction;
+  const legacy = !spell.custom && !persistent && !dispel && !data.point && data.targetId && !spell.area.direction;
   const target = legacy ? targetFor(state, session, actor, data.targetId) : null;
   const plan = prepareAreaCast(state, session, target ? { ...data, point: target } : data);
   requireGame(!plan.reason, plan.reason, 409);
-  const { map, combat, prepared, field, shape } = plan;
+  const { map, combat, resource, prepared, field, shape } = plan;
   const choice = dispel ? plan.choices.find(option => option.id === data.areaId) : undefined;
   requireGame(!dispel || choice, 'Choose a spell area to dispel.', 409);
   const cells = dispel ? [choice.cell] : plan.tiles();
@@ -1327,12 +1331,12 @@ function castAreaSpell(state, session, data, actor, spell) {
       if (known.has(other.id)) confirmAttack(session, actor, other, data);
     }
   } else requireGame(data.confirmArea === true, 'Preview and confirm the spell before casting.', 409);
-  if (data.previewRevision !== undefined) {
+  if (spell.custom || data.previewRevision !== undefined) {
     requireGame(data.previewRevision === state.revision, 'The map changed. Review the updated spell area before casting.', 409);
   }
 
   rules.spendPreparedSlot(actor, prepared);
-  spend(combat, 'action');
+  spend(combat, resource);
   if (combat && spell.level > 0) combat.spellSlotSpent = true;
   revealVerbalSpell(actor, spell);
   const strike = {
@@ -1348,7 +1352,7 @@ function castAreaSpell(state, session, data, actor, spell) {
 }
 
 function finishAreaCast(state,combat,strike){
-  const actor=findActor(state,strike.actorId),map=findMap(state,actor.mapId),spell=catalogEntry('spells',strike.spellId);
+  const actor=findActor(state,strike.actorId),map=findMap(state,actor.mapId),spell=rules.spellFor(actor,strike.spellId);
   const {prepared,shape}=strike;
   if (spell.type === 'dispel-area') {
     const area = spellAreasFor(state, map).find(area => area.id === strike.areaId);
@@ -1395,8 +1399,9 @@ function finishAreaCast(state,combat,strike){
   const animation = {
     ...animationLocation('spell', actor, actor),
     targetId: undefined,
-    to: spell.area.direction ? shape.origin : shape.origin,
+    to: shape.origin,
     bearing: shape.direction, cells: strike.cells, spellId: spell.id, school: spell.school,
+    ...(spell.custom ? { customSpell: true, effectFamily: spell.animation } : {}),
     spellType: spell.type, area: spell.area, mode: spell.area.direction ? 'melee' : 'ranged', damageType,
     targets: outcomes.map(({ creature, damage }) => ({
       id: creature.id, ...actorPosition(creature), size: creature.size, hit: damage > 0, defeated: defeatedBy(creature, damage),
@@ -1406,6 +1411,10 @@ function finishAreaCast(state,combat,strike){
     diceGroups.map(group => ({ ...group, label: `${creature.name} · ${group.label}${coverCaption(cover, 'DEX save')}`, actorId: id })));
   const dice = diceEvent(`${actor.name} · ${spell.name}`, { diceGroups: [...result.damageDiceGroups, ...savingDice] });
   const entry = tell(state, result.text, 'magic', null, dice, animation);
+  if (spell.custom) {
+    entry.audience = viewers.filter(({ other, sight }) => actorVisible(state, map, other, actor, sight, stealth)
+      && (!sight || sight.canSee(shape.origin))).map(({ other }) => other.id);
+  }
   entry.areaResults = outcomes.map(({ id, passed, damage, seenBy }) => ({ id, passed, damage, seenBy }));
   for (const { creature, damage, passed } of outcomes) {
     const previous = state.log.at(-1);
@@ -1419,6 +1428,7 @@ function finishAreaCast(state,combat,strike){
       if (creature.hidden) followup.dmOnly = true;
     }
   }
+  if (spell.concentration) beginConcentration(state, actor, spell.name);
   offerRebuke(state,combat,actor,outcomes);
 }
 
@@ -4170,7 +4180,7 @@ function performAction(state, session, data) {
     if (entry.kind !== 'chat' && !entry.playerPrivateRoll && !['roll', 'answerRollRequest', 'revealSecretRoll', 'revealRequestedRoll', 'rerollInspiration', 'decideRequestedRoll'].includes(data.type)) {
       entry.mapId ??= entry.animation?.mapId ?? reactionMapId ?? actor?.mapId ?? data.mapId;
     }
-    if (!participants.length) continue;
+    if (!participants.length || entry.audience) continue;
     const subjects = state.actors.filter(actor => participants.includes(actor.id));
     const map = state.maps.find(map => map.id === (entry.animation?.mapId ?? subjects[0]?.mapId));
     if (!map) continue;
