@@ -89,7 +89,7 @@ function prepareSight(map, actors) {
 }
 
 // Stealth uses physical lighting even when the DM shows the full board.
-export function creaturePerception(map, actors) {
+export function creaturePerception(map, actors, lightlyObscured = () => false) {
   const { light, ambient, obstacles, revealing, sources } = prepareSight(map, actors);
   const airspace = describeAirspace(map);
   return {
@@ -116,8 +116,12 @@ export function creaturePerception(map, actors) {
           if (distance < reach && trace(map, obstacles, from, target, airspace)) reach = distance;
         }
         if (!Number.isFinite(reach)) continue;
-        if ((sight.blindsight > 0 && reach <= sight.blindsight) || (!sight.blinded && sight.truesight > 0 && reach <= sight.truesight)) {
-          return SIGHT.bright;
+        if (sight.blindsight > 0 && reach <= sight.blindsight) return SIGHT.bright;
+        const obscured = lightlyObscured(target);
+        if (!sight.blinded && sight.truesight > 0 && reach <= sight.truesight) {
+          best = Math.max(best, obscured ? SIGHT.dim : SIGHT.bright);
+          if (best === SIGHT.bright) break;
+          continue;
         }
         if (sight.blinded) continue;
         const at = index(map, tile.x, tile.y);
@@ -135,7 +139,8 @@ export function creaturePerception(map, actors) {
         }
         if (actor.conditions?.includes('invisible') && !exposed) continue;
         const darkvision = sight.darkvision > 0 && reach <= sight.darkvision;
-        const quality = darkvision ? (illumination ? SIGHT.bright : SIGHT.dim) : illumination;
+        const lit = darkvision ? (illumination ? SIGHT.bright : SIGHT.dim) : illumination;
+        const quality = obscured ? Math.min(lit, SIGHT.dim) : lit;
         best = Math.max(best, quality);
         if (best === SIGHT.bright) break;
       }

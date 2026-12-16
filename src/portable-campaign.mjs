@@ -63,11 +63,20 @@ export function validatePortableState(s,tiles,check){
   const areas = new Set();
   for (const area of s.spellAreas ?? []) {
     const map = maps.get(area?.mapId);
+    const web = area?.spellId === 'web';
     check(obj(area) && id(area.id) && !areas.has(area.id) && map && !map.travel && id(area.sourceId)
-      && area.spellId === 'grease' && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= 10
-      && Number.isFinite(area.saveDc) && arr(area.cells, 4) && area.cells.length > 0
-      && area.cells.every(cell => point(map, cell) && Number.isInteger(cell.elevation)), 'Invalid spell area.');
+      && (web ? id(area.concentrationId) : area.spellId === 'grease')
+      && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= (web ? 600 : 10)
+      && (area.slot === undefined || Number.isInteger(area.slot) && area.slot >= (web ? 2 : 1) && area.slot <= 9)
+      && Number.isFinite(area.saveDc) && arr(area.cells, web ? 64 : 4) && area.cells.length > 0
+      && (area.checked === undefined || arr(area.checked, 240) && area.checked.every(id) && id(area.turnId))
+      && area.cells.every(cell => point(map, cell) && Number.isInteger(cell.elevation)
+        && (cell.fire === undefined || web && obj(cell.fire) && (cell.fire.anchorId === null || id(cell.fire.anchorId)))), 'Invalid spell area.');
     areas.add(area.id);
+  }
+  for (const effect of s.timedConditions ?? []) {
+    check(!effect?.spellAreaId || (areas.has(effect.spellAreaId) && effect.condition === 'restrained'
+      && effect.duration === 'manual' && seen.has(effect.targetId)), 'Invalid spell restraint.');
   }
   const tracks=new Set();
   for(const t of s.musicLibrary??[]){

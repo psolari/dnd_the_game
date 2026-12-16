@@ -53,7 +53,10 @@ export function canFlyStep(map, from, to, { occupied, airspace = describeAirspac
     && spaceTiles(destination).every(({ x, y }) => elevationAt(map, x, y) === level);
 }
 
-export function findFlightPath(map, from, to, { occupied, airspace = describeAirspace(map), size = from.size } = {}) {
+export const difficultFlightTile = (map, point, size, difficult) =>
+  Boolean(difficult?.size && spaceTiles({ ...point, size }).some(tile => difficult.has(tile.y * map.width + tile.x)));
+
+export function findFlightPath(map, from, to, { occupied, airspace = describeAirspace(map), size = from.size, difficult } = {}) {
   if (!isAirborne(from)) return [];
   const goal = { x: to.x, y: to.y, altitude: from.altitude, size };
   if (!airspace.canHover(goal) || occupied?.(goal) || (from.x === to.x && from.y === to.y)) return [];
@@ -61,25 +64,32 @@ export function findFlightPath(map, from, to, { occupied, airspace = describeAir
   const first = terrain(from);
   const last = terrain(goal);
   const previous = new Map([[first, null]]);
-  const frontier = [from];
-  for (let index = 0; index < frontier.length; index++) {
-    const point = frontier[index];
+  const costs = new Map([[first, 0]]);
+  const frontier = [{ ...from, cost: 0 }];
+  while (frontier.length) {
+    let index = 0;
+    for (let i = 1; i < frontier.length; i++) if (frontier[i].cost < frontier[index].cost) index = i;
+    const [point] = frontier.splice(index, 1);
+    const current = terrain(point);
+    if (point.cost !== costs.get(current)) continue;
+    if (current === last) {
+      const path = [];
+      for (let step = last; step !== first; step = previous.get(step)) {
+        path.push({ x: step % map.width, y: Math.floor(step / map.width), altitude: goal.altitude });
+      }
+      return path.reverse();
+    }
     for (const [dx, dy] of neighbors) {
       const neighbor = { x: point.x + dx, y: point.y + dy, altitude: goal.altitude };
       const key = terrain(neighbor);
-      if (previous.has(key) || !canFlyStep(map, point, neighbor, { occupied, airspace, size })) continue;
-      previous.set(key, terrain(point));
-      if (key === last) {
-        const path = [];
-        for (let step = last; step !== first; step = previous.get(step)) {
-          path.push({ x: step % map.width, y: Math.floor(step / map.width), altitude: goal.altitude });
-        }
-        return path.reverse();
-      }
-      frontier.push(neighbor);
+      const cost = point.cost + flightMovementCost(difficultFlightTile(map, neighbor, size, difficult));
+      if (cost >= (costs.get(key) ?? Infinity) || !canFlyStep(map, point, neighbor, { occupied, airspace, size })) continue;
+      previous.set(key, current);
+      costs.set(key, cost);
+      frontier.push({ ...neighbor, cost });
     }
   }
   return [];
 }
 
-export const flightMovementCost = () => FLIGHT_STEP_FEET;
+export const flightMovementCost = difficult => FLIGHT_STEP_FEET * (difficult ? 2 : 1);

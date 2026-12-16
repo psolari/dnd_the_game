@@ -1,80 +1,164 @@
 import { randomUUID } from 'node:crypto';
 import { gridWidth } from '../public/creature-size.mjs';
-import { isAirborne } from '../public/flight.mjs';
+import { isAirborne, actorLevel } from '../public/flight.mjs';
 import { elevationAt } from '../public/map-geometry.mjs';
 import { hasSpellSurface } from '../public/spell-area.mjs';
+import { removeEffect } from './dm-effects.mjs';
+import { spellCellPosition } from './web-area.mjs';
+import { encounterAt } from './encounters.mjs';
 
 const onSurface = (map, cell) => hasSpellSurface(map, cell.x, cell.y) && elevationAt(map, cell.x, cell.y) === cell.elevation;
+const openCell = (map, cell, area) => area.spellId === 'web' && cell.elevation > elevationAt(map, cell.x, cell.y)
+  ? Boolean(map.tiles[cell.y]?.[cell.x] && !['wall', 'tree', 'void', 'unseen'].includes(map.tiles[cell.y][cell.x]))
+  : onSurface(map, cell);
+const concentrationConditions = ['incapacitated', 'stunned', 'paralyzed', 'petrified', 'unconscious'];
 export const MAX_SPELL_AREAS = 128;
 
-export function addSpellArea(state, map, source, spell, cells, saveDc) {
+export function endConcentration(state, actor) {
+  const id = actor.concentrationId;
+  delete actor.concentration;
+  delete actor.concentrationId;
+  if (!id) return;
+  for (const area of state.spellAreas ?? []) {
+    if (area.sourceId === actor.id && area.concentrationId === id) removeSpellArea(state, area);
+  }
+}
+
+export function beginConcentration(state, actor, name) {
+  endConcentration(state, actor);
+  actor.concentration = name;
+  return actor.concentrationId = randomUUID();
+}
+
+export function addSpellArea(state, map, source, spell, cells, prepared, collapse) {
   const area = {
-    id: randomUUID(), mapId: map.id, sourceId: source.id, spellId: spell.id, saveDc,
-    remaining: spell.durationRounds,
-    cells: cells.map(cell => ({ ...cell, elevation: elevationAt(map, cell.x, cell.y) })),
+    id: randomUUID(), mapId: map.id, sourceId: source.id, spellId: spell.id,
+    saveDc: prepared.saveDc, slot: prepared.slot,
+    remaining: collapse ? 1 : spell.durationRounds,
+    cells: cells.map(cell => ({ ...cell, elevation: cell.elevation ?? elevationAt(map, cell.x, cell.y) })),
   };
+  if (spell.concentration) area.concentrationId = beginConcentration(state, source, spell.name);
   (state.spellAreas ??= []).push(area);
   return area;
 }
 
+function activeArea(state, area) {
+  if (area.remaining <= 0) return false;
+  if (!area.concentrationId) return true;
+  const source = state.actors.find(actor => actor.id === area.sourceId);
+  return source?.hp > 0 && source.concentration && source.concentrationId === area.concentrationId
+    && !source.conditions?.some(condition => concentrationConditions.includes(condition));
+}
+
+export function removeSpellArea(state, area) {
+  state.spellAreas = state.spellAreas.filter(other => other !== area);
+  for (const effect of state.timedConditions ?? []) if (effect.spellAreaId === area.id) removeEffect(state, effect.id);
+  const source = state.actors.find(actor => actor.id === area.sourceId)
+    ?? state.outOfPlay?.find(actor => actor.id === area.sourceId)
+    ?? Object.values(state.playerAccounts ?? {}).flatMap(account => account.inactiveCharacters ?? [])
+      .find(actor => actor.id === area.sourceId);
+  if (area.concentrationId && source?.concentrationId === area.concentrationId
+    && !state.spellAreas.some(other => other.sourceId === source.id && other.concentrationId === area.concentrationId)) {
+    delete source.concentration;
+    delete source.concentrationId;
+  }
+}
+
 export function spellAreasFor(state, map) {
-  return (state.spellAreas ?? []).filter(area => area.mapId === map.id && area.remaining > 0);
+  return (state.spellAreas ?? []).filter(area => area.mapId === map.id && activeArea(state, area));
 }
 
 export function projectSpellAreas(state, maps, { full, canSee }) {
   const projection = [];
   for (const map of maps) {
     for (const area of spellAreasFor(state, map)) {
-      const cells = area.cells.filter(cell => onSurface(map, cell) && (full || canSee(cell)));
+      const cells = area.cells.filter(cell => openCell(map, cell, area) && (full || canSee(spellCellPosition(map, cell))));
       if (!cells.length) continue;
       const { id, mapId, spellId, remaining, sourceId, saveDc } = area;
-      projection.push({ id, mapId, spellId, cells,
+      projection.push({ id, mapId, spellId, cells: cells.map(({ fire, ...cell }) => fire ? { ...cell, burning: true } : cell),
         ...(full ? { remaining, sourceId, saveDc } : {}) });
     }
   }
   return projection;
 }
 
-export function difficultSpellTiles(state, map, canSee) {
+export function difficultSpellTiles(state, map, canSee, altitude) {
   const difficulty = new Set();
   for (const area of spellAreasFor(state, map)) {
-    if (area.spellId !== 'grease') continue;
     for (const cell of area.cells) {
-      if (onSurface(map, cell) && (!canSee || canSee(cell))) difficulty.add(cell.y * map.width + cell.x);
+      const level = altitude ?? elevationAt(map, cell.x, cell.y);
+      if (cell.elevation === level && openCell(map, cell, area) && (!canSee || canSee(spellCellPosition(map, cell)))) {
+        difficulty.add(cell.y * map.width + cell.x);
+      }
     }
   }
   return difficulty;
 }
 
-function atArea(map, position, area) {
-  if (isAirborne(position)) return false;
+export function atSpellArea(map, position, area) {
+  if (isAirborne(position) && area.spellId === 'grease') return false;
   const span = gridWidth(position);
   return area.cells.some(cell => cell.x >= position.x && cell.x < position.x + span
-    && cell.y >= position.y && cell.y < position.y + span && onSurface(map, cell));
+    && cell.y >= position.y && cell.y < position.y + span && openCell(map, cell, area)
+    && cell.elevation === actorLevel(map, { ...cell, altitude: position.altitude }));
 }
 
 export function greaseAt(state, map, actor, { from, only } = {}) {
   const areas = only ? [only] : spellAreasFor(state, map);
-  return areas.filter(area => area.spellId === 'grease' && atArea(map, actor, area)
-    && (!from || !atArea(map, { ...from, size: actor.size }, area)))
+  return areas.filter(area => area.spellId === 'grease' && atSpellArea(map, actor, area)
+    && (!from || !atSpellArea(map, { ...from, size: actor.size }, area)))
     .sort((a, b) => b.saveDc - a.saveDc)[0];
 }
 
 export function tickSpellAreas(state, mapId, applies) {
-  if (!state.spellAreas) return;
-  state.spellAreas = state.spellAreas.filter(area => {
-    if (area.mapId === mapId && applies(area)) area.remaining--;
-    return area.remaining > 0;
-  });
+  for (const area of state.spellAreas ?? []) {
+    if (area.mapId === mapId && applies(area) && --area.remaining <= 0) removeSpellArea(state, area);
+  }
+}
+
+export function igniteWeb(state, map, touches) {
+  const anchorId = encounterAt(state, map.id)?.activeId ?? null;
+  let ignited = false;
+  for (const area of spellAreasFor(state, map)) {
+    if (area.spellId !== 'web') continue;
+    for (const cell of area.cells) {
+      if (cell.fire || !touches(cell, area)) continue;
+      cell.fire = { anchorId };
+      ignited = true;
+    }
+  }
+  return ignited;
+}
+
+export function advanceWebFire(state, map, expires, onlyId) {
+  for (const area of spellAreasFor(state, map)) {
+    if (area.spellId !== 'web' || (onlyId && area.id !== onlyId)) continue;
+    area.cells = area.cells.filter(cell => !cell.fire || !expires(cell.fire));
+    if (!area.cells.length) removeSpellArea(state, area);
+  }
+}
+
+export function releaseExitedWebs(state, map, actor) {
+  const areas = spellAreasFor(state, map);
+  for (const effect of state.timedConditions ?? []) {
+    if (effect.targetId !== actor.id || !effect.spellAreaId) continue;
+    if (!areas.some(area => area.id === effect.spellAreaId && atSpellArea(map, actor, area))) removeEffect(state, effect.id);
+  }
 }
 
 export function cleanSpellAreas(state) {
   if (!state.spellAreas?.length) return;
   const maps = new Map(state.maps.map(map => [map.id, map]));
-  state.spellAreas = state.spellAreas.filter(area => {
+  for (const area of state.spellAreas) {
     const map = maps.get(area.mapId);
-    if (!map) return false;
-    area.cells = area.cells.filter(cell => onSurface(map, cell));
-    return area.cells.length > 0 && area.remaining > 0;
-  });
+    if (map) area.cells = area.cells.filter(cell => openCell(map, cell, area));
+    if (!map || !area.cells.length || !activeArea(state, area)) removeSpellArea(state, area);
+  }
+  const areas = new Map(state.spellAreas.map(area => [area.id, area]));
+  for (const effect of state.timedConditions ?? []) {
+    if (!effect.spellAreaId) continue;
+    const area = areas.get(effect.spellAreaId);
+    const target = state.actors.find(actor => actor.id === effect.targetId);
+    if (!area || target?.mapId !== area.mapId || !atSpellArea(maps.get(area.mapId), target, area)) removeEffect(state, effect.id);
+  }
 }

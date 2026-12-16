@@ -334,7 +334,8 @@ const server = createServer(async (request, response) => {
       const query = url.searchParams;
       const point = { x: Number(query.get('x') ?? NaN), y: Number(query.get('y') ?? NaN) };
       sendJson(response, 200, previewAreaSpell(campaign, session, { actorId: query.get('actorId'), spellId: query.get('spellId'),
-        mapId: query.get('mapId') ?? undefined, slotLevel: query.get('slotLevel'), point }));
+        mapId: query.get('mapId') ?? undefined, slotLevel: query.get('slotLevel'), webPlacement: query.get('webPlacement') ?? undefined,
+        webHeight: query.has('webHeight') ? Number(query.get('webHeight')) : undefined, point }));
       return;
     }
     if (request.method === 'GET' && pathname === '/api/attack-cover') {

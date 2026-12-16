@@ -421,7 +421,15 @@ The game checks tile centers on the 5-foot grid, including every occupied square
 
 Prepare **Grease** from **Spells**, choose the northwest tile of its 10-foot square on a static map, then confirm the preview. The slick tiles remain visible on the board and count as difficult terrain. Grounded creatures roll Dexterity saves when the grease appears under them, when they enter it, and when they end a combat turn in it. A failed save applies Prone. Movement previews include the terrain cost. If a creature falls mid-route, its remaining movement uses the crawling cost.
 
-Grease lasts one minute and uses no concentration. During combat it counts down ten rounds from the caster’s initiative. If the caster is out of the encounter, it counts down at round boundaries. In free roam, the DM can use **DM Screen → Session → Active spell areas** to advance an effect one round as story time passes or end it immediately. The DM can also end it during combat. Active areas survive reloads and reconnects. **Web**, **Darkness**, **Fog Cloud**, **Wall of Fire**, **Spirit Guardians**, and scenery effects still use DM adjudication.
+Grease lasts one minute and uses no concentration. During combat it counts down ten rounds from the caster’s initiative. If the caster is out of the encounter, it counts down at round boundaries. In free roam, the DM can use **DM Screen → Session → Active spell areas** to advance an effect one round as story time passes or end it immediately. The DM can also end it during combat. Active areas survive reloads and reconnects.
+
+### Web and Dispel Magic
+
+Choose **Web** in **Spells**, select a floor, wall or ceiling layer or a suspended cube, and click the northwest tile of the footprint. For a cube, set its base height in 5-foot steps. The preview shows the reachable cells. Tablebound checks for supports on opposite faces of a suspended cube. An unsupported cube collapses at the start of the caster’s next turn.
+
+Web is difficult terrain and lightly obscures sight-based detection. A creature saves against Web when it starts its turn inside or enters for the first time on a turn. On a failed Dexterity save, it can spend an action on **Escape Web · Athletics** in its character panel. Leaving the Web or ending the spell releases its restraint, while independent conditions stay in place. Fire spells can ignite Web. For other sources of fire, use **Ignite selected cell** under **DM Screen → Session → Active spell areas**. A burning cell deals 2d4 fire damage to a creature that starts its turn there and burns away after a round.
+
+Web uses concentration for up to one hour. The caster can choose **End concentration** on their sheet, or the DM can end the area from the DM Screen. In free roam, advance effects as story time passes. To use **Dispel Magic**, click a visible cell of an ongoing spell area, choose the area, and confirm. The game uses the original casting slot to determine whether Dispel Magic ends it automatically or requires a spellcasting ability check. The DM adjudicates Dispel Magic on creatures and objects, unusual Web supports, and readied area placement. **Darkness**, **Fog Cloud**, **Wall of Fire**, and **Spirit Guardians** still use DM adjudication.
 
 ## Rules coverage
 
