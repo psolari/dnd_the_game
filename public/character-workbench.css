@@ -357,3 +357,13 @@
 .wb-spell-facts dd { margin:2px 0 0; overflow-wrap:anywhere; }
 .wb-spell-description { line-height:1.55; margin:7px 0; white-space:pre-wrap; }
 #wb-spell-results { max-height:min(480px,55vh); }
+
+/* Rolled ability scores: readable dice results and distinct, assignable rolls. */
+.wb-roll-pool { display:grid; grid-template-columns:repeat(auto-fit,minmax(132px,1fr)); gap:8px; margin:12px 0 6px; }
+.wb-roll-card { background:var(--input,#1c1b17); border-radius:6px; padding:9px; display:grid; gap:7px; }
+.wb-roll-heading { display:flex; justify-content:space-between; align-items:center; color:var(--muted); font-size:12px; }
+.wb-roll-heading strong { color:var(--gold-light); font-size:20px; }
+.wb-roll-dice { display:flex; gap:4px; }
+.wb-roll-die { display:grid; place-items:center; flex:1; aspect-ratio:1; max-width:32px; background:#c7a365; color:#211a10; border-radius:4px; font-weight:700; }
+.wb-roll-die.dropped { color:var(--muted); background:#39362e; text-decoration:line-through; }
+.wb-roll-card small { color:var(--muted); }
