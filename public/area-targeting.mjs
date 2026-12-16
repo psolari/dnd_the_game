@@ -22,7 +22,8 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     const persistent = spell.type === 'persistent-area';
     const dispel = spell.type === 'dispel-area';
     const web = spell.id === 'web';
-    const description = dispel ? 'Target a spell area' : `${size} ft ${web ? webPlacement === 'cube' ? 'cube' : 'layer' : type}${width ? ` · ${width} ft wide` : ''}`;
+    const dimension = spell.custom && type === 'sphere' ? `${size} ft radius` : `${size} ft`;
+    const description = dispel ? 'Target a spell area' : `${dimension} ${web ? webPlacement === 'cube' ? 'cube' : 'layer' : type}${width ? ` · ${width} ft wide` : ''}`;
     const aim = point ? `Column ${point.x + 1}, row ${point.y + 1}`
       : dispel ? 'Click a visible spell area.' : direction ? 'Click a tile to aim.'
         : type === 'square' || web ? 'Choose the northwest tile of the footprint.' : 'Click a tile to place the spell.';

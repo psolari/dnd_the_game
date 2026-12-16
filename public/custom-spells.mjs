@@ -3,8 +3,13 @@ export const customSpellEffects = [
   ['heal', 'Healing'], ['manual', 'DM adjudicates'],
 ];
 export const customSpellTargets = [
-  ['self', 'Self'], ['ally', 'Self or an ally'], ['enemy', 'Another creature'], ['any', 'Any creature'],
+  ['self', 'Self'], ['ally', 'Self or an ally'], ['enemy', 'Another creature'], ['any', 'Any creature'], ['area', 'Map area'],
 ];
+export const customSpellAreaShapes = [
+  ['sphere', 'Sphere'], ['square', 'Ground square'], ['cone', 'Cone'], ['cube', 'Cube from caster'], ['line', 'Line'],
+];
+export const customSpellAreaIsDirectional = type => ['cone', 'cube', 'line'].includes(type);
+export const customSpellAreaSizeLabel = type => ({ sphere: 'Radius', square: 'Side length', cube: 'Side length' })[type] ?? 'Length';
 export const customSpellSchools = ['abjuration', 'conjuration', 'divination', 'enchantment', 'evocation', 'illusion', 'necromancy', 'transmutation'];
 export const customSpellDamageTypes = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
 export const customSpellAnimations = ['auto', 'acid', 'cold', 'fire', 'force', 'heal', 'lightning', 'missiles', 'necrotic', 'poison', 'psychic', 'radiant', 'thunder', 'ward'];
@@ -35,6 +40,19 @@ function prose(value, limit, label) {
   return value.trim();
 }
 
+function dimension(value, max, label) {
+  integer(value, 5, max, label);
+  requireField(value % 5 === 0, `${label} must be a multiple of 5 feet.`);
+  return value;
+}
+
+function normalizeArea(area) {
+  requireField(area && typeof area === 'object' && !Array.isArray(area), 'Choose a spell area.');
+  const type = option(area.type, customSpellAreaShapes.map(([id]) => id), 'area shape');
+  const size = dimension(area.size, 60, customSpellAreaSizeLabel(type));
+  return { type, size, ...(type === 'line' ? { width: dimension(area.width, 30, 'Line width') } : {}) };
+}
+
 export function normalizeCustomSpell(input) {
   requireField(input && typeof input === 'object' && !Array.isArray(input) && isCustomSpellId(input.id), 'Invalid custom spell ID.');
   const { id } = input;
@@ -43,6 +61,8 @@ export function normalizeCustomSpell(input) {
   const level = integer(input.level, 0, 9, 'Spell level');
   const type = option(input.type, customSpellEffects.map(([id]) => id), 'effect');
   const target = option(input.target, customSpellTargets.map(([id]) => id), 'target');
+  const area = target === 'area' ? normalizeArea(input.area) : undefined;
+  requireField(!area || type === 'save', 'Map areas use a saving throw effect.');
   requireField(Array.isArray(input.components) && input.components.length <= 3 && input.components.every(component => ['V', 'S', 'M'].includes(component)),
     'Choose Verbal, Somatic or Material components.');
   requireField(typeof input.concentration === 'boolean', 'Choose whether the spell requires concentration.');
@@ -50,7 +70,8 @@ export function normalizeCustomSpell(input) {
     id, name, level, type, target,
     school: option(input.school, customSpellSchools, 'school'),
     castingTime: option(input.castingTime, ['1 Action', '1 Bonus Action'], 'casting time'),
-    range: target === 'self' ? 0 : integer(input.range, 5, 300, 'Range in feet'),
+    range: target === 'self' || customSpellAreaIsDirectional(area?.type) ? 0 : integer(input.range, 5, 300, 'Range in feet'),
+    ...(area ? { area } : {}),
     components: ['V', 'S', 'M'].filter(component => input.components.includes(component)),
     concentration: input.concentration,
     animation: option(input.animation, customSpellAnimations, 'animation'),
@@ -86,5 +107,12 @@ export function normalizeCustomSpells(input) {
 export function customSpellFor(actor, id) {
   if (!isCustomSpellId(id)) return;
   const definition = actor?.customSpellDefinitions?.find(spell => spell.id === id);
-  if (definition) return { ...definition, custom: true, classes: [], rangeLabel: definition.target === 'self' ? 'Self' : `${definition.range} ft` };
+  if (!definition) return;
+  const direction = customSpellAreaIsDirectional(definition.area?.type);
+  return {
+    ...definition,
+    ...(definition.area ? { type: 'area-save', area: { ...definition.area, direction } } : {}),
+    custom: true, classes: [],
+    rangeLabel: direction || definition.target === 'self' ? 'Self' : `${definition.range} ft`,
+  };
 }

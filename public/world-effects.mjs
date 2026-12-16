@@ -72,6 +72,10 @@ export function combatEffectFamily(event) {
   return idEffects[event.spellId] || (palettes[event.damageType] && event.damageType) || schools[String(event.school).toLowerCase()] || 'force';
 }
 
+export function customSpellAreaColor(event) {
+  return palettes[combatEffectFamily(event)].light;
+}
+
 function seed(value) {
   let number = 2166136261;
   for (const letter of String(value)) number = Math.imul(number ^ letter.charCodeAt(0), 16777619);
@@ -501,7 +505,9 @@ function spellEffect(mesh, frame, source, target, reduced) {
   const travel = phase(elapsed, releaseAt, impactAt);
   const age = phase(elapsed, impactAt, impactAt + 535);
   const seedValue = seed(event.id) * 41;
-  const area = event.area?.size ? Math.min(6, event.area.size / 5) : 0;
+  // Custom areas use the projected footprint for their outline. Keep the
+  // impact at the origin or end of the cast within that tile.
+  const area = event.area?.size && !event.customSpell ? Math.min(6, event.area.size / 5) : 0;
   if (reduced) {
     staticEffect(mesh, target, age, palette, event.hit === false && event.spellType === 'attack', area || 1);
     return;

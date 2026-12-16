@@ -1,7 +1,8 @@
 import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
-  customSpellAnimations, customSpellDamageTypes, customSpellDice, customSpellEffects, customSpellLimit,
+  customSpellAnimations, customSpellAreaIsDirectional, customSpellAreaShapes, customSpellAreaSizeLabel,
+  customSpellDamageTypes, customSpellDice, customSpellEffects, customSpellFor, customSpellLimit,
   customSpellSchools, customSpellTargets, isCustomSpellId, normalizeCustomSpell,
 } from './custom-spells.mjs';
 import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
@@ -569,7 +570,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     for (const spell of spells) {
       if (!levels.has(spell.level)) levels.set(spell.level, []);
       levels.get(spell.level).push(`<div class="wb-spell-entry"><div class="wb-spell"><span>${escape(spell.name)}<small>${escape(trainingLabel(spell.school))}${isCustomSpellId(spell.id) ? ' · Custom' : ''}${spell.ritual ? ' · Ritual' : ''}${spell.concentration ? ' · Concentration' : ''}</small></span>
-        ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>${spellDetailsMarkup(spell)}</div>`);
+        ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>${spellDetailsMarkup(customSpellFor(draft, spell.id) ?? spell)}</div>`);
     }
     return [...levels].map(([level, rows], index) => `<details class="wb-drawer spell-level-drawer"${query || spellGroup !== 'all' || spellLevel !== '' || index === 0 ? ' open' : ''}>
       <summary>${level ? `Level ${level}` : 'Cantrips'}</summary>${rows.join('')}</details>`).join('')
@@ -597,19 +598,24 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }
     const options = values => values.map(value => ({ id: value, name: trainingLabel(String(value)) }));
     const pairs = values => values.map(([id, name]) => ({ id, name }));
-    const picker = (key, label, values) => field(label, `<select data-custom-spell="${key}">${select(values, spell[key])}</select>`);
+    const picker = (key, label, values, value = spell[key]) => field(label, `<select data-custom-spell="${key}">${select(values, value)}</select>`);
     const input = (key, label, max) => field(label, `<input data-custom-spell="${key}" maxlength="${max}" value="${escape(spell[key])}">`);
-    const numberField = (key, label, minimum, maximum, hint = '') => field(label,
-      `<input type="number" data-custom-spell="${key}" min="${minimum}" max="${maximum}" value="${escape(spell[key])}" placeholder="${escape(hint)}">`);
+    const numberField = (key, label, minimum, maximum, hint = '', value = spell[key], step = 1) => field(label,
+      `<input type="number" data-custom-spell="${key}" min="${minimum}" max="${maximum}" step="${step}" value="${escape(value)}" placeholder="${escape(hint)}">`);
     const check = (key, label, checked) => `<label class="wb-toggle"><input type="checkbox" data-custom-spell="${key}"${checked ? ' checked' : ''}><span>${escape(label)}</span></label>`;
     const { type } = spell;
+    const area = spell.target === 'area' ? spell.area : undefined;
+    const directional = customSpellAreaIsDirectional(area?.type);
     return grid(input('name', 'Spell name', 60)
       + picker('level', 'Level', pairs(Array.from({ length: 10 }, (_, level) => [level, level ? `Level ${level}` : 'Cantrip'])))
       + picker('school', 'School', options(customSpellSchools))
       + picker('castingTime', 'Casting time', options(['1 Action', '1 Bonus Action']))
       + picker('target', 'Target', pairs(customSpellTargets))
-      + (spell.target === 'self' ? '' : numberField('range', 'Range (ft)', 5, 300))
-      + picker('type', 'Effect', pairs(customSpellEffects))
+      + (area ? picker('area.type', 'Shape', pairs(customSpellAreaShapes), area.type)
+        + numberField('area.size', `${customSpellAreaSizeLabel(area.type)} (ft)`, 5, 60, '', area.size, 5)
+        + (area.type === 'line' ? numberField('area.width', 'Line width (ft)', 5, 30, '', area.width, 5) : '') : '')
+      + (spell.target === 'self' || directional ? '' : numberField('range', 'Range (ft)', 5, 300))
+      + picker('type', 'Effect', pairs(area ? customSpellEffects.filter(([id]) => id === 'save') : customSpellEffects))
       + (type === 'attack' ? picker('attackMode', 'Attack mode', options(['melee', 'ranged'])) : '')
       + (type === 'save' ? picker('save', 'Saving throw ability', deck('abilities'))
         + numberField('fixedDc', 'Fixed save DC', 1, 40, 'Use caster’s DC')
@@ -645,6 +651,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         target: 'enemy', range: 60, components: ['V', 'S'], concentration: false, animation: 'auto', description: '', material: '',
         diceCount: 1, die: 6, modifier: 0, upcastDice: 0, addModifier: false, damageType: 'force', attackMode: 'ranged',
         save: 'dex', saveSuccess: 'half', fixedDc: null, ...copy(definition) };
+      customSpellDraft.area = { type: 'sphere', size: 15, width: 5, ...customSpellDraft.area };
       if (!customSpellDraft.range) customSpellDraft.range = 60;
     } else if (command === 'custom-spell-cancel') customSpellDraft = null;
     else if (command === 'custom-spell-remove') {
@@ -859,11 +866,15 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (['V', 'S', 'M'].includes(spellKey)) {
         customSpellDraft.components = customSpellDraft.components.filter(component => component !== spellKey);
         if (control.checked) customSpellDraft.components.push(spellKey);
+      } else if (spellKey.startsWith('area.')) {
+        const key = spellKey.slice(5);
+        customSpellDraft.area[key] = control.type === 'number' ? control.valueAsNumber : control.value;
       } else if (control.type === 'checkbox') customSpellDraft[spellKey] = control.checked;
       else if (['level', 'die'].includes(spellKey)) customSpellDraft[spellKey] = Number(control.value);
       else if (control.type === 'number') customSpellDraft[spellKey] = control.value === '' ? null : Number(control.value);
       else customSpellDraft[spellKey] = control.value;
-      if (['type', 'target', 'level', 'M'].includes(spellKey)) {
+      if (spellKey === 'target' && control.value === 'area') customSpellDraft.type = 'save';
+      if (['type', 'target', 'level', 'area.type', 'M'].includes(spellKey)) {
         render(true);
         content.querySelector(`[data-custom-spell="${spellKey}"]`)?.focus({ preventScroll: true });
       }

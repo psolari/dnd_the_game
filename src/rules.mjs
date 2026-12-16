@@ -779,7 +779,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
   if (spell.type === 'area-save') {
     const dc = saveDc;
     const extra = spell.level === 0 ? [5, 11, 17].filter(level => actor.level >= level).length : slot - spell.level;
-    const dice = `${spell.damageDice + extra}d${spell.die}`;
+    const dice = spell.custom ? customSpellRoll(spell, slot, castModifier) : `${spell.damageDice + extra}d${spell.die}`;
     const damageType = spell.damageType ?? 'fire';
     const damageRoll = rollDice(dice, { label: `Damage · ${damageType}`, roller: actor });
     const raw = damageRoll.total;
