@@ -323,3 +323,12 @@
   .workbench-dialog[data-stage='appearance'] #workbench-content { scroll-padding-block-start: 0; }
   .wb-miniature-view, .wb-miniature-tabs { position: static; }
 }
+
+.wb-feat-scroll { overflow-x:auto; }
+.wb-feat-table { border-collapse:collapse; width:100%; font-size:12px; text-align:left; }
+.wb-feat-table th { color:var(--gold-light); font-weight:650; background:var(--raised); }
+.wb-feat-table th,.wb-feat-table td { padding:8px; border-bottom:1px solid var(--edge); vertical-align:middle; }
+.wb-feat-table tbody tr:nth-child(even) { background:var(--input); }
+.wb-feat-table tbody tr:hover { background:var(--raised); }
+.wb-feat-table td:first-child { width:44px; text-align:center; }
+.wb-feat-table td:nth-child(2) { font-weight:650; }
