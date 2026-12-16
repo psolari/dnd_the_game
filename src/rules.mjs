@@ -1,3 +1,4 @@
+import { featCatalog } from './feat-catalog.mjs';
 import { gameplayDie } from './gameplay-dice.mjs';
 import { COVER_BONUSES } from '../public/cover.mjs';
 import { recoverClassFeatures, rageActive, rageAllowed, rageDamage, hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
@@ -124,7 +125,7 @@ export const catalog = {
   backgrounds,
   masteries: srd.masteries,
   conditions: srd.conditions,
-  feats: srd.feats,
+  feats: featCatalog(srd.feats),
   weapons,
   armor,
   items: items.sort((left, right) => left.name.localeCompare(right.name)),
