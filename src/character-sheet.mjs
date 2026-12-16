@@ -1,3 +1,4 @@
+import { parseCustomItem, customItemKey, validItemWeight } from '../public/inventory-weight.mjs';
 import { abilityModifier, catalog, makeCharacter, refreshProgression, standardArray } from './rules.mjs';
 import { pruneCarriedLights } from './scene-objects.mjs';
 import { reconcileHitDice } from './short-rests.mjs';
@@ -229,6 +230,22 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
   actor.skillIds = [...new Set([...(actor.skillIds ?? []), ...(actor.expertiseIds ?? [])])];
   for (const key of ['languages', 'toolProficiencies', 'otherProficiencies', 'customItems', 'customSpells', 'customFeats', 'customFeatures']) {
     if (present(input[key])) actor[key] = labels(input[key], key);
+  }
+  // Replace these bounded records atomically, including removed/reset entries.
+  if (present(input.itemWeightOverrides)) {
+    ensure(plain(input.itemWeightOverrides), 'Enter valid item weight overrides.');
+    const weights = Object.entries(input.itemWeightOverrides);
+    ensure(weights.length <= lookups.items.size && weights.every(([id, weight]) => lookups.items.has(id) && validItemWeight(weight)), 'Choose valid item weights from 0 to 100000 lb.');
+    actor.itemWeightOverrides = Object.fromEntries(weights);
+  }
+  const customNames = new Set((actor.customItems ?? []).map(value => customItemKey(parseCustomItem(value).name)));
+  if (present(input.customItemWeights)) {
+    ensure(plain(input.customItemWeights), 'Enter valid custom item weights.');
+    const weights = Object.entries(input.customItemWeights);
+    ensure(weights.length <= 60 && weights.every(([name, weight]) => customNames.has(name) && validItemWeight(weight)), 'Choose valid weights for custom items from 0 to 100000 lb.');
+    actor.customItemWeights = Object.fromEntries(weights);
+  } else if (present(input.customItems) && actor.customItemWeights) {
+    actor.customItemWeights = Object.fromEntries(Object.entries(actor.customItemWeights).filter(([name]) => customNames.has(name)));
   }
   if (input.featureOverrides === null) delete actor.featureOverrides;
   else if (present(input.featureOverrides)) actor.featureOverrides = labels(input.featureOverrides, 'class features');
