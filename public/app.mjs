@@ -1279,6 +1279,8 @@ function renderMapControls(combatAnimations = []) {
       movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
     mapPings: view?.mapPings,
+    tavernGames: editing || view?.gamePaused ? [] : view?.tavernGames,
+    serverTime: view?.serverTime,
   });
 }
 

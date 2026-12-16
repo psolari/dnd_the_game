@@ -317,14 +317,14 @@ These controls are limited to the implemented gameplay foundations; expanded con
 
 ### Tavern activities
 
-Expand **Tavern activities**. Invite another nearby visible creature within 5 feet outside combat; player characters accept or decline their own invitation and the DM controls NPC participants. Both must consent before an activity begins. One active invitation or activity per character. Participants or the DM can cancel, and an active activity cancels when participants are no longer eligible (separation, combat, travel, incapacitation, removal or visibility loss). No automatic NPC decisions, rewards, wagers, item transfer or stat changes.
+Sit at a table with another visible character outside combat, then choose **Offer a contest** below the board. Select a partner and an activity. The invitation shows the rules before the other participant accepts or declines. The DM can offer a contest while piloting a seated creature and answer offers addressed to NPCs. Use **Invite to rematch** to send a new invitation. Participants or the DM can cancel open activities. Standing up, separating, entering combat, travelling, incapacitation, and loss of visibility can also end an activity.
 
-- Dice match: each participant rolls server-side 2d6 in each of three rounds, revealed after both play; higher total wins the round, draws allowed.
-- Card match: server securely shuffles a 52-card deck and deals three cards to each participant. Choose one private card per round; only after both choose are faces revealed and ranks compared. Player hands are not exposed to other participants or to the DM; DM sees only NPC hands they control. Best score after three rounds wins or draws.
-- Arm wrestling: both consenting participants roll Strength checks; the higher result wins or equal results draw.
-- Drinking contest: each participant needs ale in inventory or an available nearby tankard to join. Both consenting participants roll Constitution checks; the higher result wins or equal results draw. Contest play itself never consumes ale, causes drunkenness or changes HP, resources or stats; normal Drink ale interaction remains separate.
+- **Dice match** runs for three rounds. Each participant rolls 2d6 and both totals appear after both play. The dice settle on a shared tray before the miniatures react.
+- **Card match** deals three private cards per participant from a shuffled deck. Choose a card each round, then watch both cards turn over together and compare ranks. Player hands stay private. The DM can see the hands of NPCs they control.
+- **Arm wrestling** between players resolves one opposed d20 Strength check on acceptance. The miniatures turn toward each other, grip, strain, and release.
+- **Drinking contest** requires ale or a nearby available tankard for both participants. Between players, acceptance rolls one opposed d20 Constitution check. The miniatures raise tankards, drink, and react. **Drink ale** is the separate action for normal ale consumption and drunkenness.
 
-Activities are persisted and private to participants (subject to scene visibility) and DM oversight. Old saves default to no games. Stale/duplicate play is rejected. Recent ended activities are bounded; game state is separate from combat. Specialised character animations are queued as F15; current controls show committed status, rounds and results. Existing class-ability visuals are queued as F14. Both follow F13 in the independent Codex priority queue.
+The server adds each player's relevant ability modifier to the die and shows both rolls and totals. Higher total wins and tied totals draw. When an NPC participates, each participant presses their roll button and the DM rolls for their creature. Tavern contests have no wagers, rewards, or character resource costs. Reduced motion uses steady poses and props. Reconnecting restores the activity for continued play. Old pending player-versus-player Strength or Constitution contests require a fresh invitation.
 
 ### Checkpoints and combat undo
 

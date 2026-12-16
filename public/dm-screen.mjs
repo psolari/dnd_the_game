@@ -1,4 +1,6 @@
-import { privateNotes } from './dm-screen-reference.mjs';
+import { privateNotes, RULES } from './dm-screen-reference.mjs';
+
+const tavernGuide = RULES.find(([title]) => title === 'Tavern activities');
 
 export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'
@@ -141,6 +143,9 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
     }
     body.append(el('p','Pause or resume gameplay for the table. Chat remains available.','empty'));
     body.append(button(view?.gamePaused?'Resume gameplay':'Pause gameplay',async()=>{ if(await run('setGamePause',{paused:!view?.gamePaused}))render(); }));
+    const tavern = el('details', null, 'dm-screen-card');
+    tavern.append(el('summary', tavernGuide[0]), el('p', tavernGuide[1], 'dm-screen-note'));
+    body.append(tavern);
   }
   for (const [id,label] of tabs) {
     const node = button(label,() => { if (tab !== id) { tab = id; render(); } });

@@ -1875,8 +1875,11 @@ function validTavernPair(state,source,target){
   const map=state.maps.find(m=>m.id===source.mapId);
   const sharedTable=map?.objects?.some(o=>['table','round-table','banquet-table'].includes(o.type)&&!o.hidden&&!o.destroyed
     &&propTiles(o).some(tile=>distance(map,source,tile)<=5)&&propTiles(o).some(tile=>distance(map,target,tile)<=5));
-  return Boolean(map&&!map.travel?.startedAt&&!encounterAt(state,map.id)&&source.seatedAt&&target.seatedAt&&!source.lyingDown&&!target.lyingDown&&sharedTable
-    &&(!sceneVision(map).enabled||((source.kind!=='player'||visibleTo(state,map,source).canSee(target))&&(target.kind!=='player'||visibleTo(state,map,target).canSee(source)))));
+  if (!map || map.travel?.startedAt != null || encounterAt(state,map.id) || !source.seatedAt || !target.seatedAt
+    || source.lyingDown || target.lyingDown || !sharedTable) return false;
+  const limited = sceneVision(map).enabled;
+  return [source, target].every((observer, index) => observer.kind !== 'player'
+    || actorVisible(state, map, observer, index ? source : target, limited ? visibleTo(state, map, observer) : null));
 }
 function canRoleplayDrink(state,actor){
   if(actor.inventory?.includes('ale'))return true;
