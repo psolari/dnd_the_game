@@ -37,6 +37,9 @@ The character builder UI branch adds separate feat categories, a dedicated Trait
       - [ ] **UAT12.1.2.3 — Ongoing custom effects.** Add timed conditions, persistent areas and effects on applicable saves or hits. Integrate duration, concentration, dispelling, cleanup and multiplayer visibility.
     - [ ] **UAT12.1.3 — Custom rituals, reaction casting and component costs.** Add ritual casting, reaction triggers/costs, and required, costly and consumed materials. Verify timing, authorization and atomic resource use. Depends on UAT12.1.1.
 
+- [ ] **UAT13 — Codex HIGH PRIORITY: combat movement planning waypoints.** In combat, right-click a valid hovered tile to pin a movement waypoint; continue hovering to preview the route via the pinned tile, with cumulative cost in feet, remaining movement and invalid/unreachable segment feedback. Support multiple ordered waypoints, removal, clear/cancel and confirm-to-move. Reuse authoritative path validation: difficult terrain, diagonals, creature footprint, occupied tiles, doors, elevation, hazards, prone/crawling, movement budget and reaction interruptions. Planning must not move a creature, spend movement or trigger effects until execution. Respect authorization and visibility; clear stale plans on turn/scene/controller changes, revalidate on commit, avoid camera/context conflicts, provide keyboard/touch alternatives and test multiplayer behavior.
+- [ ] **UAT14 — Codex HIGH PRIORITY: toggleable movement-range outline.** Add an XCOM-inspired boundary of reachable combat tiles using the selected controlled creature's remaining movement and actual path costs, including obstacles, difficult terrain, diagonal rules, size and elevation. Offer a clearly labelled on/off control and distinguish any Dash preview from current movement budget. Update on movement, turn changes, conditions and map edits. Avoid revealing hidden obstacles/creatures or unavailable areas beyond the player's permitted knowledge; keep the overlay performant and accessible, and verify it against server movement validation. Coordinate shared path calculation with UAT13; both must be independently usable.
+
 ## 1. Instructions for both development agents
 
 When Paolo says **"implement the next steps"**, read this backlog from the latest remote main. Codex owns E–J; ChatGPT owns A–D. Follow your own ordered queue below; never take the other agent's work unless Paolo explicitly reassigns it. No additional feature briefing should be needed.
@@ -76,6 +79,8 @@ Paolo explicitly authorises ChatGPT to continue all independent A–D work while
 - Continue this mode on subsequent owner instructions until Paolo requests the synchronised gate again. No unattended/background execution is implied. Each active implementation batch remains subject to owner testing and merge.
 
 ### Owner-approved Codex gameplay-first priority (15 December 2026)
+
+**Owner priority addition (16 December 2026):** UAT13 and UAT14 are high-priority Codex combat usability tasks. Prioritise both ahead of ordinary remaining work, after current in-progress work and existing high-priority custom spell work where necessary; respect real dependencies. Do not delay these for cosmetic animation tasks.
 
 **Owner priority override (16 December 2026):** UAT12.1 is a high-priority Codex gameplay task, including its necessary custom spell animation link. Once the character-builder PR and actual prerequisites are merged, take UAT12.1 before other ordinary remaining Codex work; do not interrupt an incompatible in-progress ticket or skip dependencies. This specific priority applies to the custom spell task, not the remaining custom equipment work.
 
