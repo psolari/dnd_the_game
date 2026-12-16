@@ -15,6 +15,9 @@ export const customSpellDamageTypes = ['acid', 'bludgeoning', 'cold', 'fire', 'f
 export const customSpellAnimations = ['auto', 'acid', 'cold', 'fire', 'force', 'heal', 'lightning', 'missiles', 'necrotic', 'poison', 'psychic', 'radiant', 'thunder', 'ward'];
 export const customSpellDice = [4, 6, 8, 10, 12, 20];
 export const customSpellLimit = 32;
+export const customSpellDurationLimit = 600;
+export const customSpellConditions = ['blinded', 'deafened', 'incapacitated', 'invisible', 'paralyzed', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious'];
+export const customSpellSaveAbilities = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 export const customSpellTargetLimit = 8;
 export const hasSelectedTargets = spell => (spell?.targetCount ?? 1) > 1;
 
@@ -55,6 +58,21 @@ function normalizeArea(area) {
   return { type, size, ...(type === 'line' ? { width: dimension(area.width, 30, 'Line width') } : {}) };
 }
 
+function normalizeOngoing(input, target, type) {
+  if (input == null) return;
+  requireField(typeof input === 'object' && !Array.isArray(input), 'Choose an ongoing effect.');
+  const kind = option(input.kind, ['condition', 'zone'], 'ongoing effect');
+  const rounds = integer(input.rounds, 1, customSpellDurationLimit, 'Duration in rounds');
+  const condition = input.condition ? option(input.condition, customSpellConditions, 'condition') : undefined;
+  if (kind === 'zone') {
+    requireField(target === 'area' && type === 'save', 'Persistent areas use a map area.');
+    requireField(typeof input.difficult === 'boolean' && (input.difficult || condition), 'Choose difficult terrain or a condition for the area.');
+    return { kind, rounds, difficult: input.difficult, ...(condition ? { condition } : {}) };
+  }
+  requireField(condition && type !== 'manual', 'Choose an automated effect and a condition.');
+  return { kind, rounds, condition };
+}
+
 export function normalizeCustomSpell(input) {
   requireField(input && typeof input === 'object' && !Array.isArray(input) && isCustomSpellId(input.id), 'Invalid custom spell ID.');
   const { id } = input;
@@ -66,6 +84,8 @@ export function normalizeCustomSpell(input) {
   const targetCount = integer(input.targetCount ?? 1, 1, customSpellTargetLimit, 'Maximum targets');
   requireField(targetCount === 1 || !['self', 'area'].includes(target), 'Choose individual creatures to set a target count.');
   const area = target === 'area' ? normalizeArea(input.area) : undefined;
+  const ongoing = normalizeOngoing(input.ongoing, target, type);
+  const zone = ongoing?.kind === 'zone';
   requireField(!area || type === 'save', 'Map areas use a saving throw effect.');
   requireField(Array.isArray(input.components) && input.components.length <= 3 && input.components.every(component => ['V', 'S', 'M'].includes(component)),
     'Choose Verbal, Somatic or Material components.');
@@ -76,6 +96,7 @@ export function normalizeCustomSpell(input) {
     castingTime: option(input.castingTime, ['1 Action', '1 Bonus Action'], 'casting time'),
     range: target === 'self' || customSpellAreaIsDirectional(area?.type) ? 0 : integer(input.range, 5, 300, 'Range in feet'),
     ...(area ? { area } : {}),
+    ...(ongoing ? { ongoing } : {}),
     ...(targetCount > 1 ? { targetCount } : {}),
     components: ['V', 'S', 'M'].filter(component => input.components.includes(component)),
     concentration: input.concentration,
@@ -84,16 +105,18 @@ export function normalizeCustomSpell(input) {
   };
   if (spell.components.includes('M')) spell.material = prose(input.material ?? '', 180, 'materials');
   if (type === 'attack') spell.attackMode = option(input.attackMode, ['melee', 'ranged'], 'spell attack mode');
-  if (type === 'save') {
-    spell.save = option(input.save, ['str', 'dex', 'con', 'int', 'wis', 'cha'], 'saving throw ability');
-    spell.saveSuccess = option(input.saveSuccess, ['none', 'half'], 'effect on a successful save');
+  if (type === 'save' && (!zone || ongoing.condition)) {
+    spell.save = option(input.save, customSpellSaveAbilities, 'saving throw ability');
+    if (!zone) spell.saveSuccess = option(input.saveSuccess, ['none', 'half'], 'effect on a successful save');
     if (input.fixedDc != null) spell.fixedDc = integer(input.fixedDc, 1, 40, 'Fixed save DC');
   }
-  if (type !== 'manual') {
-    spell.diceCount = integer(input.diceCount, 1, 12, 'Dice count');
+  if (type !== 'manual' && !zone) {
+    const minimum = type === 'save' && ongoing?.kind === 'condition' ? 0 : 1;
+    spell.diceCount = integer(input.diceCount, minimum, 12, 'Dice count');
     spell.die = option(input.die, customSpellDice, 'die size');
     spell.modifier = integer(input.modifier, -20, 40, 'Flat modifier');
-    spell.upcastDice = level > 0 ? integer(input.upcastDice, 0, 4, 'Extra dice per slot level') : 0;
+    spell.upcastDice = level > 0 && spell.diceCount ? integer(input.upcastDice, 0, 4, 'Extra dice per slot level') : 0;
+    if (!spell.diceCount) spell.modifier = 0;
     if (type === 'heal') {
       requireField(typeof input.addModifier === 'boolean', 'Choose whether to add the spellcasting ability modifier.');
       spell.addModifier = input.addModifier;
@@ -117,6 +140,7 @@ export function customSpellFor(actor, id) {
   return {
     ...definition,
     ...(definition.area ? { type: 'area-save', area: { ...definition.area, direction } } : {}),
+    ...(definition.ongoing?.kind === 'zone' ? { type: 'persistent-area', durationRounds: definition.ongoing.rounds } : {}),
     custom: true, classes: [],
     rangeLabel: direction || definition.target === 'self' ? 'Self' : `${definition.range} ft`,
   };

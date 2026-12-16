@@ -106,17 +106,17 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
     if (!spellAreaList || tab !== 'tools' || root.hidden) return;
     const areas = (view.spellAreas ?? []).filter(area => area.mapId === map?.id);
     const inCombat = Boolean(view.encounters?.[map?.id]);
-    const signature = JSON.stringify([areas, inCombat, [...areaBusy]]);
+    const conditions = (view.timedConditions ?? []).filter(row => row.mapId === map?.id && row.duration === 'spell');
+    const signature = JSON.stringify([areas, conditions, inCombat, [...areaBusy]]);
     if (signature === spellAreaSignature) return;
     spellAreaSignature = signature;
     spellAreaList.replaceChildren(el('h3', 'Active spell areas'));
     if (!areas.length) {
       spellAreaList.append(el('p', 'No active spell areas on this scene.', 'empty'));
-      return;
     }
     for (const area of areas) {
       const cell = area.cells[0];
-      const name = { grease: 'Grease', web: 'Web' }[area.spellId] ?? area.spellId;
+      const name = area.name ?? ({ grease: 'Grease', web: 'Web' }[area.spellId] ?? area.spellId);
       const card = el('article', null, 'dm-screen-card');
       const actions = el('div', null, 'button-row');
       const update = async (choice, selectedCell) => {
@@ -137,7 +137,7 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       end.disabled = areaBusy.has(area.id);
       actions.append(advance, end);
       card.append(el('strong', name),
-        el('p', `Tile ${cell.x + 1}, ${cell.y + 1} · ${area.remaining} round${area.remaining === 1 ? '' : 's'} left · DC ${area.saveDc}`, 'empty'), actions);
+        el('p', `Tile ${cell.x + 1}, ${cell.y + 1} · ${area.remaining} round${area.remaining === 1 ? '' : 's'} left${!area.name || area.condition ? ` · DC ${area.saveDc}` : ''}`, 'empty'), actions);
       if (area.spellId === 'web') {
         const choices = area.cells.filter(cell => !cell.burning);
         const label = el('label', 'Web cell', 'field');
@@ -152,6 +152,27 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
         label.append(select);
         card.append(label, ignite);
       }
+      spellAreaList.append(card);
+    }
+    if (conditions.length) spellAreaList.append(el('h3', 'Active custom spell conditions'));
+    for (const effect of conditions) {
+      const card = el('article', null, 'dm-screen-card');
+      const actions = el('div', null, 'button-row');
+      const target = view.actors.find(actor => actor.id === effect.targetId)?.name ?? 'Creature';
+      const update = async (type) => {
+        if (areaBusy.has(effect.id)) return;
+        areaBusy.add(effect.id);
+        renderSpellAreas();
+        try { await run(type, { effectId: effect.id }); }
+        finally { areaBusy.delete(effect.id); renderSpellAreas(); }
+      };
+      const advance = button('Advance one round', () => update('advanceSpellCondition'));
+      const end = button('End effect', () => update('removeTimedCondition'));
+      advance.disabled = inCombat || areaBusy.has(effect.id);
+      end.disabled = areaBusy.has(effect.id);
+      actions.append(advance, end);
+      card.append(el('strong', `${effect.spellEffect.name} · ${target}`),
+        el('p', `${effect.condition} · ${effect.remaining} round${effect.remaining === 1 ? '' : 's'} left`, 'empty'), actions);
       spellAreaList.append(card);
     }
   }

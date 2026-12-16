@@ -710,7 +710,7 @@ export function canCastSpell(actor, spellId) {
 }
 
 function spellDamage(actor, target, spell, slot, { critical = false, multiplier = 1, castModifier = modifierFor(actor, actor.spellAbility) } = {}) {
-  const parts = spell.custom ? [{ type: spell.damageType, dice: customSpellRoll(spell, slot, castModifier) }] : (spell.damage ?? []).map(part => {
+  const parts = spell.custom ? (spell.diceCount ? [{ type: spell.damageType, dice: customSpellRoll(spell, slot, castModifier) }] : []) : (spell.damage ?? []).map(part => {
     const content = valueAtOrBefore(part.byLevel, actor.level)
       ?? valueAtOrBefore(part.bySlot, slot);
     return { type: part.type, dice: spellDice(content, castModifier) };
@@ -781,7 +781,8 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     const extra = spell.level === 0 ? [5, 11, 17].filter(level => actor.level >= level).length : slot - spell.level;
     const dice = spell.custom ? customSpellRoll(spell, slot, castModifier) : `${spell.damageDice + extra}d${spell.die}`;
     const damageType = spell.damageType ?? 'fire';
-    const damageRoll = rollDice(dice, { label: `Damage · ${damageType}`, roller: actor });
+    const rollsDamage = !spell.custom || spell.diceCount > 0;
+    const damageRoll = rollsDamage ? rollDice(dice, { label: `Damage · ${damageType}`, roller: actor }) : { total: 0, diceGroups: [] };
     const raw = damageRoll.total;
     diceGroups.push(...damageRoll.diceGroups);
     const creatures = options.targets ?? [target];
@@ -798,7 +799,7 @@ export function resolveSpell(actor, target, spellId, options = {}) {
       return { targetId: creature.id, damage, passed, save: check?.total ?? null, dc, diceGroups: savingDice,
         cover: check ? cover : undefined };
     });
-    const text = `${heading}. ${spell.area.size}-foot ${spell.area.type}, DC ${dc} ${spell.save.toUpperCase()} save. ${dice} = ${raw} ${damageType} damage before saves.`;
+    const text = `${heading}. ${spell.area.size}-foot ${spell.area.type}, DC ${dc} ${spell.save.toUpperCase()} save.${rollsDamage ? ` ${dice} = ${raw} ${damageType} damage before saves.` : ''}`;
     result = options.targets
       ? { targetResults, damageDiceGroups: damageRoll.diceGroups, text }
       : { damage: targetResults[0]?.damage ?? 0, text };
@@ -849,8 +850,9 @@ export function resolveSpell(actor, target, spellId, options = {}) {
     if (rolled) diceGroups.push(...rolled.diceGroups);
     const saving = roll ? `rolls ${roll.total} on the ${spell.save.toUpperCase()} save against DC ${dc}`
       : `automatically fails the ${spell.save.toUpperCase()} save`;
+    const damageText = spell.custom && !spell.diceCount ? '' : ` ${damage} damage.`;
     result = { damage, save: { passed, dc, total: roll?.total ?? null, cover: roll ? cover : undefined },
-      text: `${heading}. ${target.name} ${saving}. ${damage} damage.` };
+      text: `${heading}. ${target.name} ${saving}.${damageText}` };
   } else if (spellId === 'magic-missile') {
     const darts = slot + 2;
     if (options.absorbMissiles) {

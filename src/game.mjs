@@ -16,7 +16,7 @@ import { duplicateScene, recapHistory, pauseAllows } from './dm-preparation.mjs'
 import { readyView, clearReady, readyValid, cleanReady, consumeReady } from './ready-actions.mjs';
 import { configureLegendary, openLegendaryWindow, spendLegendary, resetLegendary } from './legendary.mjs';
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
-import { addEffect, removeEffect, expireEffects, cleanEffects, hazardDefaults, validateHazard } from './dm-effects.mjs';
+import { addEffect, canTrackSpellCondition, removeEffect, expireEffects, cleanEffects, hazardDefaults, tickSpellConditions, validateHazard } from './dm-effects.mjs';
 import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
 import { triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
 import { levelGain } from '../public/level-up.mjs';
@@ -44,10 +44,10 @@ import { playerAccountForCharacter, playerAccountNamed, revokePlayerBrowsers, pe
 import { musicLibraryView, sceneSoundscapeView, soundscapeActions } from './soundscape.mjs';
 import { soundEmitterActions } from './sound-emitters.mjs';
 import { canBeAffected, planSpellArea } from './spell-area.mjs';
-import { isAreaSpell, spellFootprint } from '../public/spell-area.mjs';
+import { hasSpellSurface, isAreaSpell, spellFootprint } from '../public/spell-area.mjs';
 import {
   addSpellArea, advanceWebFire, atSpellArea, beginConcentration, cleanSpellAreas, difficultSpellTiles, endConcentration,
-  greaseAt, igniteWeb, MAX_SPELL_AREAS, projectSpellAreas, releaseExitedWebs, removeSpellArea, spellAreasFor, tickSpellAreas,
+  greaseAt, igniteWeb, MAX_SPELL_AREAS, projectSpellAreas, releaseExitedSpellAreas, removeSpellArea, spellAreaName, spellAreasFor, tickSpellAreas,
 } from './persistent-spell-areas.mjs';
 import { planWeb, spellCellPosition } from './web-area.mjs';
 import { DEFAULT_WEATHER, isWeatherIntensity, isWeatherType, normalizeWeather } from '../public/weather.mjs';
@@ -389,9 +389,9 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       const visibleIds = new Set(results.map(result => result.id));
       const passed = results.filter(result => result.passed).length;
       const summary = results.length ? `${passed} passed · ${results.length - passed} failed` : 'Area damage';
-      const groups = dice.groups.filter(group => !group.actorId || visibleIds.has(group.actorId));
+      const groups = dice?.groups.filter(group => !group.actorId || visibleIds.has(group.actorId));
       const targets = animation.targets.filter(target => visibleIds.has(target.id) && (target.id === viewerId || positionKnown(target)));
-      return [{ id, text, kind, dice: { ...dice, summary, groups }, animation: { ...animation, targets,
+      return [{ id, text, kind, dice: dice && { ...dice, summary, groups }, animation: { ...animation, targets,
         cells: animation.cells.filter(positionKnown) } }];
     }
     const ownsEscape = animation?.kind === 'manoeuvre' && animation.verb === 'escape' && animation.actorId === viewerId && !privateForViewer;
@@ -441,8 +441,10 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     spellAreas: projectSpellAreas(state, full ? state.maps : scene ? [scene] : [], { full, canSee: positionKnown }),
-    webRestraints: (state.timedConditions ?? []).filter(row => row.spellAreaId && (full || row.targetId === viewerId))
+    webRestraints: (state.timedConditions ?? []).filter(row => row.spellAreaId && !row.spellEffect && (full || row.targetId === viewerId))
       .map(({ spellAreaId, targetId }) => ({ areaId: spellAreaId, actorId: targetId })),
+    spellConditions: (state.timedConditions ?? []).filter(row => row.spellEffect && (full || row.targetId === viewerId))
+      .map(({ targetId, condition, remaining, spellAreaId }) => ({ targetId, condition, remaining: spellAreaId ? null : remaining })),
     mapPings: mapPingView(state, mapPings, now, { full, active, viewer, field }),
     actors: actors.map(({ emote, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
@@ -1390,6 +1392,11 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
   return plan.path.length ? { ...common, status: 'ready', ...plan } : { ...common, status: 'blocked' };
 }
 
+function groundSpellCells(map, tiles) {
+  return tiles.filter(tile => hasSpellSurface(map, tile.x, tile.y))
+    .map(tile => ({ ...tile, elevation: elevationAt(map, tile.x, tile.y) }));
+}
+
 function prepareAreaCast(state, session, data) {
   const actor = controlled(state, session, data.actorId);
   liveActor(actor);
@@ -1436,7 +1443,7 @@ function planAreaDispel(state, { actor, spell, map, field, point }) {
       return (!field || field.canSee(at)) && origins.some(from => distance(map, from, at) <= spell.range
         && hasLineOfSight(map, from, at, { fromSeat: true, airspace, checkRoofs: true }));
     });
-    return cell ? [{ id: area.id, name: catalogEntry('spells', area.spellId).name, level: cell.elevation, cell }] : [];
+    return cell ? [{ id: area.id, name: spellAreaName(area), level: cell.elevation, cell }] : [];
   });
   return { choices, reason: choices.length ? undefined : 'Choose a visible spell area within range.' };
 }
@@ -1456,10 +1463,14 @@ export function previewAreaSpell(state, session, data) {
   const preview = known.map === map ? plan : spell.id === 'web' ? planWeb(known.map, actor, spell, point, plan.webPlacement)
     : planSpellArea(known.map, actor, spell, point);
   const targets = [], blocked = [];
-  const tiles = (preview.tiles?.() ?? []).filter(tile => !field || field.canSee(tile.elevation === undefined ? tile : spellCellPosition(map, tile)));
+  const groundZone = spell.custom && spell.type === 'persistent-area';
+  const planned = preview.tiles?.() ?? [];
+  const tiles = (groundZone ? groundSpellCells(known.map, planned) : planned)
+    .filter(tile => !field || field.canSee(tile.elevation === undefined ? tile : spellCellPosition(map, tile)));
+  if (groundZone && !tiles.length) return { ...common, reason: 'Choose an area with an open ground surface.', tiles, targets };
   for (const other of known.actors) {
     if (spell.type === 'persistent-area') {
-      if (canBeAffected(other) && (spell.id === 'web' ? atSpellArea(map, other, { spellId: 'web', cells: tiles })
+      if (canBeAffected(other) && (spell.id === 'web' || groundZone ? atSpellArea(map, other, { spellId: spell.id, cells: tiles })
         : !isAirborne(other) && spaceTiles(other).some(tile => tiles.some(cell => cell.x === tile.x && cell.y === tile.y)))) {
         targets.push({ id: other.id, name: other.name, friendly: isAlly(actor, other) });
       }
@@ -1498,7 +1509,8 @@ function castAreaSpell(state, session, data, actor, spell) {
   const { map, combat, resource, prepared, field, shape } = plan;
   const choice = dispel ? plan.choices.find(option => option.id === data.areaId) : undefined;
   requireGame(!dispel || choice, 'Choose a spell area to dispel.', 409);
-  const cells = dispel ? [choice.cell] : plan.tiles();
+  const planned = dispel ? [choice.cell] : plan.tiles();
+  const cells = persistent && spell.custom ? groundSpellCells(map, planned) : planned;
   requireGame(!persistent || cells.length > 0, 'Choose an area with an open ground surface.', 409);
   const forced = data.targetOverrides !== undefined;
   let candidates = state.actors;
@@ -1541,25 +1553,46 @@ function castAreaSpell(state, session, data, actor, spell) {
   finishAreaCast(state,combat,strike);
 }
 
+function spellAreaAudience(state, map, caster, point) {
+  const limited = sceneVision(map).enabled;
+  const stealth = stealthScene(state, map);
+  return state.actors.filter(viewer => {
+    if (viewer.kind !== 'player' || viewer.mapId !== map.id) return false;
+    const sight = limited ? visibleTo(state, map, viewer) : null;
+    return actorVisible(state, map, viewer, caster, sight, stealth) && (!sight || sight.canSee(point));
+  }).map(viewer => viewer.id);
+}
+
 function finishAreaCast(state,combat,strike){
   const actor=findActor(state,strike.actorId),map=findMap(state,actor.mapId),spell=rules.spellFor(actor,strike.spellId);
   const {prepared,shape}=strike;
   if (spell.type === 'dispel-area') {
     const area = spellAreasFor(state, map).find(area => area.id === strike.areaId);
     if (!area) return;
-    const original = catalogEntry('spells', area.spellId);
-    const level = area.slot ?? original.level;
+    const level = area.slot ?? catalogEntry('spells', area.spellId)?.level ?? 0;
     const dc = 10 + level;
     const check = level > prepared.slot ? rules.abilityCheck(actor, { ability: prepared.castAbility, dc }) : null;
     const passed = !check || check.total >= dc;
     if (passed) removeSpellArea(state, area);
-    spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'dispels' : 'fails to dispel'} ${original.name}.`,
+    spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'dispels' : 'fails to dispel'} ${spellAreaName(area)}.`,
       check && diceEvent('Dispel Magic', check, { summary: `DC ${dc} · ${passed ? 'Dispelled' : 'Spell remains'}`, outcome: passed ? 'success' : 'failure' }));
     return;
   }
   const targets=strike.targetIds.map(id=>state.actors.find(a=>a.id===id&&a.mapId===map.id)).filter(Boolean);
   if (spell.type === 'persistent-area') {
     const area = addSpellArea(state, map, actor, spell, strike.cells, prepared, strike.collapse);
+    if (spell.custom) {
+      const animation = {
+        ...animationLocation('spell', actor, actor), targetId: undefined, to: shape.origin,
+        bearing: shape.direction, cells: area.cells, spellId: spell.id, school: spell.school,
+        customSpell: true, effectFamily: spell.animation, spellType: spell.type, area: spell.area, targets: [],
+      };
+      const entry = tell(state, `${prepared.heading}. The area remains active.`, 'magic', null, undefined, animation);
+      entry.areaResults = [];
+      entry.audience = spellAreaAudience(state, map, actor, shape.origin);
+      for (const target of state.actors) if (target.mapId === map.id) customZoneSaves(state, map, target, { only: area });
+      return;
+    }
     spellAreaMessage(state, map, actor, `${prepared.heading}. ${spell.id === 'web'
       ? 'Sticky strands span the area.' : 'The ground becomes slick.'}`);
     if (spell.id === 'grease') for (const target of state.actors) {
@@ -1574,7 +1607,7 @@ function finishAreaCast(state,combat,strike){
   const targetCovers = new Map(Object.entries(strike.targetCovers ?? {}));
   const result = rules.resolveSpell(actor, actor, spell.id, { prepared, targets, targetCovers });
   const damageType = spell.damageType ?? 'fire';
-  if (damageType === 'fire' && strike.point && spellAreasFor(state, map).some(area => area.spellId === 'web')) {
+  if (damageType === 'fire' && !(spell.custom && !spell.diceCount) && strike.point && spellAreasFor(state, map).some(area => area.spellId === 'web')) {
     const footprint = spellFootprint(map, actor, spell, strike.point);
     const airspace = describeAirspace(map);
     if (footprint) igniteWeb(state, map, cell => footprint.contains(cell.x, cell.y, cell.elevation)
@@ -1618,7 +1651,7 @@ function finishAreaCast(state,combat,strike){
       if (creature.hidden) followup.dmOnly = true;
     }
   }
-  if (spell.concentration) beginConcentration(state, actor, spell.name);
+  finishSpellConditions(state, actor, spell, prepared, outcomes.map(row => ({ target: row.creature, result: { save: row } })));
   offerRebuke(state,combat,actor,outcomes);
 }
 
@@ -1645,6 +1678,70 @@ function spellAreaMessage(state, map, actor, message, dice) {
   entry.mapId = map.id;
   entry.sightActors = [actor.id];
   if (actor.hidden) entry.dmOnly = true;
+  return entry;
+}
+
+function finishSpellConditions(state, source, spell, prepared, outcomes) {
+  const condition = spell.ongoing?.condition;
+  if (!condition) {
+    if (spell.concentration && source.hp > 0 && !incapacitated(source)) beginConcentration(state, source, spell.name);
+    return;
+  }
+  const affected = outcomes.filter(({ target, result }) => (result.save ? !result.save.passed : result.hit !== false)
+    && canBeAffected(target) && !target.conditionImmunities?.includes(condition));
+  if (!affected.length || !canTrackSpellCondition(state) || (spell.concentration && (source.hp <= 0 || incapacitated(source)))) return;
+  if (spell.concentration) beginConcentration(state, source, spell.name);
+  const map = findMap(state, source.mapId);
+  for (const { target } of affected) {
+    for (const prior of state.timedConditions ?? []) {
+      if (prior.duration === 'spell' && prior.sourceId === source.id && prior.targetId === target.id
+        && prior.spellEffect.id === spell.id) removeEffect(state, prior.id);
+    }
+    if (!canTrackSpellCondition(state)) break;
+    const row = addEffect(state, {
+      sourceId: source.id, targetId: target.id, condition, duration: 'spell', count: spell.ongoing.rounds, concentration: spell.concentration,
+    }, { requireGame, conditions: CONDITIONS, encounterAt, spell: true });
+    row.spellEffect = { id: spell.id, name: spell.name, slot: prepared.slot };
+    if (condition === 'prone') clearSeat(target);
+    spellAreaMessage(state, map, target, `${target.name} gains the ${condition} condition.`);
+  }
+}
+
+function customZoneSaves(state, map, actor, { from, only, checked } = {}) {
+  if (!canBeAffected(actor)) return;
+  const encounter = encounterAt(state, map.id);
+  const turnId = encounter && (encounter.turnId ?? `${encounter.round}:${encounter.activeId}`);
+  for (const area of only ? [only] : spellAreasFor(state, map)) {
+    const condition = area.custom?.condition;
+    if (!condition || actor.conditionImmunities?.includes(condition) || !atSpellArea(map, actor, area)
+      || (from && atSpellArea(map, { ...from, size: actor.size }, area))) continue;
+    const key = `${area.id}:${actor.id}`;
+    if (turnId) {
+      if (area.turnId !== turnId) { area.turnId = turnId; area.checked = []; }
+      if (area.checked.includes(actor.id)) continue;
+      area.checked.push(actor.id);
+    } else {
+      if (checked?.has(key)) continue;
+      checked?.add(key);
+    }
+    const prior = state.timedConditions?.find(row => row.targetId === actor.id && row.spellAreaId === area.id);
+    const advantage = area.custom.save === 'dex' && actor.dodging && currentSpeed(actor, encounter) > 0 ? 'advantage' : undefined;
+    const save = rules.spellSavingThrow(actor, area.custom.save, area.saveDc, { advantage });
+    const passed = Boolean(save && save.total >= area.saveDc);
+    if (passed && prior) removeEffect(state, prior.id);
+    if (!passed && !prior && canTrackSpellCondition(state)) {
+      const row = addEffect(state, { targetId: actor.id, condition, duration: 'manual' },
+        { requireGame, conditions: CONDITIONS, encounterAt, spell: true });
+      row.spellAreaId = area.id;
+      row.spellEffect = { id: area.spellId, name: area.custom.name, slot: area.slot };
+      if (condition === 'prone') clearSeat(actor);
+    }
+    const affected = !passed && state.timedConditions?.some(row => row.targetId === actor.id && row.spellAreaId === area.id);
+    const status = passed ? 'Save passed' : affected ? condition : 'Save failed';
+    const entry = spellAreaMessage(state, map, actor, `${actor.name} ${passed ? 'resists' : affected ? `gains ${condition} in` : 'fails the save against'} ${area.custom.name}.`,
+      save && diceEvent(`${actor.name} · ${area.custom.name} saving throw`, save, { summary: status, outcome: passed ? 'success' : 'failure' }));
+    entry.audience = spellAreaAudience(state, map, actor, actorPosition(actor));
+  }
 }
 
 function webSave(state, map, actor, { from, checked } = {}) {
@@ -1789,17 +1886,37 @@ function finishAttack(state, combat, strike) {
   offerRebuke(state,combat,actor,[{creature:target,damage:result.damage}]);
 }
 
+function dispelSpellConditions(state, actor, target, prepared) {
+  const effects = (state.timedConditions ?? []).filter(row => row.targetId === target.id && row.duration === 'spell');
+  if (!effects.length) return;
+  const diceGroups = [];
+  let ended = 0;
+  for (const effect of effects) {
+    const check = effect.spellEffect.slot > prepared.slot
+      ? rules.abilityCheck(actor, { ability: prepared.castAbility, dc: 10 + effect.spellEffect.slot }) : null;
+    const passed = !check || check.total >= 10 + effect.spellEffect.slot;
+    if (passed) {
+      removeEffect(state, effect.id);
+      ended++;
+    }
+    diceGroups.push(...(check?.diceGroups ?? []).map(group => ({ ...group, label: 'Dispel check' })));
+  }
+  const summary = `${ended} ended · ${effects.length - ended} remain`;
+  return { diceGroups, summary, text: `${prepared.heading} on ${target.name}. ${summary}.` };
+}
+
 function finishSpell(state, combat, strike, selectedCast = false) {
   const { prepared, privateTo } = strike;
   const actor = findActor(state, strike.actorId);
   const target = findActor(state, strike.targetId);
   const spell = rules.spellFor(actor, strike.spellId);
   const targets = strike.targetIds?.map(id => findActor(state, id));
-  const result = rules.resolveSpell(actor, defenseFor(target, combat, strike.cover), spell.id, {
-    prepared, targets, saveCover: strike.saveCover, absorbMissiles: combat?.shields?.includes(target.id),
-  });
+  const dispelled = strike.dispelTarget ? dispelSpellConditions(state, actor, target, prepared) : undefined;
+  const result = dispelled ?? rules.resolveSpell(actor, defenseFor(target, combat, strike.cover), spell.id, {
+      prepared, targets, saveCover: strike.saveCover, absorbMissiles: combat?.shields?.includes(target.id),
+    });
   const total = result.save?.total ?? result.damage ?? result.healing ?? result.temporaryHp;
-  let summary;
+  let summary = result.summary;
   if (result.targetResults) {
     const passed = result.targetResults.filter(save => save.save >= save.dc).length;
     summary = `${passed} passed · ${result.targetResults.length - passed} failed`;
@@ -1850,7 +1967,7 @@ function finishSpell(state, combat, strike, selectedCast = false) {
       return actorVisible(state, map, viewer, actor, sight, stealth) && actorVisible(state, map, viewer, target, sight, stealth);
     }).map(viewer => viewer.id);
   }
-  if (animation.damageType === 'fire' && animation.hit !== false && result.damage !== undefined) {
+  if (animation.damageType === 'fire' && animation.hit !== false && result.damage !== undefined && !(spell.custom && !spell.diceCount)) {
     const map = findMap(state, actor.mapId);
     igniteWeb(state, map, cell => spaceTiles(target).some(tile => tile.x === cell.x && tile.y === cell.y
       && actorLevel(map, { ...tile, altitude: target.altitude }) === cell.elevation));
@@ -1863,7 +1980,7 @@ function finishSpell(state, combat, strike, selectedCast = false) {
   if (result.healing) heal(state, target, result.healing);
   if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
   if (!selectedCast) {
-    if (spell.concentration) beginConcentration(state, actor, spell.name);
+    finishSpellConditions(state, actor, spell, prepared, [{ target, result }]);
     offerRebuke(state, combat, actor, affected ?? [{ creature: target, damage: result.damage }]);
   }
   return result;
@@ -1935,12 +2052,14 @@ function resumeSelectedSpell(state, combat, strike) {
   }
 
   const affected = [];
+  const outcomes = [];
   for (const recipient of strike.recipients) {
     const target = recipientActor(recipient);
     if (!target || !recipient.prepared) continue;
     const last = state.log.at(-1);
     const result = finishSpell(state, combat, { ...recipient, actorId: actor.id, spellId: spell.id }, true);
     affected.push({ creature: target, damage: result.damage });
+    outcomes.push({ target, result });
     // Follow-up messages such as death and concentration loss belong to the
     // recipient, even when a different creature was named in the reaction.
     const rows = state.log.slice(state.log.indexOf(last) + 1);
@@ -1949,7 +2068,7 @@ function resumeSelectedSpell(state, combat, strike) {
       if (target.hidden) row.dmOnly = true;
     }
   }
-  if (spell.concentration && actor.hp > 0 && !incapacitated(actor)) beginConcentration(state, actor, spell.name);
+  finishSpellConditions(state, actor, spell, strike.prepared, outcomes);
   offerRebuke(state, combat, actor, affected);
 }
 
@@ -2162,15 +2281,17 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
       dragged.lastMove = dragTrack;
       triggerTraps(state, map, dragged, previous);
       greaseSave(state, map, dragged, { from: previous });
-      releaseExitedWebs(state, map, dragged);
+      releaseExitedSpellAreas(state, map, dragged);
       webSave(state, map, dragged, { from: previous, checked });
+      customZoneSaves(state, map, dragged, { from: previous, checked });
     }
     cleanGrapples(state, { distance, incapacitated });
     detectHidingCreatures(state, map);
     if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
     greaseSave(state, map, actor, { from: previousPoint });
-    releaseExitedWebs(state, map, actor);
+    releaseExitedSpellAreas(state, map, actor);
     webSave(state, map, actor, { from: previousPoint, checked });
+    customZoneSaves(state, map, actor, { from: previousPoint, checked });
     if (combat) combat.movement = remainingMovement(actor, combat);
     if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
   }
@@ -2206,6 +2327,7 @@ function startTurn(state, combat, index, round) {
   combat.movementDashes = 0;
   burningWebDamage(state, findMap(state, actor.mapId), actor);
   webSave(state, findMap(state, actor.mapId), actor);
+  customZoneSaves(state, findMap(state, actor.mapId), actor);
   combat.movement = actor.hp > 0 ? currentSpeed(actor, combat) : 0;
   combat.action = actor.hp > 0;
   combat.bonus = actor.hp > 0;
@@ -2256,13 +2378,14 @@ function advanceTurn(state, combat, mapId, nextIndex = combat.index + 1) {
         return round !== combat.round && !combat.order.some(turn => turn.id === fire.anchorId
           && canTakeTurn(findActor(state, turn.id)));
       });
-      releaseExitedWebs(state, findMap(state, mapId), findActor(state, nextId));
-      tickSpellAreas(state, mapId, area => {
-        if (area.sourceId === nextId) return true;
+      releaseExitedSpellAreas(state, findMap(state, mapId), findActor(state, nextId));
+      const elapsed = effect => {
+        if (effect.sourceId === nextId) return true;
         if (round === combat.round) return false;
-        return !combat.order.some(turn => turn.id === area.sourceId
-          && canTakeTurn(findActor(state, turn.id)));
-      });
+        return !combat.order.some(turn => turn.id === effect.sourceId && canTakeTurn(findActor(state, turn.id)));
+      };
+      tickSpellAreas(state, mapId, elapsed);
+      tickSpellConditions(state, mapId, elapsed);
       startTurn(state, combat, nextIndex, round);
       return;
     }
@@ -2931,6 +3054,7 @@ const sharedActions = {
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
     revealVerbalSpell(actor, spell);
     const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, saveCover, advantage:data.advantage,
+      dispelTarget: spell.id === 'dispel-magic' && data.targetId !== undefined,
       privateTo: actor.hidden || target.hidden ? session.id : null };
     if(offerCounterspell(state,combat,spell,strike))return;
     resumeCast(state,combat,strike);
@@ -3267,7 +3391,7 @@ const sharedActions = {
     const entry = tell(state, `${actor.name} ${wasLying ? 'gets' : 'stands'} up.`, 'system', actor.hidden ? session.id : null);
     if (wasLying) entry.sightActors = [actor.id];
     greaseSave(state, map, actor, { from });
-    releaseExitedWebs(state, map, actor);
+    releaseExitedSpellAreas(state, map, actor);
     webSave(state, map, actor, { from });
   },
 
@@ -3430,7 +3554,7 @@ const sharedActions = {
       const from = actorPosition(actor);
       Object.assign(actor, point);
       if (greaseSave(state, map, actor, { from })) return;
-      releaseExitedWebs(state, map, actor);
+      releaseExitedSpellAreas(state, map, actor);
       webSave(state, map, actor, { from });
       if (lieDown) {
         actor.lyingDown = true;
@@ -3734,6 +3858,12 @@ const dmActions = {
       advanceWebFire(state, findMap(state, area.mapId), () => true, area.id);
       tickSpellAreas(state, area.mapId, other => other === area);
     }
+  },
+
+  advanceSpellCondition(state, _session, data) {
+    const effect = state.timedConditions?.find(row => row.id === data.effectId && row.duration === 'spell');
+    requireGame(effect && !encounterAt(state, effect.mapId), 'Choose a free-roam spell condition to advance.', 409);
+    tickSpellConditions(state, effect.mapId, row => row === effect);
   },
 
   igniteWebCell(state, _session, data) {

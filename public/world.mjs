@@ -1187,7 +1187,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         if (marked.has(key) || !visibleSpellCell(cell)) continue;
         marked.add(key);
         const web = area.spellId === 'web';
-        const tint = cell.burning ? [.99, .53, .22, .88] : web ? [.79, .85, .92, .71] : [.66, .72, .36, .82];
+        const tint = area.name ? [...customSpellAreaColor({ kind: 'spell', customSpell: true,
+          effectFamily: area.animation, school: area.school }), .76]
+          : cell.burning ? [.99, .53, .22, .88] : web ? [.79, .85, .92, .71] : [.66, .72, .36, .82];
         if (!graphics) {
           flat.push({ tile: cell, tint });
           continue;
@@ -1203,6 +1205,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
             mesh.pillar(x + .46, floor, y + .48, .21, .027, .52, [.98, .35, .13, .86], 5);
             mesh.pillar(x + .61, floor, y + .61, .13, .016, .34, [1, .69, .26, .86], 5);
           }
+          continue;
+        }
+        if (area.name) {
+          const wash = [...tint.slice(0, 3), .26];
+          mesh.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], wash);
+          mesh.ring(x + .5, floor + .012, y + .5, .32, .017, tint, 6);
+          mesh.ring(x + .5, floor + .013, y + .5, .12, .012, tint, 6);
           continue;
         }
         mesh.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], [.46, .44, .18, .58]);

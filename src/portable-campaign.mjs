@@ -1,4 +1,4 @@
-import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
+import { customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 
 export function portableState(state){
   const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
@@ -71,23 +71,48 @@ export function validatePortableState(s,tiles,check){
   for(const key of ['log','journal','rollRequests','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','musicLibrary'])if(s[key]!==undefined)check(arr(s[key],key==='musicLibrary'?64:5000),'Invalid '+key);
   check(!(s.rollRequests??[]).some(r=>r?.review),'Resolve roll reviews first.');
   check(s.spellAreas === undefined || arr(s.spellAreas, 128), 'Invalid spell areas.');
-  const areas = new Set();
+  const areas = new Map();
   for (const area of s.spellAreas ?? []) {
     const map = maps.get(area?.mapId);
     const web = area?.spellId === 'web';
+    const custom = area?.custom;
+    const duration = web || custom ? customSpellDurationLimit : 10;
+    const maxCells = custom ? 600 : web ? 64 : 4;
     check(obj(area) && id(area.id) && !areas.has(area.id) && map && !map.travel && id(area.sourceId)
-      && (web ? id(area.concentrationId) : area.spellId === 'grease')
-      && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= (web ? 600 : 10)
-      && (area.slot === undefined || Number.isInteger(area.slot) && area.slot >= (web ? 2 : 1) && area.slot <= 9)
-      && Number.isFinite(area.saveDc) && arr(area.cells, web ? 64 : 4) && area.cells.length > 0
+      && (web ? id(area.concentrationId) : custom
+        ? isCustomSpellId(area.spellId) && (area.concentrationId === undefined || id(area.concentrationId))
+        : area.spellId === 'grease')
+      && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= duration
+      && (area.slot === undefined && !custom || Number.isInteger(area.slot) && area.slot >= (custom ? 0 : web ? 2 : 1) && area.slot <= 9)
+      && Number.isFinite(area.saveDc) && arr(area.cells, maxCells) && area.cells.length > 0
       && (area.checked === undefined || arr(area.checked, 240) && area.checked.every(id) && id(area.turnId))
       && area.cells.every(cell => point(map, cell) && Number.isInteger(cell.elevation)
         && (cell.fire === undefined || web && obj(cell.fire) && (cell.fire.anchorId === null || id(cell.fire.anchorId)))), 'Invalid spell area.');
-    areas.add(area.id);
+    if (custom !== undefined) {
+      check(obj(custom) && name(custom.name, 60) && typeof custom.difficult === 'boolean'
+        && customSpellAnimations.includes(custom.animation) && customSpellSchools.includes(custom.school)
+        && (custom.difficult || custom.condition) && (custom.condition === undefined && custom.save === undefined
+          || customSpellConditions.includes(custom.condition) && customSpellSaveAbilities.includes(custom.save)), 'Invalid custom spell area.');
+    }
+    areas.set(area.id, area);
   }
   for (const effect of s.timedConditions ?? []) {
-    check(!effect?.spellAreaId || (areas.has(effect.spellAreaId) && effect.condition === 'restrained'
-      && effect.duration === 'manual' && seen.has(effect.targetId)), 'Invalid spell restraint.');
+    if (effect?.spellAreaId) {
+      const area = areas.get(effect.spellAreaId);
+      check(area && effect.condition === (area.custom?.condition ?? (area.spellId === 'web' ? 'restrained' : undefined))
+        && typeof effect.condition === 'string' && effect.duration === 'manual' && seen.has(effect.targetId)
+        && (!area.custom || effect.spellEffect?.id === area.spellId), 'Invalid spell restraint.');
+    }
+    if (effect?.duration === 'spell' || effect?.spellEffect !== undefined) {
+      const spell = effect.spellEffect;
+      const zone = effect.spellAreaId && areas.get(effect.spellAreaId);
+      check(obj(spell) && isCustomSpellId(spell.id) && name(spell.name, 60)
+        && Number.isInteger(spell.slot) && spell.slot >= 0 && spell.slot <= 9
+        && id(effect.id) && seen.has(effect.targetId) && maps.has(effect.mapId) && customSpellConditions.includes(effect.condition)
+        && (zone ? zone.spellId === spell.id && zone.mapId === effect.mapId
+          : effect.duration === 'spell' && seen.has(effect.sourceId) && Number.isInteger(effect.remaining)
+            && effect.remaining >= 1 && effect.remaining <= customSpellDurationLimit), 'Invalid custom spell condition.');
+    }
   }
   const tracks=new Set();
   for(const t of s.musicLibrary??[]){

@@ -834,6 +834,7 @@ function renderSpells(actor) {
   const slotCounter = (id, label, remaining, max) => `<div class="sheet-item slot-counter"><div><strong>${label}</strong><small>${remaining} of ${max} remaining</small></div><div class="button-row">
     ${action('Spend', 'adjust-spell-slot', { value: `${id}:-1`, disabled: remaining <= 0 })}${action('Restore', 'adjust-spell-slot', { value: `${id}:1`, disabled: remaining >= max })}
   </div></div>`;
+  const dispelTargets = selectedSpell?.id === 'dispel-magic' ? view.actors.filter(target => target.mapId === actor.mapId) : [];
   return `<section class="sheet-section">
     <h3>Spell slots</h3>
     ${slots.length || pact ? `<p class="empty">Casting spends slots automatically. Adjust the counts here for spells resolved at the table.</p>${slots.map(([level, max]) => slotCounter(level, `Level ${escape(level)}`, actor.slots?.[level] ?? 0, max)).join('')}
@@ -849,8 +850,10 @@ function renderSpells(actor) {
     ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
     ${hasSelectedTargets(selectedSpell) ? '<p class="empty">Select creatures in the map panel, then confirm the cast.</p>' : isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
     ${Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
+    ${dispelTargets.length ? field('Dispel on creature', `<select id="dispel-creature-target"><option value="">Choose a creature</option>
+      ${dispelTargets.map(target => option(target.id, target.name)).join('')}</select>`) : ''}
     <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) && !hasSelectedTargets(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}
-      ${selectedSpell.type === 'dispel-area' ? action('Resolve another target with DM', 'dispel-manual') : ''}${action('Cancel', 'cancel-spell')}</div>
+      ${selectedSpell.type === 'dispel-area' ? action('Dispel tracked spells', 'dispel-creature') + action('Resolve another target with DM', 'dispel-manual') : ''}${action('Cancel', 'cancel-spell')}</div>
   </section>` : ''}
   <section class="sheet-section">
     <h3>Prepared spells and cantrips</h3>
@@ -931,6 +934,8 @@ function renderSheet(actor) {
         <button type="submit" class="button compact">Move companion</button>${feedback()}
       </form>` : ''}
     </details>` : ''}
+    ${(view?.spellConditions ?? []).filter(effect => effect.targetId === actor.id).map(effect => `<p class="condition-text">${escape(title(effect.condition))} · ${effect.remaining == null
+      ? 'While in spell area' : `${effect.remaining} round${effect.remaining === 1 ? '' : 's'} remaining`}</p>`).join('')}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${player && actor.heroicInspiration ? '<p class="condition-text">★ Heroic Inspiration available</p>' : ''}
     ${player && sheetTab === 'sheet' ? action(actor.heroicInspiration ? 'Remove Heroic Inspiration' : 'Add Heroic Inspiration', 'set-inspiration', { value: actor.id }) : ''}
@@ -998,8 +1003,9 @@ function renderDetail() {
     .map(({ id, name, mapId, travelWalking }) => [id, name, mapId, travelWalking]);
   const encounter = viewedCombat();
   const webs = view?.webRestraints?.filter(row => row.actorId === actor?.id) ?? [];
+  const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
-    webs, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
+    webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
     inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
@@ -1238,9 +1244,9 @@ function renderMapControls(combatAnimations = []) {
     origin: `${actor.x},${actor.y},${actor.altitude ?? ''}`,
   } : null);
   const help = $('#map-help');
-  const areaNames = [...new Set(spellAreas.map(area => lookupName('spells', area.spellId)))];
+  const areaNames = [...new Set(spellAreas.map(area => area.name ?? lookupName('spells', area.spellId)))];
   const areaStatus = $('#spell-area-status');
-  const areaLabel = areaNames.length ? `${areaNames.join(' and ')} · Difficult terrain` : '';
+  const areaLabel = areaNames.length ? `${areaNames.join(' and ')}${spellAreas.every(area => area.difficult !== false) ? ' · Difficult terrain' : ''}` : '';
   if (areaStatus.textContent !== areaLabel) areaStatus.textContent = areaLabel;
   areaStatus.hidden = !areaNames.length;
   if (!view) help.innerHTML = '';
@@ -2469,6 +2475,11 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (command === 'cast-self') castAt(currentActor()?.id);
+  if (command === 'dispel-creature' && preparedSpell === 'dispel-magic' && areaCasterId) {
+    const targetId = $('#dispel-creature-target')?.value;
+    if (!targetId) { notice('Choose a creature to dispel.', true); return; }
+    if (await run('cast', { actorId: areaCasterId, spellId: preparedSpell, slotLevel: selectedSpellSlot || undefined, targetId })) cancelPreparedSpell();
+  }
   if (command === 'dispel-manual' && preparedSpell === 'dispel-magic' && areaCasterId) {
     if (!await confirmAction('Cast Dispel Magic?', 'Spend spell slot', 'The DM resolves the spell on the creature or object you choose.')) return;
     if (await run('cast', { actorId: areaCasterId, spellId: preparedSpell, slotLevel: selectedSpellSlot || undefined })) cancelPreparedSpell();

@@ -22,6 +22,9 @@ export function endConcentration(state, actor) {
   for (const area of state.spellAreas ?? []) {
     if (area.sourceId === actor.id && area.concentrationId === id) removeSpellArea(state, area);
   }
+  for (const row of state.timedConditions ?? []) {
+    if (row.duration === 'spell' && row.sourceId === actor.id && row.concentrationId === id) removeEffect(state, row.id);
+  }
 }
 
 export function beginConcentration(state, actor, name) {
@@ -37,16 +40,25 @@ export function addSpellArea(state, map, source, spell, cells, prepared, collaps
     remaining: collapse ? 1 : spell.durationRounds,
     cells: cells.map(cell => ({ ...cell, elevation: cell.elevation ?? elevationAt(map, cell.x, cell.y) })),
   };
+  if (spell.custom) {
+    const { condition, difficult } = spell.ongoing;
+    area.custom = { name: spell.name, difficult, animation: spell.animation, school: spell.school,
+      ...(condition ? { condition, save: spell.save } : {}) };
+  }
   if (spell.concentration) area.concentrationId = beginConcentration(state, source, spell.name);
   (state.spellAreas ??= []).push(area);
   return area;
 }
+
+export const spellAreaDifficult = area => area.custom?.difficult ?? true;
+export const spellAreaName = area => area.custom?.name ?? (area.spellId === 'web' ? 'Web' : 'Grease');
 
 function activeArea(state, area) {
   if (area.remaining <= 0) return false;
   if (!area.concentrationId) return true;
   const source = state.actors.find(actor => actor.id === area.sourceId);
   return source?.hp > 0 && source.concentration && source.concentrationId === area.concentrationId
+    && (!area.custom || source.mapId === area.mapId)
     && !source.conditions?.some(condition => concentrationConditions.includes(condition));
 }
 
@@ -58,7 +70,8 @@ export function removeSpellArea(state, area) {
     ?? Object.values(state.playerAccounts ?? {}).flatMap(account => account.inactiveCharacters ?? [])
       .find(actor => actor.id === area.sourceId);
   if (area.concentrationId && source?.concentrationId === area.concentrationId
-    && !state.spellAreas.some(other => other.sourceId === source.id && other.concentrationId === area.concentrationId)) {
+    && !state.spellAreas.some(other => other.sourceId === source.id && other.concentrationId === area.concentrationId)
+    && !state.timedConditions?.some(other => other.sourceId === source.id && other.concentrationId === area.concentrationId)) {
     delete source.concentration;
     delete source.concentrationId;
   }
@@ -76,6 +89,8 @@ export function projectSpellAreas(state, maps, { full, canSee }) {
       if (!cells.length) continue;
       const { id, mapId, spellId, remaining, sourceId, saveDc } = area;
       projection.push({ id, mapId, spellId, cells: cells.map(({ fire, ...cell }) => fire ? { ...cell, burning: true } : cell),
+        ...(area.custom ? { name: area.custom.name, difficult: area.custom.difficult, animation: area.custom.animation, school: area.custom.school,
+          ...(full && area.custom.condition ? { condition: area.custom.condition, save: area.custom.save } : {}) } : {}),
         ...(full ? { remaining, sourceId, saveDc } : {}) });
     }
   }
@@ -85,6 +100,7 @@ export function projectSpellAreas(state, maps, { full, canSee }) {
 export function difficultSpellTiles(state, map, canSee, altitude) {
   const difficulty = new Set();
   for (const area of spellAreasFor(state, map)) {
+    if (!spellAreaDifficult(area)) continue;
     for (const cell of area.cells) {
       const level = altitude ?? elevationAt(map, cell.x, cell.y);
       if (cell.elevation === level && openCell(map, cell, area) && (!canSee || canSee(spellCellPosition(map, cell)))) {
@@ -138,7 +154,7 @@ export function advanceWebFire(state, map, expires, onlyId) {
   }
 }
 
-export function releaseExitedWebs(state, map, actor) {
+export function releaseExitedSpellAreas(state, map, actor) {
   const areas = spellAreasFor(state, map);
   for (const effect of state.timedConditions ?? []) {
     if (effect.targetId !== actor.id || !effect.spellAreaId) continue;

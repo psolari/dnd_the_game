@@ -44,7 +44,10 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
           ${Array.from({ length: 13 }, (_, level) => `<option value="${level}" ${webHeight === level ? 'selected' : ''}>${level * 5} ft</option>`).join('')}</select></label>` : ''}` : ''}
       <p class="area-target-status${result?.reason ? ' error' : ''}" role="status">${escape(result?.reason ?? (point && !result ? 'Checking placement…' : aim))}</p>
       ${result?.collapse ? '<p class="empty">Without supports on opposite sides, the cube collapses at the start of your next turn.</p>' : ''}
-      ${persistent ? '<p class="empty">Difficult terrain persists here after casting.</p>' : ''}
+      ${persistent ? spell.custom
+        ? `<p class="empty">Persists for ${spell.durationRounds} rounds.${spell.ongoing.difficult ? ' Difficult terrain.' : ''}${spell.ongoing.condition
+          ? ` Creatures inside save against ${escape(spell.ongoing.condition)}.` : ''}</p>`
+        : '<p class="empty">Difficult terrain persists here after casting.</p>' : ''}
       ${valid && dispel ? `<label class="field">Area to dispel<select data-dispel-area>${result.choices.map((choice, index) =>
         `<option value="${escape(choice.id)}" ${areaId === choice.id ? 'selected' : ''}>${escape(choice.name)}${result.choices.length > 1
           ? ` · ${index + 1} of ${result.choices.length}` : ''} · elevation ${choice.level * 5} ft</option>`).join('')}</select></label>` : ''}

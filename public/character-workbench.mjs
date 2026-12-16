@@ -3,7 +3,7 @@ import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } f
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
   customSpellAnimations, customSpellAreaIsDirectional, customSpellAreaShapes, customSpellAreaSizeLabel,
-  customSpellDamageTypes, customSpellDice, customSpellEffects, customSpellFor, customSpellLimit,
+  customSpellConditions, customSpellDamageTypes, customSpellDice, customSpellDurationLimit, customSpellEffects, customSpellFor, customSpellLimit,
   customSpellSchools, customSpellTargetLimit, customSpellTargets, isCustomSpellId, normalizeCustomSpell,
 } from './custom-spells.mjs';
 import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
@@ -690,9 +690,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const numberField = (key, label, minimum, maximum, hint = '', value = spell[key], step = 1) => field(label,
       `<input type="number" data-custom-spell="${key}" min="${minimum}" max="${maximum}" step="${step}" value="${escape(value)}" placeholder="${escape(hint)}">`);
     const check = (key, label, checked) => `<label class="wb-toggle"><input type="checkbox" data-custom-spell="${key}"${checked ? ' checked' : ''}><span>${escape(label)}</span></label>`;
-    const { type } = spell;
+    const { type, ongoing } = spell;
     const area = spell.target === 'area' ? spell.area : undefined;
     const directional = customSpellAreaIsDirectional(area?.type);
+    const zone = ongoing.kind === 'zone';
+    const timed = ongoing.kind === 'condition';
+    const zeroDamage = timed && type === 'save';
+    const ongoingChoices = [['', 'Instantaneous'], ['condition', 'Timed condition'], ...(area ? [['zone', 'Persistent area']] : [])];
     return grid(input('name', 'Spell name', 60)
       + picker('level', 'Level', pairs(Array.from({ length: 10 }, (_, level) => [level, level ? `Level ${level}` : 'Cantrip'])))
       + picker('school', 'School', options(customSpellSchools))
@@ -704,16 +708,21 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       + (spell.target === 'self' || directional ? '' : numberField('range', 'Range (ft)', 5, 300))
       + (spell.target === 'self' || area ? '' : numberField('targetCount', 'Maximum targets', 1, customSpellTargetLimit))
       + picker('type', 'Effect', pairs(area ? customSpellEffects.filter(([id]) => id === 'save') : customSpellEffects))
+      + (type === 'manual' ? '' : picker('ongoing.kind', 'Ongoing effect', pairs(ongoingChoices), ongoing.kind))
+      + (zone || timed ? numberField('ongoing.rounds', 'Duration (rounds)', 1, customSpellDurationLimit, '', ongoing.rounds)
+        + picker('ongoing.condition', zone ? 'Condition while inside' : 'Condition',
+          [...(zone ? [{ id: '', name: 'None' }] : [{ id: '', name: 'Choose a condition' }]), ...options(customSpellConditions)], ongoing.condition) : '')
+      + (zone ? check('ongoing.difficult', 'Difficult terrain', ongoing.difficult) : '')
       + (type === 'attack' ? picker('attackMode', 'Attack mode', options(['melee', 'ranged'])) : '')
-      + (type === 'save' ? picker('save', 'Saving throw ability', deck('abilities'))
+      + (type === 'save' && (!zone || ongoing.condition) ? picker('save', 'Saving throw ability', deck('abilities'))
         + numberField('fixedDc', 'Fixed save DC', 1, 40, 'Use caster’s DC')
-        + picker('saveSuccess', 'On a successful save', pairs([['none', 'No damage'], ['half', 'Half damage']])) : '')
-      + (type === 'manual' ? '' : numberField('diceCount', 'Dice count', 1, 12)
+        + (!zone ? picker('saveSuccess', 'On a successful save', pairs([['none', 'No damage'], ['half', 'Half damage']])) : '') : '')
+      + (type === 'manual' || zone ? '' : numberField('diceCount', zeroDamage ? 'Dice count (0 for condition only)' : 'Dice count', zeroDamage ? 0 : 1, 12)
         + picker('die', 'Die size', pairs(customSpellDice.map(die => [die, `d${die}`])))
-        + numberField('modifier', 'Flat modifier', -20, 40)
-        + (spell.level ? numberField('upcastDice', 'Extra dice per slot level', 0, 4) : '')
-        + (type === 'heal' ? check('addModifier', 'Add spellcasting ability modifier', spell.addModifier)
-          : picker('damageType', 'Damage type', options(customSpellDamageTypes))))
+          + numberField('modifier', 'Flat modifier', -20, 40)
+          + (spell.level ? numberField('upcastDice', 'Extra dice per slot level', 0, 4) : '')
+          + (type === 'heal' ? check('addModifier', 'Add spellcasting ability modifier', spell.addModifier)
+            : picker('damageType', 'Damage type', options(customSpellDamageTypes))))
       + picker('animation', 'Animation', pairs(customSpellAnimations.map(value => [value, value === 'auto' ? 'Automatic' : trainingLabel(value)]))))
       + `<div class="wb-tools">${[['V', 'Verbal'], ['S', 'Somatic'], ['M', 'Material']].map(([key, label]) => check(key, label, spell.components.includes(key))).join('')}
         ${check('concentration', 'Requires concentration', spell.concentration)}</div>`
@@ -740,6 +749,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         diceCount: 1, die: 6, modifier: 0, upcastDice: 0, addModifier: false, damageType: 'force', attackMode: 'ranged',
         save: 'dex', saveSuccess: 'half', fixedDc: null, ...copy(definition) };
       customSpellDraft.area = { type: 'sphere', size: 15, width: 5, ...customSpellDraft.area };
+      customSpellDraft.ongoing = { kind: '', rounds: 10, difficult: true, condition: '', ...customSpellDraft.ongoing };
       if (!customSpellDraft.range) customSpellDraft.range = 60;
     } else if (command === 'custom-spell-cancel') customSpellDraft = null;
     else if (command === 'custom-spell-remove') {
@@ -748,8 +758,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (customSpellDraft?.id === id) customSpellDraft = null;
     } else if (command === 'custom-spell-apply' && customSpellDraft) {
       let spell;
-      try { spell = normalizeCustomSpell(['self', 'area'].includes(customSpellDraft.target)
-        ? { ...customSpellDraft, targetCount: 1 } : customSpellDraft); }
+      try {
+        const { target, ongoing } = customSpellDraft;
+        spell = normalizeCustomSpell({ ...customSpellDraft, ongoing: ongoing.kind ? ongoing : undefined,
+          ...(['self', 'area'].includes(target) ? { targetCount: 1 } : {}) });
+      }
       catch (error) { warning.textContent = error.message; return; }
       const index = draft.customSpellDefinitions.findIndex(entry => entry.id === spell.id);
       if (index >= 0) draft.customSpellDefinitions[index] = spell;
@@ -1006,15 +1019,23 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (['V', 'S', 'M'].includes(spellKey)) {
         customSpellDraft.components = customSpellDraft.components.filter(component => component !== spellKey);
         if (control.checked) customSpellDraft.components.push(spellKey);
-      } else if (spellKey.startsWith('area.')) {
-        const key = spellKey.slice(5);
-        customSpellDraft.area[key] = control.type === 'number' ? control.valueAsNumber : control.value;
+      } else if (spellKey.startsWith('area.') || spellKey.startsWith('ongoing.')) {
+        const [group, key] = spellKey.split('.');
+        customSpellDraft[group][key] = control.type === 'checkbox' ? control.checked
+          : control.type === 'number' ? control.valueAsNumber : control.value;
       } else if (control.type === 'checkbox') customSpellDraft[spellKey] = control.checked;
       else if (['level', 'die'].includes(spellKey)) customSpellDraft[spellKey] = Number(control.value);
       else if (control.type === 'number') customSpellDraft[spellKey] = control.value === '' ? null : Number(control.value);
       else customSpellDraft[spellKey] = control.value;
-      if (spellKey === 'target' && control.value === 'area') customSpellDraft.type = 'save';
-      if (['type', 'target', 'level', 'area.type', 'M'].includes(spellKey)) {
+      if (spellKey === 'target') {
+        if (control.value === 'area') customSpellDraft.type = 'save';
+        else if (customSpellDraft.ongoing.kind === 'zone') customSpellDraft.ongoing.kind = '';
+      }
+      if (customSpellDraft.type === 'manual') customSpellDraft.ongoing.kind = '';
+      if (customSpellDraft.diceCount === 0 && (customSpellDraft.type !== 'save' || customSpellDraft.ongoing.kind !== 'condition')) {
+        customSpellDraft.diceCount = 1;
+      }
+      if (['type', 'target', 'level', 'area.type', 'ongoing.kind', 'ongoing.condition', 'M'].includes(spellKey)) {
         render(true);
         content.querySelector(`[data-custom-spell="${spellKey}"]`)?.focus({ preventScroll: true });
       }
@@ -1048,6 +1069,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('change', event => {
     if (!draft) return;
     const control = event.target;
+
     if (control.dataset.weightKind) {
       const key = control.dataset.weightKey;
       const weight = control.dataset.weightKind === 'catalog' ? itemWeight(draft, key, catalogWeight(key)) : customItemWeight(draft, key);
