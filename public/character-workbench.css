@@ -323,3 +323,24 @@
   .workbench-dialog[data-stage='appearance'] #workbench-content { scroll-padding-block-start: 0; }
   .wb-miniature-view, .wb-miniature-tabs { position: static; }
 }
+
+.wb-feat-scroll { overflow-x:auto; }
+.wb-feat-table { border-collapse:collapse; width:100%; font-size:12px; text-align:left; }
+.wb-feat-table th { color:var(--gold-light); font-weight:650; background:var(--raised); }
+.wb-feat-table th,.wb-feat-table td { padding:8px; border-bottom:1px solid var(--edge); vertical-align:middle; }
+.wb-feat-table tbody tr:nth-child(even) { background:var(--input); }
+.wb-feat-table tbody tr:hover { background:var(--raised); }
+.wb-feat-table td:first-child { width:44px; text-align:center; }
+.wb-feat-table td:nth-child(2) { font-weight:650; }
+
+/* Shared layout for catalog and custom inventory rows. */
+.wb-item.wb-inventory-item { grid-template-columns: minmax(0, 1fr) minmax(76px, 112px) 43px auto auto; }
+.wb-item-weight { display:flex; flex-direction:column; min-width:0; gap:2px; }
+.wb-item-weight-unit { color:var(--muted); font-size:10px; }
+.wb-item-weight input { width:100%; min-width:0; padding:4px 6px; }
+.wb-item-quantity { text-align:center; }
+@media (max-width:580px) {
+  .wb-item.wb-inventory-item { grid-template-columns: minmax(0,1fr) minmax(65px,88px) 35px; }
+  .wb-inventory-item > .button { grid-row:2; }
+  .wb-inventory-item > .button:last-child { grid-column:2 / -1; }
+}

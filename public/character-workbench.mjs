@@ -1,3 +1,4 @@
+import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
 import { levelGain, fixedLevelHp } from './level-up.mjs';
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
 import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
@@ -10,7 +11,7 @@ const standard = [15, 14, 13, 12, 10, 8];
 const pointCosts = [0, 1, 2, 3, 4, 5, 7, 9];
 const recommendedBuy = [15, 15, 13, 12, 8, 8];
 const stages = [
-  ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Training'],
+  ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Skills and proficiencies'], ['features', 'Traits and features'],
   ['equipment', 'Equipment'], ['magic', 'Magic'], ['record', 'Journal'], ['review', 'Review'],
 ];
 const appearanceTabs = [['body', 'Body'], ['clothing', 'Clothing'], ['hair', 'Hair'], ['face', 'Face']];
@@ -57,7 +58,7 @@ const sheetFields = [
   'hp', 'maxHp', 'temporaryHp', 'hitDiceUsed', 'exhaustion', 'heroicInspiration', 'deathSaves', 'overrides',
   'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
   'skillBonuses', 'saveIds', 'saveBonuses', 'trainingIds', 'masteredWeaponIds', 'toolProficiencies',
-  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems',
+  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
   'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells',
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
   'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'concentration', 'resources',
@@ -111,6 +112,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const optionAt = category => entry('classes', category.classId)?.levels?.[(Number(category.level) || 1) - 1];
   const nameOf = (key, id) => entry(key, id)?.name ?? trainingLabel(id || '');
   const isEdit = () => Boolean(original);
+  const fightingStyleClasses = classes => (classes ?? []).filter(c => (c.classId === 'fighter' && c.level >= 1) || (['paladin','ranger'].includes(c.classId) && c.level >= 2));
   const toolChoices = () => deck('items').filter(entry => toolCategories.has(entry.category)).map(item => item.name);
   const classTraining = entry => (entry?.proficiencies ?? []).map(id => deck('weapons').find(item => `${item.id}s` === id)?.id ?? id)
     .filter(id => armorTraining.includes(id) || ['simple-weapons', 'martial-weapons'].includes(id) || entry?.proficiencies.includes(`${id}s`) || Boolean(deck('weapons').find(item => item.id === id)));
@@ -123,7 +125,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
       color: '#c9a35c', miniature: { ...DEFAULT_MINIATURE }, abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
       expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
-      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], customSpells: [], customFeats: [],
+      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customFeats: [],
       customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
       inventory: [], knownSpellIds: [], spellIds: [], maxSlots: {}, slots: {}, autoSlots: true,
       currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
@@ -184,15 +186,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     draft.saveIds = [...(klass?.savingThrows ?? [])];
     draft.trainingIds = classTraining(klass);
     draft.toolProficiencies = [...new Set([...(origin?.tools ?? []).map(id => nameOf('items', id)), ...classTools(klass)])];
-    const trained = new Set(origin?.skills ?? []);
-    const classSkills = [...new Set([...(recommended?.skills ?? []), ...(klass?.skillOptions ?? [])])];
-    for (const id of classSkills.filter(id => !trained.has(id)).slice(0, recommended?.skills?.length ?? 0)) trained.add(id);
-    const speciesSkills = draft.ancestryId === 'human' ? deck('skills').map(skill => skill.id)
-      : draft.ancestryId === 'elf' ? ['perception', 'insight', 'survival'] : [];
-    const extra = speciesSkills.find(id => !trained.has(id));
-    if (extra) trained.add(extra);
-    draft.skillIds = [...trained];
-    draft.expertiseIds = klass?.id === 'rogue' ? draft.skillIds.slice(0, 2) : [];
+    draft.skillIds = [];
+    draft.expertiseIds = [];
     const qualified = deck('weapons').filter(item => item.mastery &&
       (draft.trainingIds.includes(`${item.group}-weapons`) || draft.trainingIds.includes(item.id)));
     const ordered = [...new Set([recommended?.weaponId, 'dagger', 'quarterstaff', 'shortbow', ...qualified.map(item => item.id)])];
@@ -437,11 +432,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function training() {
     const klass = mainClass();
+    const backgroundSkills = (background()?.skills ?? []).map(id => nameOf('skills', id));
+    const speciesNote = draft.ancestryId === 'human' ? ' Human: choose one additional skill.' : draft.ancestryId === 'elf' ? ' Elf: choose Insight, Perception or Survival.' : '';
     const suggestion = !isEdit() && klass?.skillOptions ? `${klass.name} chooses ${klass.recommended.skills.length} from ${klass.skillOptions.length === deck('skills').length
-      ? 'any skills' : klass.skillOptions.map(id => nameOf('skills', id)).join(', ')}. Background and species training are selected alongside class skills.` : '';
+      ? 'any skills' : klass.skillOptions.map(id => nameOf('skills', id)).join(', ')}. Background skills: ${backgroundSkills.join(', ') || 'choose according to your background' }.${speciesNote} Select your proficiencies yourself.` : '';
     const skillRows = deck('skills').map(skill => `<div class="wb-training-row">
       <span>${escape(skill.name)} <small>${skill.ability.toUpperCase()}</small></span>
-      ${pill('skillIds', skill.id, 'Trained', draft.skillIds)}
+      ${pill('skillIds', skill.id, 'Proficient', draft.skillIds)}
       ${pill('expertiseIds', skill.id, 'Expertise', draft.expertiseIds)}
       ${field(`${skill.name} override`, number(`skillBonuses.${skill.id}`, draft.skillBonuses[skill.id], -30, 60, 'Auto'))}
     </div>`).join('');
@@ -457,10 +454,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         + grid(field('Custom tools', area('customTools', draft.toolProficiencies.filter(name => !toolChoices().includes(name)).join('\n'), 2500, 'One per line'))
           + field('Other proficiencies', area('otherProficiencies', draft.otherProficiencies.join('\n'), 2500, 'One per line')))
         + `<div class="wb-pills">${languages.map(id => pill('languages', id, id, draft.languages)).join('')}</div>`
-        + field('Additional languages', area('extraLanguages', draft.languages.filter(id => !languages.includes(id)).join('\n'), 1500, 'One per line')))
-      + group('Feats', field('Origin feat', choice('originFeatId', deck('feats').filter(feat => feat.type === 'origin'), draft.originFeatId, 'None'))
-        + `<div class="wb-pills">${deck('feats').map(item => pill('featIds', item.id, item.name, draft.featIds)).join('')}</div>`
-        + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')));
+        + field('Additional languages', area('extraLanguages', draft.languages.filter(id => !languages.includes(id)).join('\n'), 1500, 'One per line')));
+
   }
 
   function equippedOptions(key, choices, fallback) {
@@ -469,23 +464,48 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       choice(key, choices.filter(item => carried.has(item.id)), draft[key], fallback));
   }
 
+  function customEntryRows(key) {
+    return draft[key].map((value, index) => '<div class="wb-item"><span>' + escape(value) + '</span>' + button('Remove', 'custom-remove', key + ':' + index) + '</div>').join('');
+  }
+
+  function customEntryForm(key, label, quantity = false) {
+    return (quantity ? '' : '<div class="wb-list" id="wb-' + key + '">' + customEntryRows(key) + '</div>')
+      + grid(field(label, '<input id="wb-custom-name" maxlength="85" placeholder="' + escape(label) + '">')
+        + (quantity ? field('Quantity', '<input id="wb-custom-quantity" type="number" min="1" max="999" value="1">') + field('Weight per item (lb)', '<input id="wb-custom-weight" type="number" min="0" max="100000" step="any" value="0">') : field('Level / ritual (optional)', '<input id="wb-custom-detail" maxlength="12" placeholder="Level 1, ritual">')))
+      + button(quantity ? 'Add custom item' : 'Add custom spell', 'custom-add', key);
+  }
+
+  function catalogWeight(id) {
+    return entry('weapons', id)?.weight ?? entry('armor', id)?.weight ?? entry('items', id)?.weight ?? 0;
+  }
+
+  function weightField(kind, key, name, weight) {
+    return '<label class="wb-item-weight"><span class="wb-item-weight-unit">lb each</span><input type="number" min="0" max="100000" step="any" data-weight-kind="' + kind + '" data-weight-key="' + escape(key) + '" aria-label="' + escape(name + ' weight per item in pounds') + '" value="' + escape(weight) + '"></label>';
+  }
+
+  function inventoryRow(name, count, weight, kind, key, actionId) {
+    return '<div class="wb-item wb-inventory-item"><span>' + escape(name) + (kind === 'custom' ? ' <small>Custom</small>' : '') + '</span>' + weightField(kind, key, name, weight) + '<small class="wb-item-quantity">×' + count + '</small>' + button('Add one', kind === 'custom' ? 'custom-item-add-one' : 'item-add', actionId) + button('Remove one', kind === 'custom' ? 'custom-item-remove-one' : 'item-remove', actionId) + '</div>';
+  }
+
   function inventoryRows() {
     const counts = new Map();
     for (const id of draft.inventory) counts.set(id, (counts.get(id) ?? 0) + 1);
-    return [...counts.entries()].map(([id, count]) =>
-      `<div class="wb-item"><span>${escape(nameOf('items', id))}</span><small>×${count}</small>
-      ${button('Add one', 'item-add', id)}${button('Remove one', 'item-remove', id)}</div>`).join('')
-      || '<p class="wb-note">No equipment yet.</p>';
+    const normal = [...counts.entries()].map(([id, count]) => inventoryRow(nameOf('items', id), count, itemWeight(draft, id, catalogWeight(id)), 'catalog', id, id));
+    const custom = draft.customItems.map((value, index) => {
+      const { name, quantity } = parseCustomItem(value);
+      return inventoryRow(name, quantity, customItemWeight(draft, name), 'custom', customItemKey(name), index);
+    });
+    return [...normal, ...custom].join('') || '<p class="wb-note">No equipment yet.</p>';
   }
 
   function equipment() {
     const equipment = deck('items').map(item => ({ ...item, note: item.cost ? `${item.cost.quantity} ${item.cost.unit}` : item.rarity }));
     return group('Equipment and inventory',
       `<div class="wb-tools">${button('Load class kit', 'kit')}${button('Clear inventory', 'kit-clear')}</div>`
-      + `<div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
+      + `<p class="wb-note">Edit the weight per item in pounds for house rules. Clear a weight to restore its default (custom items default to 0 lb).</p><div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
       + `${catalogField('Find equipment', 'equipmentItem', equipment, { blank: 'Choose item', category: equipmentCategory, fieldClass: 'wb-field' })}
         <div class="wb-tools">${button('Add equipment', 'item-add-selected')}</div>`
-      + field('Custom items and quantities', area('customItems', draft.customItems.join('\n'), 4000, 'One entry per line')))
+      + customEntryForm('customItems', 'Item name', true))
       + group('Equipped items', `<div id="wb-equipped" class="wb-grid">${equipmentFields()}</div>
         <details class="wb-drawer"><summary>Attunement</summary><div id="wb-attunements" class="wb-pills">${attunementFields()}</div></details>`)
       + group('Coin purse', grid(['cp', 'sp', 'ep', 'gp', 'pp'].map(id => field(id.toUpperCase(), number(`currencies.${id}`, draft.currencies[id], 0, 100000000))).join('')));
@@ -554,7 +574,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       + field('Spell level', `<select id="wb-level-filter">${select(Array.from({ length: 10 }, (_, index) => ({ id: index, name: index ? `Level ${index}` : 'Cantrip' })), spellLevel, 'All levels')}</select>`))}
       ${field('Find a spell', `<input id="wb-spell-query" type="search" value="${escape(spellQuery)}" placeholder="Healing Word, Fire Bolt…">`)}
       <div id="wb-spell-results" class="wb-list wb-search">${spellOptions()}</div>
-      ${field('Custom spells and rituals', area('customSpells', draft.customSpells.join('\n'), 3000, 'One entry per line'))}`)
+      ${customEntryForm('customSpells', 'Spell or ritual name')}`)
       + group('Spellcasting overrides', grid(
         field('Casting ability', choice('overrides.spellAbility', deck('abilities'), draft.overrides.spellAbility, 'Automatic')) +
         field('Spell attack', number('overrides.spellAttack', draft.overrides.spellAttack, -30, 60, 'Automatic')) +
@@ -572,7 +592,19 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
           field('Pact slots remaining', number('pactMagic.current', pact.current, 0, 30))) : ''}`);
   }
 
-  function record() {
+  function featTable(items, mode) {
+    const abilities = { 'ability-score-improvement': 'Any +2 or two +1', grappler: 'STR or DEX +1',
+      'boon-of-irresistible-offense': 'STR or DEX +1', 'boon-of-spell-recall': 'INT, WIS or CHA +1' };
+    const prerequisites = { grappler: 'Level 4; STR or DEX 13+', 'boon-of-spell-recall': 'Level 19; Spellcasting' };
+    const rows = items.slice().sort((a,b) => a.name.localeCompare(b.name)).map(feat => {
+      const requirement = feat.prerequisite ?? prerequisites[feat.id] ?? ({ origin: 'None', general: 'Level 4', 'epic-boon': 'Level 19', 'fighting-style': 'Fighting Style feature' }[feat.type] ?? 'See rules');
+      const ability = feat.ability ?? abilities[feat.id] ?? (feat.type === 'epic-boon' ? 'Any +1' : '—');
+      return '<tr><td><input type="checkbox" data-list="featIds" value="' + escape(feat.id) + '" aria-label="Select ' + escape(feat.name) + '"' + (draft.featIds.includes(feat.id) ? ' checked' : '') + (mode === 'origin' && draft.originFeatId === feat.id ? ' disabled checked' : '') + '></td><td>' + escape(feat.name) + (mode === 'origin' && draft.originFeatId === feat.id ? ' (background)' : '') + '</td><td>' + escape(ability) + '</td><td>' + escape(requirement) + '</td><td>' + escape(feat.support ?? 'Manual') + '</td><td>' + escape(feat.source ?? 'SRD 5.2.1') + '</td></tr>';
+    }).join('');
+    return '<div class="wb-feat-scroll"><table class="wb-feat-table"><thead><tr><th scope="col">Select</th><th scope="col">Name</th><th scope="col">Ability</th><th scope="col">Prerequisite</th><th scope="col">Effect support</th><th scope="col">Source</th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  }
+
+  function features() {
     const resources = draft.resources.map((resource, index) => `<div class="wb-class-row">
       ${field('Resource', text(`resources.${index}.name`, resource.name, 80, '', 'Rage, Focus Points, charges…'))}
       ${field('Remaining', number(`resources.${index}.current`, resource.current, 0, 1000))}
@@ -580,6 +612,22 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${field('Maximum', number(`resources.${index}.max`, resource.max, 0, 1000))}
       ${button('Remove', 'remove-resource', index)}
     </div>`).join('');
+    const styles = deck('feats').filter(feat => feat.type === 'fighting-style');
+    const eligible = fightingStyleClasses(draft.classLevels);
+    const originFeats = deck('feats').filter(feat => feat.type === 'origin');
+    return (eligible.length ? group('Fighting style', '<p class="wb-note">' + escape(eligible.map(c => nameOf('classes', c.classId)).join(', ')) + ' · Select your class fighting style here.</p>' + featTable(styles, 'style')) : '')
+      + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
+      + group('Feats', featTable(deck('feats').filter(feat => feat.type === 'general'), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
+      + group('Epic boons', featTable(deck('feats').filter(feat => feat.type === 'epic-boon'), 'general'))
+      + group('Class features and other traits', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
+        ${toggle('overrideFeatures', draft.overrideFeatures, 'Edit the class feature list')}
+        ${draft.overrideFeatures ? field('Class features', area('featureOverrides', draft.featureOverrides.join('\n'), 4000, 'One feature per line')) : ''}
+        ${field('Additional features', area('customFeatures', draft.customFeatures.join('\n'), 4000, 'One feature or house rule per line'))}
+        ${grid(field('Senses', text('senses', draft.senses, 250)) + field('Other movement speeds', text('movement', draft.movement, 250)))}`)
+      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign. Counters are manual unless you choose a short-rest recovery rule; configured counters refill on a long rest.');
+  }
+
+  function record() {
     return group('Biography', grid(
       field('Personality', area('personality', draft.personality, 1200)) +
       field('Ideals', area('ideals', draft.ideals, 1200)) +
@@ -587,12 +635,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       field('Flaws', area('flaws', draft.flaws, 1200)) +
       field('Appearance notes', area('appearance', draft.appearance, 1500))) +
       field('Backstory', area('backstory', draft.backstory, 6000)))
-      + group('Traits and features', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
-        ${toggle('overrideFeatures', draft.overrideFeatures, 'Edit the class feature list')}
-        ${draft.overrideFeatures ? field('Class features', area('featureOverrides', draft.featureOverrides.join('\n'), 4000, 'One feature per line')) : ''}
-        ${field('Additional features', area('customFeatures', draft.customFeatures.join('\n'), 4000, 'One feature or house rule per line'))}
-        ${grid(field('Senses', text('senses', draft.senses, 250)) + field('Other movement speeds', text('movement', draft.movement, 250)))}`)
-      + group('Resource counters', resources + button('Add resource', 'add-resource'), 'Track feature uses, item charges, or resources specific to your campaign. Counters are manual unless you choose a short-rest recovery rule; configured counters refill on a long rest.')
       + group('Notes', field('Character notes', area('characterNotes', draft.characterNotes, 5000)));
   }
 
@@ -607,20 +649,27 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
-      <div><span>Training</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
+      <div><span>Skills and proficiencies</span><strong>${escape(draft.skillIds.map(id => nameOf('skills', id)).join(', ') || 'None')}</strong></div>
+      <div><span>Feats and fighting styles</span><strong>${escape([...new Set([draft.originFeatId, ...draft.featIds].filter(Boolean))].map(id => nameOf('feats', id)).join(', ') || 'None')}</strong></div>
       <div><span>Equipment</span><strong>${draft.inventory.length} ${draft.inventory.length === 1 ? 'item' : 'items'} · ${draft.currencies.gp || 0} gp</strong></div>
       <div><span>Magic</span><strong>${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared</strong></div>
     </div>`);
   }
 
   function render(restoreFocus = false) {
+    // Don't carry a new fighting style selection into an ineligible class.
+    // Preserve previously saved house-rule styles when editing an unchanged class.
+    const originalClasses = original?.classLevels ?? (original ? [{ classId: original.classId, level: original.level }] : []);
+    if (!fightingStyleClasses(draft.classLevels).length && (!original || fightingStyleClasses(originalClasses).length)) {
+      draft.featIds = draft.featIds.filter(id => entry('feats', id)?.type !== 'fighting-style');
+    }
     const index = stages.findIndex(([id]) => id === step);
     const current = document.activeElement?.dataset.bind;
     dialog.querySelector('#workbench-title').textContent = levelUpMode ? 'Level up · '+draft.name : isEdit() ? draft.name || 'Character sheet' : 'Create character';
     dialog.dataset.stage = step;
     steps.innerHTML = stages.map(([id, label], i) =>
       `<button type="button" data-wb="step" data-id="${id}" ${i === index ? 'aria-current="step"' : ''}>${label}</button>`).join('');
-    const panels = { origins, appearance, abilities: scores, training, equipment, magic, record, review };
+    const panels = { origins, appearance, abilities: scores, training, features, equipment, magic, record, review };
     content.innerHTML = panels[step]();
     if (step === 'appearance') refreshMiniature();
     if (!restoreFocus) content.scrollTop = 0;
@@ -685,6 +734,16 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('input', event => {
     if (!draft) return;
     const control = event.target;
+    if (control.dataset.weightKind) {
+      const field = control.dataset.weightKind === 'catalog' ? 'itemWeightOverrides' : 'customItemWeights';
+      const key = control.dataset.weightKey;
+      if (control.value === '' && !control.validity.badInput) {
+        draft[field] = Object.fromEntries(Object.entries(draft[field] ?? {}).filter(([id]) => id !== key));
+      } else {
+        draft[field] = { ...draft[field], [key]: control.valueAsNumber };
+      }
+      return;
+    }
     const key = control.dataset.bind;
     if (!key) {
       if (control.id === 'wb-spell-query') {
@@ -703,6 +762,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('change', event => {
     if (!draft) return;
     const control = event.target;
+    if (control.dataset.weightKind) {
+      const key = control.dataset.weightKey;
+      const weight = control.dataset.weightKind === 'catalog' ? itemWeight(draft, key, catalogWeight(key)) : customItemWeight(draft, key);
+      if (control.value === '' && !control.validity.badInput) control.value = weight;
+      return;
+    }
     const key = control.dataset.bind;
     if (control.dataset.list) {
       const id = control.dataset.list;
@@ -752,6 +817,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         if (key === 'classLevels.0.classId') loadDefaults();
         else starterSpells();
       }
+      render(true);
+    } else if (key === 'originFeatId') {
       render(true);
     } else if (key === 'backgroundId') {
       if (!isEdit()) {
@@ -836,8 +903,56 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       content.querySelector('#wb-spell-results').innerHTML = spellOptions();
       guidance();
     }
+    if (wb === 'custom-add' && ['customItems','customSpells'].includes(id)) {
+      const name = content.querySelector('#wb-custom-name').value.trim();
+      const quantity = Number(content.querySelector('#wb-custom-quantity')?.value ?? 1);
+      const detail = content.querySelector('#wb-custom-detail')?.value.trim();
+      if (!name || name.length > 85 || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
+        warning.textContent = 'Enter a name and a valid quantity.'; return;
+      }
+      const label = id === 'customItems' ? formatCustomItem(name, quantity) : name + (detail ? ' (' + detail + ')' : '');
+      if (id === 'customItems') {
+        const weight = Number(content.querySelector('#wb-custom-weight').value);
+        if (!validItemWeight(weight)) { warning.textContent = 'Enter a weight from 0 to 100000 lb.'; return; }
+        const key = customItemKey(name);
+        const index = draft.customItems.findIndex(value => customItemKey(parseCustomItem(value).name) === key);
+        if (index >= 0) {
+          const existing = parseCustomItem(draft.customItems[index]);
+          if (existing.quantity + quantity > 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
+          draft.customItems[index] = formatCustomItem(existing.name, existing.quantity + quantity);
+        } else {
+          if (draft.customItems.length >= 60) { warning.textContent = 'Maximum 60 custom items.'; return; }
+          draft.customItems.push(label);
+        }
+        draft.customItemWeights = { ...draft.customItemWeights, [key]: weight };
+      } else if (!draft.customSpells.includes(label)) {
+        if (draft.customSpells.length >= 60 || label.length > 100) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
+        draft.customSpells.push(label);
+      }
+      render(true);
+    }
+    if (wb === 'custom-item-add-one' || wb === 'custom-item-remove-one') {
+      const index = Number(id);
+      if (!Number.isInteger(index) || index < 0 || index >= draft.customItems.length) return;
+      const { name, quantity } = parseCustomItem(draft.customItems[index]);
+      if (wb === 'custom-item-add-one' && quantity >= 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
+      const next = quantity + (wb === 'custom-item-add-one' ? 1 : -1);
+      if (next > 0) draft.customItems[index] = formatCustomItem(name, next);
+      else {
+        draft.customItems.splice(index, 1);
+        const key = customItemKey(name);
+        if (!draft.customItems.some(value => customItemKey(parseCustomItem(value).name) === key)) {
+          draft.customItemWeights = Object.fromEntries(Object.entries(draft.customItemWeights ?? {}).filter(([id]) => id !== key));
+        }
+      }
+      inventoryChanged();
+    }
+    if (wb === 'custom-remove') {
+      const [key, index] = id.split(':');
+      if (key === 'customSpells') { draft[key].splice(Number(index), 1); render(true); }
+    }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
-    if (wb === 'kit-clear') { draft.inventory = []; inventoryChanged(); }
+    if (wb === 'kit-clear') { draft.inventory = []; draft.customItems = []; draft.customItemWeights = {}; inventoryChanged(); }
     if (wb === 'item-add-selected') {
       const selected = content.querySelector('[name="equipmentItem"]').value;
       if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
@@ -933,9 +1048,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (draft.hp !== null && draft.maxHp !== null && draft.hp > draft.maxHp && (!initial || initial.hp !== draft.hp)) {
       return ['abilities', 'Current hit points exceed maximum hit points.'];
     }
+    if ([...Object.values(draft.itemWeightOverrides ?? {}), ...Object.values(draft.customItemWeights ?? {})].some(weight => !validItemWeight(weight))) return ['equipment', 'Enter valid per-item weights between 0 and 100000 lb.'];
     if (draft.resources.some(resource => !resource.name.trim() || !Number.isInteger(resource.current) || !Number.isInteger(resource.max)
       || resource.current < 0 || resource.max > 1000 || resource.current > resource.max)) {
-      return ['record', 'Give each resource a name and enter remaining uses from zero to its maximum.'];
+      return ['features', 'Give each resource a name and enter remaining uses from zero to its maximum.'];
     }
     return null;
   }

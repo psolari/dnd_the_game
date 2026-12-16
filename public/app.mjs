@@ -1,3 +1,4 @@
+import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
 import { previewTrigger } from './trigger-schema.mjs';
 import { createDiceTray } from './dice.mjs';
 import { createRollRequestPanel } from './roll-requests.mjs';
@@ -800,6 +801,7 @@ function renderInventory(actor) {
     const lightInfo = profile ? (held?.hooded ? 'Hooded · 5 ft dim' : `${profile.bright} ft bright · ${profile.dim} ft total${profile.cone ? ' · cone' : ''}`) : '';
     return `<div class="sheet-item">
       <div><strong>${escape(item?.name || title(id))}${count > 1 ? ` ×${count}` : ''}</strong><small>${profile ? `${lit ? 'Lit · ' : ''}${lightInfo}` : equipped ? 'Equipped' : equipment ? 'Equipment' : 'Item'}</small>
+      <small>${escape(itemWeight(actor, id, equipment?.weight ?? item?.weight ?? 0))} lb each · ${escape(itemWeight(actor, id, equipment?.weight ?? item?.weight ?? 0)*count)} lb total</small>
       ${profile?.oil ? `<small>Oil · <span data-fuel-until="${lit ? held.startedAt + held.fuelMs : ''}">${fuelTimeLabel(fuel)}</span></small>` : ''}</div>
       ${equipment ? action(equipped ? 'Unequip' : 'Equip', equipped ? 'unequip' : 'equip', { value: id }) : usable && !profile ? action(usable, 'use-item', { value: id }) : ''}
       ${lightButtons ? `<div class="item-light-actions">${lightButtons}</div>` : ''}
@@ -808,8 +810,8 @@ function renderInventory(actor) {
   const coins = { ...actor.currencies, gp: actor.gold ?? 0 };
   return `<section class="sheet-section"><h3>Inventory</h3>
     <p class="empty">Coin purse · ${['cp', 'sp', 'ep', 'gp', 'pp'].filter(unit => unit === 'gp' || coins[unit]).map(unit => `${escape(coins[unit])} ${unit}`).join(' · ')}</p>
-    ${counts.size ? [...counts].map(renderItem).join('') : '<p class="empty">Your inventory is empty.</p>'}
-    ${actor.customItems?.length ? `<p class="empty multiline">${escape(actor.customItems.join('\n'))}</p>` : ''}
+    ${counts.size ? [...counts].map(renderItem).join('') : actor.customItems?.length ? '' : '<p class="empty">Your inventory is empty.</p>'}
+    ${actor.customItems?.length ? actor.customItems.map(value => { const {name, quantity}=parseCustomItem(value); const weight=customItemWeight(actor,name); return `<div class="sheet-item"><div><strong>${escape(name)} ×${quantity}</strong><small>Custom item · ${escape(weight)} lb each · ${escape(weight*quantity)} lb total</small></div></div>`; }).join('') : ''}
     ${actor.attunements?.length ? `<p class="empty">Attuned · ${escape(actor.attunements.map(id => lookupName('items', id)).join(', '))}</p>` : ''}</section>`;
 }
 
@@ -855,7 +857,7 @@ function renderSpells(actor) {
       return `<div class="sheet-item" data-spell-search="${escape(keywords)}"${keywords.includes(spellQuery.trim().toLowerCase()) ? '' : ' hidden'}><div><strong>${escape(label)}</strong><small>${escape(rule.join(' · '))}</small></div>${prompted ? '' : action(preparedSpell === id ? 'Selected' : 'Cast', 'prepare-spell', { value: id, icon: 'wand' })}</div>`;
     }).join('')}</div>` : '<p class="empty">This character has no available spells.</p>'}
     ${unprepared.length ? `<details><summary>Other known spells (${unprepared.length})</summary><p class="empty">${escape(unprepared.map(id => lookupName('spells', id)).join(', '))}</p></details>` : ''}
-    ${actor.customSpells?.length ? `<details><summary>Custom spells and rituals</summary><p class="empty multiline">${escape(actor.customSpells.join('\n'))}</p></details>` : ''}
+    ${actor.customSpells?.length ? `<details><summary>Custom spells and rituals</summary>${actor.customSpells.map(spell => `<div class="sheet-item"><div><strong>${escape(spell)}</strong><small>Custom spell · DM adjudicates</small></div></div>`).join('')}</details>` : ''}
   </section>`;
 }
 

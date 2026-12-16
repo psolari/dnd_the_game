@@ -1,3 +1,5 @@
+import { itemWeight, customInventoryWeight } from '../public/inventory-weight.mjs';
+import { featCatalog } from './feat-catalog.mjs';
 import { gameplayDie } from './gameplay-dice.mjs';
 import { COVER_BONUSES } from '../public/cover.mjs';
 import { recoverClassFeatures, rageActive, rageAllowed, rageDamage, hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
@@ -124,7 +126,7 @@ export const catalog = {
   backgrounds,
   masteries: srd.masteries,
   conditions: srd.conditions,
-  feats: srd.feats,
+  feats: featCatalog(srd.feats),
   weapons,
   armor,
   items: items.sort((left, right) => left.name.localeCompare(right.name)),
@@ -188,7 +190,7 @@ function d20(modifier, advantage = 'normal', actor, label) {
 }
 
 export function initiativeRoll(actor) {
-  const alert = actor.originFeatId === 'alert' ? actor.proficiency : 0;
+  const alert = actor.originFeatId === 'alert' || actor.featIds?.includes('alert') ? actor.proficiency : 0;
   const modifier = actor.sheetOverrides?.initiative ?? modifierFor(actor, 'dex') + alert;
   const advantage = actor.stealth || actor.conditions?.includes('invisible') ? 'advantage' : 'normal';
   return d20(modifier, advantage, actor, 'Initiative');
@@ -277,8 +279,8 @@ export function carryingLoad(actor) {
   const multiplier = { tiny: .5, large: 2, huge: 4, gargantuan: 8 }[size] ?? 1;
   const build = actor.ancestryId === 'goliath' ? 2 * multiplier : multiplier;
   const capacity = (actor.abilities?.str ?? 10) * 15 * build;
-  const inventory = (actor.inventory ?? []).reduce((sum, id) => sum + (byId.weapons.get(id)?.weight
-    ?? byId.armor.get(id)?.weight ?? byId.items.get(id)?.weight ?? 0), 0);
+  const inventory = (actor.inventory ?? []).reduce((sum, id) => sum + itemWeight(actor, id, byId.weapons.get(id)?.weight
+    ?? byId.armor.get(id)?.weight ?? byId.items.get(id)?.weight ?? 0), 0) + customInventoryWeight(actor);
   const coins = (actor.gold ?? 0) + Object.values(actor.currencies ?? {}).reduce((sum, value) => sum + value, 0);
   const weight = inventory + coins / 50;
   return { weight, capacity, overloaded: weight > capacity + 1e-8 };
