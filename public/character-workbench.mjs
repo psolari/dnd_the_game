@@ -325,8 +325,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const definition = entry('classes',category.classId);
     const names = [...new Set([...(coreSubclasses[category.classId] ?? []), ...(definition?.subclasses ?? [])])].sort();
     const custom = customSubclassRows.has(index) || Boolean(category.subclassName && !names.includes(category.subclassName));
-    return field('Subclass', '<select data-subclass-row="'+index+'">'+select([...names.map(name=>({id:name,name:name+(definition?.subclasses?.includes(name)?'':' · manual rules')})),{id:'__custom__',name:'Custom subclass'}],custom?'__custom__':category.subclassName,'Choose a subclass')+'</select>')
-      + (custom ? field('Custom subclass name',text('classLevels.'+index+'.subclassName',category.subclassName,100)) : '');
+    return '<div class="wb-subclass-choice">'+field('Subclass', '<select data-subclass-row="'+index+'">'+select([...names.map(name=>({id:name,name:name+(definition?.subclasses?.includes(name)?'':' · manual rules')})),{id:'__custom__',name:'Custom subclass'}],custom?'__custom__':category.subclassName,'Choose a subclass')+'</select>')
+      + (custom ? field('Custom subclass name',text('classLevels.'+index+'.subclassName',category.subclassName,100)) : '')+'</div>';
   }
 
   function origins() {
@@ -855,9 +855,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const next = definition?.levels?.[(current?.level??1)-1] ?? {};
     const grants = next.features ?? [];
     const proficiency = draft.overrides.proficiency ?? 2+Math.floor((level()-1)/4);
+    const attacks = draft.overrides.attacksPerAction ?? 1+Math.max(0,...draft.classLevels.map(c=>c.classId==='fighter'&&c.level>=11 ? (c.level>=20?3:2) : Number(['barbarian','fighter','monk','paladin','ranger'].includes(c.classId)&&c.level>=5)));
+    const attacksRow = attacks !== (original.attacksPerAction??1);
     const choices = [...before.map(row=>({id:row.classId,name:nameOf('classes',row.classId)+' '+row.level+' → '+(row.level+1)})),
       ...deck('classes').filter(c=>!before.some(row=>row.classId===c.id)).map(c=>({id:c.id,name:'Multiclass: '+c.name+' 1'}))];
-    const summary = (name,from,to) => '<div><span>'+escape(name)+'</span><strong>'+escape(from)+' → '+escape(to)+'</strong></div>';
+    const summary = (name,from,to) => '<div><span>'+escape(name)+'</span><strong data-level-stat="'+escape(name)+'">'+escape(from)+' → '+escape(to)+'</strong></div>';
     const slots = draft.autoSlots ? autoMaximums() : draft.maxSlots;
     const pact = draft.customPact ? draft.pactMagic : autoPact();
     const slotRows = Array.from({length:9},(_,i)=>i+1).filter(i=>(original.maxSlots?.[i]??0)!==(slots?.[i]??0)).map(i=>summary('Level '+i+' spell slots',original.maxSlots?.[i]??0,slots?.[i]??0)).join('');
@@ -865,8 +867,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const featOpportunity = grants.some(name=>/ability score improvement|epic boon/i.test(name));
     const caster = Boolean(definition?.spellAbility);
     const featuresText = grants.length ? grants.map(name=>'<li>'+escape(name)+'</li>').join('') : '<li>No additional named class features in the catalogue.</li>';
-    return group('Advancement',field('Class to advance','<select data-level-class>'+select(choices,gained)+'</select>')+
-      '<div class="wb-review">'+summary('Character level',original.level,level())+summary('Class level',previousLevel,current?.level??1)+summary('Proficiency bonus',signed(original.proficiency??2),signed(proficiency))+summary('Maximum HP',original.maxHp,draft.maxHp)+summary('Current HP',original.hp,draft.hp)+slotRows+pactRow+'</div>')+
+    return group('Advancement',field('Class to advance','<select data-level-class>'+select(choices,gained)+'</select>','Changing the class to advance resets the unsaved advancement choices.')+
+      '<div class="wb-review">'+summary('Character level',original.level,level())+summary('Class level',previousLevel,current?.level??1)+summary('Proficiency bonus',signed(original.proficiency??2),signed(proficiency))+summary('Maximum HP',original.maxHp,draft.maxHp)+summary('Current HP',original.hp,draft.hp)+(attacksRow?summary('Attacks per action',original.attacksPerAction??1,attacks):'')+slotRows+pactRow+'</div>')+
       group('Hit points',grid(field('Maximum HP',number('maxHp',draft.maxHp,1,2000))+field('Current HP',number('hp',draft.hp,0,2000)))+button('Use fixed HP increase','level-hp'),'The fixed class Hit Die increase, Constitution modifier and Dwarf bonus are applied automatically. Edit HP for a DM-approved roll.')+
       group('New class features','<ul class="wb-level-features">'+featuresText+'</ul>','Listed features follow the class progression. Some require manual adjudication.')+
       (current && current.level>=3 && !old?.subclassName ? group('Choose subclass',subclassField(current,index)) : '')+
@@ -946,6 +948,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       const spent = abilityKeys.reduce((sum, key) => sum + (pointCosts[Number(draft.abilities[key]) - 8] ?? 0), 0);
       budget.textContent = `${spent} / 27 points`;
       budget.classList.toggle('error', spent > 27);
+    }
+    if (levelUpMode) {
+      for (const [label,key] of [['Maximum HP','maxHp'],['Current HP','hp']]) {
+        const stat = content.querySelector('[data-level-stat="'+label+'"]');
+        if (stat) stat.textContent = original[key]+' → '+(draft[key]??'—');
+      }
     }
     const count = content.querySelector('#wb-magic-count');
     if (count) count.textContent = `${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared`;
@@ -1034,6 +1042,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       const before = copy(original.classLevels ?? [{classId:original.classId,level:original.level,subclassName:original.subclassName??''}]);
       const row = before.find(c=>c.classId===control.value);
       if (row) row.level++; else before.push({classId:control.value,level:1,subclassName:''});
+      const originalDraft = buildSpecs(original);
+      for (const field of ['abilities','featIds','masteredWeaponIds','expertiseIds','skillIds','knownSpellIds','spellIds']) draft[field] = copy(originalDraft[field]);
       draft.classLevels = before; customSubclassRows.clear(); levelHpManual = false;
       Object.assign(draft,fixedLevelHp(original,entry('classes',control.value),draft.abilities.con));
       render(true); return;
