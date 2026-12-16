@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, register, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -190,7 +190,7 @@ const fileTypes = {
   '.mp3': 'audio/mpeg',
 };
 const entryPages = { '/': '/index.html', '/admin': '/admin.html', '/admin/': '/admin.html' };
-const accountChanges = new Set(['createPlayerAccount', 'removePlayerAccount', 'restorePlayerAccount']);
+const accountChanges = new Set(['createPlayerAccount', 'removePlayerAccount', 'restorePlayerAccount', 'approvePlayerRequest', 'rejectPlayerRequest', 'deletePlayerAccount']);
 
 async function staticFile(pathname, request, response) {
   const route = entryPages[pathname] ?? decodeURIComponent(pathname);
@@ -290,6 +290,14 @@ const server = createServer(async (request, response) => {
         throw new GameError('The access code does not match that seat.', 401);
       }
       const next = structuredClone(campaign);
+      if (data.role === 'player') {
+        const access = requestPlayerAccess(next, data.name, data.requestAccount === true);
+        if (access.status !== 'approved') {
+          if (access.changed) publish(next);
+          sendJson(response, 200, { status: access.status });
+          return;
+        }
+      }
       const { token, session } = register(next, data.role, data.name);
       publish(next);
       sendJson(response, 200, { token, view: clientView(session) });
