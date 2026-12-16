@@ -1,3 +1,4 @@
+import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import * as rules from './rules.mjs';
 import { COVER_BONUSES, COVER_LABELS, COVER_LEVELS } from '../public/cover.mjs';
@@ -394,7 +395,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     }
     const ownsEscape = animation?.kind === 'manoeuvre' && animation.verb === 'escape' && animation.actorId === viewerId && !privateForViewer;
     if (!full && audience && !audience.includes(viewerId) && !ownsEscape) return [];
-    if (!full && animation && (restricted || audience || animation.kind === 'manoeuvre') && (!actorIds.has(animation.actorId)
+    if (!full && animation && (restricted || audience || animation.kind === 'manoeuvre' || animation.customSpell) && (!actorIds.has(animation.actorId)
       || !actorIds.has(animation.targetId) || !positionKnown(animation.from) || !positionKnown(animation.to)
       || (animation.destination && !positionKnown(animation.destination)))) {
       if (ownsEscape) return [{ id, kind, text, dice, playerPrivateRoll: true }];
@@ -632,6 +633,14 @@ function checkRange(state, actor, target, range, effect) {
   requireGame(hasSpaceLineOfSight(map, actor, target, { reach: range }), 'Terrain blocks line of sight.', 409);
 }
 
+function spellTarget(state, session, actor, spell, targetId) {
+  if (spell.custom) {
+    if (spell.target === 'self') requireGame(!targetId || targetId === actor.id, 'This spell targets only the caster.');
+    else requireGame(targetId, 'Choose a creature to target.');
+  }
+  return spell.target === 'self' || !targetId ? actor : targetFor(state, session, actor, targetId);
+}
+
 function targetedSpellCover(state, actor, target, spell) {
   if (actor.id === target.id) return {};
   const roll = spell.type === 'attack';
@@ -657,9 +666,9 @@ export function previewAttackCover(state, session, data) {
   requireGame(actor.id !== target.id, 'Choose another creature.');
   const map = findMap(state, actor.mapId);
   requireGame(map.travel?.startedAt == null, 'Pause the journey before checking cover.', 409);
-  const spell = data.spellId && catalogEntry('spells', data.spellId);
+  const spell = data.spellId && rules.spellFor(actor, data.spellId);
   const dexterity = spell?.type === 'save' && spell.save === 'dex';
-  requireGame(!data.spellId || ((spell?.type === 'attack' || dexterity) && actor.spellIds?.includes(spell.id)),
+  requireGame(!data.spellId || ((spell?.type === 'attack' || dexterity) && (!spell.custom || spell.target !== 'self') && actor.spellIds?.includes(spell.id)),
     'Choose an available attack or Dexterity-save spell.');
   const profile = spell || rules.getAttackProfile(actor, { attackId: data.attackId });
   const range = profile.longRange ?? profile.range ?? 5;
@@ -1584,7 +1593,7 @@ function finishSpell(state, combat, strike) {
   const { prepared, privateTo } = strike;
   const actor = findActor(state, strike.actorId);
   const target = findActor(state, strike.targetId);
-  const spell = catalogEntry('spells', strike.spellId);
+  const spell = rules.spellFor(actor, strike.spellId);
   const targets = strike.targetIds?.map(id => findActor(state, id));
   const result = rules.resolveSpell(actor, defenseFor(target, combat, strike.cover), spell.id, {
     prepared, targets, saveCover: strike.saveCover, absorbMissiles: combat?.shields?.includes(target.id),
@@ -1607,6 +1616,7 @@ function finishSpell(state, combat, strike) {
   const animation = {
     ...animationLocation('spell', actor, target),
     spellId: spell.id, school: spell.school, spellType: spell.type, mode: spell.attackMode,
+    ...(spell.custom ? { customSpell: true, effectFamily: spell.animation } : {}),
     damageType: spell.damageType ?? spell.damage?.[0]?.type
       ?? (spell.id === 'fireball' ? 'fire' : ['magic-missile', 'eldritch-blast'].includes(spell.id) ? 'force' : undefined),
     area: spell.area, projectiles: result.projectiles, strikes: result.strikes,
@@ -1686,7 +1696,7 @@ function offerRebuke(state,combat,source,affected){
 function resumeCast(state,combat,strike){
   if(strike.mode==='ready')return;
   if(strike.mode==='area')return finishAreaCast(state,combat,strike);
-  const actor=findActor(state,strike.actorId),target=findActor(state,strike.targetId),spell=catalogEntry('spells',strike.spellId);
+  const actor=findActor(state,strike.actorId),target=findActor(state,strike.targetId),spell=rules.spellFor(actor,strike.spellId);
   strike.prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,strike.cover),spell.id,strike.prepared,{
     distance:distance(findMap(state,actor.mapId),actor,target),context:attackAdvantage(state,actor,target,strike.advantage,spell.attackMode!=='ranged')
   });
@@ -2374,6 +2384,17 @@ const sharedActions = {
   editCharacter(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     requireGame(actor.kind === 'player', 'Only a player character has a character sheet.', 409);
+    if (data.sheet?.customSpellDefinitions !== undefined) {
+      const definitions = normalizeCustomSpells(data.sheet.customSpellDefinitions);
+      const combat = encounterAt(state, actor.mapId);
+      const strike = combat?.reaction?.strike;
+      const pending = [combat?.readyActions?.[actor.id]?.spellId, strike?.actorId === actor.id ? strike.spellId : undefined];
+      for (const id of pending.filter(isCustomSpellId)) {
+        const current = actor.customSpellDefinitions?.find(spell => spell.id === id);
+        requireGame(JSON.stringify(definitions.find(spell => spell.id === id)) === JSON.stringify(current),
+          'Finish or cancel the pending action before changing this custom spell.', 409);
+      }
+    }
     const { hp, deathSaves } = applyCharacterSheet(actor, data.sheet);
     updateHp(state, actor, hp);
     if (deathSaves) actor.deathSaves = deathSaves;
@@ -2597,8 +2618,8 @@ const sharedActions = {
   cast(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
-    const spell = catalogEntry('spells', data.spellId);
-    requireGame(spell, 'Choose a spell from the catalog.', 404);
+    const spell = rules.spellFor(actor, data.spellId);
+    requireGame(spell, 'Choose a spell available to this character.', 404);
     const bonusSpell = (spell.castingTime ?? '').toLowerCase().includes('bonus action');
     requireGame(bonusSpell || !encounterAt(state, actor.mapId)?.surgeAction, 'Action Surge cannot be used for the Magic action.', 409);
     requireGame(!rules.isRaging(actor), 'You cannot cast spells while raging.', 409);
@@ -2606,8 +2627,7 @@ const sharedActions = {
       return castAreaSpell(state, session, data, actor, spell);
     }
     requireGame(data.point === undefined && data.targetOverrides === undefined, 'This spell targets a creature.');
-    const target = spell.target === 'self' || !data.targetId
-      ? actor : targetFor(state, session, actor, data.targetId);
+    const target = spellTarget(state, session, actor, spell, data.targetId);
     requireGame(spell.target !== 'enemy' || actor.id !== target.id, 'Choose another creature to target.');
     if (isOffensiveSpell(spell)) confirmAttack(session, actor, target, data);
     requireGame(spell.target !== 'ally' || isAlly(actor, target), 'Choose yourself or an ally.');
@@ -2702,7 +2722,7 @@ const sharedActions = {
     const r={id:randomUUID(),mapId:actor.mapId,kind:data.kind,trigger,description:data.kind==='manual'?text(data.description,100,'an action or movement description'):data.kind==='attack'?'One attack':'Spell'};
     clearReady(combat,actor);
     if(data.kind==='spell'){
-      const spell=catalogEntry('spells',data.spellId);
+      const spell=rules.spellFor(actor,data.spellId);
       requireGame(spell&&/^(?:1 )?action$/i.test((spell.castingTime??'').trim()),'Choose a spell with a casting time of one action.');
       requireGame(!combat.surgeAction,'Action Surge cannot be used to Ready a spell.',409);
       requireGame(!combat.spellSlotSpent||spell.level===0,'You already expended a spell slot this turn.',409);
@@ -2714,7 +2734,7 @@ const sharedActions = {
     }
     (combat.readyActions??={})[actor.id]=r;spend(combat,'action');
     const e=tell(state,actor.name+' readies an action.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
-    if(r.kind==='spell')offerCounterspell(state,combat,catalogEntry('spells',r.spellId),{mode:'ready',actorId:actor.id,targetId:actor.id,spellId:r.spellId,prepared:r.prepared});
+    if(r.kind==='spell')offerCounterspell(state,combat,rules.spellFor(actor,r.spellId),{mode:'ready',actorId:actor.id,targetId:actor.id,spellId:r.spellId,prepared:r.prepared});
   },
   resolveReady(state,session,data){
     const actor=controlled(state,session,data.actorId),combat=encounterAt(state,actor.mapId);
@@ -2735,10 +2755,10 @@ const sharedActions = {
       consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile,undefined,cover);return;
     }
     if(r.kind==='spell'){
-      const spell=catalogEntry('spells',r.spellId);
+      const spell=rules.spellFor(actor,r.spellId);
       requireGame(spell&&!rules.isRaging(actor),'Held spell unavailable.',409);
       if(!isAreaSpell(spell)){
-        const target=spell.target==='self'||!data.targetId?actor:targetFor(state,session,actor,data.targetId);
+        const target=spellTarget(state,session,actor,spell,data.targetId);
         requireGame(spell.target!=='enemy'||actor.id!==target.id,'Choose another target.');
         requireGame(spell.target!=='ally'||isAlly(actor,target),'Choose an ally.');
         if(isOffensiveSpell(spell))confirmAttack(session,actor,target,data);

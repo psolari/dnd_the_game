@@ -1,4 +1,8 @@
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
+import {
+  customSpellAnimations, customSpellDamageTypes, customSpellDice, customSpellEffects, customSpellLimit,
+  customSpellSchools, customSpellTargets, isCustomSpellId, normalizeCustomSpell,
+} from './custom-spells.mjs';
 import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
 import { levelGain, fixedLevelHp } from './level-up.mjs';
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
@@ -60,7 +64,7 @@ const sheetFields = [
   'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
   'skillBonuses', 'saveIds', 'saveBonuses', 'trainingIds', 'masteredWeaponIds', 'toolProficiencies',
   'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
-  'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells',
+  'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells', 'customSpellDefinitions',
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
   'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'resources',
 ];
@@ -100,6 +104,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   let appearanceTab = 'body';
   let appearanceView = 'equipped';
   let spellQuery = '';
+  let customSpellDraft;
   let spellGroup = 'class';
   let spellLevel = '';
   let busy = false;
@@ -126,7 +131,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
       color: '#c9a35c', miniature: { ...DEFAULT_MINIATURE }, abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
       expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
-      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customFeats: [],
+      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customSpellDefinitions: [], customFeats: [],
       customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
       inventory: [], knownSpellIds: [], spellIds: [], maxSlots: {}, slots: {}, autoSlots: true,
       currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
@@ -151,8 +156,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function starterSpells() {
-    const known = new Set();
-    const prepared = new Set();
+    const known = new Set(draft.knownSpellIds.filter(isCustomSpellId));
+    const prepared = new Set(draft.spellIds.filter(isCustomSpellId));
     for (const category of draft.classLevels) {
       const options = optionAt(category);
       const max = Math.max(0, ...Object.keys(options?.slots ?? {}).map(Number));
@@ -167,8 +172,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       for (const spell of [...cantrips, ...spells.slice(0, Math.max(book, prepareCount))]) known.add(spell.id);
       for (const spell of [...cantrips, ...spells.slice(0, prepareCount)]) prepared.add(spell.id);
     }
-    draft.knownSpellIds = [...known];
-    draft.spellIds = [...prepared];
+    draft.knownSpellIds = [...new Set([...known, ...draft.knownSpellIds.filter(isCustomSpellId)])];
+    draft.spellIds = [...new Set([...prepared, ...draft.spellIds.filter(isCustomSpellId)])];
   }
 
   function assignClassScores(scores = standard) {
@@ -224,6 +229,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     appearanceTab = 'body';
     appearanceView = 'equipped';
     spellQuery = '';
+    customSpellDraft = null;
     spellGroup = actor ? 'known' : 'class';
     spellLevel = '';
     busy = false;
@@ -469,11 +475,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     return draft[key].map((value, index) => '<div class="wb-item"><span>' + escape(value) + '</span>' + button('Remove', 'custom-remove', key + ':' + index) + '</div>').join('');
   }
 
-  function customEntryForm(key, label, quantity = false) {
-    return (quantity ? '' : '<div class="wb-list" id="wb-' + key + '">' + customEntryRows(key) + '</div>')
-      + grid(field(label, '<input id="wb-custom-name" maxlength="85" placeholder="' + escape(label) + '">')
-        + (quantity ? field('Quantity', '<input id="wb-custom-quantity" type="number" min="1" max="999" value="1">') + field('Weight per item (lb)', '<input id="wb-custom-weight" type="number" min="0" max="100000" step="any" value="0">') : field('Level / ritual (optional)', '<input id="wb-custom-detail" maxlength="12" placeholder="Level 1, ritual">')))
-      + button(quantity ? 'Add custom item' : 'Add custom spell', 'custom-add', key);
+  function customItemForm() {
+    return grid(field('Item name', '<input id="wb-custom-name" maxlength="85" placeholder="Item name">')
+      + field('Quantity', '<input id="wb-custom-quantity" type="number" min="1" max="999" value="1">')
+      + field('Weight per item (lb)', '<input id="wb-custom-weight" type="number" min="0" max="100000" step="any" value="0">'))
+      + button('Add custom item', 'custom-add', 'customItems');
   }
 
   function catalogWeight(id) {
@@ -506,7 +512,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       + `<p class="wb-note">Edit the weight per item in pounds for house rules. Clear a weight to restore its default (custom items default to 0 lb).</p><div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
       + `${catalogField('Find equipment', 'equipmentItem', equipment, { blank: 'Choose item', category: equipmentCategory, fieldClass: 'wb-field' })}
         <div class="wb-tools">${button('Add equipment', 'item-add-selected')}</div>`
-      + customEntryForm('customItems', 'Item name', true))
+      + customItemForm())
       + group('Equipped items', `<div id="wb-equipped" class="wb-grid">${equipmentFields()}</div>
         <details class="wb-drawer"><summary>Attunement</summary><div id="wb-attunements" class="wb-pills">${attunementFields()}</div></details>`)
       + group('Coin purse', grid(['cp', 'sp', 'ep', 'gp', 'pp'].map(id => field(id.toUpperCase(), number(`currencies.${id}`, draft.currencies[id], 0, 100000000))).join('')));
@@ -531,16 +537,16 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function spellOptions() {
     const query = spellQuery.toLowerCase().trim();
-    const spells = deck('spells').filter(spell => {
+    const spells = [...deck('spells'), ...draft.customSpellDefinitions].filter(spell => {
       if (spellLevel !== '' && spell.level !== Number(spellLevel)) return false;
       if (spellGroup === 'known' && !draft.knownSpellIds.includes(spell.id)) return false;
-      if (spellGroup === 'class' && !allowedSpell(spell)) return false;
+      if (spellGroup === 'class' && !isCustomSpellId(spell.id) && !allowedSpell(spell)) return false;
       return !query || `${spell.name} ${spell.school}`.toLowerCase().includes(query);
     }).sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
     const levels = new Map();
     for (const spell of spells) {
       if (!levels.has(spell.level)) levels.set(spell.level, []);
-      levels.get(spell.level).push(`<div class="wb-spell-entry"><div class="wb-spell"><span>${escape(spell.name)}<small>${escape(trainingLabel(spell.school))}${spell.ritual ? ' · Ritual' : ''}${spell.concentration ? ' · Concentration' : ''}</small></span>
+      levels.get(spell.level).push(`<div class="wb-spell-entry"><div class="wb-spell"><span>${escape(spell.name)}<small>${escape(trainingLabel(spell.school))}${isCustomSpellId(spell.id) ? ' · Custom' : ''}${spell.ritual ? ' · Ritual' : ''}${spell.concentration ? ' · Concentration' : ''}</small></span>
         ${pill('knownSpellIds', spell.id, 'Known', draft.knownSpellIds)}${pill('spellIds', spell.id, 'Prepared', draft.spellIds)}</div>${spellDetailsMarkup(spell)}</div>`);
     }
     return [...levels].map(([level, rows], index) => `<details class="wb-drawer spell-level-drawer"${query || spellGroup !== 'all' || spellLevel !== '' || index === 0 ? ' open' : ''}>
@@ -559,6 +565,85 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const warlock = draft.classLevels.find(entry => entry.classId === 'warlock');
     const [level, max] = Object.entries(warlock ? optionAt(warlock)?.slots ?? {} : {})[0] ?? [1, 0];
     return max ? { level: Number(level), max, current: max } : null;
+  }
+
+  function customSpellEditor() {
+    const spell = customSpellDraft;
+    if (!spell) {
+      return draft.customSpellDefinitions.length < customSpellLimit ? button('New custom spell', 'custom-spell-new')
+        : `<p class="wb-note">This character has ${customSpellLimit} custom spells. Remove one to create another.</p>`;
+    }
+    const options = values => values.map(value => ({ id: value, name: trainingLabel(String(value)) }));
+    const pairs = values => values.map(([id, name]) => ({ id, name }));
+    const picker = (key, label, values) => field(label, `<select data-custom-spell="${key}">${select(values, spell[key])}</select>`);
+    const input = (key, label, max) => field(label, `<input data-custom-spell="${key}" maxlength="${max}" value="${escape(spell[key])}">`);
+    const numberField = (key, label, minimum, maximum, hint = '') => field(label,
+      `<input type="number" data-custom-spell="${key}" min="${minimum}" max="${maximum}" value="${escape(spell[key])}" placeholder="${escape(hint)}">`);
+    const check = (key, label, checked) => `<label class="wb-toggle"><input type="checkbox" data-custom-spell="${key}"${checked ? ' checked' : ''}><span>${escape(label)}</span></label>`;
+    const { type } = spell;
+    return grid(input('name', 'Spell name', 60)
+      + picker('level', 'Level', pairs(Array.from({ length: 10 }, (_, level) => [level, level ? `Level ${level}` : 'Cantrip'])))
+      + picker('school', 'School', options(customSpellSchools))
+      + picker('castingTime', 'Casting time', options(['1 Action', '1 Bonus Action']))
+      + picker('target', 'Target', pairs(customSpellTargets))
+      + (spell.target === 'self' ? '' : numberField('range', 'Range (ft)', 5, 300))
+      + picker('type', 'Effect', pairs(customSpellEffects))
+      + (type === 'attack' ? picker('attackMode', 'Attack mode', options(['melee', 'ranged'])) : '')
+      + (type === 'save' ? picker('save', 'Saving throw ability', deck('abilities'))
+        + numberField('fixedDc', 'Fixed save DC', 1, 40, 'Use caster’s DC')
+        + picker('saveSuccess', 'On a successful save', pairs([['none', 'No damage'], ['half', 'Half damage']])) : '')
+      + (type === 'manual' ? '' : numberField('diceCount', 'Dice count', 1, 12)
+        + picker('die', 'Die size', pairs(customSpellDice.map(die => [die, `d${die}`])))
+        + numberField('modifier', 'Flat modifier', -20, 40)
+        + (spell.level ? numberField('upcastDice', 'Extra dice per slot level', 0, 4) : '')
+        + (type === 'heal' ? check('addModifier', 'Add spellcasting ability modifier', spell.addModifier)
+          : picker('damageType', 'Damage type', options(customSpellDamageTypes))))
+      + picker('animation', 'Animation', pairs(customSpellAnimations.map(value => [value, value === 'auto' ? 'Automatic' : trainingLabel(value)]))))
+      + `<div class="wb-tools">${[['V', 'Verbal'], ['S', 'Somatic'], ['M', 'Material']].map(([key, label]) => check(key, label, spell.components.includes(key))).join('')}
+        ${check('concentration', 'Requires concentration', spell.concentration)}</div>`
+      + (spell.components.includes('M') ? input('material', 'Material notes (DM adjudicates)', 180) : '')
+      + field('Description', `<textarea data-custom-spell="description" maxlength="1600">${escape(spell.description)}</textarea>`)
+      + `<div class="wb-tools">${button('Apply spell', 'custom-spell-apply')}${button('Cancel spell edit', 'custom-spell-cancel')}</div>`;
+  }
+
+  function customSpellbook() {
+    const rows = draft.customSpellDefinitions.map(spell => `<div class="wb-item"><span>${escape(spell.name)} <small>${escape(spell.level ? `Level ${spell.level}` : 'Cantrip')}</small></span>
+      ${customSpellDraft ? '' : button('Edit spell', 'custom-spell-edit', spell.id) + button('Remove spell', 'custom-spell-remove', spell.id)}</div>`).join('');
+    const legacy = draft.customSpells.length ? `<details class="wb-drawer"><summary>Legacy manual spell notes</summary>
+      <div class="wb-list">${customEntryRows('customSpells')}</div></details>` : '';
+    return group('Custom spells', `<div class="wb-list">${rows}</div>${customSpellEditor()}${legacy}`,
+      'New spells start known and prepared. Use the spellbook below to change preparation, then save the sheet. Check the definition with your DM.');
+  }
+
+  function editCustomSpell(command, id) {
+    if (command === 'custom-spell-new' || command === 'custom-spell-edit') {
+      const hex = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+      const definition = draft.customSpellDefinitions.find(spell => spell.id === id);
+      customSpellDraft = { id: 'custom-spell-' + hex, name: '', level: 0, type: 'attack', school: 'evocation', castingTime: '1 Action',
+        target: 'enemy', range: 60, components: ['V', 'S'], concentration: false, animation: 'auto', description: '', material: '',
+        diceCount: 1, die: 6, modifier: 0, upcastDice: 0, addModifier: false, damageType: 'force', attackMode: 'ranged',
+        save: 'dex', saveSuccess: 'half', fixedDc: null, ...copy(definition) };
+      if (!customSpellDraft.range) customSpellDraft.range = 60;
+    } else if (command === 'custom-spell-cancel') customSpellDraft = null;
+    else if (command === 'custom-spell-remove') {
+      draft.customSpellDefinitions = draft.customSpellDefinitions.filter(spell => spell.id !== id);
+      for (const key of ['knownSpellIds', 'spellIds']) draft[key] = draft[key].filter(spellId => spellId !== id);
+      if (customSpellDraft?.id === id) customSpellDraft = null;
+    } else if (command === 'custom-spell-apply' && customSpellDraft) {
+      let spell;
+      try { spell = normalizeCustomSpell(customSpellDraft); }
+      catch (error) { warning.textContent = error.message; return; }
+      const index = draft.customSpellDefinitions.findIndex(entry => entry.id === spell.id);
+      if (index >= 0) draft.customSpellDefinitions[index] = spell;
+      else {
+        draft.customSpellDefinitions.push(spell);
+        draft.knownSpellIds.push(spell.id);
+        draft.spellIds.push(spell.id);
+      }
+      customSpellDraft = null;
+    }
+    render(true);
+    if (['custom-spell-new', 'custom-spell-edit'].includes(command)) content.querySelector('[data-custom-spell="name"]')?.focus();
   }
 
   function castingStats(automatic = draft.autoSpellcasting) {
@@ -585,13 +670,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const slots = draft.autoSlots ? autoMaximums() : draft.maxSlots;
     const automaticPact = autoPact();
     const pact = draft.customPact ? draft.pactMagic : automaticPact && { ...automaticPact, current: draft.pactMagic?.current ?? automaticPact.current };
-    return group('Spellbook and preparation', `<div class="wb-tools">${button('Suggested spells', 'spell-default')}<span id="wb-magic-count" class="wb-note"></span></div>
+    return customSpellbook() + group('Spellbook and preparation', `<div class="wb-tools">${button('Suggested spells', 'spell-default')}<span id="wb-magic-count" class="wb-note"></span></div>
       ${counters.length ? `<p class="wb-note">${escape(counters.join(' · '))}</p>` : ''}
       ${grid(field('List', `<select id="wb-spell-filter">${select([{ id: 'class', name: 'Class and level' }, { id: 'known', name: 'Known' }, { id: 'all', name: 'All spells' }], spellGroup)}</select>`)
       + field('Spell level', `<select id="wb-level-filter">${select(Array.from({ length: 10 }, (_, index) => ({ id: index, name: index ? `Level ${index}` : 'Cantrip' })), spellLevel, 'All levels')}</select>`))}
       ${field('Find a spell', `<input id="wb-spell-query" type="search" value="${escape(spellQuery)}" placeholder="Healing Word, Fire Bolt…">`)}
-      <div id="wb-spell-results" class="wb-list wb-search">${spellOptions()}</div>
-      ${customEntryForm('customSpells', 'Spell or ritual name')}`)
+      <div id="wb-spell-results" class="wb-list wb-search">${spellOptions()}</div>`)
       + group('Spellcasting statistics', toggle('autoSpellcasting', draft.autoSpellcasting, 'Calculate spellcasting statistics automatically') + castingFields())
       + group('Spell slots', `${toggle('autoSlots', draft.autoSlots, 'Calculate slot maximums from classes')}
         <div class="wb-slot-grid">${Array.from({ length: 9 }, (_, index) => index + 1).map(slot =>
@@ -747,6 +831,21 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   form.addEventListener('input', event => {
     if (!draft) return;
     const control = event.target;
+    const spellKey = control.dataset.customSpell;
+    if (spellKey && customSpellDraft) {
+      if (['V', 'S', 'M'].includes(spellKey)) {
+        customSpellDraft.components = customSpellDraft.components.filter(component => component !== spellKey);
+        if (control.checked) customSpellDraft.components.push(spellKey);
+      } else if (control.type === 'checkbox') customSpellDraft[spellKey] = control.checked;
+      else if (['level', 'die'].includes(spellKey)) customSpellDraft[spellKey] = Number(control.value);
+      else if (control.type === 'number') customSpellDraft[spellKey] = control.value === '' ? null : Number(control.value);
+      else customSpellDraft[spellKey] = control.value;
+      if (['type', 'target', 'level', 'M'].includes(spellKey)) {
+        render(true);
+        content.querySelector(`[data-custom-spell="${spellKey}"]`)?.focus({ preventScroll: true });
+      }
+      return;
+    }
     if (control.dataset.weightKind) {
       const field = control.dataset.weightKind === 'catalog' ? 'itemWeightOverrides' : 'customItemWeights';
       const key = control.dataset.weightKey;
@@ -895,6 +994,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const target = event.target.closest('[data-wb]');
     if (!target || !draft) return;
     const { wb, id } = target.dataset;
+    if (wb.startsWith('custom-spell-')) return editCustomSpell(wb, id);
     const index = stages.findIndex(([id]) => id === step);
     if(wb==='level-hp'&&levelUpMode){const gained=levelGain(original,draft.classLevels);if(!gained){warning.textContent='Choose exactly one additional class level first.';return;}Object.assign(draft,fixedLevelHp(original,entry('classes',gained),draft.abilities.con));render(true);}
     if (wb === 'close') dialog.close();
@@ -925,32 +1025,25 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       content.querySelector('#wb-spell-results').innerHTML = spellOptions();
       guidance();
     }
-    if (wb === 'custom-add' && ['customItems','customSpells'].includes(id)) {
+    if (wb === 'custom-add' && id === 'customItems') {
       const name = content.querySelector('#wb-custom-name').value.trim();
       const quantity = Number(content.querySelector('#wb-custom-quantity')?.value ?? 1);
-      const detail = content.querySelector('#wb-custom-detail')?.value.trim();
       if (!name || name.length > 85 || !Number.isInteger(quantity) || quantity < 1 || quantity > 999) {
         warning.textContent = 'Enter a name and a valid quantity.'; return;
       }
-      const label = id === 'customItems' ? formatCustomItem(name, quantity) : name + (detail ? ' (' + detail + ')' : '');
-      if (id === 'customItems') {
-        const weight = Number(content.querySelector('#wb-custom-weight').value);
-        if (!validItemWeight(weight)) { warning.textContent = 'Enter a weight from 0 to 100000 lb.'; return; }
-        const key = customItemKey(name);
-        const index = draft.customItems.findIndex(value => customItemKey(parseCustomItem(value).name) === key);
-        if (index >= 0) {
-          const existing = parseCustomItem(draft.customItems[index]);
-          if (existing.quantity + quantity > 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
-          draft.customItems[index] = formatCustomItem(existing.name, existing.quantity + quantity);
-        } else {
-          if (draft.customItems.length >= 60) { warning.textContent = 'Maximum 60 custom items.'; return; }
-          draft.customItems.push(label);
-        }
-        draft.customItemWeights = { ...draft.customItemWeights, [key]: weight };
-      } else if (!draft.customSpells.includes(label)) {
-        if (draft.customSpells.length >= 60 || label.length > 100) { warning.textContent = 'Maximum 60 entries, 100 characters per entry.'; return; }
-        draft.customSpells.push(label);
+      const weight = Number(content.querySelector('#wb-custom-weight').value);
+      if (!validItemWeight(weight)) { warning.textContent = 'Enter a weight from 0 to 100000 lb.'; return; }
+      const key = customItemKey(name);
+      const index = draft.customItems.findIndex(value => customItemKey(parseCustomItem(value).name) === key);
+      if (index >= 0) {
+        const existing = parseCustomItem(draft.customItems[index]);
+        if (existing.quantity + quantity > 999) { warning.textContent = 'Maximum 999 of each custom item.'; return; }
+        draft.customItems[index] = formatCustomItem(existing.name, existing.quantity + quantity);
+      } else {
+        if (draft.customItems.length >= 60) { warning.textContent = 'Maximum 60 custom items.'; return; }
+        draft.customItems.push(formatCustomItem(name, quantity));
       }
+      draft.customItemWeights = { ...draft.customItemWeights, [key]: weight };
       render(true);
     }
     if (wb === 'custom-item-add-one' || wb === 'custom-item-remove-one') {
@@ -989,7 +1082,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       const unused = deck('classes').find(item => !draft.classLevels.some(category => category.classId === item.id));
       if (unused && level() < 20) {
         draft.classLevels.push({ classId: unused.id, level: 1, subclassName: '' });
-          render();
+        render();
       } else warning.textContent = 'Total character level cannot exceed 20.';
     }
     if (wb === 'remove-class') {
@@ -1046,6 +1139,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function validate() {
+    if (customSpellDraft) return ['magic', 'Apply or cancel the open spell edit before saving the character.'];
     if(levelUpMode&&!levelGain(original,draft.classLevels))return ['origins','Add exactly one level; do not remove or replace existing classes or subclasses.'];
     if (!draft.name.trim()) return ['origins', 'Enter your character’s name.'];
     if (!draft.classLevels.every(entry => Number.isInteger(entry.level) && entry.level >= 1) || level() > 20) {

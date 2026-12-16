@@ -49,8 +49,9 @@ export function spellDetailRows(spell) {
     ['Attack',title(spell.attackMode)],
     ['Saving throw',ref.save?.ability ?? (spell.save ? title(spell.save) : '')],
     ['Successful save',ref.save?.success ?? spell.saveSuccess],
-    ['Damage',referenceDamage || damage || damageDice],
-    ['Healing',healing],
+    ['Damage',referenceDamage || damage || (spell.type !== 'heal' ? damageDice : '')],
+    ['Healing',healing || (spell.type === 'heal' ? damageDice : '')],
+    ['Animation',spell.animation ? title(spell.animation) : ''],
     ['Classes',(spell.classes ?? []).map(title).join(', ')],
     ['Game resolution',spell.type === 'manual' ? 'DM adjudicates' : spell.type ? title(spell.type) : 'See effect'],
   ].filter(([,value])=>value !== undefined && value !== null && value !== '');
