@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { gridWidth } from '../public/creature-size.mjs';
 import { isAirborne, actorLevel } from '../public/flight.mjs';
 import { elevationAt } from '../public/map-geometry.mjs';
-import { hasSpellSurface } from '../public/spell-area.mjs';
+import { obscurementSurface } from './spell-obscurement.mjs';
+import { hasSpellSurface, spellObscurement } from '../public/spell-area.mjs';
 import { removeEffect } from './dm-effects.mjs';
 import { spellCellPosition } from './web-area.mjs';
 import { encounterAt } from './encounters.mjs';
@@ -34,12 +35,13 @@ export function beginConcentration(state, actor, name) {
   return actor.concentrationId = randomUUID();
 }
 
-export function addSpellArea(state, map, source, spell, cells, prepared, collapse) {
+export function addSpellArea(state, map, source, spell, cells, prepared, collapse, obscurement) {
   const area = {
     id: randomUUID(), mapId: map.id, sourceId: source.id, spellId: spell.id,
     saveDc: prepared.saveDc, slot: prepared.slot,
     remaining: collapse ? 1 : spell.durationRounds,
     cells: cells.map(cell => ({ ...cell, elevation: cell.elevation ?? elevationAt(map, cell.x, cell.y) })),
+    ...(obscurement ? { obscurement } : {}),
   };
   if (spell.custom) {
     const { condition, difficult } = spell.ongoing;
@@ -51,8 +53,8 @@ export function addSpellArea(state, map, source, spell, cells, prepared, collaps
   return area;
 }
 
-export const spellAreaDifficult = area => area.custom?.difficult ?? true;
-export const spellAreaName = area => area.custom?.name ?? (area.spellId === 'web' ? 'Web' : 'Grease');
+export const spellAreaDifficult = area => area.custom?.difficult ?? !area.obscurement;
+export const spellAreaName = area => area.custom?.name ?? spellObscurement(area.spellId)?.name ?? (area.spellId === 'web' ? 'Web' : 'Grease');
 
 function activeArea(state, area) {
   if (area.remaining <= 0) return false;
@@ -82,14 +84,19 @@ export function spellAreasFor(state, map) {
   return (state.spellAreas ?? []).filter(area => area.mapId === map.id && activeArea(state, area));
 }
 
-export function projectSpellAreas(state, maps, { full, canSee }) {
+export function projectSpellAreas(state, maps, { full, canSee, canSeeVeil }) {
   const projection = [];
   for (const map of maps) {
     for (const area of spellAreasFor(state, map)) {
-      const cells = area.cells.filter(cell => openCell(map, cell, area) && (full || canSee(spellCellPosition(map, cell))));
+      const cells = area.obscurement
+        ? obscurementSurface(map, area).filter(cell => full || canSee(spellCellPosition(map, cell))
+          || canSeeVeil?.(spellCellPosition(map, cell), area.id))
+        : area.cells.filter(cell => openCell(map, cell, area) && (full || canSee(spellCellPosition(map, cell))));
       if (!cells.length) continue;
       const { id, mapId, spellId, remaining, sourceId, saveDc } = area;
       projection.push({ id, mapId, spellId, cells: cells.map(({ fire, ...cell }) => fire ? { ...cell, burning: true } : cell),
+        ...(area.obscurement ? { name: spellAreaName(area), difficult: false,
+          ...(full ? { radius: area.obscurement.radius, center: { x: area.obscurement.x, y: area.obscurement.y } } : {}) } : {}),
         ...(area.custom ? { name: area.custom.name, difficult: area.custom.difficult, animation: area.custom.animation, school: area.custom.school,
           ...(full && area.custom.condition ? { condition: area.custom.condition, save: area.custom.save } : {}) } : {}),
         ...(full ? { remaining, sourceId, saveDc } : {}) });
@@ -127,9 +134,11 @@ export function greaseAt(state, map, actor, { from, only } = {}) {
     .sort((a, b) => b.saveDc - a.saveDc)[0];
 }
 
-export function tickSpellAreas(state, mapId, applies) {
+export function tickSpellAreas(state, mapId, applies, count = 1) {
   for (const area of state.spellAreas ?? []) {
-    if (area.mapId === mapId && applies(area) && --area.remaining <= 0) removeSpellArea(state, area);
+    if (area.mapId !== mapId || !applies(area)) continue;
+    area.remaining -= count;
+    if (area.remaining <= 0) removeSpellArea(state, area);
   }
 }
 
@@ -168,6 +177,12 @@ export function cleanSpellAreas(state) {
   const maps = new Map(state.maps.map(map => [map.id, map]));
   for (const area of state.spellAreas) {
     const map = maps.get(area.mapId);
+    if (area.obscurement) {
+      const { x, y } = area.obscurement;
+      const tile = map?.tiles[y]?.[x];
+      if (!tile || ['wall', 'tree', 'void', 'unseen'].includes(tile) || !activeArea(state, area)) removeSpellArea(state, area);
+      continue;
+    }
     if (map) area.cells = area.cells.filter(cell => openCell(map, cell, area));
     if (!map || !area.cells.length || !activeArea(state, area)) removeSpellArea(state, area);
   }

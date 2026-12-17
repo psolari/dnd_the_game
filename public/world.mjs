@@ -1,3 +1,4 @@
+import { spellObscurement } from './spell-area.mjs';
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
 import { advancePose, createPose, displayedPose, sleepingPose, SLEEP_TRANSITION_MS, updatePose } from './world-motion.mjs';
 import { createCombatTimeline, tileCenter } from './world-combat.mjs';
@@ -638,6 +639,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     visibleProps = undefined;
     element.dataset.lighting = map.lighting ?? 'day';
     element.dataset.vision = map.visibility ? 'limited' : 'full';
+    if (map.obscuredBy) element.dataset.obscuredBy = map.obscuredBy;
+    else delete element.dataset.obscuredBy;
     roofs = null;
   }
 
@@ -1002,7 +1005,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const nextX = controlled.x + dx;
     const nextY = controlled.y + dy;
     if (nextX < 0 || nextY < 0 || nextX + gridWidth(controlled) > map.width || nextY + gridWidth(controlled) > map.height) return;
-    if (isAirborne(controlled) || now < drunkEndsAt) return onStep?.(dx, dy);
+    const stepIntoVeil = visibilityAt(nextX, nextY) < 2
+      && (map.obscuredBy || spellAreas.some(area => spellObscurement(area.spellId)));
+    if (isAirborne(controlled) || now < drunkEndsAt || stepIntoVeil) return onStep?.(dx, dy);
     if (gridWidth(controlled) > 1) return onStep?.(dx, dy);
     if (tileBlocked(nextX, nextY)) return;
     if (dx && dy && (tileBlocked(nextX, controlled.y) || tileBlocked(controlled.x, nextY))) return;
@@ -1177,15 +1182,50 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     return !indoorsBlocked(tile.x, tile.y) && (tile.elevation > floor || visibilityAt(tile.x, tile.y) >= 2);
   }
 
-  function spellAreaHighlights(mesh) {
+  function spellMist(mesh, x, height, y, tint, phase) {
+    const center = [x + .5, height, y + .5];
+    const edge = index => {
+      const angle = index * Math.PI / 4;
+      const dx = Math.cos(angle) * .5;
+      const dy = Math.sin(angle) * .49;
+      return [center[0] + dx, height + (dx * phase + dy * (1 - phase)) * .6, center[2] + dy];
+    };
+    for (let index = 0; index < 8; index++) {
+      mesh.fadeTriangle(center, edge(index + 1), edge(index), tint);
+    }
+  }
+
+  function spellAreaHighlights(mesh, atmosphere) {
     const marked = new Set();
     const flat = [];
     for (const area of spellAreas) {
+      const obscure = spellObscurement(area.spellId);
+      const dark = area.spellId === 'darkness';
       for (const cell of area.cells) {
         const { x, y, elevation } = cell;
         const key = `${area.spellId}:${x}:${y}:${elevation}:${Boolean(cell.burning)}`;
-        if (marked.has(key) || !visibleSpellCell(cell)) continue;
+        if (marked.has(key) || (obscure ? indoorsBlocked(x, y) : !visibleSpellCell(cell))) continue;
         marked.add(key);
+        if (obscure) {
+          const tint = dark ? [.19, .13, .31, .82] : [.71, .83, .85, .54];
+          if (!graphics) {
+            flat.push({ tile: cell, tint });
+            continue;
+          }
+          // The server sends the observable cells only. Build the mist from
+          // those cells so the renderer never reconstructs a hidden sphere.
+          const floor = elevation + .14;
+          const dim = (x * 7 + y * 13) % 7 / 7;
+          const wash = dark ? [.105, .075, .18, .76] : [.54, .66, .69, .24];
+          atmosphere.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], wash);
+          spellMist(atmosphere, x, floor + .29 + dim * .39, y,
+            [...tint.slice(0, 3), dark ? .88 : .73], dim);
+          if ((x + y) % 2 === 0) {
+            spellMist(atmosphere, x, floor + .79 + dim * .38, y,
+              [...tint.slice(0, 3), dark ? .63 : .54], 1 - dim);
+          }
+          continue;
+        }
         const web = area.spellId === 'web';
         const tint = area.name ? [...customSpellAreaColor({ kind: 'spell', customSpell: true,
           effectFamily: area.animation, school: area.school }), .76]
@@ -1332,7 +1372,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const effects = new Mesh();
     const flyers = new Mesh();
     const aerialEffects = new Mesh();
-    const spellMarks = traveling ? [] : spellAreaHighlights(effects);
+    const spellMarks = traveling ? [] : spellAreaHighlights(effects, aerialEffects);
     if (traveling) {
       objectHits = [];
       objectLabel.hidden = true;

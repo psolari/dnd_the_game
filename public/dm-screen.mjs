@@ -1,7 +1,8 @@
+import { spellObscurement } from './spell-area.mjs';
 import { customSpellFor } from './custom-spells.mjs';
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
 
-const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease', 'Web and Dispel Magic', 'Custom spells', 'Combat movement planning'].includes(title));
+const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease', 'Web and Dispel Magic', 'Darkness and Fog Cloud', 'Custom spells', 'Combat movement planning'].includes(title));
 
 export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'
@@ -121,29 +122,36 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       spellAreaList.append(el('p', 'No active spell areas on this scene.', 'empty'));
     }
     for (const area of areas) {
-      const cell = area.cells[0];
+      const cell = area.center ?? area.cells[0];
       const name = area.name ?? ({ grease: 'Grease', web: 'Web' }[area.spellId] ?? area.spellId);
       const card = el('article', null, 'dm-screen-card');
       const actions = el('div', null, 'button-row');
-      const update = async (choice, selectedCell) => {
+      const update = async (choice, selectedCell, rounds) => {
         if (areaBusy.has(area.id)) return;
         areaBusy.add(area.id);
         renderSpellAreas();
         try {
           if (choice === 'ignite') await run('igniteWebCell', { mapId: area.mapId, areaId: area.id, cell: selectedCell });
-          else await run('resolveSpellArea', { mapId: area.mapId, areaId: area.id, choice });
+          else await run('resolveSpellArea', { mapId: area.mapId, areaId: area.id, choice, rounds });
         } finally {
           areaBusy.delete(area.id);
           renderSpellAreas();
         }
       };
       const advance = button('Advance one round', () => update('advance'));
-      const end = button('End effect', () => update('end'));
+      const obscure = spellObscurement(area.spellId);
+      const end = button(area.spellId === 'fog-cloud' ? 'Disperse fog' : 'End effect', () => update('end'));
       advance.disabled = inCombat || areaBusy.has(area.id);
       end.disabled = areaBusy.has(area.id);
-      actions.append(advance, end);
+      actions.append(advance);
+      if (obscure) {
+        const minute = button('Advance one minute', () => update('advance', undefined, 10));
+        minute.disabled = inCombat || areaBusy.has(area.id);
+        actions.append(minute);
+      }
+      actions.append(end);
       card.append(el('strong', name),
-        el('p', `Tile ${cell.x + 1}, ${cell.y + 1} · ${area.remaining} round${area.remaining === 1 ? '' : 's'} left${!area.name || area.condition ? ` · DC ${area.saveDc}` : ''}`, 'empty'), actions);
+        el('p', `${obscure ? 'Center' : 'Tile'} ${cell.x + 1}, ${cell.y + 1}${obscure ? ` · ${area.radius} ft radius` : ''} · ${area.remaining} round${area.remaining === 1 ? '' : 's'} left${!area.name || area.condition ? ` · DC ${area.saveDc}` : ''}`, 'empty'), actions);
       if (area.spellId === 'web') {
         const choices = area.cells.filter(cell => !cell.burning);
         const label = el('label', 'Web cell', 'field');

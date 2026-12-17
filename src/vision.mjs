@@ -6,6 +6,8 @@ import { propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { hasLineOfSight } from './maps.mjs';
 import { catalog } from './rules.mjs';
+import { spellAreasFor } from './persistent-spell-areas.mjs';
+import { prepareObscurement } from './spell-obscurement.mjs';
 
 export const LIGHT_LEVELS = ['bright', 'dim', 'darkness'];
 export const SIGHT = Object.freeze({ unseen: 0, remembered: 1, darkvision: 2, dim: 3, bright: 4 });
@@ -20,6 +22,10 @@ export function sceneVision(map) {
   const ambient = LIGHT_LEVELS.includes(options?.ambient) ? options.ambient
     : map?.lighting === 'night' ? 'darkness' : map?.lighting === 'dusk' ? 'dim' : 'bright';
   return { enabled: options?.enabled === true, remember: options?.remember !== false, ambient };
+}
+
+export function visionActive(state, map) {
+  return Boolean(map && (sceneVision(map).enabled || spellAreasFor(state, map).some(area => area.obscurement)));
 }
 
 function senseRange(text, sense) {
@@ -38,6 +44,7 @@ export function characterVision(actor) {
     darkvision: Math.max(senseRange(senses[0], 'darkvision') ?? baseDarkvision, actor.darkvision ?? 0),
     blindsight: senseRange(senses[0], 'blindsight') ?? 0,
     truesight: senseRange(senses[0], 'truesight') ?? 0,
+    devilSight: senseRange(senses[0], "devil[’']s sight") ?? 0,
     blinded: actor.conditions?.includes('blinded') ?? false,
     unconscious: actor.hp === 0 || actor.conditions?.includes('unconscious') === true,
   };
@@ -78,25 +85,33 @@ function lightField(map, sources, ambient, obstacles, airspace) {
   return { light, revealing };
 }
 
-function prepareSight(map, actors) {
+function spellOcclusion(veil, sight, from, target, distance) {
+  if (!veil || sight.blindsight > 0 && distance <= sight.blindsight) return;
+  const throughDarkness = !sight.blinded && Math.max(sight.truesight, sight.devilSight) >= distance
+    && (sight.truesight > 0 || sight.devilSight > 0);
+  return veil.first(from, target, { throughDarkness });
+}
+
+function prepareSight(map, actors, spellAreas = []) {
   const options = sceneVision(map);
   const obstacles = new Set((map.objects ?? []).filter(propOccludes).flatMap(propTiles)
     .map(({ x, y }) => index(map, x, y)));
   const sources = lightSourcesForScene(map, actors);
   const ambient = options.ambient === 'bright' ? SIGHT.bright : options.ambient === 'dim' ? SIGHT.dim : SIGHT.unseen;
   const airspace = actors.some(isAirborne) ? describeAirspace(map) : undefined;
-  return { options, obstacles, sources, ambient, airspace, ...lightField(map, sources, ambient, obstacles, airspace) };
+  return { options, obstacles, sources, ambient, airspace, veil: prepareObscurement(map, spellAreas), ...lightField(map, sources, ambient, obstacles, airspace) };
 }
 
 // Stealth uses physical lighting even when the DM shows the full board.
-export function creaturePerception(map, actors, lightlyObscured = () => false) {
-  const { light, ambient, obstacles, revealing, sources } = prepareSight(map, actors);
+export function creaturePerception(map, actors, lightlyObscured = () => false, spellAreas = []) {
+  const { light, ambient, obstacles, revealing, sources, veil } = prepareSight(map, actors, spellAreas);
   const airspace = describeAirspace(map);
   return {
     obscured(actor) {
       return spaceTiles(actor).every(tile => {
-        if (!isAirborne(actor)) return light[index(map, tile.x, tile.y)] === SIGHT.unseen;
         const point = { ...tile, altitude: actor.altitude };
+        if (veil?.first(point, point)) return true;
+        if (!isAirborne(actor)) return light[index(map, tile.x, tile.y)] === SIGHT.unseen;
         return ambient === SIGHT.unseen && !sources.some(source => source.dim > 0
           && rangeBetween(map, source, point) <= source.dim && inLightCone(source, tile.x, tile.y)
           && trace(map, obstacles, source, point, airspace));
@@ -113,7 +128,8 @@ export function creaturePerception(map, actors, lightlyObscured = () => false) {
         for (const origin of spaceTiles(observer)) {
           const from = { ...origin, altitude: observer.altitude, seatedAt: observer.seatedAt };
           const distance = rangeBetween(map, from, target);
-          if (distance < reach && trace(map, obstacles, from, target, airspace)) reach = distance;
+          if (distance < reach && trace(map, obstacles, from, target, airspace)
+            && !spellOcclusion(veil, sight, from, target, distance)) reach = distance;
         }
         if (!Number.isFinite(reach)) continue;
         if (sight.blindsight > 0 && reach <= sight.blindsight) return SIGHT.bright;
@@ -139,7 +155,8 @@ export function creaturePerception(map, actors, lightlyObscured = () => false) {
         }
         if (actor.conditions?.includes('invisible') && !exposed) continue;
         const darkvision = sight.darkvision > 0 && reach <= sight.darkvision;
-        const lit = darkvision ? (illumination ? SIGHT.bright : SIGHT.dim) : illumination;
+        const devilSight = sight.devilSight > 0 && reach <= sight.devilSight;
+        const lit = devilSight ? SIGHT.bright : darkvision ? (illumination ? SIGHT.bright : SIGHT.dim) : illumination;
         const quality = obscured ? Math.min(lit, SIGHT.dim) : lit;
         best = Math.max(best, quality);
         if (best === SIGHT.bright) break;
@@ -150,7 +167,7 @@ export function creaturePerception(map, actors, lightlyObscured = () => false) {
 }
 
 export function computeVisibility(map, actor, actors = [], scene = prepareSight(map, actors)) {
-  const { options, obstacles, light, revealing, sources, ambient } = scene;
+  const { options, obstacles, light, revealing, sources, ambient, veil } = scene;
   const levels = new Uint8Array(map.width * map.height);
   const invisible = new Uint8Array(levels.length);
   const sight = actor && characterVision(actor);
@@ -160,11 +177,12 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
     let nearest = Infinity;
     for (const origin of origins) {
       const distance = rangeBetween(map, origin, position);
-      if (distance < nearest && (distance === 0 || trace(map, obstacles, origin, position, airspace))) nearest = distance;
+      if (distance < nearest && (!options.enabled || distance === 0 || trace(map, obstacles, origin, position, airspace))
+        && !spellOcclusion(veil, sight, origin, position, distance)) nearest = distance;
     }
     return nearest;
   }
-  if (!options.enabled) levels.fill(SIGHT.bright);
+  if (!options.enabled && !veil) levels.fill(SIGHT.bright);
   else if (sight && !sight.unconscious && within(map, actor.x, actor.y)) {
     if (isAirborne(actor)) airspace ??= describeAirspace(map);
     for (let y = 0; y < map.height; y++) {
@@ -182,7 +200,9 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
           invisible[at] = 1;
         } else {
           const darkvision = sight.darkvision > 0 && distance <= sight.darkvision;
-          const visible = darkvision ? light[at] === SIGHT.unseen ? SIGHT.darkvision : SIGHT.bright : light[at];
+          const devilSight = sight.devilSight > 0 && distance <= sight.devilSight;
+          const visible = devilSight || !options.enabled ? SIGHT.bright
+            : darkvision ? light[at] === SIGHT.unseen ? SIGHT.darkvision : SIGHT.bright : light[at];
           levels[at] = Math.max(levels[at], visible);
           if (visible && revealing[at]) invisible[at] = 1;
         }
@@ -199,7 +219,8 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
     if (sight.blinded) return false;
     if (sight.truesight > 0 && distance <= sight.truesight) return true;
     const concealed = position.conditions?.includes('invisible');
-    if (!concealed && (ambient > SIGHT.unseen || (sight.darkvision > 0 && distance <= sight.darkvision))) return true;
+    if (!concealed && (!options.enabled || ambient > SIGHT.unseen
+      || Math.max(sight.darkvision, sight.devilSight) > 0 && distance <= Math.max(sight.darkvision, sight.devilSight))) return true;
     return sources.some(source => {
       if (concealed && !source.revealsInvisible) return false;
       const reach = concealed ? source.bright : source.dim;
@@ -208,14 +229,36 @@ export function computeVisibility(map, actor, actors = [], scene = prepareSight(
     });
   }
 
+  const inside = origins.find(origin => spellOcclusion(veil, sight, origin, origin, 0));
+  const localVeil = inside && spellOcclusion(veil, sight, inside, inside, 0)?.spellId;
   return {
     levels,
     sight,
+    localVeil,
+    spellBlocks(position) {
+      if (!veil || !origins.length) return false;
+      return spaceTiles(position).every(tile => {
+        const target = { ...tile, altitude: position.altitude };
+        return origins.every(origin => Boolean(spellOcclusion(veil, sight, origin, target,
+          rangeBetween(map, origin, target))));
+      });
+    },
+    canSeeVeil(position, areaId) {
+      if (!veil || !sight || sight.unconscious || sight.blinded) return false;
+      return origins.some(origin => {
+        if (!trace(map, obstacles, origin, position, airspace)) return false;
+        const edge = veil.first(origin, position);
+        // Only expose the face of the cloud from this viewer's direction. A
+        // player inside receives their local atmosphere, not its unseen outline.
+        return edge?.id === areaId && edge.distance > 0
+          && rangeBetween(map, origin, position) / 5 - edge.distance <= .9;
+      });
+    },
     at(x, y) {
       return within(map, x, y) ? levels[index(map, x, y)] : SIGHT.unseen;
     },
     canSee(position) {
-      if (!options.enabled) return true;
+      if (!options.enabled && !veil) return true;
       if (isAirborne(position)) return spaceTiles(position).some(tile => canSeeAirborne({ ...position, ...tile }));
       const points = position.type && propType(position.type) ? propTiles(position) : spaceTiles(position);
       return points.some(({ x, y }) => within(map, x, y) && levels[index(map, x, y)] >= SIGHT.darkvision
@@ -228,11 +271,12 @@ export function visibleTo(state, map, actor) {
   if (!map) return null;
   const cached = visibilityCache.get(state)?.get(map.id);
   if (cached?.map === map && cached.actors.has(actor?.id)) return cached.actors.get(actor?.id);
-  return computeVisibility(map, actor, state.actors.filter(entry => entry.mapId === map.id));
+  const actors = state.actors.filter(entry => entry.mapId === map.id);
+  return computeVisibility(map, actor, actors, prepareSight(map, actors, spellAreasFor(state, map)));
 }
 
 export function playerCanSee(state, session, map, position) {
-  if (session.role === 'dm' || !sceneVision(map).enabled || position.id === session.characterId) return true;
+  if (session.role === 'dm' || !visionActive(state, map) || position.id === session.characterId) return true;
   const viewer = state.actors.find(actor => actor.id === session.characterId && actor.mapId === map.id);
   return Boolean(viewer && visibleTo(state, map, viewer).canSee(position));
 }
@@ -264,17 +308,18 @@ export function refreshExploration(state, movedActor) {
   visibilityCache.set(state, cache);
   for (const map of state.maps) {
     const options = sceneVision(map);
-    if (!options.enabled) continue;
+    const areas = spellAreasFor(state, map);
+    if (!options.enabled && !areas.some(area => area.obscurement)) continue;
     const actors = state.actors.filter(actor => actor.mapId === map.id);
     const viewers = actors.filter(actor => actor.kind === 'player');
     if (!viewers.length) continue;
-    const scene = prepareSight(map, actors);
+    const scene = prepareSight(map, actors, areas);
     const fields = new Map();
     cache.set(map.id, { map, actors: fields });
     for (const actor of viewers) {
       const field = computeVisibility(map, actor, actors, scene);
       fields.set(actor.id, field);
-      if (map.travel?.startedAt != null) continue;
+      if (!options.enabled || map.travel?.startedAt != null) continue;
       const moved = actor.id === movedActor && actor.lastMove?.id;
       const temporary = !options.remember && moved && actor.light?.lit && options.ambient === 'darkness';
       if (!options.remember && !temporary) continue;
@@ -286,7 +331,7 @@ export function refreshExploration(state, movedActor) {
         for (const point of traveled) {
           const position = { ...actor, ...point, altitude: point.altitude };
           roster[actorIndex] = position;
-          const waypoint = actor.light?.lit ? computeVisibility(map, position, roster) : computeVisibility(map, position, actors, scene);
+          const waypoint = actor.light?.lit ? computeVisibility(map, position, roster, prepareSight(map, roster, areas)) : computeVisibility(map, position, actors, scene);
           rememberCells(terrain, map, waypoint);
         }
       }
@@ -313,8 +358,8 @@ export function resetVisibilityCache(state) {
 
 export function projectVision(state, map, actor, field) {
   const options = sceneVision(map);
-  if (!options.enabled) return { ...map, vision: options };
-  const memory = actor && options.remember && map.travel?.startedAt == null ? memoryFor(state, actor, map) : undefined;
+  if (!field) return { ...map, vision: options };
+  const memory = actor && options.enabled && options.remember && map.travel?.startedAt == null ? memoryFor(state, actor, map) : undefined;
   const trail = !options.remember && actor?.light?.lit && options.ambient === 'darkness' ? motionLight.get(actor.lastMove?.id) : undefined;
   const tiles = [];
   const visibility = [];
@@ -342,6 +387,6 @@ export function projectVision(state, map, actor, field) {
     const endpoints = link.split(':').map(key => key.split(',').map(Number));
     if (endpoints.every(([x, y]) => field.at(x, y) >= SIGHT.darkvision)) elevationLinks[link] = type;
   }
-  return { ...map, tiles, visibility, vision: options, elevations, elevationLinks, roofOverrides,
+  return { ...map, tiles, visibility, vision: options, ...(field.localVeil ? { obscuredBy: field.localVeil } : {}), elevations, elevationLinks, roofOverrides,
     ...(trail && trail.expires > Date.now() ? { lightTrail: { moveId: actor.lastMove.id, terrain: trail.terrain } } : {}) };
 }

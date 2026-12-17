@@ -37,6 +37,13 @@ export class Mesh {
     }
   }
 
+  fadeTriangle(center, a, b, tint) {
+    const direction = normal(center, a, b);
+    const [red, green, blue, alpha] = tint;
+    this.values.push(...center, ...direction, red, green, blue, alpha,
+      ...a, ...direction, red, green, blue, 0, ...b, ...direction, red, green, blue, 0);
+  }
+
   quad(a, b, c, d, tint) {
     this.triangle(a, b, c, tint);
     this.triangle(a, c, d, tint);

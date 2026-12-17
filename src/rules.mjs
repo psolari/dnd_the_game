@@ -1,3 +1,4 @@
+import { spellObscurement } from '../public/spell-area.mjs';
 import spellReference from './spell-reference.json' with { type: 'json' };
 import { consumeSpellMaterials, prepareSpellMaterials } from './spell-materials.mjs';
 import { customSpellFor } from '../public/custom-spells.mjs';
@@ -103,6 +104,10 @@ const specialSpellRules = {
   'thunderwave': { type: 'area-save', area: { type: 'cube', size: 15, direction: true }, save: 'con', damageDice: 2, die: 8, damageType: 'thunder', push: 10 },
   grease: { type: 'persistent-area', area: { type: 'square', size: 10 }, target: 'any', save: 'dex', durationRounds: 10 },
   web: { type: 'persistent-area', area: { type: 'web', size: 20 }, target: 'any', save: 'dex', durationRounds: 600 },
+  ...Object.fromEntries(['darkness', 'fog-cloud'].map(id => {
+    const spell = spellObscurement(id);
+    return [id, { type: 'persistent-area', area: { type: 'sphere', size: spell.baseRadius }, durationRounds: spell.duration }];
+  })),
   'dispel-magic': { type: 'dispel-area', area: { type: 'point', size: 0 }, target: 'any' },
   'finger-of-death': { note: 'The DM resolves any creature raised by this spell.' },
   'false-life': { type: 'temporary-hp', target: 'self' },

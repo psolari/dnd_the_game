@@ -1,3 +1,4 @@
+import { obscurementRadius, spellObscurement } from '../public/spell-area.mjs';
 import { customRitualDuration, customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 
 export function portableState(state){
@@ -86,18 +87,29 @@ export function validatePortableState(s,tiles,check){
     const map = maps.get(area?.mapId);
     const web = area?.spellId === 'web';
     const custom = area?.custom;
-    const duration = web || custom ? customSpellDurationLimit : 10;
+    const obscuring = spellObscurement(area?.spellId);
+    const volume = area?.obscurement;
+    const duration = obscuring?.duration ?? (web || custom ? customSpellDurationLimit : 10);
     const maxCells = custom ? 600 : web ? 64 : 4;
     check(obj(area) && id(area.id) && !areas.has(area.id) && map && !map.travel && id(area.sourceId)
-      && (web ? id(area.concentrationId) : custom
+      && (web || obscuring ? id(area.concentrationId) : custom
         ? isCustomSpellId(area.spellId) && (area.concentrationId === undefined || id(area.concentrationId))
         : area.spellId === 'grease')
       && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= duration
-      && (area.slot === undefined && !custom || Number.isInteger(area.slot) && area.slot >= (custom ? 0 : web ? 2 : 1) && area.slot <= 9)
-      && Number.isFinite(area.saveDc) && arr(area.cells, maxCells) && area.cells.length > 0
+      && (area.slot === undefined && !custom && !obscuring || Number.isInteger(area.slot)
+        && area.slot >= (custom ? 0 : web || area.spellId === 'darkness' ? 2 : 1) && area.slot <= 9)
+      && Number.isFinite(area.saveDc) && arr(area.cells, maxCells) && (obscuring ? area.cells.length === 0 : area.cells.length > 0)
       && (area.checked === undefined || arr(area.checked, 240) && area.checked.every(id) && id(area.turnId))
       && area.cells.every(cell => point(map, cell) && Number.isInteger(cell.elevation)
         && (cell.fire === undefined || web && obj(cell.fire) && (cell.fire.anchorId === null || id(cell.fire.anchorId)))), 'Invalid spell area.');
+    if (obscuring) {
+      const source = s.actors.find(actor => actor.id === area.sourceId);
+      check(!custom && point(map, volume) && Number.isInteger(volume.elevation)
+        && volume.elevation >= -20 && volume.elevation <= 100
+        && volume.radius === obscurementRadius(area.spellId, area.slot)
+        && source?.concentrationId === area.concentrationId && source.concentration === obscuring.name
+        && !['wall', 'tree', 'void', 'unseen'].includes(map.tiles[volume.y][volume.x]), 'Invalid obscuring spell volume.');
+    } else check(volume === undefined, 'Invalid obscuring spell volume.');
     if (custom !== undefined) {
       check(obj(custom) && name(custom.name, 60) && typeof custom.difficult === 'boolean'
         && customSpellAnimations.includes(custom.animation) && customSpellSchools.includes(custom.school)

@@ -1,5 +1,5 @@
 import { COVER_BONUSES, COVER_LABELS } from './cover.mjs';
-import { WEB_PLACEMENTS } from './spell-area.mjs';
+import { obscurementRadius, spellObscurement, WEB_PLACEMENTS } from './spell-area.mjs';
 
 function coverNote(cover) {
   const bonus = COVER_BONUSES[cover];
@@ -17,12 +17,15 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
   function render() {
     element.hidden = !scope;
     if (!scope) return;
-    const { spell, director, actors } = scope;
+    const { spell, director, actors, actor, slotLevel } = scope;
     const { size, type, width, direction } = spell.area;
     const persistent = spell.type === 'persistent-area';
     const dispel = spell.type === 'dispel-area';
     const web = spell.id === 'web';
-    const dimension = spell.custom && type === 'sphere' ? `${size} ft radius` : `${size} ft`;
+    const obscure = spellObscurement(spell.id);
+    const slot = slotLevel === 'pact' ? actor.pactMagic?.level : Number(slotLevel) || spell.level;
+    const radius = result?.radius ?? obscurementRadius(spell.id, slot);
+    const dimension = obscure || spell.custom && type === 'sphere' ? `${radius ?? size} ft radius` : `${size} ft`;
     const description = dispel ? 'Target a spell area' : `${dimension} ${web ? webPlacement === 'cube' ? 'cube' : 'layer' : type}${width ? ` · ${width} ft wide` : ''}`;
     const aim = point ? `Column ${point.x + 1}, row ${point.y + 1}`
       : dispel ? 'Click a visible spell area.' : direction ? 'Click a tile to aim.'
@@ -34,7 +37,7 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
     const list = targets.length || blocked.length ? `<ul class="area-target-list">${targets.map(({ name, friendly, cover }) =>
       `<li${friendly ? ' class="friendly"' : ''}>${escape(name)}${friendly ? ' · Friendly' : ''}${coverNote(cover)}</li>`).join('')}
       ${blocked.map(({ name }) => `<li>${escape(name)}<small class="area-cover-label">Total cover · Outside effect</small></li>`).join('')}</ul>`
-      : valid ? '<p class="area-targets-empty">No visible creatures in the area.</p>' : '';
+      : valid && !obscure ? '<p class="area-targets-empty">No visible creatures in the area.</p>' : '';
     element.innerHTML = `
       <div class="area-target-heading"><div><strong>${escape(spell.name)}</strong><small>${description} · ${range}</small></div>
       <button type="button" class="button ghost compact" data-area-action="cancel">Cancel</button></div>
@@ -44,7 +47,9 @@ export function createAreaTargeting(element, { request, cast, cancel, redraw, es
           ${Array.from({ length: 13 }, (_, level) => `<option value="${level}" ${webHeight === level ? 'selected' : ''}>${level * 5} ft</option>`).join('')}</select></label>` : ''}` : ''}
       <p class="area-target-status${result?.reason ? ' error' : ''}" role="status">${escape(result?.reason ?? (point && !result ? 'Checking placement…' : aim))}</p>
       ${result?.collapse ? '<p class="empty">Without supports on opposite sides, the cube collapses at the start of your next turn.</p>' : ''}
-      ${persistent ? spell.custom
+      ${obscure ? `<p class="empty">${spell.id === 'darkness'
+        ? 'Magical darkness blocks ordinary sight and darkvision.' : 'Heavy fog blocks sight, including truesight.'}</p>`
+        : persistent ? spell.custom
         ? `<p class="empty">Persists for ${spell.durationRounds} rounds.${spell.ongoing.difficult ? ' Difficult terrain.' : ''}${spell.ongoing.condition
           ? ` Creatures inside save against ${escape(spell.ongoing.condition)}.` : ''}</p>`
         : '<p class="empty">Difficult terrain persists here after casting.</p>' : ''}

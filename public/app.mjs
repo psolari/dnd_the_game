@@ -1299,9 +1299,10 @@ function renderMapControls(combatAnimations = []) {
     origin: `${actor.x},${actor.y},${actor.altitude ?? ''}`,
   } : null);
   const help = $('#map-help');
-  const areaNames = [...new Set(spellAreas.map(area => area.name ?? lookupName('spells', area.spellId)))];
+  const areaNames = [...new Set([...spellAreas.map(area => area.name ?? lookupName('spells', area.spellId)),
+    ...(map?.obscuredBy ? [lookupName('spells', map.obscuredBy)] : [])])];
   const areaStatus = $('#spell-area-status');
-  const areaLabel = areaNames.length ? `${areaNames.join(' and ')}${spellAreas.every(area => area.difficult !== false) ? ' · Difficult terrain' : ''}` : '';
+  const areaLabel = areaNames.length ? `${areaNames.join(' and ')}${spellAreas.length && spellAreas.every(area => area.difficult !== false) && !map?.obscuredBy ? ' · Difficult terrain' : ''}` : '';
   if (areaStatus.textContent !== areaLabel) areaStatus.textContent = areaLabel;
   areaStatus.hidden = !areaNames.length;
   if (!view) help.innerHTML = '';

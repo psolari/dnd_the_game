@@ -13,10 +13,10 @@ export function endHiding(actor) {
   return true;
 }
 
-export function stealthScene(map, roster, incapacitated, lightlyObscured) {
+export function stealthScene(map, roster, incapacitated, lightlyObscured, spellAreas) {
   const actors = roster.filter(actor => actor.mapId === map.id);
   let perception;
-  const sight = () => perception ??= creaturePerception(map, actors, lightlyObscured);
+  const sight = () => perception ??= creaturePerception(map, actors, lightlyObscured, spellAreas);
   const canObserve = (observer, creature) => observer && observer.mapId === creature.mapId
     && observer.hp > 0 && !incapacitated(observer);
   const opposite = (observer, creature) => (observer.kind === 'enemy') !== (creature.kind === 'enemy');

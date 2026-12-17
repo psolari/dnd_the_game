@@ -6,6 +6,16 @@ const EPSILON = 1e-6;
 const closedTiles = new Set(['wall', 'tree', 'void', 'unseen']);
 const noSurface = new Set([...closedTiles, 'water', 'pit', 'lava']);
 
+const obscurementSpells = new Map([
+  ['darkness', { name: 'Darkness', duration: 100, baseRadius: 15, extraRadius: 0 }],
+  ['fog-cloud', { name: 'Fog Cloud', duration: 600, baseRadius: 20, extraRadius: 20 }],
+]);
+export const spellObscurement = id => obscurementSpells.get(id);
+export const obscurementRadius = (id, slot) => {
+  const spell = spellObscurement(id);
+  return spell && spell.baseRadius + spell.extraRadius * (slot - 1);
+};
+
 export const isAreaSpell = spell => ['area-save', 'persistent-area', 'dispel-area'].includes(spell?.type);
 export const hasSpellSurface = (map, x, y) => Boolean(map.tiles[y]?.[x] && !noSurface.has(map.tiles[y][x]));
 export const WEB_PLACEMENTS = [
