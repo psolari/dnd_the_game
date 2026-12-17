@@ -77,7 +77,7 @@ test('stale, blocked, out of budget and unauthorized routes never start', () => 
   const { state, dm, player, observer, actor, plan, move, act, map, combat } = table();
   const point = { x: 4, y: 3 };
   assert.throws(() => plan([point], { actorId: observer.characterId }), { status: 403 });
-  assert.throws(() => plan([point], {}, observer), /on your turn/);
+  assert.equal(plan([point], {}, observer).ownTurn, false);
   assert.throws(() => plan(Array(MAX_MOVEMENT_WAYPOINTS + 1).fill(point)), /up to/);
   assert.throws(() => move([point], { turnId: 'prior' }), /turn or map changed/);
   assert.throws(() => move([point], { previewRevision: -1 }), /turn or map changed/);
@@ -131,7 +131,17 @@ test('the outline matches each authorized endpoint and updates after Dash, crawl
   move([step]);
   assert.equal(range().remaining, 45);
   act(player, 'endTurn', { mapId: map.id });
-  assert.throws(() => range(), /on your turn/);
+  assert.equal(range().ownTurn, false);
+  assert.equal(range().remaining, 30);
+  const waypoint = { x: 4, y: 3 };
+  const before = structuredClone(actor());
+  const estimate = plan([waypoint]);
+  assert.equal(estimate.ownTurn, false);
+  assert.equal(estimate.turnId, null);
+  assert.equal(estimate.cost, 10);
+  assert.deepEqual(actor(), before);
+  assert.throws(() => move([waypoint]), /Wait for your turn/);
+  assert.deepEqual(actor(), before);
 });
 
 test('player plans and range never expose hidden units and cannot commit through one', () => {

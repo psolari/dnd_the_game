@@ -1292,10 +1292,10 @@ function renderMapControls(combatAnimations = []) {
     && (readySpellTargets || !combat || ownTurn)
     ? { spell: selectingSpell, actorId: selectingActor.id, mapId: map.id, revision: view.revision, readyId: readySpellTargets?.readyId, ritualId: readySpellTargets ? undefined : preparedRitualId }
     : undefined);
-  const canPlan = ownTurn && actor.mapId === map?.id && !preview && !travelling && !inMapEditor() && tool === 'select'
+  const canPlan = Boolean(combat?.order.some(turn => turn.id === actor?.id) && actor.mapId === map?.id) && !preview && !travelling && !inMapEditor() && tool === 'select'
     && !preparedSpell && !readySpellTargets && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM());
   combatMovement.update(canPlan ? {
-    actorId: actor.id, mapId: map.id, turnId: combat.turnId, revision: view.revision, width: map.width, height: map.height,
+    actorId: actor.id, mapId: map.id, canMove: ownTurn, turnId: ownTurn ? combat.turnId : null, revision: view.revision, width: map.width, height: map.height,
     origin: `${actor.x},${actor.y},${actor.altitude ?? ''}`,
   } : null);
   const help = $('#map-help');

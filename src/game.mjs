@@ -1318,15 +1318,21 @@ function readWaypoints(map, points) {
   return points.map(point => coordinates(map, point?.x, point?.y));
 }
 
+function movementPreviewBudget(actor, combat) {
+  const ownTurn = combat.activeId === actor.id;
+  const speed = currentSpeed(actor, ownTurn ? combat : null);
+  const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || speed === 0;
+  return { ownTurn, immobile, remaining: immobile ? 0 : ownTurn ? remainingMovement(actor, combat) : speed };
+}
+
 function previewPlannedMovement(state, session, map, combat, actor, data) {
-  requireGame(combat.activeId === actor.id, 'Plan movement on your turn.', 409);
+  requireGame(combat.order.some(turn => turn.id === actor.id), 'Join the encounter to plan movement.', 409);
   const points = readWaypoints(map, data.waypoints ?? []);
   if (data.x !== undefined || data.y !== undefined) points.push(coordinates(map, data.x, data.y));
-  const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || currentSpeed(actor, combat) === 0;
-  const remaining = immobile ? 0 : remainingMovement(actor, combat);
+  const { ownTurn, immobile, remaining } = movementPreviewBudget(actor, combat);
   const geometry = movementGeometry(state, session, map, actor);
   const result = orderedMovement(geometry, actor, points);
-  return { ...result, revision: state.revision, turnId: combat.turnId ?? null, remaining, immobile,
+  return { ...result, revision: state.revision, turnId: ownTurn ? combat.turnId ?? null : null, ownTurn, remaining, immobile,
     paused: Boolean(combat.reaction), flying: isAirborne(actor), staggering: !isAirborne(actor) && actor.drunkUntil > Date.now() };
 }
 
@@ -1341,13 +1347,13 @@ export function previewMovementRange(state, session, data) {
   const actor = controlled(state, session, data.actorId);
   const map = findMap(state, actor.mapId);
   const combat = encounterAt(state, map.id);
-  requireGame(combat?.activeId === actor.id && map.travel?.startedAt == null, 'Check movement range on your turn.', 409);
+  requireGame(combat?.order.some(turn => turn.id === actor.id) && map.travel?.startedAt == null, 'Join the encounter to check movement range.', 409);
   const geometry = movementGeometry(state, session, map, actor);
-  const remaining = actor.hp > 0 && !incapacitated(actor) ? remainingMovement(actor, combat) : 0;
-  const tiles = remaining > 0 && !combat.reaction
+  const { ownTurn, remaining } = movementPreviewBudget(actor, combat);
+  const tiles = remaining > 0
     ? movementTraversal(geometry.state, geometry.map, actor, geometry.difficult).reachable(remaining).filter(geometry.canSee)
     : [];
-  return { revision: state.revision, remaining, tiles, flying: isAirborne(actor) };
+  return { revision: state.revision, ownTurn, remaining, tiles, flying: isAirborne(actor) };
 }
 
 function commitPlannedMovement(state, session, actor, map, combat, data) {
