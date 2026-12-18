@@ -1121,11 +1121,12 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const { spell, caster, point, result, ids } = areaTargeting;
     const aim = point ?? hover?.tile;
     if (!aim) return [];
-    const shape = !point && spellFootprint(map, caster, spell, aim);
-    const invalid = Boolean(result?.reason || (shape && shape.distance > shape.range) || (!point && !shape));
+    const shape = !point && spell.id !== 'wall-of-fire' && spellFootprint(map, caster, spell, aim);
+    const invalid = Boolean(result?.reason || (shape && shape.distance > shape.range) || (!point && !shape && spell.id !== 'wall-of-fire'));
     const tiles = result?.tiles ?? (shape && !invalid ? footprintTiles(map, shape) : []);
     const tint = invalid ? [.97, .41, .29, .8] : point ? [.69, .49, .96, .67] : [.54, .59, .96, .46];
-    const marks = tiles.map(tile => ({ tile, tint }));
+    const marks = (result?.hotTiles ?? []).map(tile => ({ tile, tint: [.99, .49, .21, .57] }));
+    marks.push(...tiles.map(tile => ({ tile, tint })));
     marks.push({ tile: aim, tint: invalid ? tint : [.91, .78, .99, .9] });
     for (const actor of actors) {
       if (!ids?.includes(actor.id)) continue;
@@ -1195,17 +1196,47 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
-  function spellAreaHighlights(mesh, atmosphere) {
+  function spellAreaHighlights(mesh, atmosphere, now, animations) {
     const marked = new Set();
     const flat = [];
     for (const area of spellAreas) {
-      const obscure = spellObscurement(area.spellId);
+      const fire = area.spellId === 'wall-of-fire';
+      const guardians = area.spellId === 'spirit-guardians';
+      const obscure = spellObscurement(area.spellId) || fire;
       const dark = area.spellId === 'darkness';
       for (const cell of area.cells) {
         const { x, y, elevation } = cell;
         const key = `${area.spellId}:${x}:${y}:${elevation}:${Boolean(cell.burning)}`;
         if (marked.has(key) || (obscure ? indoorsBlocked(x, y) : !visibleSpellCell(cell))) continue;
         marked.add(key);
+        if (fire || guardians) {
+          const tint = fire ? [1, .41, .13, .86] : area.damageType === 'necrotic' ? [.69, .40, .89, .78] : [1, .86, .49, .78];
+          if (!graphics) {
+            flat.push({ tile: cell, tint });
+            continue;
+          }
+          const surface = elevation + .12;
+          const variation = ((x * 5 + y * 7) % 8) / 8;
+          const animate = !reducedMotion.matches;
+          animations.active ||= animate;
+          const drift = animate ? Math.sin(now / (fire ? 155 : 470) + variation * 11) * .16 : 0;
+          if (fire) {
+            atmosphere.fadeTriangle([x + .5, surface + 1.4, y + .5], [x + .04, surface, y + .37],
+              [x + .18 + variation * .7, surface + 3.3 + drift, y + .57], [1, .74, .23, .91]);
+            atmosphere.fadeTriangle([x + .45, surface + 1.8, y + .53], [x + .95, surface, y + .60],
+              [x + .26 + variation * .5, surface + 3.68 - drift, y + .31], tint);
+            atmosphere.ring(x + .5, surface, y + .5, .46, .13, tint, 7);
+          } else {
+            atmosphere.ring(x + .5, surface, y + .5, .41, .022, [...tint.slice(0, 3), .48], 8);
+            if ((x + y) % 3 === 0) {
+              const height = surface + .58 + variation * .55 + drift;
+              atmosphere.fadeTriangle([x + .5, height, y + .5], [x + .15, surface, y + .2],
+                [x + .82, height + .45, y + .65], tint);
+              spellMist(atmosphere, x, height, y, tint, variation);
+            }
+          }
+          continue;
+        }
         if (obscure) {
           const tint = dark ? [.19, .13, .31, .82] : [.71, .83, .85, .54];
           if (!graphics) {
@@ -1372,7 +1403,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const effects = new Mesh();
     const flyers = new Mesh();
     const aerialEffects = new Mesh();
-    const spellMarks = traveling ? [] : spellAreaHighlights(effects, aerialEffects);
+    const spellMarks = traveling ? [] : spellAreaHighlights(effects, aerialEffects, now, animations);
     if (traveling) {
       objectHits = [];
       objectLabel.hidden = true;

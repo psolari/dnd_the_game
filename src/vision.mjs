@@ -25,7 +25,7 @@ export function sceneVision(map) {
 }
 
 export function visionActive(state, map) {
-  return Boolean(map && (sceneVision(map).enabled || spellAreasFor(state, map).some(area => area.obscurement)));
+  return Boolean(map && (sceneVision(map).enabled || spellAreasFor(state, map).some(area => area.obscurement || area.wall)));
 }
 
 function senseRange(text, sense) {
@@ -309,7 +309,7 @@ export function refreshExploration(state, movedActor) {
   for (const map of state.maps) {
     const options = sceneVision(map);
     const areas = spellAreasFor(state, map);
-    if (!options.enabled && !areas.some(area => area.obscurement)) continue;
+    if (!options.enabled && !areas.some(area => area.obscurement || area.wall)) continue;
     const actors = state.actors.filter(actor => actor.mapId === map.id);
     const viewers = actors.filter(actor => actor.kind === 'player');
     if (!viewers.length) continue;

@@ -151,6 +151,7 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
   background: radial-gradient(ellipse at center, transparent 18%, var(--spell-veil) 96%);
 }
 #world[data-obscured-by="darkness"] { --spell-veil: #100923cc; }
+#world[data-obscured-by="wall-of-fire"] { --spell-veil: #a83c175c; }
 #world[data-obscured-by="fog-cloud"] { --spell-veil: #c4d9dd66; }
 #world[data-drunk] > canvas[aria-label] { filter: saturate(1.18) sepia(.14); }
 [data-drunk-text] [data-drunk-echo] { position: relative; filter: blur(.45px); }

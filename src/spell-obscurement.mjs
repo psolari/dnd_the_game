@@ -51,7 +51,8 @@ export function prepareObscurement(map, spellAreas) {
     const { x, y, elevation, radius } = area.obscurement;
     return { id: area.id, spellId: area.spellId, center: [x, y, elevation], radius: radius / 5 };
   });
-  if (!areas.length) return;
+  const walls = spellAreas.filter(area => area.wall);
+  if (!areas.length && !walls.length) return;
   const airspace = describeAirspace(map);
   const reached = new Map();
   for (const area of areas) reached.set(area.id, new Map());
@@ -94,6 +95,22 @@ export function prepareObscurement(map, spellAreas) {
         if (!hasVolume(area, point)) continue;
         nearest = { id: area.id, spellId: area.spellId, distance };
         break;
+      }
+    }
+    for (const wall of walls) for (const cell of wall.cells) {
+      let enter = 0, exit = 1;
+      const bounds = [[cell.x - .5, cell.x + .5], [cell.y - .5, cell.y + .5], [cell.elevation, cell.elevation + 4]];
+      for (const [axis, [min, max]] of bounds.entries()) {
+        if (!direction[axis]) {
+          if (from[axis] < min || from[axis] >= max) exit = -1;
+          continue;
+        }
+        const a = (min - from[axis]) / direction[axis], b = (max - from[axis]) / direction[axis];
+        enter = Math.max(enter, Math.min(a, b));
+        exit = Math.min(exit, Math.max(a, b));
+      }
+      if (enter <= exit && (!nearest || enter * length < nearest.distance)) {
+        nearest = { id: wall.id, spellId: wall.spellId, distance: enter * length };
       }
     }
     return nearest;

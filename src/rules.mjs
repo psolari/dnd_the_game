@@ -103,6 +103,8 @@ const specialSpellRules = {
   'cone-of-cold': { type: 'area-save', area: { type: 'cone', size: 60, direction: true }, save: 'con', damageDice: 8, die: 8, damageType: 'cold' },
   'thunderwave': { type: 'area-save', area: { type: 'cube', size: 15, direction: true }, save: 'con', damageDice: 2, die: 8, damageType: 'thunder', push: 10 },
   grease: { type: 'persistent-area', area: { type: 'square', size: 10 }, target: 'any', save: 'dex', durationRounds: 10 },
+  'wall-of-fire': { type: 'persistent-area', area: { type: 'wall', size: 60 }, durationRounds: 10, save: 'dex' },
+  'spirit-guardians': { type: 'persistent-area', area: { type: 'emanation', size: 15 }, durationRounds: 100, save: 'wis' },
   web: { type: 'persistent-area', area: { type: 'web', size: 20 }, target: 'any', save: 'dex', durationRounds: 600 },
   ...Object.fromEntries(['darkness', 'fog-cloud'].map(id => {
     const spell = spellObscurement(id);

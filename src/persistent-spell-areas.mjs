@@ -1,3 +1,4 @@
+import { guardianCells } from './damaging-spell-areas.mjs';
 import { randomUUID } from 'node:crypto';
 import { gridWidth } from '../public/creature-size.mjs';
 import { isAirborne, actorLevel } from '../public/flight.mjs';
@@ -35,13 +36,14 @@ export function beginConcentration(state, actor, name) {
   return actor.concentrationId = randomUUID();
 }
 
-export function addSpellArea(state, map, source, spell, cells, prepared, collapse, obscurement) {
+export function addSpellArea(state, map, source, spell, cells, prepared, collapse, obscurement, damageArea) {
   const area = {
     id: randomUUID(), mapId: map.id, sourceId: source.id, spellId: spell.id,
     saveDc: prepared.saveDc, slot: prepared.slot,
     remaining: collapse ? 1 : spell.durationRounds,
     cells: cells.map(cell => ({ ...cell, elevation: cell.elevation ?? elevationAt(map, cell.x, cell.y) })),
     ...(obscurement ? { obscurement } : {}),
+    ...damageArea,
   };
   if (spell.custom) {
     const { condition, difficult } = spell.ongoing;
@@ -53,15 +55,16 @@ export function addSpellArea(state, map, source, spell, cells, prepared, collaps
   return area;
 }
 
-export const spellAreaDifficult = area => area.custom?.difficult ?? !area.obscurement;
-export const spellAreaName = area => area.custom?.name ?? spellObscurement(area.spellId)?.name ?? (area.spellId === 'web' ? 'Web' : 'Grease');
+export const spellAreaDifficult = area => area.custom?.difficult ?? !(area.obscurement || area.wall || area.guardians);
+export const spellAreaName = area => area.custom?.name ?? ({ 'wall-of-fire': 'Wall of Fire', 'spirit-guardians': 'Spirit Guardians' }[area.spellId])
+  ?? spellObscurement(area.spellId)?.name ?? (area.spellId === 'web' ? 'Web' : 'Grease');
 
 function activeArea(state, area) {
   if (area.remaining <= 0) return false;
   if (!area.concentrationId) return true;
   const source = state.actors.find(actor => actor.id === area.sourceId);
   return source?.hp > 0 && source.concentration && source.concentrationId === area.concentrationId
-    && (!area.custom || source.mapId === area.mapId)
+    && (!(area.custom || area.guardians) || source.mapId === area.mapId)
     && !source.conditions?.some(condition => concentrationConditions.includes(condition));
 }
 
@@ -88,13 +91,18 @@ export function projectSpellAreas(state, maps, { full, canSee, canSeeVeil }) {
   const projection = [];
   for (const map of maps) {
     for (const area of spellAreasFor(state, map)) {
-      const cells = area.obscurement
+      const cells = area.guardians ? guardianCells(map, state.actors.find(actor => actor.id === area.sourceId))
+        .filter(cell => full || canSee(spellCellPosition(map, cell)))
+        : area.obscurement
         ? obscurementSurface(map, area).filter(cell => full || canSee(spellCellPosition(map, cell))
           || canSeeVeil?.(spellCellPosition(map, cell), area.id))
-        : area.cells.filter(cell => openCell(map, cell, area) && (full || canSee(spellCellPosition(map, cell))));
+        : area.cells.filter(cell => openCell(map, cell, area) && (full || canSee(spellCellPosition(map, cell))
+          || area.wall && canSeeVeil?.(spellCellPosition(map, cell), area.id)));
       if (!cells.length) continue;
       const { id, mapId, spellId, remaining, sourceId, saveDc } = area;
       projection.push({ id, mapId, spellId, cells: cells.map(({ fire, ...cell }) => fire ? { ...cell, burning: true } : cell),
+        ...(area.wall || area.guardians ? { name: spellAreaName(area), difficult: false,
+          ...(area.guardians ? { damageType: area.guardians.damageType } : {}) } : {}),
         ...(area.obscurement ? { name: spellAreaName(area), difficult: false,
           ...(full ? { radius: area.obscurement.radius, center: { x: area.obscurement.x, y: area.obscurement.y } } : {}) } : {}),
         ...(area.custom ? { name: area.custom.name, difficult: area.custom.difficult, animation: area.custom.animation, school: area.custom.school,
@@ -177,6 +185,10 @@ export function cleanSpellAreas(state) {
   const maps = new Map(state.maps.map(map => [map.id, map]));
   for (const area of state.spellAreas) {
     const map = maps.get(area.mapId);
+    if (area.guardians) {
+      if (!map || !activeArea(state, area)) removeSpellArea(state, area);
+      continue;
+    }
     if (area.obscurement) {
       const { x, y } = area.obscurement;
       const tile = map?.tiles[y]?.[x];

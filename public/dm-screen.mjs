@@ -2,7 +2,7 @@ import { spellObscurement } from './spell-area.mjs';
 import { customSpellFor } from './custom-spells.mjs';
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
 
-const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease', 'Web and Dispel Magic', 'Darkness and Fog Cloud', 'Custom spells', 'Combat movement planning'].includes(title));
+const sessionGuides = RULES.filter(([title]) => ['Unarmed animations', 'Tavern activities', 'Group relocation', 'Grease', 'Web and Dispel Magic', 'Darkness and Fog Cloud', 'Wall of Fire and Spirit Guardians', 'Custom spells', 'Combat movement planning'].includes(title));
 
 export function createDmScreen(root, opener, { run, openJournalEntry, panels: controls, openPanel }) {
   root.innerHTML = '<header class="dm-screen-heading"><h2 id="dm-screen-title">Dungeon Master screen</h2>'

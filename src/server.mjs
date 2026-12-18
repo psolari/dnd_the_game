@@ -335,7 +335,9 @@ const server = createServer(async (request, response) => {
       const point = { x: Number(query.get('x') ?? NaN), y: Number(query.get('y') ?? NaN) };
       sendJson(response, 200, previewAreaSpell(campaign, session, { actorId: query.get('actorId'), spellId: query.get('spellId'),
         mapId: query.get('mapId') ?? undefined, ritualId: query.get('ritualId') ?? undefined, slotLevel: query.get('slotLevel'), webPlacement: query.get('webPlacement') ?? undefined,
-        webHeight: query.has('webHeight') ? Number(query.get('webHeight')) : undefined, point }));
+        webHeight: query.has('webHeight') ? Number(query.get('webHeight')) : undefined,
+        wall: query.has('wallForm') ? { form: query.get('wallForm'), direction: query.get('wallDirection'),
+          side: query.get('wallSide'), length: Number(query.get('wallLength')) } : undefined, point }));
       return;
     }
     if (request.method === 'GET' && pathname === '/api/spell-target-preview') {

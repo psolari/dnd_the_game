@@ -1,3 +1,4 @@
+import { validFireWall } from './damaging-spell-areas.mjs';
 import { obscurementRadius, spellObscurement } from '../public/spell-area.mjs';
 import { customRitualDuration, customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 
@@ -87,21 +88,34 @@ export function validatePortableState(s,tiles,check){
     const map = maps.get(area?.mapId);
     const web = area?.spellId === 'web';
     const custom = area?.custom;
+    const fireWall = area?.spellId === 'wall-of-fire';
+    const guardians = area?.spellId === 'spirit-guardians';
     const obscuring = spellObscurement(area?.spellId);
     const volume = area?.obscurement;
-    const duration = obscuring?.duration ?? (web || custom ? customSpellDurationLimit : 10);
-    const maxCells = custom ? 600 : web ? 64 : 4;
+    const duration = obscuring?.duration ?? (guardians ? 100 : web || custom ? customSpellDurationLimit : 10);
+    const maxCells = custom ? 600 : web || fireWall ? 64 : 4;
     check(obj(area) && id(area.id) && !areas.has(area.id) && map && !map.travel && id(area.sourceId)
-      && (web || obscuring ? id(area.concentrationId) : custom
+      && (web || obscuring || fireWall || guardians ? id(area.concentrationId) : custom
         ? isCustomSpellId(area.spellId) && (area.concentrationId === undefined || id(area.concentrationId))
         : area.spellId === 'grease')
       && Number.isInteger(area.remaining) && area.remaining >= 1 && area.remaining <= duration
-      && (area.slot === undefined && !custom && !obscuring || Number.isInteger(area.slot)
-        && area.slot >= (custom ? 0 : web || area.spellId === 'darkness' ? 2 : 1) && area.slot <= 9)
-      && Number.isFinite(area.saveDc) && arr(area.cells, maxCells) && (obscuring ? area.cells.length === 0 : area.cells.length > 0)
+      && (area.slot === undefined && !custom && !obscuring && !fireWall && !guardians || Number.isInteger(area.slot)
+        && area.slot >= (custom ? 0 : fireWall ? 4 : guardians ? 3 : web || area.spellId === 'darkness' ? 2 : 1) && area.slot <= 9)
+      && Number.isFinite(area.saveDc) && arr(area.cells, maxCells) && (obscuring || guardians ? area.cells.length === 0 : area.cells.length > 0)
       && (area.checked === undefined || arr(area.checked, 240) && area.checked.every(id) && id(area.turnId))
       && area.cells.every(cell => point(map, cell) && Number.isInteger(cell.elevation)
         && (cell.fire === undefined || web && obj(cell.fire) && (cell.fire.anchorId === null || id(cell.fire.anchorId)))), 'Invalid spell area.');
+    check(fireWall ? !custom && validFireWall(area.wall, map) : area.wall === undefined, 'Invalid Wall of Fire layout.');
+    check(guardians ? !custom && obj(area.guardians) && ['radiant', 'necrotic'].includes(area.guardians.damageType)
+      && arr(area.guardians.exempt, 240) && area.guardians.exempt.every(id)
+      && new Set(area.guardians.exempt).size === area.guardians.exempt.length
+      : area.guardians === undefined, 'Invalid Spirit Guardians area.');
+    if (guardians || fireWall) {
+      const source = s.actors.find(actor => actor.id === area.sourceId);
+      check(source?.concentrationId === area.concentrationId && (!guardians || source.mapId === map.id)
+        && (area.damaged === undefined || arr(area.damaged, 240) && area.damaged.every(id) && id(area.damageTurnId)),
+      'Invalid damaging spell area.');
+    }
     if (obscuring) {
       const source = s.actors.find(actor => actor.id === area.sourceId);
       check(!custom && point(map, volume) && Number.isInteger(volume.elevation)

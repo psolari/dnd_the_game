@@ -979,6 +979,7 @@ function renderSheet(actor) {
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
+    ${actor.guardianSlow ? '<p class="condition-text">Spirit Guardians · Speed halved</p>' : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
     ${actor.concentration && (isDM() || actor.id === view.characterId) ? action('End concentration', 'end-concentration', { value: actor.id }) : ''}
     ${(view.webRestraints ?? []).filter(row => row.actorId === actor.id).map(row =>
