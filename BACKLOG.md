@@ -4,7 +4,7 @@ This is the source of truth for the next development work, approved scope, owner
 
 ## Release phases and owner acceptance
 
-**Phase 1 is the current release.** The high-priority feature scope remaining for Phase 1 is J05–J09, F13, F14, F16–F20, and E08–E10. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
+**Phase 1 is the current release.** The high-priority feature scope remaining for Phase 1 is F13, F14, F16–F20, and E08–E10. J05–J09 are complete. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
 
 **Phase 2 is locked.** All other unfinished implementation work belongs to Phase 2. Development on Phase 2 tasks may begin only after Paolo has completed testing and fine-tuning Phase 1 and explicitly confirms that Phase 2 can start. If Phase 1 work is blocked, continue with another eligible Phase 1 task or report the blocker.
 
@@ -377,9 +377,9 @@ All interactions in this section are cosmetic except existing underlying actions
 - [x] **J04 — Mass creature controls.** DM multi-selects creatures, moves/relocates groups with valid footprints and preserved formation where possible; report blocked members; do not bypass combat or permissions. ChatGPT foundation: DM multi-select and atomic formation-preserving tile-offset relocation for 2–50 grounded living non-player creatures on static scenes outside combat; names blocked destinations and changes none on failure. **Codex completion:** map-click and tile-offset formation previews, named outcomes and opt-in partial relocation that accounts for creatures staying in place. Verified in browser with DM and two players, including mixed footprints and scene permissions. Broader selection, flight and combat require explicit rules.
 - [x] **J05 — Overworld map editor.** **Phase 1 · High priority.** DM creates editable regional map with towns, roads, forests, mountains, dungeons and original/imported authorised map art where supported. Persist positions and links. No procedural world generator.
 - [x] **J06 — Linked world locations.** **Phase 1 · High priority.** Link a regional location to existing playable 3D scenes; allow DM-approved navigation and view location information. Depends on J05.
-- [ ] **J07 — Location discovery.** **Phase 1 · High priority.** DM hides/reveals world locations; player view contains only permitted locations/links. Depends on J05/J06.
-- [ ] **J08 — World map markers.** **Phase 1 · High priority.** DM and authorised players add annotations and quest/point-of-interest markers with appropriate privacy, optionally link journal entries. Depends on J05/J07.
-- [ ] **J09 — Overworld travel.** **Phase 1 · High priority.** Link routes between locations to existing scrolling travel system, DM controls start/stop and arrival; optional descriptive route distances only. No automatic journey clock, random encounters or mandatory travel mechanics. Depends on J06–J08; integrate H06 if available.
+- [x] **J07 — Location discovery.** **Phase 1 · High priority.** Reveal locations to everyone or individual characters. Hidden locations, roads and route metadata stay out of unauthorised player views, and revoking discovery clears pending visits.
+- [x] **J08 — World map markers.** **Phase 1 · High priority.** Place notes, quests and points of interest. DMs can share markers or enable private player annotations. Journal links follow journal visibility.
+- [x] **J09 — Overworld travel.** **Phase 1 · High priority.** Bind a regional road to a scrolling scene and optionally describe its distance. The DM starts travel from either linked location, pauses or resumes the trip, and chooses when travelers arrive or return to the origin.
 
 ## 5. Shared verification and progress
 

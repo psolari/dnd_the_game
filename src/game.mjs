@@ -459,7 +459,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     return encounter ? [[map.id, visibleCombat(encounter, actors, viewerId, full, [], map)]] : [];
   })) : undefined;
   return {
-    overworld: overworldView(state, session, full),
+    overworld: overworldView(state, session, full, viewerSessionId ?? null),
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
     playerRoofs: state.playerRoofs !== false,
     ...(session.role === 'player' ? {
@@ -3469,6 +3469,7 @@ const regionalActions = overworldActions({ requireGame, transferCharacters, cont
 
 const sharedActions = {
   requestOverworldVisit: regionalActions.requestOverworldVisit,
+  editOverworldMarker: regionalActions.editOverworldMarker,
   rest(state, session, data) {
     const actor = findActor(state, data.actorId);
     requireGame(session.role === 'dm' || (actor.kind === 'player' && actor.id === session.characterId), 'You can only rest your own active character.', 403);
@@ -5053,6 +5054,7 @@ export function previewGroupRelocation(state, session, data) {
 
 const dmActions = {
   editOverworld: regionalActions.editOverworld,
+  manageOverworldJourney: regionalActions.manageOverworldJourney,
   resolveOverworldVisit: regionalActions.resolveOverworldVisit,
   resolveSpellArea(state, _session, data) {
     const area = state.spellAreas?.find(area => area.id === data.areaId && area.mapId === data.mapId);
@@ -5362,6 +5364,8 @@ const dmActions = {
   },
 
   deleteMap(state, _session, data) {
+    const trip = state.overworld?.journey;
+    requireGame(!trip || ![trip.mapId, trip.from, trip.to].includes(data.mapId), 'Finish the overworld journey before deleting its scene.', 409);
     return deleteMap(state, data, { requireGame, openSquare });
   },
 

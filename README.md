@@ -518,3 +518,9 @@ Counterspell pauses normal, area and readied spell declarations before resolutio
 ### Overworld map
 
 Open **Overworld** from the campaign header. The DM can place towns, forests, mountains, and dungeons using map clicks or coordinates, connect locations with roads, and upload their own regional artwork for the DM view. Attach an existing playable scene and enable **Share location with players** to let players view its description and request a visit. Approving a request moves that character to the linked scene using the normal scene-transfer rules and spawn placement.
+
+Under **Discovery**, the DM can reveal a location to everyone or reveal it for a selected character. Hiding it for everyone clears individual discoveries too. Connected roads appear only to players who can see both ends.
+
+Use **World map markers** for notes, quests, and points of interest. The DM can share markers or allow players to create private markers from **Map settings**. Linked journal entries keep their own visibility.
+
+For **Overworld travel**, link both ends of a road to playable scenes, then assign an existing scrolling scene under **Overworld travel**. Select either end to set out with the characters currently at that location. The DM can pause, resume, arrive, or return to the origin. Run one overworld journey at a time. The optional route distance is descriptive.

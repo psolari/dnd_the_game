@@ -265,7 +265,8 @@ const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, 
   render, run, activate: next => tool === next ? render() : setTool(next), notice });
 const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: () => tool === 'place' ? render() : setTool('place'),
   onSave: (payload, form) => run('editCreature', payload, form) });
-const overworldPanel = createOverworldPanel($('#overworld-dialog'), $('#open-overworld'), { escape, run, confirmAction });
+const overworldPanel = createOverworldPanel($('#overworld-dialog'), $('#open-overworld'), { escape, run, confirmAction, reviewMap,
+  openJournalEntry: id => journalPanel.showEntry(id) });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
 const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI });
 const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
