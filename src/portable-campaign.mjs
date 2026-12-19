@@ -63,6 +63,10 @@ export function validatePortableState(s,tiles,check){
         && (a.companionExpiresAt === undefined || Number.isSafeInteger(a.companionExpiresAt) && a.companionExpiresAt > 0),
       'Invalid companion assignment or duration.');
     }
+    if (a.partyFollow !== undefined) {
+      check(placed === true && a.kind === 'player' && obj(a.partyFollow) && id(a.partyFollow.leaderId) && a.partyFollow.mapId === a.mapId
+        && ['following', 'waiting', 'blocked'].includes(a.partyFollow.status), 'Invalid party follow setting.');
+    }
     if (a.spellRitual !== undefined) {
       const ritual = a.spellRitual;
       check(placed === true && obj(ritual) && id(ritual.id) && ritual.id === a.concentrationId
@@ -88,6 +92,16 @@ export function validatePortableState(s,tiles,check){
   const possibleOwners = new Set([...s.actors, ...(s.outOfPlay ?? []),
     ...accounts.flatMap(([, account]) => account.inactiveCharacters)].filter(actor => actor.kind === 'player').map(actor => actor.id));
   check(s.actors.every(actor => !actor.companionOwnerId || possibleOwners.has(actor.companionOwnerId)), 'Invalid companion owner.');
+  const party = new Map(s.actors.filter(a => a.kind === 'player' && a.hp > 0).map(a => [a.id, a]));
+  for (const actor of s.actors.filter(a => a.partyFollow)) {
+    const visited = new Set([actor.id]);
+    for (let next = actor; next.partyFollow;) {
+      const leader = party.get(next.partyFollow.leaderId);
+      check(actor.hp > 0 && leader?.mapId === actor.mapId && !visited.has(leader.id), 'Invalid party follow route.');
+      visited.add(leader.id);
+      next = leader;
+    }
+  }
   check(seen.size<=1500&&[...active].every(x=>owned.has(x)),'Invalid or unowned player character.');
   for(const key of ['log','journal','rollRequests','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','musicLibrary'])if(s[key]!==undefined)check(arr(s[key],key==='musicLibrary'?64:5000),'Invalid '+key);
   check(!(s.rollRequests??[]).some(r=>r?.review),'Resolve roll reviews first.');

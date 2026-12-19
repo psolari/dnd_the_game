@@ -301,7 +301,8 @@ function rememberCells(memory, map, field) {
   }
 }
 
-export function refreshExploration(state, movedActor) {
+export function refreshExploration(state, movedActors = []) {
+  const movedIds = new Set(Array.isArray(movedActors) ? movedActors : [movedActors]);
   const now = Date.now();
   for (const [id, trail] of motionLight) if (trail.expires <= now) motionLight.delete(id);
   const cache = new Map();
@@ -320,7 +321,7 @@ export function refreshExploration(state, movedActor) {
       const field = computeVisibility(map, actor, actors, scene);
       fields.set(actor.id, field);
       if (!options.enabled || map.travel?.startedAt != null) continue;
-      const moved = actor.id === movedActor && actor.lastMove?.id;
+      const moved = movedIds.has(actor.id) && actor.lastMove?.id;
       const temporary = !options.remember && moved && actor.light?.lit && options.ambient === 'darkness';
       if (!options.remember && !temporary) continue;
       const terrain = {};

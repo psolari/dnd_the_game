@@ -17,7 +17,7 @@ class SuspendRoll extends Error {}
 // occur during review. Geometry, HP, inventory, turns and light changes
 // cannot silently alter the original action's meaning.
 function contextDigest(state) {
-  const actorData = ({ heroicInspiration, inspirationAwardPending, ...actor }) => actor;
+  const actorData = ({ heroicInspiration, inspirationAwardPending, partyFollow, ...actor }) => actor;
   return createHash('sha256').update(JSON.stringify([state.mapId, state.maps,
     state.actors.map(actorData), (state.outOfPlay ?? []).map(actorData), state.encounters, state.combat, state.spellAreas ?? []])).digest('hex');
 }
@@ -51,6 +51,10 @@ function originalSeat(draft, pending, requireGame) {
 function attempt(state, pending, { execute, requireGame, tell }) {
   const draft = structuredClone(state);
   delete draft.gameplayRollReview;
+  for (const { actorId, follow } of pending.cancelledFollows ?? []) {
+    const actor = character(draft, actorId);
+    if (actor) actor.partyFollow = structuredClone(follow);
+  }
   // Publishing a pending decision increments the network revision, not the
   // geometry the original area-spell confirmation referred to.
   const currentRevision = state.revision;
@@ -101,6 +105,10 @@ function attempt(state, pending, { execute, requireGame, tell }) {
     if (changed === false) {
       requireGame(!replayLength, 'The pending action is no longer valid. Ask the DM to cancel it.', 409);
       return false;
+    }
+    for (const { actorId } of pending.cancelledFollows ?? []) {
+      const actor = character(draft, actorId);
+      if (actor) delete actor.partyFollow;
     }
     draft.revision = currentRevision;
     for (const row of tape.filter(entry => entry.decision === 'reroll')) {

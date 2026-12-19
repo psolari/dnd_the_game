@@ -64,42 +64,6 @@ function checkbox(name, label, checked) {
   return `<label class="field check-field"><input name="${name}" type="checkbox"${checked ? ' checked' : ''}> ${label}</label>`;
 }
 
-const effects = [
-  ['open', 'Open'], ['close', 'Close'], ['toggle', 'Toggle'], ['unlock', 'Unlock'],
-  ['ignite', 'Light'], ['extinguish', 'Extinguish'], ['arm', 'Arm'], ['disarm', 'Disarm'],
-  ['reset', 'Reset'], ['reveal', 'Reveal'], ['hide', 'Hide'], ['reveal-mimic','Reveal disguised creature'],
-];
-
-function triggerEditor(object, map, actors, ui) {
-  const { action, field, option } = ui;
-  const trigger = object.trigger;
-  const targets = [...(map.objects ?? []), ...actors.filter(actor => actor.kind !== 'player')].filter(target => target.id !== object.id);
-  const formRows = Array.from({ length: 8 }, (_, index) => {
-    const effect = trigger?.effects?.[index];
-    return `<fieldset class="form-grid trigger-step"><legend>Step ${index + 1}</legend>
-      ${catalogField(`Target ${index + 1}`, 'trigger-target', targets, {
-        blank: 'None', value: effect?.targetId, category: target => propType(target.type)?.category ?? 'Creatures',
-      })}
-      ${field(`Effect ${index + 1}`, `<select name="trigger-effect">${effects.map(([id, name]) => option(id, name, effect?.action ?? 'toggle')).join('')}</select>`)}
-      ${field('Delay (DM steps)', `<input name="trigger-delay" type="number" min="0" max="20" value="${effect?.delay??0}">`)}
-    </fieldset>`;
-  });
-  return `<details${trigger ? ' open' : ''}><summary>Linked trigger${object.triggerFired ? ' · Fired' : ''}</summary>
-    <div class="form-stack">
-      ${field('When it fires', `<select name="trigger-event">${[['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves'], ['place','Correct item placed'], ['sequence','Switch sequence solved']].map(([id, name]) => option(id, name, trigger?.event ?? '')).join('')}</select>`)}
-      ${field('Reset', `<select name="trigger-reset">${[['auto', 'Repeat automatically'], ['manual', 'DM resets after firing'], ['once', 'Fire once']].map(([id, name]) => option(id, name, trigger?.reset ?? 'auto')).join('')}</select>`)}
-      ${catalogField('Condition object','trigger-condition-target',map.objects??[],{blank:'None',value:trigger?.condition?.targetId,category:target=>propType(target.type)?.category ?? 'Objects'})}
-      ${field('Condition property', `<select name="trigger-condition-field">${['open','locked','lit','armed','on','spent','hidden'].map(v=>option(v,v,trigger?.condition?.field??'open')).join('')}</select>`)}
-      ${checkbox('trigger-condition-value','Property must be true',trigger?.condition?.value??true)}
-      <p class="empty">Event → condition → ordered effects → reset. Delays are cumulative DM steps, not real time.</p>
-      ${formRows.slice(0, 2).join('')}
-      <details${trigger?.effects?.length > 2 ? ' open' : ''}><summary>More effects</summary><div class="form-stack">${formRows.slice(2).join('')}</div></details>
-      <button type="submit" name="preview-trigger" value="yes" formnovalidate class="button ghost compact">Validate & preview trigger</button>
-      <pre class="empty" data-trigger-preview role="status" style="white-space:pre-wrap"></pre>
-      ${trigger?.reset === 'manual' && object.triggerFired ? action('Reset trigger', 'object-trigger-reset', { icon: 'rotate-left' }) : ''}
-    </div></details>`;
-}
-
 export function renderPropLibrary({ map, category, query, selectedType, tool, rotation, moving, copied }, ui) {
   const { escape, action, field, option, panelHeader } = ui;
   const selected = propType(selectedType);
@@ -131,7 +95,7 @@ export function renderPropLibrary({ map, category, query, selectedType, tool, ro
     </div>`;
 }
 
-export function renderPropEditor(object, map, maps, items, ui, actors = []) {
+export function renderPropEditor(object, map, maps, items, ui) {
   const { escape, action, field, option, feedback } = ui;
   const definition = propType(object.type);
   const type = definition?.interaction;
@@ -172,7 +136,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
       ${type === 'travel' ? `${field('Destination', `<select name="targetMapId">${option('', 'Choose map', object.targetMapId || '')}${maps.filter(entry => entry.id !== map.id).map(entry => option(entry.id, entry.name, object.targetMapId)).join('')}</select>`)}
         ${field('Who travels', `<select name="travelScope">${option('party', 'Party members on this map', object.travelScope ?? 'party')}${option('actor', 'Only the character who uses it', object.travelScope)}</select>`)}` : ''}
       ${type === 'lever' && object.linkId && !object.trigger ? field('Legacy toggle link', `<select name="linkId">${option('', 'Choose object', object.linkId || '')}${fixtures.map(entry => option(entry.id, entry.name, object.linkId)).join('')}</select>`) : ''}
-      ${triggerEditor(object, map, actors, ui)}
+      ${action(object.trigger ? 'Edit linked trigger' : 'Create linked trigger', 'object-trigger-edit', { icon: 'route' })}
       ${type === 'loot' ? `<div class="object-loot-editor">
         ${field('Gold pieces', `<input type="number" name="coins" min="0" max="100000" value="${object.coins ?? 0}">`)}
         <ul class="object-loot-list">${(object.items ?? []).map((id, i) => `<li><span>${escape(names.get(id) ?? id)}</span>${action('Remove', 'object-remove-loot', { value: i, icon: 'x' })}</li>`).join('')}</ul>
@@ -180,7 +144,7 @@ export function renderPropEditor(object, map, maps, items, ui, actors = []) {
         ${action('Add to container', 'object-add-loot', { icon: 'plus' })}
       </div>` : ''}
       <p class="empty">Ordinary settings save automatically.</p>
-      <button type="submit" class="button compact">Apply linked trigger / durability</button>
+      ${canDamageProp(object) || object.durability ? '<button type="submit" class="button compact">Apply durability</button>' : ''}
       ${feedback()}
     </form>
   </div>`;

@@ -2,7 +2,7 @@ import { swimmingAt } from './swimming.mjs';
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
 import { customReactionTriggers, customSpellFor, hasSelectedTargets, spellMaterialLabel } from './custom-spells.mjs';
 import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
-import { previewTrigger } from './trigger-schema.mjs';
+import { createTriggerEditor } from './trigger-editor.mjs';
 import { createDiceTray } from './dice.mjs';
 import { createRollRequestPanel } from './roll-requests.mjs';
 import { createSecretRollPanel } from './secret-rolls.mjs';
@@ -265,6 +265,20 @@ const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
   send: (payload, form) => run('pingMap', payload, form),
   escape, onClose: () => $('[data-action="ping-map"]')?.focus(),
 });
+const triggerEditor = createTriggerEditor($('#trigger-editor'), $('#trigger-pick-prompt'), {
+  getContext: () => {
+    const map = viewedMap();
+    return isDM() && !isVisionPreview() && inMapEditor() && map && map.travel?.startedAt == null
+      ? { map, actors: view.actors } : null;
+  },
+  activatePick: () => {
+    preparedSpell = null;
+    jumpActorId = undefined;
+    setTool('select');
+  },
+  simulate: payload => request('/api/trigger-dry-run', { method: 'POST', body: JSON.stringify(payload) }),
+  run, notice, escape,
+});
 const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Prefabs'], ['routes', 'Routes']];
 const tableTabs = [['scene', 'Scene'], ['actors', 'Characters &amp; Creatures'], ['sheet', 'Sheet'], ['groups', 'Groups']];
 
@@ -472,7 +486,7 @@ async function transferCampaign(mode,file,expectedRevision){
 
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
-  if (view?.role==='player' && view.gamePaused && type!=='chat') { notice('Gameplay is paused. Chat remains available.',true); return false; }
+  if (view?.role==='player' && view.gamePaused && !['chat', 'cancelPartyFollow'].includes(type)) { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
   const submit = form && $('button[type="submit"]', form);
@@ -697,7 +711,7 @@ function renderObjectTools() {
   if (!map) return '';
   const object = selectedObject();
   if (object && tool === 'select') {
-    return renderPropEditor(object, map, view.maps, list('items'), objectUI, view.actors.filter(actor => actor.mapId === map.id));
+    return renderPropEditor(object, map, view.maps, list('items'), objectUI);
   }
   return renderPropLibrary({
     map, category: propCategory, query: propQuery, selectedType: propBrush, tool,
@@ -969,6 +983,9 @@ function renderSheet(actor) {
   const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind), player && actor.size].filter(Boolean).join(' · ');
   const features = [...(actor.featureOverrides ?? actor.featureNames ?? []), ...(actor.customFeatures ?? [])];
   const feats = [...new Set([actor.originFeatName, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
+  const canFollow = !isDM() && player && actor.id === view.characterId && !viewedCombat()
+    && viewedMap()?.travel?.startedAt == null && actor.hp > 0;
+  const party = canFollow ? view.actors.filter(entry => entry.kind === 'player' && entry.id !== actor.id && entry.hp > 0) : [];
   const journal = [
     ['Appearance', actor.appearance], ['Personality', actor.personality], ['Ideals', actor.ideals], ['Bonds', actor.bonds],
     ['Flaws', actor.flaws], ['Backstory', actor.backstory], ['Notes', actor.characterNotes],
@@ -978,12 +995,15 @@ function renderSheet(actor) {
     ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
-    ${!isDM() && player && actor.id === view.characterId && !viewedCombat() && !viewedMap()?.travel ? `<details><summary>Party and companions</summary>
-      <form data-form="approach-party-member" class="form-stack">
-        ${field('Party member', `<select name="targetId">${view.actors.filter(entry=>entry.kind==='player'&&entry.id!==actor.id&&entry.hp>0).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
-        <button type="submit" class="button compact">Move near party member</button>${feedback()}
-      </form>
-      ${view.companionIds?.length ? `<form data-form="move-companion" class="form-stack">
+    ${canFollow ? `<details><summary>Party and companions</summary>
+      ${party.length ? `<form data-form="approach-party-member" class="form-stack">
+        ${field('Party member', `<select name="targetId">${party.map(entry=>option(entry.id, entry.name, actor.partyFollow?.leaderId)).join('')}</select>`)}
+        <div class="button-row">
+          <button type="submit" class="button compact" value="follow">Follow party member</button>
+          ${!viewedMap()?.travel ? '<button type="submit" class="button ghost compact" value="approach">Move near party member</button>' : ''}
+        </div>${feedback()}
+      </form>` : '<p class="empty">A living party member must be visible on this floor.</p>'}
+      ${view.companionIds?.length && !viewedMap()?.travel ? `<form data-form="move-companion" class="form-stack">
         ${field('Companion', `<select name="actorId">${view.actors.filter(entry=>view.companionIds.includes(entry.id)).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
         <p class="empty">Move your assigned creature to visible map coordinates (starting at 1). Your own character stays selected.</p>
         <div class="form-grid">${field('Column', '<input name="x" type="number" min="1" required>')}${field('Row','<input name="y" type="number" min="1" required>')}</div>
@@ -1477,7 +1497,7 @@ function renderMapControls(combatAnimations = []) {
     movementPlan: combatMovement.active ? combatMovement.plan : null,
     movementRange: combatMovement.range,
     planningMovement: combatMovement.active || Boolean(jumpActorId),
-    editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
+    editor: director && !travelling ? { tool: triggerEditor.picking ? 'select' : tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
       anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
       movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
@@ -1541,6 +1561,17 @@ function render(combatAnimations = []) {
   $('#open-accounts').setAttribute('aria-label', pendingAccounts ? 'Accounts, '+pendingAccounts+' pending requests' : 'Accounts');
   $('#open-campaign-settings').hidden = !isDM() || preview;
   if ((!isDM() || preview) && $('#campaign-settings-dialog').open) $('#campaign-settings-dialog').close();
+  triggerEditor.update();
+  const follow = view?.role === 'player' && actorBy(view.characterId)?.partyFollow;
+  const followBadge = $('#party-follow-status');
+  followBadge.hidden = !follow;
+  if (follow) {
+    const leader = actorBy(follow.leaderId)?.name;
+    const status = !leader || travelling || view.gamePaused ? 'Waiting to follow'
+      : follow.status === 'blocked' ? 'Follow path blocked' : follow.status === 'waiting' ? 'Waiting to follow' : 'Following ' + leader;
+    const badgeLabel = followBadge.querySelector('span');
+    if (badgeLabel.textContent !== status) badgeLabel.textContent = status;
+  }
   journalPanel.update(view, map);
   soundPanel.update(view, map);
   if ($('#reading-dialog').open) updateReadingActions();
@@ -1995,6 +2026,7 @@ async function paintTiles(centers) {
 }
 
 async function clickObject(id) {
+  if (triggerEditor.picking) return triggerEditor.endPick(id);
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || preparedSpell || readySpellTargets || !objectBy(id)) return;
   if (isDM() && tool === 'erase-prop') {
     await run('deleteObject', { mapId: viewedMap()?.id, objectId: id });
@@ -2028,6 +2060,7 @@ async function jumpAt(x, y) {
 }
 
 async function clickTile(x, y) {
+  if (triggerEditor.picking) return notice('Click an eligible target on the board.', true);
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
   if (jumpActorId) return jumpAt(x, y);
   if (readySpellTargets) return;
@@ -2125,6 +2158,7 @@ async function clickTile(x, y) {
 }
 
 async function clickActor(id) {
+  if (triggerEditor.picking) return triggerEditor.endPick(id);
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt) return;
   const target = actorBy(id);
   if (!target) return;
@@ -2237,6 +2271,7 @@ $('#chat-form').addEventListener('submit', async (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]') || event.altKey) return;
+  if (event.key === 'Escape' && triggerEditor.picking) { event.preventDefault(); triggerEditor.endPick(); return; }
   if (event.key === 'Escape' && jumpActorId) { jumpActorId = undefined; render(); return; }
   if (event.key === 'Escape' && combatMovement.active) {
     event.preventDefault();
@@ -2513,7 +2548,8 @@ document.addEventListener('click', async (event) => {
     if (actor && object) await run('shiftObject', { actorId: actor.id, objectId: object.id, direction: value });
   }
   if (command === 'object-use') propUse(value);
-  if (command === 'object-trigger-reset' && isDM() && selectedObject()) run('resetObjectTrigger', { mapId: viewedMap()?.id, objectId: selectedObjectId });
+  if (command === 'object-trigger-edit' && isDM() && !isVisionPreview() && inMapEditor() && selectedObject()) triggerEditor.open(viewedMap(), selectedObject());
+  if (command === 'stop-party-follow') run('cancelPartyFollow', { actorId: view?.characterId });
   if (command === 'object-approach') propUse('use');
   if (command === 'object-take-one') propUse('take', value);
   if (command === 'object-survey') run('searchObjects', { actorId: currentActor()?.id });
@@ -2682,7 +2718,8 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (formName === 'approach-party-member' && !isDM()) {
-    if (await run('approachPartyMember', { actorId: view.characterId, targetId: get('targetId') }, form)) clearDraft(formName);
+    const type = event.submitter?.value === 'approach' ? 'approachPartyMember' : 'setPartyFollow';
+    if (await run(type, { actorId: view.characterId, targetId: get('targetId') }, form)) clearDraft(formName);
     return;
   }
   if (formName === 'move-companion' && !isDM()) {
@@ -2764,42 +2801,13 @@ document.addEventListener('submit', async (event) => {
     if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
     if (await run('updateActor', payload, form)) clearDraft(formName);
   }
-  if (formName === 'object-settings' && selectedObject()) {
-    const payload = { mapId: viewedMap()?.id, objectId: selectedObjectId, name: get('name'),
-      text: get('text') ?? undefined, dc: number('dc'), coins: number('coins'),
-      linkId: get('linkId') ?? undefined, targetMapId: get('targetMapId') ?? undefined, travelScope: get('travelScope') ?? undefined };
-    for (const key of ['hidden', 'discoverable', 'open', 'locked', 'lit', 'armed', 'spent', 'movable']) {
-      if (form.elements.namedItem(key)) payload[key] = fields.has(key);
-    }
-    if (form.elements.namedItem('destructible')) {
-      payload.durability = fields.has('destructible')
-        ? { maxHp: number('object-max-hp'), hp: number('object-hp'), ac: number('object-ac') } : null;
-    }
-    if (fields.has('trigger-event')) {
-      const event = get('trigger-event');
-      const effects = fields.getAll('trigger-effect');
-      const delays=fields.getAll('trigger-delay');
-      const conditionTarget=get('trigger-condition-target');
-      payload.trigger = event ? {
-        event, reset: get('trigger-reset'), ...(conditionTarget?{condition:{targetId:conditionTarget,field:get('trigger-condition-field'),value:fields.has('trigger-condition-value')}}:{}),effects: fields.getAll('trigger-target').map((targetId, index) => ({ targetId, action: effects[index],delay:Number(delays[index]??0) })).filter(effect => effect.targetId),
-      } : null;
-    }
-    if (event.submitter?.name === 'preview-trigger') {
-      const output = form.querySelector('[data-trigger-preview]');
-      if (!output || !isDM()) return;
-      try {
-        const map = viewedMap();
-        output.textContent = previewTrigger(map, selectedObject(), payload.trigger ?? null, view.actors).lines.join('\n');
-      } catch (error) {
-        output.textContent = 'Invalid trigger: ' + error.message;
-      }
-      return;
-    }
-    await autosaveQueue.catch(()=>{});
-    const atomic = {mapId:payload.mapId,objectId:payload.objectId};
-    if(payload.durability!==undefined)atomic.durability=payload.durability;
-    if(payload.trigger!==undefined)atomic.trigger=payload.trigger;
-    if (await run('updateObject', atomic, form)) clearDraft(formName);
+  if (formName === 'object-settings' && selectedObject() && form.elements.namedItem('destructible')) {
+    const durability = fields.has('destructible')
+      ? { maxHp: number('object-max-hp'), hp: number('object-hp'), ac: number('object-ac') } : null;
+    const mapId = viewedMap()?.id;
+    const objectId = selectedObjectId;
+    await autosaveQueue.catch(() => {});
+    if (await run('updateObject', { mapId, objectId, durability }, form)) clearDraft(formName);
   }
   if (formName === 'award-xp') run('awardXp', { actorId: selectedId, amount: number('amount') }, form);
   if (formName === 'give-item') run('giveItem', { actorId: selectedId, itemId: get('itemId') }, form);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, createMapPing, expireCompanions, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, dryRunTrigger, expireCompanions, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -357,6 +357,22 @@ const server = createServer(async (request, response) => {
         actorId: query.get('actorId'), targetId: query.get('targetId'),
         attackId: query.get('attackId') ?? undefined, spellId: query.get('spellId') ?? undefined,
       }));
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/trigger-dry-run') {
+      const token = bearer(request);
+      const session = sessionFor(token);
+      if (session.role !== 'dm' || session.previewActorId) throw new GameError('Only the Dungeon Master outside player preview can test triggers.', 403);
+      rateLimit(movementQueries, session.id, 120, 10_000);
+      const data = await readJson(request);
+      try {
+        sendJson(response, 200, dryRunTrigger(campaign, sessionFor(token), data));
+      } catch (error) {
+        if (error instanceof TypeError || error instanceof RangeError || error instanceof GameError) {
+          throw error instanceof GameError ? error : new GameError(error.message);
+        }
+        throw error;
+      }
       return;
     }
     if (request.method === 'GET' && pathname === '/api/group-relocation-preview') {

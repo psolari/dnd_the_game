@@ -22,7 +22,7 @@ import { configureLegendary, openLegendaryWindow, spendLegendary, resetLegendary
 import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } from './checkpoints.mjs';
 import { addEffect, canTrackSpellCondition, removeEffect, expireEffects, cleanEffects, hazardDefaults, tickSpellConditions, validateHazard } from './dm-effects.mjs';
 import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
-import { triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
+import { conditionPasses, triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
 import { levelGain } from '../public/level-up.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
@@ -937,12 +937,101 @@ function triggerEffect(state, map, { targetId, action }) {
   return true;
 }
 
-function fireObjectTrigger(state, map, object, event) {
+function fireObjectTrigger(state, map, object, event, apply = triggerEffect) {
   const trigger = object.trigger;
   if (!triggerReady(state,map,object,event) || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
-  const activated=executeTrigger(state,map,object,trigger,triggerEffect);
+  const activated = executeTrigger(state, map, object, trigger, apply);
   if (activated && trigger.reset !== 'auto') object.triggerFired = true;
   return activated;
+}
+
+function buildSwitchPuzzle(state, map, object, data) {
+  const order = data?.order;
+  requireGame(object.trigger?.event === 'sequence', 'Choose the switch sequence event first.', 409);
+  requireGame(Array.isArray(order) && order.length >= 2 && order.length <= 8 && new Set(order).size === order.length
+    && order.every(id => map.objects.some(candidate => candidate.id === id && propType(candidate.type)?.interaction === 'lever')),
+  'Choose 2–8 distinct levers.');
+  requireGame(data.failureEffects == null || Array.isArray(data.failureEffects), 'Choose valid wrong-switch effects.');
+  const failureEffects = data.failureEffects?.length
+    ? configureTrigger(map, object, { event: 'use', reset: 'auto', effects: data.failureEffects }, state.actors).effects : [];
+  requireGame(failureEffects.every(effect => !effect.delay), 'Failure effects must be immediate.');
+  return { order: [...order], progress: 0, completed: false, failureEffects };
+}
+
+function clearSourceQueue(state, map, object) {
+  if (state.triggerQueue) state.triggerQueue = state.triggerQueue.filter(row => row.mapId !== map.id || row.sourceId !== object.id);
+}
+
+function updateTriggerConfiguration(state, map, object, next, data) {
+  if (data.trigger !== undefined) {
+    const trigger = configureTrigger(map, object, data.trigger, state.actors) ?? undefined;
+    if (JSON.stringify(trigger) !== JSON.stringify(object.trigger)) next.triggerFired = false;
+    next.trigger = trigger;
+    if (trigger) next.linkId = undefined;
+    if (trigger?.event !== 'sequence') next.switchPuzzle = undefined;
+    if (trigger?.event !== 'place') next.placementPuzzle = undefined;
+  }
+  if (data.sequence !== undefined) {
+    const puzzle = data.sequence === null ? undefined : buildSwitchPuzzle(state, map, next, data.sequence);
+    const definition = value => value && JSON.stringify([value.order, value.failureEffects ?? []]);
+    if (definition(puzzle) !== definition(next.switchPuzzle)) {
+      next.switchPuzzle = puzzle;
+      next.triggerFired = false;
+      return true;
+    }
+  }
+  return false;
+}
+
+export function dryRunTrigger(state, session, data) {
+  requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master outside player preview can test triggers.', 403);
+  requireGame(data?.trigger !== undefined, 'Choose a trigger draft.');
+  const draft = structuredClone(state);
+  const map = findMap(draft, data.mapId);
+  const source = objectAt(map, data.objectId);
+  const next = { ...source };
+  const sequenceChanged = updateTriggerConfiguration(draft, map, source, next, data);
+  requireGame(!next.durability || canDamageProp(next), 'Disable destructibility before configuring a puzzle or trigger on this object.');
+  Object.assign(source, next);
+  if (sequenceChanged) clearSourceQueue(draft, map, source);
+  cleanTriggerQueue(draft);
+  const result = { steps: [], switches: [] };
+  const trigger = source.trigger;
+  if (!trigger) return { ...result, status: 'disabled' };
+  let step = 0;
+  const apply = (copy, scene, effect) => {
+    const accepted = Boolean(triggerEffect(copy, scene, effect));
+    result.steps.push({ step, targetId: effect.targetId, action: effect.action, accepted });
+    return accepted;
+  };
+  if (trigger.event === 'sequence') {
+    const puzzle = source.switchPuzzle;
+    if (!puzzle) return { ...result, status: 'needs-sequence' };
+    if (puzzle.completed) return { ...result, status: 'sequence-completed' };
+    const remaining = puzzle.order.slice(puzzle.progress);
+    const switchIds = data.wrongSwitch === true ? [puzzle.order.find(id => id !== remaining[0])] : remaining;
+    for (const id of switchIds) {
+      const lever = objectAt(map, id);
+      lever.on = !lever.on;
+      const status = advanceSequence(puzzle, id);
+      result.switches.push({ id, status });
+      if (status === 'failure') {
+        for (const effect of puzzle.failureEffects ?? []) apply(draft, map, effect);
+        return { ...result, status: 'wrong-switch' };
+      }
+    }
+  }
+  if (source.triggerFired) return { ...result, status: 'fired' };
+  if (propType(source.type)?.interaction === 'trap' && !source.armed) return { ...result, status: 'disarmed' };
+  if (draft.triggerQueue?.some(row => row.mapId === map.id && row.sourceId === source.id)) return { ...result, status: 'pending' };
+  if (!conditionPasses(map, trigger)) return { ...result, status: 'condition-failed' };
+  if (!triggerReady(draft, map, source, trigger.event)) return { ...result, status: 'queue-full' };
+  // Keep this test focused on the draft. Live queued actions and mechanisms
+  // on any levers used in the sequence are independent of the test.
+  draft.triggerQueue = [];
+  const activated = fireObjectTrigger(draft, map, source, trigger.event, apply);
+  for (step = 1; draft.triggerQueue.length && step <= 160; step++) advanceTriggers(draft, map, apply);
+  return { ...result, status: activated ? 'activated' : 'no-effect', reset: trigger.reset };
 }
 
 function storeLight(actor, next, now) {
@@ -1047,18 +1136,21 @@ function useCarriedLight(state, actor, item, action, privateTo) {
 }
 
 function triggerTraps(state, map, actor, previousPoint) {
+  let interrupted = false;
   for (const object of map.objects ?? []) {
     const inside = standsOn(actor, object);
     const previouslyInside = previousPoint && standsOn({ ...previousPoint, size: actor.size }, object);
     if (inside === Boolean(previouslyInside)) continue;
     const event = inside ? 'enter' : 'leave';
     if (object.trigger) {
-      if (fireObjectTrigger(state, map, object, event) && !object.hidden && !actor.hidden) {
-        tell(state, `${actor.name} triggers ${object.name}.`).sightActors = [actor.id];
+      if (fireObjectTrigger(state, map, object, event)) {
+        interrupted = true;
+        if (!object.hidden && !actor.hidden) tell(state, `${actor.name} triggers ${object.name}.`).sightActors = [actor.id];
       }
       continue;
     }
     if (!inside || propType(object.type)?.interaction !== 'trap' || !object.armed) continue;
+    interrupted = true;
     object.hidden = false;
     object.armed = false;
     const save = rules.abilityCheck(actor, { ability: 'dex', save: true, dc: object.dc });
@@ -1074,6 +1166,7 @@ function triggerTraps(state, map, actor, previousPoint) {
     hurt(state, actor, damage);
     if (actor.hp === 0) break;
   }
+  return interrupted;
 }
 
 function validateObjectPosition(state, map, object) {
@@ -2640,7 +2733,7 @@ function continueInterruptedMove(state, combat, map) {
   }
 }
 
-function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump } = {}) {
+function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump, stopAtHazard } = {}) {
   const from = actorPosition(actor);
   const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
@@ -2704,7 +2797,11 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     }
     cleanGrapples(state, { distance, incapacitated });
     detectHidingCreatures(state, map);
-    if (!isAirborne(actor) || !isAirborne(previousPoint)) triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
+    const hpBeforeHazards = actor.hp;
+    const tempHpBeforeHazards = actor.temporaryHp ?? 0;
+    const spellChecksBefore = checked.size;
+    const trapped = (!isAirborne(actor) || !isAirborne(previousPoint))
+      && triggerTraps(state, map, actor, isAirborne(previousPoint) ? null : previousPoint);
     greaseSave(state, map, actor, { from: previousPoint });
     releaseExitedSpellAreas(state, map, actor);
     webSave(state, map, actor, { from: previousPoint, checked });
@@ -2712,6 +2809,11 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     damagingSpellAreas(state, map, { actor, from: { ...previousPoint, altitude: previousPoint.altitude }, checked });
     if (actor.guardianSlow && !spellAreasFor(state, map).some(area => area.guardians)) delete actor.guardianSlow;
     if (combat) combat.movement = movementAt(map, actor, combat);
+    if (stopAtHazard && (trapped || actor.hp < hpBeforeHazards || (actor.temporaryHp ?? 0) < tempHpBeforeHazards
+      || checked.size > spellChecksBefore || actor.conditions?.includes('prone'))) {
+      delete actor.partyFollow;
+      break;
+    }
     if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat, isAirborne(actor), nativeSwimAt(map, actor)) === 0))) break;
   }
   if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked,
@@ -2913,8 +3015,70 @@ function followCompanions(state, owner) {
   }
 }
 
+function canLeadParty(actor) {
+  return actor?.kind === 'player' && actor.hp > 0 && !actor.deathSaves?.dead;
+}
+
+function cleanPartyFollows(state) {
+  const actors = new Map(state.actors.map(actor => [actor.id, actor]));
+  for (const follower of state.actors) {
+    if (!follower.partyFollow) continue;
+    const leader = actors.get(follower.partyFollow.leaderId);
+    if (!canLeadParty(follower) || !canLeadParty(leader) || leader.mapId !== follower.mapId
+      || follower.partyFollow.mapId !== follower.mapId || encounterAt(state, follower.mapId)) delete follower.partyFollow;
+  }
+}
+
+function followParty(state, leader) {
+  const moved = [];
+  const queue = [leader];
+  const visited = new Set([leader.id]);
+  for (const guide of queue) {
+    const map = findMap(state, guide.mapId);
+    if (!canLeadParty(guide) || incapacitated(guide) || map.travel?.startedAt != null || isAirborne(guide)) continue;
+    for (const actor of state.actors) {
+      const follow = actor.partyFollow;
+      if (follow?.leaderId !== guide.id || visited.has(actor.id) || actor.mapId !== map.id) continue;
+      const speed = currentSpeed(actor, null, false, nativeSwimAt(map, actor));
+      const field = visionActive(state, map) ? visibleTo(state, map, actor) : null;
+      if (!speed || actor.seatedAt || isAirborne(actor) || actor.stealth || incapacitated(actor)
+        || actor.grapple || heldCreature(state, actor) || actor.conditions?.includes('prone')
+        || hasPendingRollReview(state, actor.id) || !actorVisible(state, map, actor, guide, field)) {
+        follow.status = 'waiting';
+        continue;
+      }
+      const gap = distance(map, actor, guide);
+      follow.status = 'following';
+      if (gap <= 10) continue;
+      const knowledge = knownMovement(state, map, actor);
+      const traversal = movementTraversal(knowledge.state, knowledge.map, actor, knowledge.difficult);
+      const pace = Math.max(5, currentSpeed(guide, null, false, nativeSwimAt(map, guide)));
+      const budget = Math.max(speed, Math.floor(guide.lastMove.path.length * 5 * speed / pace));
+      const choices = traversal.reachable(budget).filter(point => point.cost > 0 && knowledge.canSee(point))
+        .map(point => ({ point, gap: distance(map, { ...actor, ...point }, guide) }))
+        .filter(choice => choice.gap >= 5 && choice.gap < gap)
+        .sort((a, b) => Math.max(a.gap, 10) - Math.max(b.gap, 10) || a.point.cost - b.point.cost);
+      const goal = choices[0]?.point;
+      const path = goal && traversal.path(actor, goal);
+      if (!path?.length || !walkPath(state, null, map, actor, path, { stopAtHazard: true })) {
+        follow.status = 'blocked';
+        continue;
+      }
+      if (actor.partyFollow && distance(map, actor, guide) > choices[0].gap) follow.status = 'blocked';
+      resetVisibilityCache(state);
+      visited.add(actor.id);
+      moved.push(actor.id);
+      if (actor.partyFollow) queue.push(actor);
+    }
+  }
+  return moved;
+}
+
+const manualTravelActions = new Set(['move', 'step', 'jump', 'fly', 'approachObject', 'approachPartyMember']);
+
 function takeCharacterOutOfPlay(state, actor) {
   delete actor.rage;
+  delete actor.partyFollow;
   requireGame(actor.kind === 'player', 'Choose a player character.');
   state.actors.splice(state.actors.indexOf(actor), 1);
   delete actor.lastMove;
@@ -3224,6 +3388,7 @@ const sharedActions = {
     if (current) {
       endHiding(current);
       delete current.lastMove;
+      delete current.partyFollow;
       clearSeat(current);
       session.inactiveCharacters.push(current);
       state.actors.splice(currentIndex, 1, next);
@@ -3317,6 +3482,23 @@ const sharedActions = {
     const plan = planMove(state, map, creature, destination);
     requireGame(plan.path.length && plan.path.every(seen), 'Choose an open path that you can see.', 409);
     return walkPath(state, null, map, creature, plan.path);
+  },
+
+  setPartyFollow(state, session, data) {
+    requireGame(session.role === 'player', 'Only players can opt their own characters in to follow.', 403);
+    const actor = controlled(state, session, data.actorId);
+    const leader = targetFor(state, session, actor, data.targetId);
+    const map = findMap(state, actor.mapId);
+    requireGame(canLeadParty(actor) && canLeadParty(leader) && actor.id !== leader.id,
+      'Choose another living party member.', 409);
+    requireGame(!encounterAt(state, map.id) && map.travel?.startedAt == null && !isAirborne(actor) && !isAirborne(leader),
+      'Follow a party member on the ground outside combat and active journeys.', 409);
+    const seen = new Set([actor.id]);
+    for (let next = leader; next; next = state.actors.find(other => other.id === next.partyFollow?.leaderId)) {
+      requireGame(!seen.has(next.id), 'This would create a circular follow route.', 409);
+      seen.add(next.id);
+    }
+    actor.partyFollow = { leaderId: leader.id, mapId: map.id, status: 'following' };
   },
 
   approachPartyMember(state, session, data) {
@@ -4508,7 +4690,16 @@ const dmActions = {
   revealMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(revealDisguise(state,map,object),'No configured disguise or insufficient room.',409);},
   advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
   configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
-  configureSwitchPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.switchPuzzle;return;}requireGame(object.trigger?.event==='sequence','Configure a sequence trigger first.',409);requireGame(Array.isArray(data.order)&&data.order.length>=2&&data.order.length<=8&&new Set(data.order).size===data.order.length&&data.order.every(id=>map.objects.some(o=>o.id===id&&propType(o.type)?.interaction==='lever')),'Choose 2–8 distinct levers.');const failureEffects=data.failureEffects?.length?configureTrigger(map,object,{event:'use',reset:'auto',effects:data.failureEffects},state.actors).effects:[];requireGame(failureEffects.every(e=>!e.delay),'Failure effects must be immediate.');object.switchPuzzle={order:[...data.order],progress:0,completed:false,failureEffects};object.triggerFired=false;},
+  configureSwitchPuzzle(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const object = objectAt(map, data.objectId);
+    if (data.enabled === false) {
+      if (!object.switchPuzzle) return false;
+      delete object.switchPuzzle;
+    } else object.switchPuzzle = buildSwitchPuzzle(state, map, object, data);
+    object.triggerFired = false;
+    clearSourceQueue(state, map, object);
+  },
   resetPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.placementPuzzle||object.switchPuzzle,'Choose a puzzle.');if(object.placementPuzzle)object.placementPuzzle.completed=false;if(object.switchPuzzle){object.switchPuzzle.completed=false;object.switchPuzzle.progress=0;}object.triggerFired=false;state.triggerQueue=(state.triggerQueue??[]).filter(q=>q.mapId!==map.id||q.sourceId!==object.id);},
   configureSpecialLock(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(['door','loot'].includes(propType(object.type)?.interaction)&&!object.illusion,'Choose a door or container.');requireGame(data.mode==='none'||!object.open||propType(object.type)?.interaction!=='door'||canCloseDoor(state,map,object),'Clear the doorway first.',409);configureLock(object,data,requireGame);},
   grantLockKey(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId),actor=findActor(state,data.actorId);return grantKey(actor,object,requireGame);},
@@ -4845,12 +5036,7 @@ const dmActions = {
         'Link a door, light, or trap.');
       next.linkId = fixture?.id;
     }
-    if (data.trigger !== undefined) {
-      const trigger = configureTrigger(map, object, data.trigger, state.actors) ?? undefined;
-      if (JSON.stringify(trigger) !== JSON.stringify(object.trigger)) next.triggerFired = false;
-      next.trigger = trigger;
-      if (trigger) next.linkId = undefined;
-    }
+    const sequenceChanged = updateTriggerConfiguration(state, map, object, next, data);
     if (data.targetMapId !== undefined && definition.interaction === 'travel') {
       const destination = data.targetMapId ? findMap(state, data.targetMapId) : null;
       requireGame(!destination || destination.id !== map.id, 'Choose a different destination map.');
@@ -4874,6 +5060,7 @@ const dmActions = {
       next.targetStairId = undefined;
     }
     Object.assign(object, next);
+    if (sequenceChanged) clearSourceQueue(state, map, object);
   },
 
   deleteObject(state, _session, data) {
@@ -5089,6 +5276,19 @@ const dmActions = {
 };
 
 export function perform(state, session, data) {
+  if (data?.type === 'cancelPartyFollow') {
+    requireGame(session.role === 'player', 'Only players can cancel their own follow setting.', 403);
+    const actor = controlled(state, session, data.actorId);
+    if (!actor.partyFollow) return false;
+    // A move awaiting review replays its original follow plan to resolve the
+    // recorded dice. Cancel on the live sheet immediately and retain the
+    // cancellation when that already-started action finishes.
+    if (state.gameplayRollReview) {
+      (state.gameplayRollReview.cancelledFollows ??= []).push({ actorId: actor.id, follow: actor.partyFollow });
+    }
+    delete actor.partyFollow;
+    return true;
+  }
   requireGame(pauseAllows(session,state.gamePaused===true,data?.type), 'The DM has paused gameplay. Chat remains available.', 409);
   if (['createCheckpoint','deleteCheckpoint','restoreCheckpoint','undoCombatAction'].includes(data?.type)) {
     const changed=checkpointAction(state,session,data,requireGame);
@@ -5169,15 +5369,24 @@ function performAction(state, session, data) {
     && !['redirectInspiration', 'setWeaponSheathed', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);
   if (changed === false) return false;
   const leader = state.actors.find(actor => actor.id === moverId);
-  if (leader?.kind === 'player' && leader.lastMove?.id && leader.lastMove.id !== previousMove) followCompanions(state, leader);
+  const movedPlayers = [];
+  if (leader?.kind === 'player' && leader.lastMove?.id && leader.lastMove.id !== previousMove) {
+    if (session.role === 'player' && session.characterId === leader.id && manualTravelActions.has(data.type)) delete leader.partyFollow;
+    movedPlayers.push(leader.id);
+  }
+  cleanPartyFollows(state);
+  if (movedPlayers.length) {
+    followCompanions(state, leader);
+    movedPlayers.push(...followParty(state, leader));
+    cleanPartyFollows(state);
+  }
   recordMapEdit(state, data, beforeEdit);
   // A preview or out-of-character message does not advance what a creature notices.
   if (data.type !== 'setVisionPreview' && data.type !== 'chat') {
     for (const map of state.maps) detectHidingCreatures(state, map);
   }
   const actor = state.actors.find(actor => actor.id === actorId);
-  const moveId = state.actors.find(actor => actor.id === moverId)?.lastMove?.id;
-  refreshExploration(state, moveId && moveId !== previousMove ? moverId : undefined);
+  refreshExploration(state, movedPlayers);
   for (const entry of state.log.slice(state.log.indexOf(lastEvent) + 1)) {
     const concernsStealth = actor?.stealth || previouslyHiding.has(actorId) || previouslyHiding.has(targetId);
     const participants = entry.sightActors ?? (entry.animation ? [entry.animation.actorId, entry.animation.targetId]

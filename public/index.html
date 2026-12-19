@@ -95,6 +95,10 @@
           <div class="map-top">
             <div class="map-label"><span data-icon="map" aria-hidden="true"></span><span id="map-label">CAMPAIGN MAP</span></div>
             <div class="camera-tools" id="camera-tools" hidden>
+              <div class="party-follow-badge" id="party-follow-status" hidden>
+                <span aria-live="polite"></span>
+                <button class="button ghost compact" type="button" data-action="stop-party-follow">Stop following</button>
+              </div>
               <button class="icon-button" type="button" id="rotate-left" title="Rotate camera left" aria-label="Rotate camera left"><span data-icon="rotate-left" aria-hidden="true"></span></button>
               <button class="icon-button" type="button" id="rotate-right" title="Rotate camera right" aria-label="Rotate camera right"><span data-icon="rotate-right" aria-hidden="true"></span></button>
               <button class="icon-button" type="button" id="roof-switch" title="Show roofs in DM view" aria-label="Show roofs in DM view" aria-pressed="false" hidden><span data-icon="roof" aria-hidden="true"></span></button>
@@ -103,6 +107,10 @@
             </div>
           </div>
           <section id="gameplay-review-panel" class="gameplay-review-panel" aria-label="Heroic Inspiration decision" aria-live="polite" hidden></section>
+          <section id="trigger-pick-prompt" class="area-targeting movement-plan" aria-label="Picking a trigger target" hidden>
+            <div class="area-target-heading"><strong>Choose a target</strong><button class="button ghost compact" type="button">Back to editor</button></div>
+            <p class="empty">Click a target on the board. Escape returns to the draft.</p>
+          </section>
           <section id="jump-panel" class="area-targeting movement-plan" aria-label="Jump targeting" hidden>
             <div class="area-target-heading"><strong>Jump</strong><button class="button ghost compact" type="button" data-action="cancel-jump">Cancel</button></div>
             <p class="empty">Click a landing tile or enter its coordinates. Move 10 ft on foot first for a running jump.</p>
@@ -221,6 +229,7 @@
       <p class="form-feedback" data-form-feedback role="status"></p>
     </form>
   </dialog>
+  <dialog id="trigger-editor" class="dialog trigger-editor" aria-labelledby="trigger-editor-title"></dialog>
   <dialog id="journal-dialog" class="dialog journal-dialog" aria-labelledby="journal-title"></dialog>
   <dialog id="sound-dialog" class="dialog sound-dialog" aria-labelledby="sound-title"></dialog>
   <dialog id="character-workbench" class="workbench-dialog" aria-labelledby="workbench-title">
