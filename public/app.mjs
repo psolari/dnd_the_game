@@ -1,3 +1,4 @@
+import { createOverworldPanel } from './overworld.mjs';
 import { bodyWeight, OBJECT_DAMAGE_TYPES, SCENERY_DIRECTIONS } from './object-interactions.mjs';
 import { swimmingAt } from './swimming.mjs';
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
@@ -264,6 +265,7 @@ const presetPanel = createPresetPanel({ getView: () => view, getMap: viewedMap, 
   render, run, activate: next => tool === next ? render() : setTool(next), notice });
 const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: () => tool === 'place' ? render() : setTool('place'),
   onSave: (payload, form) => run('editCreature', payload, form) });
+const overworldPanel = createOverworldPanel($('#overworld-dialog'), $('#open-overworld'), { escape, run, confirmAction });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
 const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI });
 const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
@@ -1529,6 +1531,7 @@ function renderMapControls(combatAnimations = []) {
 
 
 function render(combatAnimations = []) {
+  overworldPanel.update(view);
   if (preparedRitualId && (!preparedSpell || (actorBy(areaCasterId) ?? currentActor())?.spellRitual?.id !== preparedRitualId)) {
     preparedRitualId = undefined;
     preparedSpell = null;

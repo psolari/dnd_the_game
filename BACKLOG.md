@@ -4,7 +4,7 @@ This is the source of truth for the next development work, approved scope, owner
 
 ## Release phases and owner acceptance
 
-**Phase 1 is the current release.** The high-priority feature scope remaining for Phase 1 is J01, J05–J09, F13, F14, F16–F20, and E08–E10. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
+**Phase 1 is the current release.** The high-priority feature scope remaining for Phase 1 is J05–J09, F13, F14, F16–F20, and E08–E10. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
 
 **Phase 2 is locked.** All other unfinished implementation work belongs to Phase 2. Development on Phase 2 tasks may begin only after Paolo has completed testing and fine-tuning Phase 1 and explicitly confirms that Phase 2 can start. If Phase 1 work is blocked, continue with another eligible Phase 1 task or report the blocker.
 
@@ -150,13 +150,13 @@ Use the active release phase to select work. A–D belong to ChatGPT and E–J b
 
 ### Phase 1 — High-priority implementation
 
-**Codex order:** J01 → J05 → J06 → J07 → J08 → J09 → F13 → F14 → F16 → F17 → F18 → F19 → F20 → E08 → E09 → E10.
+**Codex order:** J05 → J06 → J07 → J08 → J09 → F13 → F14 → F16 → F17 → F18 → F19 → F20 → E08 → E09 → E10.
 
 Verify current main before starting F13. The unarmed manoeuvre work in PR #30 overlaps its scope and should be reused. E09 precedes E10 because spectator eligibility depends on the distinction between downed and dead characters.
 
 ### Phase 2 — Deferred until owner sign-off
 
-**Codex order after the Phase 2 gate opens:** I05 → H02 → H03 → H04 → H05 → H06 → F10 → H01 → F05 → F06 → F07 → F08 → F09 → F11 → F12 → G04 → G05 → G06 → G07.
+**Codex order after the Phase 2 gate opens:** J01 → I05 → H02 → H03 → H04 → H05 → H06 → F10 → H01 → F05 → F06 → F07 → F08 → F09 → F11 → F12 → G04 → G05 → G06 → G07.
 
 Any unfinished feature work under UAT stays in Phase 2 unless Paolo explicitly adds it to Phase 1. Use existing UAT verification criteria when testing the Phase 1 workflows they cover.
 
@@ -371,12 +371,12 @@ All interactions in this section are cosmetic except existing underlying actions
 
 ### J — DM tools and world building (9)
 
-- [ ] **J01 — DM-defined NPC routines.** **Phase 1 · High priority.** DM chooses route/waypoints, activity, repeat/stop and pace; default off, explicit activation, pause and manual piloting override. Respect collision, floors and active combat; no autonomous AI, schedules or default behaviour.
+- [ ] **J01 — DM-defined NPC routines.** **Phase 2.** DM chooses route/waypoints, activity, repeat/stop and pace; default off, explicit activation, pause and manual piloting override. Respect collision, floors and active combat; no autonomous AI, schedules or default behaviour.
 - [x] **J02 — Map ping.** DM can ping a tile/location for all or selected players; visual highlight expires, works with split scenes and never reveals undiscovered hidden content without DM authorisation.
 - [x] **J03 — Follow party leader.** Players can opt in from their sheet to follow a visible party member and cancel from the map. The setting survives reconnects. Followers use visible free-roam paths with spacing and ordinary movement costs, wait when blocked or unable to see the leader, and stop at traps, combat, manual movement, or scene changes. Movement-triggered rolls use the regular review flow. Following never initiates a scene transfer.
 - [x] **J04 — Mass creature controls.** DM multi-selects creatures, moves/relocates groups with valid footprints and preserved formation where possible; report blocked members; do not bypass combat or permissions. ChatGPT foundation: DM multi-select and atomic formation-preserving tile-offset relocation for 2–50 grounded living non-player creatures on static scenes outside combat; names blocked destinations and changes none on failure. **Codex completion:** map-click and tile-offset formation previews, named outcomes and opt-in partial relocation that accounts for creatures staying in place. Verified in browser with DM and two players, including mixed footprints and scene permissions. Broader selection, flight and combat require explicit rules.
-- [ ] **J05 — Overworld map editor.** **Phase 1 · High priority.** DM creates editable regional map with towns, roads, forests, mountains, dungeons and original/imported authorised map art where supported. Persist positions and links. No procedural world generator.
-- [ ] **J06 — Linked world locations.** **Phase 1 · High priority.** Link a regional location to existing playable 3D scenes; allow DM-approved navigation and view location information. Depends on J05.
+- [x] **J05 — Overworld map editor.** **Phase 1 · High priority.** DM creates editable regional map with towns, roads, forests, mountains, dungeons and original/imported authorised map art where supported. Persist positions and links. No procedural world generator.
+- [x] **J06 — Linked world locations.** **Phase 1 · High priority.** Link a regional location to existing playable 3D scenes; allow DM-approved navigation and view location information. Depends on J05.
 - [ ] **J07 — Location discovery.** **Phase 1 · High priority.** DM hides/reveals world locations; player view contains only permitted locations/links. Depends on J05/J06.
 - [ ] **J08 — World map markers.** **Phase 1 · High priority.** DM and authorised players add annotations and quest/point-of-interest markers with appropriate privacy, optionally link journal entries. Depends on J05/J07.
 - [ ] **J09 — Overworld travel.** **Phase 1 · High priority.** Link routes between locations to existing scrolling travel system, DM controls start/stop and arrival; optional descriptive route distances only. No automatic journey clock, random encounters or mandatory travel mechanics. Depends on J06–J08; integrate H06 if available.

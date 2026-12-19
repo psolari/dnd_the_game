@@ -513,3 +513,8 @@ The Ready panel appears for your controlled encounter creature. Declare one atta
 
 ### Additional reactions
 Counterspell pauses normal, area and readied spell declarations before resolution; eligible participants within 60 ft and sight may use a slot or pass in initiative order. The original caster makes a Constitution save against the reacting caster's DC; failure interrupts the spell and refunds its slot, not its action. Hellish Rebuke can be offered after committed attack/spell damage to an eligible surviving creature, with Dexterity save and fire damage. Feather Fall intercepts the built-in Falling (10 ft) environmental hazard in an encounter for one falling creature. Reaction slots are selected automatically (including Pact Magic); use/pass and DM resolution persist across reloads. Reaction-spell chains, multi-creature falls, travel, timed slow descent, custom falling hazards, and unusual triggers remain DM-adjudicated. The existing creature-removal cancellation rule applies. Full integration testing required.
+
+
+### Overworld map
+
+Open **Overworld** from the campaign header. The DM can place towns, forests, mountains, and dungeons using map clicks or coordinates, connect locations with roads, and upload their own regional artwork for the DM view. Attach an existing playable scene and enable **Share location with players** to let players view its description and request a visit. Approving a request moves that character to the linked scene using the normal scene-transfer rules and spawn placement.

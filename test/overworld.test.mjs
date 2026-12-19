@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
+import { createMap, TILE_TYPES } from '../src/maps.mjs';
+import { portableState, validatePortableState } from '../src/portable-campaign.mjs';
+
+test('DM builds a regional map, shares selected locations, and approves a single-character visit', () => {
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'Guide').session;
+  const p1 = register(state, 'player', 'One').session;
+  const p2 = register(state, 'player', 'Two').session;
+  const act = (seat, type, fields = {}) => perform(state, seat, { type, ...fields });
+  act(p1, 'createCharacter', { name: 'Ash' });
+  act(p2, 'createCharacter', { name: 'Elm' });
+  state.maps.push(createMap({ id: 'fort-map', name: 'Fort map', width: 14, height: 14 }));
+  const edit = (operation, fields) => act(dm, 'editOverworld', { operation, ...fields });
+  const town = { name: 'Fort', description: 'A river crossing', kind: 'town', x: 180, y: 200, shared: true, sceneId: 'fort-map' };
+  assert.throws(() => act(p1, 'editOverworld', { operation: 'location', ...town }), { status: 403 });
+  assert.throws(() => edit('location', { ...town, x: -1 }), /Invalid regional location/);
+  edit('location', town);
+  edit('location', { ...town, name: 'Hidden camp', shared: false, x: 260 });
+  const [fort, secret] = state.overworld.locations;
+  edit('road', { from: fort.id, to: secret.id });
+  const mapView = viewFor(state, p1).overworld;
+  assert.equal(mapView.locations.length, 1);
+  assert.equal(mapView.locations[0].sceneId, undefined);
+  assert.deepEqual(mapView.roads, []);
+  assert.throws(() => act(p1, 'requestOverworldVisit', { locationId: secret.id }), { status: 409 });
+  act(p1, 'requestOverworldVisit', { locationId: fort.id });
+  const first = state.overworld.requests[0];
+  act(p1, 'requestOverworldVisit', { locationId: fort.id });
+  const current = state.overworld.requests[0];
+  assert.throws(() => act(dm, 'resolveOverworldVisit', { requestId: first.id, approve: true }), { status: 409 });
+  assert.deepEqual(viewFor(state, p2).overworld.requests, []);
+  assert.doesNotThrow(() => validatePortableState(portableState(state), TILE_TYPES, (ok, message) => {
+    if (!ok) throw new Error(message);
+  }));
+  act(dm, 'resolveOverworldVisit', { requestId: current.id, approve: true });
+  assert.equal(viewFor(state, p1).mapId, 'fort-map');
+  assert.equal(viewFor(state, p2).mapId, state.mapId);
+  assert.deepEqual(state.overworld.requests, []);
+});

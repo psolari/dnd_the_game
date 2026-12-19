@@ -1,3 +1,4 @@
+import { validateOverworld } from './overworld.mjs';
 import { canRotateMechanism, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack } from './environmental-attacks.mjs';
 import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propTiles } from '../public/prop-catalog.mjs';
@@ -7,7 +8,7 @@ import { obscurementRadius, spellObscurement } from '../public/spell-area.mjs';
 import { customRitualDuration, customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 
 export function portableState(state){
-  const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary'];
+  const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary','overworld'];
   const s=JSON.parse(JSON.stringify(Object.fromEntries(keys.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]))));
   s.playerAccounts=Object.fromEntries(Object.entries(s.playerAccounts??{}).map(([id,a])=>[id,{id:a.id,role:a.role,name:a.name,characterId:a.characterId??null,inactiveCharacters:a.inactiveCharacters??[],...(a.removed?{removed:true}:{})}]));
   return s;
@@ -30,7 +31,7 @@ export function validatePortableState(s,tiles,check){
     else for(const [k,x] of Object.entries(v)){check(!['__proto__','constructor','prototype'].includes(k)&&k.length<=200,'Unsafe campaign key.');walk(x,depth+1);}
   }
   check(obj(s),'Missing campaign.');walk(s,0);
-  const allowed=new Set(['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary']);
+  const allowed=new Set(['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary','overworld']);
   check(Object.keys(s).every(k=>allowed.has(k)),'Unrecognised or private campaign field.');
   check(s.version===1&&name(s.name,120)&&[undefined,1].includes(s.creatureSpaceVersion),'Unsupported save version or invalid name.');
   check(arr(s.maps,24)&&s.maps.length>0,'Invalid scenes.');
@@ -70,6 +71,7 @@ export function validatePortableState(s,tiles,check){
     }
     check(m.travel?.startedAt==null,'Stop active travel first.');maps.set(m.id,m);
   }
+  validateOverworld(s.overworld, s.maps, check);
   check(maps.has(s.mapId),'Missing active scene.');
   check(!s.combat&&(!s.encounters||obj(s.encounters)&&!Object.values(s.encounters).some(Boolean)),'End encounters first.');
   check(arr(s.actors,240)&&arr(s.outOfPlay??[],1000)&&obj(s.playerAccounts??{}),'Invalid actors or accounts.');

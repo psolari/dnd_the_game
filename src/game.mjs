@@ -1,3 +1,4 @@
+import { cleanOverworld, overworldActions, overworldView } from './overworld.mjs';
 import { canRotateMechanism, isPuzzleSwitch, ropeSpan, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
 import { elevationLinkAt } from '../public/map-geometry.mjs';
@@ -458,6 +459,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     return encounter ? [[map.id, visibleCombat(encounter, actors, viewerId, full, [], map)]] : [];
   })) : undefined;
   return {
+    overworld: overworldView(state, session, full),
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
     playerRoofs: state.playerRoofs !== false,
     ...(session.role === 'player' ? {
@@ -3463,7 +3465,10 @@ function canRoleplayDrink(state,actor){
   const map=state.maps.find(m=>m.id===actor.mapId);
   return Boolean(map?.objects?.some(o=>o.type==='mug'&&!o.hidden&&!o.spent&&canReachObject(map,actor,o)));
 }
+const regionalActions = overworldActions({ requireGame, transferCharacters, controlled, tell });
+
 const sharedActions = {
+  requestOverworldVisit: regionalActions.requestOverworldVisit,
   rest(state, session, data) {
     const actor = findActor(state, data.actorId);
     requireGame(session.role === 'dm' || (actor.kind === 'player' && actor.id === session.characterId), 'You can only rest your own active character.', 403);
@@ -5047,6 +5052,8 @@ export function previewGroupRelocation(state, session, data) {
 }
 
 const dmActions = {
+  editOverworld: regionalActions.editOverworld,
+  resolveOverworldVisit: regionalActions.resolveOverworldVisit,
   resolveSpellArea(state, _session, data) {
     const area = state.spellAreas?.find(area => area.id === data.areaId && area.mapId === data.mapId);
     requireGame(area, 'That spell area is no longer active on this scene.', 404);
@@ -5900,6 +5907,7 @@ function performAction(state, session, data) {
   }
   cleanSpellRituals(state);
   cleanTriggerQueue(state);
+  cleanOverworld(state);
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll

@@ -748,3 +748,14 @@ fieldset.preset-member .button-row > button { flex: 0 1 auto; }
 .trigger-editor-actions [data-form-feedback]:empty { display: none; }
 .trigger-editor-actions [data-form-feedback] { flex-basis: 100%; }
 .trigger-test-result { white-space: pre-wrap; padding: 9px 12px; background: var(--raised); border-left: 3px solid var(--gold); }
+
+.regional-dialog { width: min(1110px, calc(100% - 24px)); max-height: 90dvh; }
+.regional-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); gap: 16px; padding: 16px; }
+.regional-board svg { display: block; width: 100%; border: 1px solid var(--edge); border-radius: 8px; }
+.regional-board g[role="button"] { cursor: pointer; }
+.regional-board g[role="button"]:focus circle { stroke: white; stroke-width: 4; }
+.regional-label { fill: #fff3d6; font: 600 19px system-ui; paint-order: stroke; stroke: #292921; stroke-width: 4px; }
+.regional-sidebar { display: grid; align-content: start; gap: 12px; min-width: 0; overflow-wrap: anywhere; }
+.regional-sidebar p { white-space: pre-wrap; }
+.regional-request { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+@media (max-width: 680px) { .regional-layout { grid-template-columns: 1fr; } }
