@@ -34,7 +34,7 @@ export function checkpointView(state){
   return {available:restorable(state),records:(state.checkpoints??[]).map(describe),safety:state.checkpointSafety?describe(state.checkpointSafety):null,
     undo:state.combatUndo?{id:state.combatUndo.id,name:state.combatUndo.name,available:restorable(state)&&state.combatUndo.digest===digest(state)&&compatible(state,state.combatUndo.snapshot)}:null};
 }
-const tracked=new Set(['attack','cast','move','step','fly','endTurn','combatAction','unarmedControl','escapeGrapple','releaseGrapple','escapeWeb','endConcentration','useClassFeature','useItem','deathSave','stand','resolveReaction','readyAction','resolveReady']);
+const tracked=new Set(['attack','cast','move','step','jump','fly','endTurn','combatAction','unarmedControl','escapeGrapple','releaseGrapple','escapeWeb','endConcentration','useClassFeature','useItem','deathSave','stand','resolveReaction','readyAction','resolveReady']);
 export function beforeCombatUndo(state,session,data){
   if(!tracked.has(data?.type)||!restorable(state))return null;
   const actor=state.actors.find(a=>a.id===(session.role==='player'?session.characterId:data.actorId));

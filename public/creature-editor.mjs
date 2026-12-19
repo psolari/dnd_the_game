@@ -163,6 +163,7 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
         ${numberField('Armor class', 'ac', stats.ac)}
         ${numberField('Walking speed (ft)', 'speed', stats.speed)}
         ${numberField('Flying speed (ft)', 'flySpeed', stats.flySpeed)}
+        ${numberField('Swimming speed (ft)', 'swimSpeed', stats.swimSpeed)}
         ${numberField('Attacks per action', 'attacksPerAction', stats.attacksPerAction)}
       </div>
     </section>
@@ -287,7 +288,7 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
       return value ? [[id, Number(value)]] : [];
     }));
     return {
-      ...Object.fromEntries(['hp', 'ac', 'speed', 'flySpeed', 'proficiency', 'attacksPerAction', 'challenge', 'xpReward'].map(key => [key, Number(fields.get(key))])),
+      ...Object.fromEntries(['hp', 'ac', 'speed', 'flySpeed', 'swimSpeed', 'proficiency', 'attacksPerAction', 'challenge', 'xpReward'].map(key => [key, Number(fields.get(key))])),
       ...Object.fromEntries(['creatureType', 'size', 'senses'].map(key => [key, fields.get(key)])),
       ...Object.fromEntries(['resistances', 'immunities', 'vulnerabilities', 'conditionImmunities'].map(key => [key, splitChoices(fields.get(key))])),
       initiative: fields.get('initiative') ? Number(fields.get('initiative')) : null,
@@ -451,7 +452,7 @@ export function renderCreatureDetails(actor, { escape }) {
   const stats = [
     ['Creature type', actor.creatureType && title(actor.creatureType)], ['Size', actor.size],
     ['Challenge', actor.challenge == null ? '' : challengeLabel(actor.challenge)], ['Hit Dice', actor.hitDice],
-    ['Senses', actor.senses], ['Flying speed', flying ? `${flying} ft` : ''],
+    ['Senses', actor.senses], ['Flying speed', flying ? `${flying} ft` : ''], ['Swimming speed', actor.swimSpeed ? `${actor.swimSpeed} ft` : ''],
     ['Initiative', actor.sheetOverrides?.initiative == null ? '' : signed(actor.sheetOverrides.initiative)],
     ['Attacks per action', actor.attacksPerAction], ['Resistances', actor.resistances], ['Damage immunities', actor.immunities],
     ['Vulnerabilities', actor.vulnerabilities], ['Condition immunities', actor.conditionImmunities],

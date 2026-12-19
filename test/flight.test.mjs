@@ -151,7 +151,7 @@ test('the DM can mix flying and walking in combat while spending one distance al
   act(dm, 'move', { actorId, x: 3, y: 2 });
   assert.equal(viewFor(state, dm).combat.movement, 0);
   assert.equal(viewFor(state, dm).combat.flightMovement, 55);
-  assert.throws(() => act(player, 'fly', { actorId, dz: 1 }), /Dungeon Master/);
+  assert.throws(() => act(player, 'fly', { actorId, dz: 1 }), { status: 403 });
   act(dm, 'fly', { actorId, dz: 1 });
   assert.deepEqual(flyer.lastMove.path, [{ x: 3, y: 2, altitude: 1 }]);
   assert.equal(viewFor(state, player).actors.find(actor => actor.id === actorId).altitude, 1);

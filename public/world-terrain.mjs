@@ -495,7 +495,7 @@ function creatureBounds(mesh, start, x, z, floor) {
 }
 
 export function actorMesh(mesh, actor, state, flags) {
-  const { moving, phase, gait, airborne } = state;
+  const { moving, phase, gait, airborne, swimming, jumping = 0 } = state;
   const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat, emote, sleep, tavern, manoeuvre } = flags;
@@ -510,7 +510,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const alive = actor.hp === undefined || actor.hp > 0 || moving || reaction?.showStanding;
   const hit = flags.selected || flags.hovering;
   const amber = [0.93, 0.73, 0.40];
-  const faction = actor.kind === 'enemy' ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
+  const faction = actor.kind === 'enemy' && !actor.isCompanion ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
   const accent = color(actor.color, actor.kind === 'npc' ? [0.56, 0.43, 0.31] : faction);
   const base = state.groundFloor ?? floorHeight;
   const space = spaceWidth(actor);
@@ -571,7 +571,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const sit = seat?.blend ?? 0;
   const fall = flags.reducedMotion ? 0 : (reaction?.fall ?? 0);
   const posture = action?.stance;
-  const lean = (posture?.[6] ?? (meal?.reach ?? 0) * .11) * (flags.reducedMotion ? .35 : 1);
+  const lean = (swimming ? -.22 : jumping * .13) + (posture?.[6] ?? (meal?.reach ?? 0) * .11) * (flags.reducedMotion ? .35 : 1);
   const gesture = emote?.strength ?? 0;
   const crouch = (posture?.[7] ?? 0) + gesture * (emote?.crouch ?? 0);
   const torsoTwist = (posture?.[5] ?? 0) + gesture * (emote?.twist ?? 0);
@@ -705,6 +705,12 @@ export function actorMesh(mesh, actor, state, flags) {
       : [side * .36, (.55 + (action?.clip === 'spell' ? .30 * attack : .12 * attack)) * scale, swing - .06 - (sit + attack) * .13];
     let grip = climbing ? [side * .29, .95 * scale - side * Math.sin(phase) * .16, -.19]
       : side === 1 ? hand : blendGrip(emptyHand, emote?.left);
+    if (swimming && !action && !manoeuvre?.gesture) {
+      const stroke = flags.reducedMotion ? 0 : Math.sin(phase * 1.22 + (side < 0 ? Math.PI : 0)) * gait;
+      grip = [side * (.43 + .10 * stroke), (.68 + .16 * stroke) * scale, -.30 - .25 * stroke];
+    } else if (jumping && !action) {
+      grip = [side * (.35 + .09 * jumping), (.60 + .30 * jumping) * scale, .17 * jumping];
+    }
     if (sleep && (side < 0 || !meal)) grip = [mix(grip[0], side * .16, recline), mix(grip[1], .60, recline), mix(grip[2], -.16, recline)];
     const elbow = [mix(shoulder[0], grip[0], .55) + side * .085, mix(shoulder[1], grip[1], .56) - .10, mix(shoulder[2], grip[2], .43)];
     const shoulderWidth = outfit?.shoulder ?? .127;

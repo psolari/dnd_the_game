@@ -1,3 +1,4 @@
+import { deepWaterAt } from './swimming.mjs';
 import { spellObscurement } from './spell-area.mjs';
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
 import { advancePose, createPose, displayedPose, sleepingPose, SLEEP_TRANSITION_MS, updatePose } from './world-motion.mjs';
@@ -721,10 +722,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     renderStaticProps();
   }
 
-  function tileBlocked(x, y) {
+  function tileBlocked(x, y, swim = false) {
     const terrain = tileType(map, x, y);
     const occupying = sceneObjects.filter(object => propCovers(object, x, y));
     if (occupying.some(propBlocks)) return true;
+    if (swim && deepWaterAt(map, x, y)) return false;
     return BLOCKED_TILES.has(terrain) && !(['water', 'pit'].includes(terrain) && occupying.some(object => propType(object.type)?.bridge));
   }
 
@@ -869,7 +871,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const leavingBed = visual.sleepMotion?.goal === 1 && !actor.lyingDown;
       const previousMove = visual.lastMoveId;
       const wasMoving = visual.moving;
-      const snapped = updatePose(visual, actor, now, map);
+      const snapped = updatePose(visual, actor, now, map, reducedMotion.matches);
       if (snapped) {
         delete visual.sleepMotion;
         if (actor.id === controlledId) {
@@ -1009,8 +1011,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       && (map.obscuredBy || spellAreas.some(area => spellObscurement(area.spellId)));
     if (isAirborne(controlled) || now < drunkEndsAt || stepIntoVeil) return onStep?.(dx, dy);
     if (gridWidth(controlled) > 1) return onStep?.(dx, dy);
-    if (tileBlocked(nextX, nextY)) return;
-    if (dx && dy && (tileBlocked(nextX, controlled.y) || tileBlocked(controlled.x, nextY))) return;
+    const traversable = (x, y) => !tileBlocked(x, y, true);
+    if (!traversable(nextX, nextY)) return;
+    if (dx && dy && (!traversable(nextX, controlled.y) || !traversable(controlled.x, nextY))) return;
     if (actors.some(actor => !actor.hidden && actor.id !== controlledId && !isAirborne(actor) && spaceContains(actor, nextX, nextY) && actor.hp !== 0)) return;
     onStep?.(dx, dy);
   }
@@ -1505,6 +1508,17 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const poseForEmote = event && emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches);
       if (poseForEmote) animations.active = true;
       const floor = visual.floor;
+      if (visual.swimming && !traveling) {
+        const span = spaceWidth(actor);
+        const wave = reducedMotion.matches ? 0 : Math.sin(now / 240 + visual.phase) * .045;
+        if (visual.moving) animations.active = true;
+        effects.ring(visual.x, visual.groundFloor + .035, visual.z, span * (.43 + wave), .018,
+          [.58, .86, .89, .52], 12, .74);
+        if (visual.moving && !reducedMotion.matches) {
+          effects.ring(visual.x, visual.groundFloor + .042, visual.z, span * (.55 - wave), .011,
+            [.66, .92, .94, .36], 14, .71);
+        }
+      }
       const heightScale = miniatureHeight(actor.miniature) * sizeModelScale(actor.size);
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
         selected: selectedId === actor.id, hovering: highlighted,
@@ -1695,11 +1709,17 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       for (const entry of [...seen].reverse()) {
         if (!entry.airborne && !spaceTiles(entry.actor).some(({ x, y }) => visibilityAt(x, y) >= 2)) continue;
         const { x, y } = entry.feet;
-        const gait = traveling ? entry.gait : 0;
+        const gait = traveling || entry.visual.swimming ? entry.gait : 0;
         const step = Math.sin(entry.phase) * gait * 2.5;
         const crest = y - 4 - Math.abs(step) * .48;
         const armored = entry.actor.armorId && entry.actor.armorId !== 'unarmored';
         context2d.save();
+        if (entry.visual.swimming) {
+          context2d.strokeStyle = '#a5d5d8';
+          context2d.beginPath();
+          context2d.ellipse(x, y - 1, 8 + Math.abs(step), 3, 0, 0, Math.PI * 2);
+          context2d.stroke();
+        }
         const space = spaceWidth(entry.actor);
         if (space !== 1) {
           const inset = space / 2 - .035;

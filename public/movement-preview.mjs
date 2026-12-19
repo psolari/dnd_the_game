@@ -12,7 +12,7 @@ export function movementPreviewEnabled(value) {
 
 export function movementTone(preview) {
   if (preview.status !== 'ready' || preview.paused) return 'muted';
-  if (preview.immobile || (preview.remaining !== null && preview.cost > preview.remaining)) return 'over';
+  if (preview.immobile || preview.fitsBudget === false || (preview.remaining !== null && preview.cost > preview.remaining)) return 'over';
   return preview.remaining === null ? 'muted' : 'ready';
 }
 
@@ -65,10 +65,11 @@ export function createMovementPreview(element, request, redraw) {
     else if (result.paused) status.textContent = 'Waiting for a reaction';
     else if (result.immobile) status.textContent = 'You can’t move right now';
     else if (result.remaining === null) status.textContent = 'Plan for your turn';
+    else if (result.fitsBudget === false && result.cost <= result.remaining) status.textContent = 'A portion exceeds your movement in that mode';
     else if (result.cost > result.remaining) status.textContent = `${result.cost - result.remaining} ft over your remaining movement`;
     else status.textContent = `${result.remaining - result.cost} ft left after moving`;
     details.textContent = [
-      ['Difficult terrain', result.difficult], ['Climbing', result.climbing], ['Elevation', result.elevation], ['Crawling', result.crawling], ['Dragging', result.dragging],
+      ['Difficult terrain', result.difficult], ['Climbing', result.climbing], ['Elevation', result.elevation], ['Crawling', result.crawling], ['Swimming', result.swimming], ['Dragging', result.dragging],
     ].filter(([, feet]) => feet > 0).map(([reason, feet]) => `${reason} +${feet} ft`)
       .concat(result.staggering && result.status === 'ready' ? ['Tipsy footing may shift the route'] : []).join(' · ');
     tooltip.hidden = false;

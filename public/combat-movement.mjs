@@ -19,7 +19,7 @@ export function createCombatMovement({ panel, planButton, rangeButton, rangeStat
   const list = find('ol');
   const status = find('[role="status"]');
   const pointLabel = ({ x, y }) => `Column ${x + 1}, row ${y + 1}`;
-  const ready = () => scope?.canMove && plan?.ownTurn && plan.status === 'ready' && plan.cost <= plan.remaining && !plan.paused && !plan.immobile;
+  const ready = () => scope?.canMove && plan?.ownTurn && plan.status === 'ready' && plan.fitsBudget !== false && plan.cost <= plan.remaining && !plan.paused && !plan.immobile;
 
   function render() {
     panel.hidden = !active;
@@ -35,10 +35,11 @@ export function createCombatMovement({ panel, planButton, rangeButton, rangeStat
     if (!active) return;
     status.textContent = message || (plan?.status === 'here' || !plan ? 'Choose your first waypoint.'
       : plan.status !== 'ready' ? `Waypoint ${plan.invalidSegment} is unavailable. Remove it or clear the plan.`
+        : plan.fitsBudget === false && plan.cost <= plan.remaining ? 'The route exceeds the movement available in one of its modes.'
         : plan.cost > plan.remaining ? `${plan.cost} ft planned · ${plan.cost - plan.remaining} ft over budget`
           : `${plan.cost} ft planned · ${plan.remaining - plan.cost} ft ${plan.ownTurn ? 'remaining' : 'left in estimate'}`);
     if (!scope?.canMove && !message) status.textContent += ' You can move on your turn.';
-    status.dataset.error = String(Boolean(!busy && (message || plan?.invalidSegment || plan?.cost > plan?.remaining)));
+    status.dataset.error = String(Boolean(!busy && (message || plan?.invalidSegment || plan?.fitsBudget === false || plan?.cost > plan?.remaining)));
     const focusedIndex = document.activeElement?.dataset.removeWaypoint;
     list.replaceChildren(...waypoints.map((point, index) => {
       const li = document.createElement('li');
@@ -107,7 +108,7 @@ export function createCombatMovement({ panel, planButton, rangeButton, rangeStat
         message = 'The map changed. Check the route again.';
         return false;
       }
-      if (adding && (result.status !== 'ready' || result.cost > result.remaining || result.immobile)) {
+      if (adding && (result.status !== 'ready' || result.cost > result.remaining || result.fitsBudget === false || result.immobile)) {
         const why = result.status === 'unseen' ? 'That waypoint is out of sight.'
           : result.status !== 'ready' ? `Waypoint ${result.invalidSegment} has no known route.`
             : result.cost > result.remaining ? `That route uses ${result.cost} ft. Only ${result.remaining} ft remains.`

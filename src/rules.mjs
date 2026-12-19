@@ -462,7 +462,7 @@ export function makeMonster(monsterId, name) {
     name: cleanName(name, monster.name),
     monsterId: monster.id, creatureType: monster.creatureType, challenge: monster.challenge, size: sizeCategory(monster.size) ?? 'Medium',
     abilities: { ...monster.abilities }, hp: monster.hp, maxHp: monster.hp, hitDice: monster.hitDice,
-    ac: monster.ac, speed: monster.speed, flySpeed: monster.speeds?.fly ?? 0, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
+    ac: monster.ac, speed: monster.speed, swimSpeed: monster.speeds?.swim ?? 0, flySpeed: monster.speeds?.fly ?? 0, xp: monster.xp, xpReward: monster.xp, proficiency: monster.proficiency,
     senses: monster.senses,
     resistances: monster.resistances?.slice() ?? [], immunities: monster.immunities?.slice() ?? [],
     vulnerabilities: monster.vulnerabilities?.slice() ?? [], conditionImmunities: monster.conditionImmunities?.slice() ?? [],
@@ -472,6 +472,10 @@ export function makeMonster(monsterId, name) {
     featureNames: [...(monster.traits ?? []), ...(monster.specialActions ?? [])],
     conditions: [], attacksPerAction: monster.attacksPerAction ?? 1,
   };
+}
+
+export function swimmingSpeed(actor) {
+  return actor.sheetOverrides?.swimSpeed ?? actor.swimSpeed ?? actor.speeds?.swim ?? byId.monsters.get(actor.monsterId)?.speeds?.swim ?? 0;
 }
 
 export function awardXp(actor, amount) {

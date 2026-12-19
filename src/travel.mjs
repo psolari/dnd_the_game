@@ -9,7 +9,7 @@ import { computeVisibility, SIGHT } from './vision.mjs';
 
 const MAX_MAPS = 24;
 const actorActions = new Set([
-  'move', 'step', 'fly', 'attack', 'cast', 'combatAction', 'stand', 'deathSave', 'unarmedControl', 'escapeGrapple', 'releaseGrapple',
+  'move', 'step', 'jump', 'fly', 'attack', 'cast', 'combatAction', 'stand', 'deathSave', 'unarmedControl', 'escapeGrapple', 'releaseGrapple',
   'approachObject', 'setWeaponSheathed', 'interactObject', 'hide', 'searchObjects', 'standFromSeat', 'deleteActor',
 ]);
 const mapActions = new Set([
@@ -90,8 +90,13 @@ export function createTravelMap(state, data) {
   state.maps.push(playableWindow(map, 0));
 }
 
+function ridesWithParty(state, map, actor) {
+  return actor.kind === 'player' || actor.companionFollow && !actor.hidden && actor.hp > 0
+    && state.actors.some(owner => owner.id === actor.companionOwnerId && owner.mapId === map.id && owner.hp > 0);
+}
+
 function preserveStop(state, map) {
-  const occupants = state.actors.filter(actor => actor.mapId === map.id && actor.kind !== 'player');
+  const occupants = state.actors.filter(actor => actor.mapId === map.id && !ridesWithParty(state, map, actor));
   if (!occupants.length && !(map.objects ?? []).some(object => object.light?.itemId)) return;
   if (state.maps.length >= MAX_MAPS) {
     throw new TravelError('There is no room to save another travel stop. Clear the stop before continuing.', 409);
@@ -127,7 +132,7 @@ function captureRouteEdits(map, travel) {
 }
 
 function repairPartyPositions(state, map) {
-  const players = state.actors.filter(actor => actor.mapId === map.id && actor.kind === 'player');
+  const players = state.actors.filter(actor => actor.mapId === map.id && ridesWithParty(state, map, actor));
   const displaced = players.filter(actor => !groundSpaceOpen(state, map, actor));
   if (!displaced.length) return;
   const reserved = [];
@@ -176,7 +181,7 @@ export function setTravelMotion(state, data, { tell, now = Date.now() } = {}) {
     delete next.travelWindowSize;
     state.maps[state.maps.indexOf(map)] = next;
     for (const actor of state.actors) {
-      if (actor.mapId !== map.id || (actor.kind !== 'player' && !actor.lyingDown)) continue;
+      if (actor.mapId !== map.id || (!ridesWithParty(state, map, actor) && !actor.lyingDown)) continue;
       delete actor.lastMove;
       clearSeat(actor);
     }

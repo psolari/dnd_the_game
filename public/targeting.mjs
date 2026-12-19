@@ -1,5 +1,5 @@
 export function needsAttackConfirmation(attacker, target) {
-  return attacker?.kind === 'player' && Boolean(target && target.id !== attacker.id && target.kind !== 'enemy');
+  return (attacker?.kind === 'player' || attacker?.isCompanion || attacker?.companionOwnerId) && Boolean(target && target.id !== attacker.id && (target.kind !== 'enemy' || target.isCompanion || target.companionOwnerId));
 }
 
 export function isOffensiveSpell(spell) {

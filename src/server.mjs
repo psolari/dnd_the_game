@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, createMapPing, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, expireCompanions, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -470,6 +470,12 @@ const server = createServer(async (request, response) => {
 });
 
 const heartbeat = setInterval(() => {
+  if (campaign.actors.some(actor => actor.companionExpiresAt <= Date.now()) && !campaign.gameplayRollReview) {
+    try {
+      const next = structuredClone(campaign);
+      if (expireCompanions(next)) publish(next);
+    } catch (error) { console.error('Could not expire summons', error); }
+  }
   for (const stream of streams) stream.response.write(': heartbeat\n\n');
   for (const bucket of [attempts, commands, movementQueries]) {
     for (const [key, value] of bucket) {

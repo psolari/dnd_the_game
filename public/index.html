@@ -103,6 +103,17 @@
             </div>
           </div>
           <section id="gameplay-review-panel" class="gameplay-review-panel" aria-label="Heroic Inspiration decision" aria-live="polite" hidden></section>
+          <section id="jump-panel" class="area-targeting movement-plan" aria-label="Jump targeting" hidden>
+            <div class="area-target-heading"><strong>Jump</strong><button class="button ghost compact" type="button" data-action="cancel-jump">Cancel</button></div>
+            <p class="empty">Click a landing tile or enter its coordinates. Move 10 ft on foot first for a running jump.</p>
+            <form data-form="jump" class="form-stack">
+              <label class="field">Type <select name="kind"><option value="long">Long jump</option><option value="high">High jump</option></select></label>
+              <label class="field" data-jump-dm hidden><input type="checkbox" name="override"> Override jump distance</label>
+              <div class="form-grid"><label class="field">Column <input name="column" type="number" min="1" required></label>
+                <label class="field">Row <input name="row" type="number" min="1" required></label></div>
+              <button class="button primary compact" type="submit">Jump to tile</button>
+            </form>
+          </section>
           <section id="combat-movement-panel" class="area-targeting movement-plan" aria-label="Movement plan" hidden>
             <div class="area-target-heading"><strong>Movement plan</strong><button class="button ghost compact" type="button" data-motion="cancel">Cancel plan</button></div>
             <p class="movement-plan-hint">Click or right-click tiles to pin them in order.</p>

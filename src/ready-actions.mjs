@@ -1,7 +1,7 @@
-export function readyView(combat,actors,viewerId,full,canReact){
+export function readyView(combat,actors,viewerId,full,canReact,companionIds = []){
   return Object.fromEntries(Object.entries(combat.readyActions??{}).flatMap(([id,r])=>{
     const a=actors.find(x=>x.id===id);
-    if(!a||(!full&&id!==viewerId))return [];
+    if(!a||(!full&&id!==viewerId&&!companionIds.includes(id)))return [];
     return [[id,{id:r.id,kind:r.kind,trigger:r.trigger,description:r.description,spellId:r.spellId,slot:r.prepared?.slot,pact:r.prepared?.pact,available:!combat.reaction&&canReact(combat,a)}]];
   }));
 }

@@ -14,7 +14,7 @@ export const MAX_CREATURE_ATTACKS = 12;
 export const MAX_ATTACK_DAMAGE_PARTS = 6;
 
 export const CREATURE_NUMBERS = {
-  hp: [1, 2000], ac: [0, 40], speed: [0, 200], flySpeed: [0, 200], proficiency: [0, 20], initiative: [-40, 60],
+  hp: [1, 2000], ac: [0, 40], speed: [0, 200], flySpeed: [0, 200], swimSpeed: [0, 200], proficiency: [0, 20], initiative: [-40, 60],
   attacksPerAction: [1, 12], xpReward: [0, 1000000], ability: [1, 30], modifier: [-30, 60], range: [1, 1000],
 };
 
@@ -40,7 +40,7 @@ export function creatureDefaults(template) {
   const unarmedStrike = { ...newCreatureAttack(), name: 'Unarmed Strike', damage: [{ dice: '1', type: 'bludgeoning' }] };
   return {
     creatureType: template?.creatureType ?? 'humanoid', size: template?.size ?? 'Medium', senses: template?.senses ?? '',
-    hp: template?.hp ?? 10, ac: template?.ac ?? 10, speed: template?.speed ?? 30, flySpeed: template?.speeds?.fly ?? 0,
+    hp: template?.hp ?? 10, ac: template?.ac ?? 10, speed: template?.speed ?? 30, flySpeed: template?.speeds?.fly ?? 0, swimSpeed: template?.speeds?.swim ?? 0,
     hitDice: template?.hitDice ?? '',
     proficiency: template?.proficiency ?? 2, initiative: null, attacksPerAction: template?.attacksPerAction ?? 1,
     challenge: template?.challenge ?? 0, xpReward: template?.xp ?? 0,
@@ -63,6 +63,7 @@ export function creatureStatBlockForActor(actor, template) {
     ...stored,
     hp: actor.maxHp ?? defaults.hp,
     flySpeed: actor.flySpeed ?? actor.speeds?.fly ?? defaults.flySpeed,
+    swimSpeed: actor.swimSpeed ?? actor.speeds?.swim ?? defaults.swimSpeed,
     initiative: actor.sheetOverrides?.initiative ?? defaults.initiative,
     xpReward: actor.xpReward ?? actor.xp ?? defaults.xpReward,
     abilities: { ...defaults.abilities, ...actor.abilities },
@@ -183,6 +184,7 @@ export function readCreatureStatBlock(statBlock, { template, catalog, previous }
     ac: whole(input.ac, CREATURE_NUMBERS.ac, 'Armor class'),
     speed: whole(input.speed, CREATURE_NUMBERS.speed, 'Speed'),
     flySpeed: whole(input.flySpeed, CREATURE_NUMBERS.flySpeed, 'Flying speed'),
+    swimSpeed: whole(input.swimSpeed ?? 0, CREATURE_NUMBERS.swimSpeed, 'Swimming speed'),
     proficiency: whole(input.proficiency, CREATURE_NUMBERS.proficiency, 'Proficiency bonus'),
     initiative: input.initiative === null ? null : whole(input.initiative, CREATURE_NUMBERS.initiative, 'Initiative modifier'),
     attacksPerAction: whole(input.attacksPerAction, CREATURE_NUMBERS.attacksPerAction, 'Attacks per action'),

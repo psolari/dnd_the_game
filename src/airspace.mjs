@@ -70,5 +70,15 @@ export function describeAirspace(map) {
     return Math.min(...segments.filter(roof => roof.bottom > above).map(roof => roof.bottom));
   }
 
-  return { canHover, crossesRoof, ceilingAt };
+  function jumpClearance(x, y, foot, head) {
+    if (!inBounds(x, y) || ['void', 'unseen'].includes(map.tiles[y][x])) return 'blocked';
+    const floor = elevationAt(map, x, y);
+    const terrain = terrainClearance[map.tiles[y][x]] ?? 0;
+    const obstacle = props.get(keyAt(x, y));
+    if (foot < floor || terrain && foot <= floor + terrain || obstacle !== undefined && foot <= obstacle
+      || crossesRoof(x, y, foot, head)) return 'blocked';
+    return obstacle !== undefined ? 'obstacle' : 'clear';
+  }
+
+  return { canHover, crossesRoof, ceilingAt, jumpClearance };
 }

@@ -1,3 +1,4 @@
+import { swimmingAt } from './swimming.mjs';
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
 import { customReactionTriggers, customSpellFor, hasSelectedTargets, spellMaterialLabel } from './custom-spells.mjs';
 import { itemWeight, customItemWeight, parseCustomItem } from './inventory-weight.mjs';
@@ -166,6 +167,7 @@ let storeyTargetId = '';
 let sheetTab = 'sheet';
 let selectedId = null;
 let pilotId = null;
+let companionPilotId = null;
 let playerCamera = 'follow';
 let showMovementPreview = movementPreviewEnabled();
 let tool = 'select';
@@ -203,6 +205,7 @@ let actionsSnapshot = '';
 let accountSnapshot;
 let noticeTimer;
 let moving = false;
+let jumpActorId;
 let joining = false;
 let lastRevision = -1;
 let viewReceivedAt = 0;
@@ -227,7 +230,7 @@ const viewedCombat = () => isDM() && !isVisionPreview() ? view.encounters?.[view
 const selectedActor = () => actorBy(selectedId);
 const objectBy = id => viewedMap()?.objects?.find(object => object.id === id);
 const selectedObject = () => objectBy(selectedObjectId);
-const currentActor = () => actorBy(view?.previewActorId ?? (isDM() ? pilotId : view?.characterId));
+const currentActor = () => actorBy(view?.previewActorId ?? (isDM() ? pilotId : companionPilotId ?? view?.characterId));
 const displayActor = () => heldHealth(isDM() ? selectedActor() || currentActor() : currentActor());
 const spellForActor = (actor, id) => data('spells', id) ?? customSpellFor(actor, id);
 const targetingSpell = () => spellForActor(actorBy(areaCasterId) ?? currentActor(), preparedSpell);
@@ -393,6 +396,12 @@ function acceptView(next) {
     preparedSpell = null;
   }
   if (pilotId && !actorBy(pilotId)) pilotId = null;
+  if (companionPilotId && (!view?.companionIds?.includes(companionPilotId) || view.characterOutOfPlay)) {
+    companionPilotId = null;
+    preparedSpell = null;
+    readySpellTargets = undefined;
+    selectedAttack = '';
+  }
   if (selectedId && !actorBy(selectedId)) selectedId = null;
   if (selectedObjectId && (!selectedObject() || !visibleInRoom(selectedObject()))) selectedObjectId = null;
   render(combatAnimations);
@@ -551,6 +560,7 @@ function partyCard(actor, member = false) {
 
 function renderRoster() {
   const party = view?.actors?.filter((actor) => actor.kind === 'player').map(heldHealth) || [];
+  const companions = !isDM() && !isVisionPreview() ? (view?.companionIds ?? []).map(actorBy).filter(Boolean) : [];
   const combat = viewedCombat();
   const groups = isDM() && !isVisionPreview() ? view.maps.flatMap(map => {
     const members = party.filter(actor => actor.mapId === map.id);
@@ -561,13 +571,16 @@ function renderRoster() {
     return [entry.id, entry.initiative, actor?.name, actor?.color];
   });
   const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded]),
-    groups.map(group => group.name), selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
+    groups.map(group => group.name), companions.map(({ id, name }) => [id, name]), companionPilotId, selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
   if (snapshot === rosterSnapshot) return;
   rosterSnapshot = snapshot;
   $('#party-count').textContent = party.length ? String(party.length) : '';
   $('#party-list').innerHTML = groups.length > 1 ? groups.map(group => `<div class="party-group"><h3>${escape(group.name)}</h3>
     ${group.members.map(actor => partyCard(actor, true)).join('')}</div>`).join('')
     : party.length ? party.map(actor => partyCard(actor, true)).join('') : '<p class="empty">Adventurers will appear here when they join.</p>';
+  if (companions.length) $('#party-list').insertAdjacentHTML('beforeend', `<div class="party-group"><h3>Companions</h3>
+    ${companions.map(actor => action(actor.name, 'control-companion', { value: actor.id, active: companionPilotId === actor.id })).join('')}
+  </div>`);
   $('#round-label').textContent = combat ? `Round ${combat.round}` : '';
   $('#initiative-list').innerHTML = combat ? `<ol class="turn-list">${combat.order.map((entry) => {
     const actor = actorBy(entry.id);
@@ -628,7 +641,7 @@ function renderScene() {
     ${renderVision(map)}
     ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
     ${!viewedCombat() && map?.travel?.startedAt == null && candidates.length > 1 ? `<details><summary>Choose encounter participants</summary><form data-form="start-encounter" class="form-stack">
-      <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${entry.kind !== 'npc' && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
+      <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${(entry.kind !== 'npc' || entry.companionOwnerId) && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
       <button class="button ghost compact" type="submit">Start encounter</button>
       ${feedback()}
     </form></details>` : ''}
@@ -724,6 +737,13 @@ function renderActors() {
         : creatureEditor.snapshot() ? action('Place again', 'map-tool', { value: 'place', disabled: map?.travel?.startedAt != null }) : ''}
     </div>
     ${tool === 'place' ? creatureEditor.renderPlacement() : ''}
+    ${actors.some(actor => actor.kind === 'player' && actor.hp > 0) && !map.travel?.startedAt ? `<details><summary>Summon companion</summary>
+      <form data-form="summon-companion" class="form-stack">
+        ${field('Owner', `<select name="ownerId">${actors.filter(actor => actor.kind === 'player' && actor.hp > 0).map(actor => option(actor.id, actor.name)).join('')}</select>`)}
+        ${catalogField('Creature', 'monsterId', list('monsters'), { value: 'owl', category: entry => title(entry.creatureType) })}
+        ${field('Duration (minutes)', '<input name="minutes" type="number" min="1" max="1440" value="60" required>')}
+        <button type="submit" class="button compact">Summon beside owner</button>${feedback()}
+      </form></details>` : ''}
     <div data-group-relocation></div>
     <div class="actor-list">${actors.length ? actors.map((entry) => partyCard(entry, false)).join('') : '<p class="empty">No creatures on this map yet.</p>'}</div>
     ${renderOutOfPlayCharacters()}`}
@@ -979,6 +999,11 @@ function renderSheet(actor) {
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
+    ${actor.companionOwnerId && isDM() || view?.companionIds?.includes(actor.id) ? `<div class="button-row">
+      ${action(actor.companionFollow ? 'Stop following' : 'Follow owner', 'companion-follow', { value: actor.id, active: actor.companionFollow })}
+      ${action('Dismiss companion', 'dismiss-companion', { value: actor.id })}
+      ${actor.companionExpiresAt ? `<small>Expires at ${escape(new Date(actor.companionExpiresAt).toLocaleTimeString())}</small>` : ''}
+    </div>` : ''}
     ${actor.guardianSlow ? '<p class="condition-text">Spirit Guardians · Speed halved</p>' : ''}
     ${actor.concentration ? `<p class="empty">Concentrating · ${escape(actor.concentration)}</p>` : ''}
     ${actor.concentration && (isDM() || actor.id === view.characterId) ? action('End concentration', 'end-concentration', { value: actor.id }) : ''}
@@ -1295,6 +1320,17 @@ function renderMapControls(combatAnimations = []) {
     : undefined);
   const canPlan = Boolean(combat?.order.some(turn => turn.id === actor?.id) && actor.mapId === map?.id) && !preview && !travelling && !inMapEditor() && tool === 'select'
     && !preparedSpell && !readySpellTargets && !view?.gameplayReview?.waiting && !(view?.gamePaused && !isDM());
+  const canJump = Boolean(actor?.hp > 0 && tool === 'select' && !inMapEditor() && !preview && !travelling
+    && !preparedSpell && !readySpellTargets && !combatMovement.active && (!combat || ownTurn)
+    && !actor.conditions?.includes('prone') && !isAirborne(actor) && !swimmingAt(map, actor));
+  if (!canJump || jumpActorId !== actor?.id) jumpActorId = undefined;
+  const jumpPanel = $('#jump-panel');
+  jumpPanel.hidden = !jumpActorId;
+  if (jumpActorId) {
+    $('[data-jump-dm]', jumpPanel).hidden = !isDM();
+    jumpPanel.querySelector('[name="column"]').max = map.width;
+    jumpPanel.querySelector('[name="row"]').max = map.height;
+  }
   combatMovement.update(canPlan ? {
     actorId: actor.id, mapId: map.id, canMove: ownTurn, turnId: ownTurn ? combat.turnId : null, revision: view.revision, width: map.width, height: map.height,
     origin: `${actor.x},${actor.y},${actor.altitude ?? ''}`,
@@ -1306,7 +1342,8 @@ function renderMapControls(combatAnimations = []) {
   const areaLabel = areaNames.length ? `${areaNames.join(' and ')}${spellAreas.length && spellAreas.every(area => area.difficult !== false) && !map?.obscuredBy ? ' · Difficult terrain' : ''}` : '';
   if (areaStatus.textContent !== areaLabel) areaStatus.textContent = areaLabel;
   areaStatus.hidden = !areaNames.length;
-  if (!view) help.innerHTML = '';
+  if (jumpActorId) help.textContent = 'Choose a landing tile · Esc cancels';
+  else if (!view) help.innerHTML = '';
   else if (view.characterOutOfPlay) help.textContent = '';
   else if (preview) help.textContent = 'Player vision preview · Drag to orbit';
   else if (travelling) help.textContent = 'Travelling · Pause to explore this part of the route';
@@ -1345,12 +1382,16 @@ function renderMapControls(combatAnimations = []) {
   else if (combat) hud.innerHTML = `${icon('swords')}<span><strong>Encounter</strong> · Waiting for your turn</span>`;
   else if (actor) hud.innerHTML = `${actorIcon(actor)}<span><strong>${escape(actor.name)}</strong> · ${isDM() ? 'Piloting' : 'Free roam'}</span>`;
   else hud.innerHTML = `${icon('compass')}<span>${isDM() ? 'Dungeon Master' : 'Campaign table'}</span>`;
+  if (actor && !preview && !travelling && swimmingAt(map, actor)) {
+    hud.insertAdjacentHTML('beforeend', '<span class="stealth-status">Swimming</span>');
+  }
   if (!isDM() && actor?.heroicInspiration && !preview) hud.insertAdjacentHTML('beforeend','<span class="inspiration-status" title="Heroic Inspiration available">★ Inspiration</span>');
   if (actor?.stealth && !preview && !travelling) {
     hud.insertAdjacentHTML('beforeend', `<span class="stealth-status">Hiding · DC ${escape(actor.stealth.dc)}</span>`);
   }
 
   const buttons = [];
+  if (canJump) buttons.push(action('Jump', 'plan-jump', { active: Boolean(jumpActorId), icon: 'arrow' }));
   if (canPing) {
     buttons.push(action(tool === 'ping' ? 'Cancel ping' : 'Ping map', 'ping-map', { icon: 'compass' }));
     if (tool === 'ping') buttons.push(action('Enter coordinates', 'ping-coordinates'));
@@ -1365,7 +1406,7 @@ function renderMapControls(combatAnimations = []) {
   if (actor?.conditions?.includes('prone') && (!combat || ownTurn) && actor.hp > 0) buttons.push(action('Stand', 'stand'));
   if (ownTurn && actor.hp === 0 && !actor.deathSaves?.dead && !actor.deathSaves?.stable) buttons.push(action('Death save', 'death-save', { icon: 'die' }));
   if (isDM() && actor?.attacks?.length > 1) buttons.push(`<select id="attack-choice" aria-label="Attack">${actor.attacks.map((attack) => option(attack.id, attack.name, selectedAttack || actor.attacks[0].id)).join('')}</select>`);
-  if (isDM() && actor?.kind !== 'player' && flightSpeed(actor) && !inMapEditor()) {
+  if ((isDM() || companionPilotId) && actor?.kind !== 'player' && flightSpeed(actor) && !inMapEditor()) {
     const blocked = actor.hp <= 0 || Boolean(combat && (!ownTurn || combat.flightMovement < 5));
     buttons.push(`<div class="flight-controls" role="group" aria-label="Flight controls">
       <span>${isAirborne(actor) ? `${flightHeight(map, actor)} ft up` : 'Grounded'}</span>
@@ -1384,6 +1425,7 @@ function renderMapControls(combatAnimations = []) {
   if (actor) buttons.push(action('Nearby', 'show-nearby', { icon: 'compass' }));
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
   if (combat && !combat.reaction && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
+  if (companionPilotId && !isDM()) buttons.push(action('Return to character', 'control-companion', { value: '' }));
   if (isDM() && pilotId) buttons.push(action('Stop piloting', 'pilot-actor', { value: pilotId, icon: 'eye' }));
   const walkingControl = actor?.kind === 'player' && map?.travel && !isDM() ? travelWalkButton(actor, escape) : '';
   if (walkingControl && !combat) buttons.push(walkingControl);
@@ -1429,12 +1471,12 @@ function renderMapControls(combatAnimations = []) {
     mode: actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
-    movementPreview: canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
+    movementPreview: !jumpActorId && canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
       ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
         waypoints: combatMovement.active ? combatMovement.waypoints : undefined } : null,
     movementPlan: combatMovement.active ? combatMovement.plan : null,
     movementRange: combatMovement.range,
-    planningMovement: combatMovement.active,
+    planningMovement: combatMovement.active || Boolean(jumpActorId),
     editor: director && !travelling ? { tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
       anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
@@ -1800,7 +1842,20 @@ function locateJournalEntry(location) {
   return true;
 }
 
+function controlCompanion(id) {
+  if (id && !view?.companionIds?.includes(id)) return;
+  companionPilotId = id || null;
+  selectedId = null;
+  selectedAttack = '';
+  sheetTab = 'sheet';
+  cancelPreparedSpell();
+}
+
 function chooseActor(id) {
+  if (!isDM() && (id === view?.characterId || view?.companionIds?.includes(id))) {
+    controlCompanion(id === view.characterId ? null : id);
+    return;
+  }
   if (isDM() && preparedSpell && areaCasterId && id !== areaCasterId) {
     preparedSpell = null;
     areaCasterId = null;
@@ -1959,8 +2014,22 @@ function addressMapPing(point) {
   mapPingDialog.open(map, point, view.actors.filter(actor => actor.kind === 'player' && actor.mapId === map.id && actor.playerName));
 }
 
+async function jumpAt(x, y) {
+  if (!jumpActorId || moving) return;
+  const form = $('#jump-panel form');
+  moving = true;
+  try {
+    if (await run('jump', { actorId: jumpActorId, x, y, kind: form.elements.kind.value,
+      override: isDM() && form.elements.override.checked })) {
+      jumpActorId = undefined;
+      render();
+    }
+  } finally { moving = false; }
+}
+
 async function clickTile(x, y) {
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
+  if (jumpActorId) return jumpAt(x, y);
   if (readySpellTargets) return;
   if (combatMovement.active) return combatMovement.add({ x, y });
   if (tool === 'group-relocate') return groupRelocation.pick({ x, y });
@@ -2070,6 +2139,10 @@ async function clickActor(id) {
     castAt(id);
     return;
   }
+  if (!isDM() && (id === view.characterId || view.companionIds?.includes(id))) {
+    chooseActor(id);
+    return;
+  }
   const combat = viewedCombat();
   if (!inMapEditor() && !combat?.reaction && actor && actor.id !== id) {
     const confirmNonHostile = !isDM() && needsAttackConfirmation(actor, target);
@@ -2086,7 +2159,7 @@ async function clickActor(id) {
 async function step(dx, dy) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!actor || moving || combatMovement.active || readySpellTargets || hasSelectedTargets(targetingSpell()) || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
+  if (!actor || moving || jumpActorId || combatMovement.active || readySpellTargets || hasSelectedTargets(targetingSpell()) || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
     || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('step', { actorId: actor.id, dx, dy }); }
@@ -2096,7 +2169,7 @@ async function step(dx, dy) {
 async function changeAltitude(dz) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!isDM() || !actor || !flightSpeed(actor) || moving || isVisionPreview() || inMapEditor() || tool !== 'select'
+  if ((!isDM() && !companionPilotId) || !actor || !flightSpeed(actor) || moving || isVisionPreview() || inMapEditor() || tool !== 'select'
     || viewedMap()?.travel?.startedAt != null || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('fly', { actorId: actor.id, dz }); }
@@ -2164,6 +2237,7 @@ $('#chat-form').addEventListener('submit', async (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]') || event.altKey) return;
+  if (event.key === 'Escape' && jumpActorId) { jumpActorId = undefined; render(); return; }
   if (event.key === 'Escape' && combatMovement.active) {
     event.preventDefault();
     combatMovement.close(true);
@@ -2465,6 +2539,21 @@ document.addEventListener('click', async (event) => {
       if (matchMedia('(max-width: 760px)').matches) detail.scrollIntoView({ block: 'nearest' });
     }
   }
+  if (command === 'plan-jump' || command === 'cancel-jump') {
+    jumpActorId = command === 'plan-jump' && !jumpActorId ? currentActor()?.id : undefined;
+    if (jumpActorId) $('#jump-panel form').reset();
+    render();
+    if (jumpActorId && event.detail === 0) $('#jump-panel select').focus();
+    return;
+  }
+  if (command === 'control-companion' && !isDM()) return controlCompanion(value);
+  if (command === 'companion-follow') return run('setCompanionFollow', { actorId: value, follow: !actorBy(value)?.companionFollow });
+  if (command === 'dismiss-companion') {
+    if (await confirmAction(`Dismiss ${actorBy(value)?.name ?? 'this companion'}?`, 'Dismiss companion')) {
+      await run('dismissCompanion', { actorId: value });
+    }
+    return;
+  }
   if (command === 'select-actor') {
     if (preparedSpell) castAt(value);
     else chooseActor(value);
@@ -2581,6 +2670,11 @@ document.addEventListener('submit', async (event) => {
   if (formName === 'recover') return recover(form, fields);
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
+  if (formName === 'jump') return jumpAt(number('column') - 1, number('row') - 1);
+  if (formName === 'summon-companion' && isDM()) {
+    await run('summonCompanion', { ownerId: get('ownerId'), monsterId: get('monsterId'), minutes: number('minutes') }, form);
+    return;
+  }
   if (formName === 'assign-companion' && isDM()) {
     if (selectedActor()?.kind !== 'player' && selectedActor() && form.dataset.actorId === selectedId) {
       if (await run('assignCompanion', { actorId: selectedId, ownerId: get('ownerId') }, form)) clearDraft(formName);

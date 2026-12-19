@@ -22,7 +22,7 @@ const numbers = {
   xp: [0, 1000000000], temporaryHp: [0, 1000], exhaustion: [0, 6], hitDiceUsed: [0, 20],
 };
 const derived = {
-  ac: [0, 60], speed: [0, 200], initiative: [-40, 60], proficiency: [0, 20],
+  ac: [0, 60], speed: [0, 200], swimSpeed: [0, 200], initiative: [-40, 60], proficiency: [0, 20],
   attacksPerAction: [1, 12], spellAttack: [-30, 60], spellSaveDc: [0, 60],
 };
 const progressionFields = new Set([

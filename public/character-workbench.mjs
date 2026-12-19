@@ -538,7 +538,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
           toggle('deathSaves.stable', draft.deathSaves.stable, 'Stable at 0 HP') +
           toggle('deathSaves.dead', draft.deathSaves.dead, 'Dead')))
       + group('Combat overrides', grid([
-        ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
+        ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['swimSpeed', 'Swimming speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
         ['initiative', 'Initiative modifier', -40, 60], ['attacksPerAction', 'Attacks per action', 1, 12],
       ].map(([id, name, min, max]) => field(name, number(`overrides.${id}`, draft.overrides[id], min, max, id === 'proficiency' ? String(2+Math.floor((level()-1)/4))+' (auto)' : 'Automatic'))).join('')),
       'Leave a field blank to use the value from your class, abilities, and equipment.')

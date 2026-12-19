@@ -4,7 +4,7 @@ import { inspirationChoices, replaceInspiredDie, clearInspirationRoll } from './
 import { hasPendingRollReview } from './roll-reviews.mjs';
 import { hasBardicInspiration } from '../public/class-features.mjs';
 
-const ACTIONS = new Set(['attack', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
+const ACTIONS = new Set(['attack', 'jump', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
   'move', 'step', 'fly', 'moveCompanion', 'endTurn', 'standFromSeat', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'escapeWeb', 'applyHazard', 'resolveReady']);
 const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);

@@ -1,3 +1,4 @@
+import { swimmingAt } from './swimming.mjs';
 import { elevationAt, elevationLinkAt, surfaceAt } from './map-geometry.mjs';
 import { isAirborne } from './flight.mjs';
 import { gridWidth } from './creature-size.mjs';
@@ -63,21 +64,23 @@ function readPath(movement, endpoint) {
   if (!isTile(movement?.from) || !Array.isArray(movement.path) || !movement.path.length) return null;
   const origin = worldPoint(movement.from);
   const path = [];
+  const jump = movement.path.length === 1 && Number.isFinite(movement.jump?.arc)
+    && movement.jump.arc > 0 && movement.jump.arc <= 2 ? movement.jump : null;
   let previous = origin;
   for (const tile of movement.path) {
     if (!isTile(tile)) return null;
     const point = worldPoint(tile);
-    if (samePoint(point, previous) || Math.abs(point.x - previous.x) > 1 || Math.abs(point.z - previous.z) > 1) return null;
+    if (samePoint(point, previous) || !jump && (Math.abs(point.x - previous.x) > 1 || Math.abs(point.z - previous.z) > 1)) return null;
     if (point.altitude !== previous.altitude && (point.x !== previous.x || point.z !== previous.z
       || (point.altitude !== null && previous.altitude !== null && Math.abs(point.altitude - previous.altitude) > 1))) return null;
     path.push(point);
     previous = point;
   }
-  return samePoint(previous, endpoint) ? { origin, path } : null;
+  return samePoint(previous, endpoint) ? { origin, path, jump } : null;
 }
 
 // Returns true when a relocation changed the rendered position immediately.
-export function updatePose(pose, actor, now, map) {
+export function updatePose(pose, actor, now, map, reducedMotion = false) {
   const endpoint = worldPoint(actor);
   const previousEndpoint = pose.endpoint;
   pose.endpoint = endpoint;
@@ -89,7 +92,7 @@ export function updatePose(pose, actor, now, map) {
     return samePoint(endpoint, previousEndpoint) ? false : reposition(pose, endpoint);
   }
   const movement = id && readPath(actor.lastMove, endpoint);
-  if (!movement) return reposition(pose, endpoint);
+  if (!movement || reducedMotion && movement.jump) return reposition(pose, endpoint);
 
   let snapped = false;
   if (!samePoint(movement.origin, previousEndpoint)) {
@@ -110,6 +113,12 @@ export function updatePose(pose, actor, now, map) {
     : 4.7 + Math.min(1.2, Math.max(0, movement.path.length - 8) * 0.06);
   let from = movement.origin;
   for (const point of movement.path) {
+    if (movement.jump) {
+      const span = horizontalDistance(from, point);
+      pose.path.push({ ...point, speed: span / (.40 + Math.min(.5, span * .05)),
+        jump: { ...movement.jump, from, span, base: pointHeight(map, from), landing: pointHeight(map, point) } });
+      continue;
+    }
     if (point.altitude !== null || from.altitude !== null) {
       pose.path.push({ ...point, speed, flight: { from: pointHeight(map, from), to: pointHeight(map, point) } });
       from = point;
@@ -119,8 +128,9 @@ export function updatePose(pose, actor, now, map) {
     const b = { x: Math.floor(point.x), y: Math.floor(point.z) };
     const lower = elevationAt(map, a.x, a.y), upper = elevationAt(map, b.x, b.y);
     const rise = Math.abs(upper - lower);
+    const swim = swimmingAt(map, { ...b, size: actor.size });
     const ladder = map && rise && elevationLinkAt(map, a, b) === 'ladder';
-    pose.path.push({ ...point, speed: ladder ? 1 / (.35 + rise * .42) : speed,
+    pose.path.push({ ...point, speed: ladder ? 1 / (.35 + rise * .42) : swim ? speed * (actor.swimSpeed ? .85 : .58) : speed,
       ...(ladder ? { ladder: { from, lower, upper } } : {}) });
     from = point;
   }
@@ -194,10 +204,17 @@ export function displayedPose(map, pose, { actor, now = 0, reducedMotion = false
   const groundFloor = surfaceAt(map, pose.x, pose.z);
   const airborne = Number.isFinite(pose.altitude);
   if (!step?.ladder) {
-    const visual = { ...pose, x: pose.x + offset, z: pose.z + offset, groundFloor, airborne,
-      floor: pose.altitude ?? groundFloor, now: reducedMotion ? 0 : now };
+    const swim = !airborne && swimmingAt(map, { x: Math.floor(pose.x), y: Math.floor(pose.z), size: actor?.size });
+    const visual = { ...pose, x: pose.x + offset, z: pose.z + offset, groundFloor, airborne, swimming: swim,
+      floor: pose.altitude ?? groundFloor - (swim ? .32 : 0), now: reducedMotion ? 0 : now };
+    if (step?.jump && !reducedMotion) {
+      const { from, span, base, landing, arc, high } = step.jump;
+      const t = Math.min(1, horizontalDistance(pose, from) / span);
+      return { ...visual, jumping: Math.sin(Math.PI * t), swimming: false, gait: 0,
+        floor: base + (landing - base) * (high ? 1 - (1 - t) ** 3 : t) + 4 * arc * t * (1 - t) };
+    }
     if (airborne) return { ...visual, gait: 0 };
-    if (map.travel?.startedAt == null || actor?.kind !== 'player') return visual;
+    if (map.travel?.startedAt == null || (actor?.kind !== 'player' && !actor?.travellingCompanion)) return visual;
 
     // The road scrolls south. Animate the limbs while keeping the world position fixed.
     const walking = actor.hp > 0 && actor.travelWalking !== false && !reducedMotion;

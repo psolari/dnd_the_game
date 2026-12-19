@@ -1,3 +1,4 @@
+import { deepWaterAt } from '../public/swimming.mjs';
 import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
 import { gridWidth, spaceTiles } from '../public/creature-size.mjs';
 import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
@@ -140,10 +141,10 @@ export function acceptsProp(map, x, y, bridge = false) {
   return tile !== undefined && (!blockedTiles.has(tile) || (bridge && bridgeableTiles.has(tile)));
 }
 
-export function isWalkable(map, x, y) {
+export function isWalkable(map, x, y, { swim = false } = {}) {
   const at = (map.objects ?? []).filter(object => propCovers(object, x, y));
   const bridge = at.some(object => propType(object.type)?.bridge);
-  return acceptsProp(map, x, y, bridge) && !at.some(propBlocks);
+  return (acceptsProp(map, x, y, bridge) || swim && tileAt(map, x, y) === 'water') && !at.some(propBlocks);
 }
 
 function walkableSpace(map, point, walkable) {
@@ -157,8 +158,8 @@ function walkableSpace(map, point, walkable) {
   return true;
 }
 
-export function isWalkableSpace(map, point) {
-  return walkableSpace(map, point, (x, y) => isWalkable(map, x, y));
+export function isWalkableSpace(map, point, options) {
+  return walkableSpace(map, point, (x, y) => isWalkable(map, x, y, options));
 }
 
 export function movementCost(map, x, y) {
@@ -196,23 +197,24 @@ function traverseSpace(map, from, to, size, walkable, allowBlockedStart) {
     { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y }, walkable, allowBlockedStart));
 }
 
-export function canTraverse(map, from, to, { fromSeat = false, size = from.size } = {}) {
-  return traverseSpace(map, from, to, size, (x, y) => isWalkable(map, x, y), fromSeat);
+export function canTraverse(map, from, to, { fromSeat = false, size = from.size, swim = false } = {}) {
+  return traverseSpace(map, from, to, size, (x, y) => isWalkable(map, x, y, { swim }), fromSeat);
 }
 
-function cellStepMovement(map, from, to, difficult) {
+function cellStepMovement(map, from, to, difficult, swim, nativeSwim) {
   const rise = Math.abs(elevationAt(map, from.x, from.y) - elevationAt(map, to.x, to.y));
   const ladder = rise > 0 && elevationLinkAt(map, from, to) === 'ladder';
   const climbing = ladder ? rise * 10 : 0;
   const elevation = ladder ? 0 : Math.max(0, rise - 1) * 5;
   const terrain = difficult?.has(to.y * map.width + to.x) ? 10 : movementCost(map, to.x, to.y);
-  return { cost: terrain + climbing + elevation, difficult: terrain - 5, climbing, elevation };
+  const swimming = swim && !nativeSwim && deepWaterAt(map, to.x, to.y) ? 5 : 0;
+  return { cost: terrain + climbing + elevation + swimming, difficult: terrain - 5, climbing, elevation, swimming };
 }
 
-export function stepMovement(map, from, to, { prone = false, size = from.size, difficult } = {}) {
+export function stepMovement(map, from, to, { prone = false, size = from.size, difficult, swim = false, nativeSwim = false } = {}) {
   let most;
   for (const tile of spaceTiles({ ...from, size })) {
-    const step = cellStepMovement(map, tile, { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y }, difficult);
+    const step = cellStepMovement(map, tile, { x: tile.x + to.x - from.x, y: tile.y + to.y - from.y }, difficult, swim, nativeSwim);
     if (!most || step.cost > most.cost) most = step;
   }
   const crawling = prone ? 5 : 0;
@@ -270,13 +272,14 @@ export function reachableGround(map, from, budget, isOccupied, allowBlockedStart
   return groundSearch(map, from, null, isOccupied, allowBlockedStart, { ...options, budget });
 }
 
-function groundSearch(map, from, to, isOccupied, allowBlockedStart, { prone = false, difficult, budget, allowStep, extra = 0 }) {
+function groundSearch(map, from, to, isOccupied, allowBlockedStart, { prone = false, difficult, budget, allowStep, extra = 0, swim = false, nativeSwim = false, allowCost }) {
   const keyOf = (x, y) => y * map.width + x;
   const props = (map.objects ?? []).filter(object => propBlocks(object) || propType(object.type)?.bridge);
   const covers = filter => new Set(props.filter(filter).flatMap(propTiles).map(({ x, y }) => keyOf(x, y)));
   const blocked = covers(propBlocks);
   const bridges = covers(object => propType(object.type).bridge);
-  const walkable = (x, y) => acceptsProp(map, x, y, bridges.has(keyOf(x, y))) && !blocked.has(keyOf(x, y));
+  const walkable = (x, y) => !blocked.has(keyOf(x, y))
+    && (acceptsProp(map, x, y, bridges.has(keyOf(x, y))) || swim && tileAt(map, x, y) === 'water');
   const { size } = from;
   if (!allowBlockedStart && !walkableSpace(map, from, walkable)) return [];
   if (to && (!walkableSpace(map, { ...to, size }, walkable) || isOccupied(to.x, to.y))) return [];
@@ -291,7 +294,8 @@ function groundSearch(map, from, to, isOccupied, allowBlockedStart, { prone = fa
         if (isOccupied(x, y) || (gridWidth(from) > 1 && dx && dy && (isOccupied(x, current.y) || isOccupied(current.x, y)))) continue;
         if (!traverseSpace(map, current, next, size, walkable, allowBlockedStart && atStart)) continue;
         if (allowStep && !allowStep(current, next)) continue;
-        yield { point: next, cost: stepCost(map, current, next, { size, prone, difficult }) + extra };
+        const cost = stepCost(map, current, next, { size, prone, difficult, swim, nativeSwim }) + extra;
+        if (!allowCost || allowCost(next, current.cost + cost)) yield { point: next, cost };
       }
     },
   });

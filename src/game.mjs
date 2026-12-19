@@ -1,3 +1,6 @@
+import { elevationLinkAt } from '../public/map-geometry.mjs';
+import { jumpPlan } from './jumping.mjs';
+import { swimmingAt } from '../public/swimming.mjs';
 import { guardianCells, guardianTouches, isDamagingArea, planFireWall, wallHeatTiles, wallTouches } from './damaging-spell-areas.mjs';
 import { MAX_MOVEMENT_WAYPOINTS } from '../public/movement-planning.mjs';
 import { customRitualDuration, hasSelectedTargets, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
@@ -244,14 +247,14 @@ function creatureInSight(state, map, viewer, actor) {
   return actorVisible(state, map, viewer, actor, field);
 }
 
-function visibleCombat(combat, actors, viewerId, full) {
+function visibleCombat(combat, actors, viewerId, full, companionIds = [], map) {
   if (!combat) return null;
   const visibleIds = new Set(actors.map(({ id }) => id));
   const order = combat.order.filter(({ id }) => visibleIds.has(id));
   const activeId = visibleIds.has(combat.activeId) ? combat.activeId : null;
   const active = activeId ? actors.find(actor => actor.id === activeId) : null;
   return {
-    round: combat.round, activeId, order, ...(activeId ? { turnId: combat.turnId ?? null } : {}), movement: active?.hp > 0 ? remainingMovement(active, combat) : 0,
+    round: combat.round, activeId, order, ...(activeId ? { turnId: combat.turnId ?? null } : {}), movement: active?.hp > 0 ? movementAt(map, active, combat) : 0,
     ...(full && active && flightSpeed(active) ? { flightMovement: remainingMovement(active, combat, true) } : {}),
     action: activeId ? combat.action : false, bonus: activeId ? combat.bonus : false,
     initiativeRecovery: (combat.initiativeRecovery ?? []).filter(id => visibleIds.has(id)),
@@ -259,17 +262,17 @@ function visibleCombat(combat, actors, viewerId, full) {
     surgeUsed: Boolean(activeId && combat.surgeUsed), surgeAction: Boolean(activeId && combat.surgeAction),
     attacksRemaining: activeId ? combat.attacksRemaining : 0,
     ...(full ? { legendaryWindow: combat.legendaryWindow ?? null, legendaryTurnId: combat.turnId } : {}),
-    readyActions: readyView(combat,actors,viewerId,full,canReact),
-    reaction: visibleReaction(combat, actors, viewerId, full),
+    readyActions: readyView(combat, actors, viewerId, full, canReact, companionIds),
+    reaction: visibleReaction(combat, actors, viewerId, full, companionIds),
     shieldedIds: (combat.shields ?? []).filter(id => visibleIds.has(id)),
   };
 }
 
-function visibleReaction(combat, actors, viewerId, full) {
+function visibleReaction(combat, actors, viewerId, full, companionIds) {
   const reaction = combat.reaction;
   if (!reaction) return null;
   const responder = actors.find(actor => actor.id === reaction.responderId);
-  const canChoose = full || reaction.responderId === viewerId;
+  const canChoose = full || reaction.responderId === viewerId || companionIds.includes(reaction.responderId);
   if (!canChoose) return { canChoose: false, responderName: responder?.name };
   const targetId = reaction.kind === 'opportunity' ? combat.interruptedMove?.actorId : reaction.strike.actorId;
   return {
@@ -427,10 +430,11 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       ...(entry.playerPrivateRoll === true ? { playerPrivateRoll: true } : {}),
       ...(audioCue ? { audioCue } : {}), ...(readerId === viewerSessionId ? { reading, journalEntryId } : {}) }];
   });
-  const combat = visibleCombat(encounterAt(state, mapId), actors, viewerId, full);
+  const companionIds = viewerId ? actors.filter(actor => companionOf(viewer, actor, now)).map(actor => actor.id) : [];
+  const combat = visibleCombat(encounterAt(state, mapId), actors, viewerId, full, companionIds, active);
   const encounters = full ? Object.fromEntries(state.maps.flatMap(map => {
     const encounter = encounterAt(state, map.id);
-    return encounter ? [[map.id, visibleCombat(encounter, actors, viewerId, full)]] : [];
+    return encounter ? [[map.id, visibleCombat(encounter, actors, viewerId, full, [], map)]] : [];
   })) : undefined;
   return {
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
@@ -449,7 +453,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         id, name, mapId, color, playerName: playerAccountForCharacter(state, id)?.name,
       })),
     } : {}),
-    ...(!full && viewerId ? { companionIds: actors.filter(a => a.kind !== 'player' && !a.hidden && a.companionOwnerId === viewerId).map(a => a.id) } : {}),
+    ...(!full && viewerId ? { companionIds } : {}),
     gamePaused: state.gamePaused === true,
     tavernGames: tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
@@ -468,9 +472,19 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       if (!full && actor.stealth && actor.id === viewerId) actor = { ...actor, stealth: { dc: actor.stealth.dc } };
       if (full || actor.id === viewerId) actor = { ...actor, holdingGrapple: Boolean(heldCreature(state,actor)) };
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
-        ...actor, ...activeEmote, load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
+        ...actor, ...activeEmote, swimSpeed: rules.swimmingSpeed(actor), load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
         ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
-      } : { ...actor, ...activeEmote, creatureVisual, flySpeed: flightSpeed(actor) };
+      } : { ...actor, ...activeEmote, creatureVisual, travellingCompanion: actor.companionFollow === true, swimSpeed: rules.swimmingSpeed(actor), flySpeed: flightSpeed(actor) };
+      if (companionIds.includes(actor.id)) {
+        const { id, name, mapId, x, y, altitude, kind, color, hp, maxHp, ac, size, speed, senses,
+          attacks, attackId, abilities, conditions, skillBonuses, saveBonuses, proficiency, featureNames, attacksPerAction,
+          lastMove, seatedAt, lyingDown, weaponId, concentration, guardianSlow, companionFollow, companionExpiresAt } = actor;
+        const visibleMove = !lastMove?.concealed && (!restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])].every(positionKnown)));
+        return { id, name, mapId, x, y, altitude, kind, color, hp, maxHp, ac, size, speed, swimSpeed: rules.swimmingSpeed(actor), senses,
+          attacks, attackId, abilities, conditions, skillBonuses, saveBonuses, proficiency, featureNames, attacksPerAction,
+          ...(visibleMove ? { lastMove } : {}), seatedAt, lyingDown, weaponId, concentration, guardianSlow,
+          companionFollow, companionExpiresAt, isCompanion: true, travellingCompanion: companionFollow === true, creatureVisual, flySpeed: flightSpeed(actor), ...activeEmote };
+      }
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
         weaponId, armorId, shieldId, seatedAt, lyingDown, light, miniature, ancestryId, lineageId, altitude, size } = actor;
       const seenMove = !actor.stealth && !lastMove?.concealed && (!restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
@@ -481,6 +495,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         ...(rules.isRaging(actor) ? { raging: true } : {}),
         ...(actor.grapple && actors.some(other => other.id === actor.grapple.sourceId) ? { grapple: { sourceId: actor.grapple.sourceId } } : {}),
         ...(isAirborne(actor) ? { altitude } : {}),
+        ...(actor.companionOwnerId ? { isCompanion: true, travellingCompanion: actor.companionFollow === true } : {}),
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
         ...(seenMove ? { lastMove } : {}),
@@ -544,7 +559,7 @@ function transferCharacters(state, characters, map, arrival = map.spawn) {
   const arrivals = travellers.map(actor => {
     const spot = openSquare(state, map, actor, { origin: arrival, reserved });
     reserved.push({ ...spot, size: actor.size });
-    return { actor, spot };
+    return { actor, spot, previousMapId: actor.mapId };
   });
   for (const { actor, spot } of arrivals) {
     clearTargetLinks(findMap(state, actor.mapId), actor.id);
@@ -553,7 +568,46 @@ function transferCharacters(state, characters, map, arrival = map.spawn) {
     clearSeat(actor);
     delete actor.altitude;
   }
+  for (const { actor: owner, spot, previousMapId } of arrivals) {
+    if (owner.kind !== 'player') continue;
+    for (const creature of state.actors.filter(other => other.companionOwnerId === owner.id && other.companionFollow
+      && other.mapId === previousMapId && other.hp > 0 && !other.hidden && !travellers.includes(other)
+      && !(other.companionExpiresAt <= gameplayTime()))) {
+      const origin = findMap(state, creature.mapId);
+      if (origin.travel?.startedAt != null || encounterAt(state, origin.id)?.order.some(turn => turn.id === creature.id)) continue;
+      const nearby = nearestGroundSpace(state, map, creature, { origin: spot });
+      if (!nearby || Math.max(Math.abs(nearby.x - spot.x), Math.abs(nearby.y - spot.y)) > 3) continue;
+      clearTargetLinks(origin, creature.id);
+      Object.assign(creature, nearby, { mapId: map.id });
+      clearSeat(creature);
+      delete creature.altitude;
+      delete creature.lastMove;
+    }
+  }
   return true;
+}
+
+function companionOf(owner, creature, now = gameplayTime()) {
+  return owner?.kind === 'player' && creature?.kind !== 'player' && creature?.companionOwnerId === owner.id
+    && owner.mapId === creature.mapId && owner.hp > 0 && creature.hp > 0 && !creature.hidden
+    && !(creature.companionExpiresAt <= now);
+}
+
+function controlledCreature(state, session, actorId) {
+  if (session.role === 'player' && actorId && actorId !== session.characterId) {
+    const owner = controlled(state, session);
+    const creature = state.actors.find(actor => actor.id === actorId);
+    const map = findMap(state, owner.mapId);
+    const field = visionActive(state, map) ? visibleTo(state, map, owner) : null;
+    requireGame(companionOf(owner, creature) && actorVisible(state, map, owner, creature, field),
+      'You do not control this creature.', 403);
+    return creature;
+  }
+  return controlled(state, session, actorId);
+}
+
+function movementViewer(state, session, actor) {
+  return session.role === 'player' && actor.id !== session.characterId ? findActor(state, session.characterId) : actor;
 }
 
 function controlled(state, session, actorId) {
@@ -571,7 +625,9 @@ function targetFor(state, session, actor, id) {
   const target = findActor(state, id);
   const map = findMap(state, actor.mapId);
   const field = session.role !== 'dm' && visionActive(state, map) ? visibleTo(state, map, actor) : null;
-  requireGame(target.mapId === actor.mapId && (session.role === 'dm' || actorVisible(state, map, actor, target, field)),
+  const viewer = movementViewer(state, session, actor);
+  const ownerCanSee = viewer === actor || actorVisible(state, map, viewer, target, field ? visibleTo(state, map, viewer) : null);
+  requireGame(ownerCanSee && target.mapId === actor.mapId && (session.role === 'dm' || actorVisible(state, map, actor, target, field)),
     'That creature is unavailable.', 404);
   return target;
 }
@@ -736,7 +792,7 @@ export function previewSelectedSpell(state, session, data) {
 
 export function previewAttackCover(state, session, data) {
   requireGame(!session.previewActorId, 'Exit player preview before checking cover.', 409);
-  const actor = controlled(state, session, data.actorId);
+  const actor = controlledCreature(state, session, data.actorId);
   liveActor(actor);
   const target = targetFor(state, session, actor, data.targetId);
   requireGame(actor.id !== target.id, 'Choose another creature.');
@@ -1112,7 +1168,7 @@ function attackAdvantage(state, actor, target, requested, melee, effects = {}) {
 }
 
 function isAlly(actor, target) {
-  return (actor.kind === 'enemy') === (target.kind === 'enemy');
+  return (actor.kind === 'enemy' && !actor.companionOwnerId) === (target.kind === 'enemy' && !target.companionOwnerId);
 }
 
 function confirmAttack(session, actor, target, data) {
@@ -1170,11 +1226,11 @@ function heal(state, target, amount) {
   updateHp(state, target, target.hp + amount);
 }
 
-function currentSpeed(actor, combat, flying = isAirborne(actor)) {
+function currentSpeed(actor, combat, flying = isAirborne(actor), swimming = false) {
   const slowed = combat?.mastery?.slow.some(({ target }) => target === actor.id);
   if (actor.conditions?.some((condition) => ['grappled', 'restrained'].includes(condition))
     || (actor.kind === 'player' && rules.carryingLoad(actor).overloaded)) return 0;
-  const speed = Math.max(0, (flying ? flightSpeed(actor) : actor.speed) - (slowed ? 10 : 0));
+  const speed = Math.max(0, (flying ? flightSpeed(actor) : swimming ? rules.swimmingSpeed(actor) : actor.speed) - (slowed ? 10 : 0));
   return actor.guardianSlow ? Math.floor(speed / 2) : speed;
 }
 
@@ -1186,9 +1242,24 @@ function movementUsed(actor, combat) {
   return { spent, dashes };
 }
 
-function remainingMovement(actor, combat, flying = isAirborne(actor)) {
+function remainingMovement(actor, combat, flying = isAirborne(actor), swimming = false) {
   const { spent, dashes } = movementUsed(actor, combat);
-  return Math.max(0, currentSpeed(actor, combat, flying) * (1 + dashes) - spent);
+  return Math.max(0, currentSpeed(actor, combat, flying, swimming) * (1 + dashes) - spent);
+}
+
+function nativeSwimAt(map, actor, point = actor) {
+  return rules.swimmingSpeed(actor) > 0 && swimmingAt(map, { ...actor, ...point });
+}
+
+function movementAt(map, actor, combat, point = actor) {
+  const flying = isAirborne(actor) || isAirborne(point);
+  const swimming = !flying && nativeSwimAt(map, actor, point);
+  return combat ? remainingMovement(actor, combat, flying, swimming) : currentSpeed(actor, null, flying, swimming);
+}
+
+function groundTravelOptions(actor, difficult) {
+  return { size: actor.size, prone: actor.conditions?.includes('prone'), difficult, swim: true,
+    nativeSwim: rules.swimmingSpeed(actor) > 0 };
 }
 
 function groundMovementBlocked(state, map, actor, x, y) {
@@ -1199,7 +1270,7 @@ function groundStep(state, map, actor, from, to) {
   const blocked = (x, y) => groundMovementBlocked(state, map, actor, x, y);
   if (blocked(to.x, to.y)) return false;
   if (gridWidth(actor) > 1 && from.x !== to.x && from.y !== to.y && (blocked(to.x, from.y) || blocked(from.x, to.y))) return false;
-  return canTraverse(map, from, to, { fromSeat: Boolean(actor.seatedAt), size: actor.size });
+  return canTraverse(map, from, to, { fromSeat: Boolean(actor.seatedAt), size: actor.size, swim: true });
 }
 
 function flightOptions(state, map, actor) {
@@ -1207,12 +1278,12 @@ function flightOptions(state, map, actor) {
 }
 
 function routeMovement(map, actor, path, difficult) {
-  const result = { cost: 0, difficult: 0, climbing: 0, elevation: 0, crawling: 0 };
+  const result = { cost: 0, difficult: 0, climbing: 0, elevation: 0, crawling: 0, swimming: 0 };
   if (isAirborne(actor)) {
     const extra = 5 * path.filter(tile => difficultFlightTile(map, tile, actor.size, difficult)).length;
     return { ...result, cost: path.length * flightMovementCost() + extra, difficult: extra };
   }
-  const options = { size: actor.size, prone: actor.conditions?.includes('prone'), difficult };
+  const options = groundTravelOptions(actor, difficult);
   for (const [index, point] of path.entries()) {
     const step = stepMovement(map, path[index - 1] ?? actor, point, options);
     for (const key of Object.keys(result)) result[key] += step[key];
@@ -1221,13 +1292,20 @@ function routeMovement(map, actor, path, difficult) {
 }
 
 function planMove(state, map, actor, destination, {
-  directStep = false, remaining = Infinity, now = gameplayTime(), difficult = difficultSpellTiles(state, map, null, actor.altitude),
+  directStep = false, remaining = Infinity, now = gameplayTime(), combat = null, difficult = difficultSpellTiles(state, map, null, actor.altitude),
 } = {}) {
   const flying = isAirborne(actor);
-  const prone = actor.conditions?.includes('prone');
-  const path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
+  let path = directStep ? [{ ...destination, ...(flying ? { altitude: actor.altitude } : {}) }]
     : flying ? findFlightPath(map, actor, destination, { ...flightOptions(state, map, actor), difficult })
-      : findPath(map, actor, destination, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt), { prone, difficult });
+      : findPath(map, actor, destination, (x, y) => groundMovementBlocked(state, map, actor, x, y), Boolean(actor.seatedAt), groundTravelOptions(actor, difficult));
+  if (!directStep && !flying && combat && rules.swimmingSpeed(actor) > 0) {
+    const options = groundTravelOptions(actor, difficult);
+    const occupied = (x, y) => groundMovementBlocked(state, map, actor, x, y);
+    const legal = findPath(map, actor, destination, occupied, Boolean(actor.seatedAt), {
+      ...options, allowCost: (point, cost) => cost <= movementAt(map, actor, combat, point),
+    });
+    if (legal.length) path = legal;
+  }
   const planned = routeMovement(map, actor, path, difficult);
   if (!path.length || directStep || flying || planned.cost > remaining) return { path, ...planned };
   const drift = staggerStep(actor, path[0], actor.drunkUntil, now);
@@ -1239,22 +1317,24 @@ function planMove(state, map, actor, destination, {
   return { path, ...planned };
 }
 
-function knownMovement(state, map, actor) {
+function knownMovement(state, map, actor, viewer = actor) {
   const field = visionActive(state, map) ? visibleTo(state, map, actor) : null;
+  const ownerField = field && viewer !== actor ? visibleTo(state, map, viewer) : null;
   const known = field ? projectVision(state, map, actor, field) : { ...map };
-  const seen = (x, y) => !field || field.at(x, y) >= SIGHT.darkvision;
+  const seen = (x, y) => (!field || field.at(x, y) >= SIGHT.darkvision) && (!ownerField || ownerField.at(x, y) >= SIGHT.darkvision);
   if (field) known.tiles = map.tiles.map((row, y) => row.map((tile, x) => seen(x, y) ? tile : 'void'));
-  known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)));
+  known.objects = (map.objects ?? []).filter(object => !object.hidden && (!field || field.canSee(object)) && (!ownerField || ownerField.canSee(object)));
   const stealth = stealthScene(state, map);
   return {
     map: known,
-    state: { actors: state.actors.filter(other => other.mapId === map.id && actorVisible(state, map, actor, other, field, stealth)) },
+    state: { actors: state.actors.filter(other => other.mapId === map.id && actorVisible(state, map, actor, other, field, stealth)
+      && (viewer === actor || actorVisible(state, map, viewer, other, ownerField, stealth))) },
     difficult: difficultSpellTiles(state, map, field && (point => field.canSee(point)), actor.altitude),
     canSee: point => spaceTiles({ ...point, size: actor.size }).every(({ x, y }) => seen(x, y)),
   };
 }
 
-function movementTraversal(state, map, actor, difficult) {
+function movementTraversal(state, map, actor, difficult, allowCost) {
   const flying = isAirborne(actor);
   if (flying) {
     const air = flightOptions(state, map, actor);
@@ -1283,9 +1363,10 @@ function movementTraversal(state, map, actor, difficult) {
       && !(gridWidth(actor) > 1 && from.x !== to.x && from.y !== to.y && (overlaps(to.x, from.y) || overlaps(from.x, to.y)))
       && groundStep(companionScene, map, companion, companion, next);
   } : undefined;
-  const options = { difficult, prone: actor.conditions?.includes('prone'), allowStep: pairAllows, extra };
+  const options = { ...groundTravelOptions(actor, difficult), allowStep: pairAllows, extra, allowCost };
   return {
-    path: (from, to) => findPath(map, from, to, occupied, Boolean(from.seatedAt), options),
+    path: (from, to, checkCost) => findPath(map, from, to, occupied, Boolean(from.seatedAt),
+      checkCost ? { ...options, allowCost: checkCost } : options),
     reachable: budget => reachableGround(map, actor, budget, occupied, Boolean(actor.seatedAt), options),
     allows: (from, to) => groundStep(others, map, { ...actor, seatedAt: from.seatedAt }, from, to)
       && (!pairAllows || pairAllows(from, to)),
@@ -1293,7 +1374,7 @@ function movementTraversal(state, map, actor, difficult) {
   };
 }
 
-function orderedMovement(geometry, actor, points) {
+function orderedMovement(geometry, actor, points, combat = null) {
   const { map, state, difficult, canSee } = geometry;
   const traversal = movementTraversal(state, map, actor, difficult);
   const path = [];
@@ -1302,7 +1383,9 @@ function orderedMovement(geometry, actor, points) {
   let cumulative = 0;
   for (const point of points) {
     if (!canSee(point)) return { status: 'unseen', path, segments, invalidSegment: segments.length + 1 };
-    const leg = traversal.path(from, point);
+    const preferred = !isAirborne(actor) && rules.swimmingSpeed(actor) > 0
+      ? traversal.path(from, point, (at, cost) => cumulative + cost <= movementAt(map, actor, combat, at)) : [];
+    const leg = preferred.length ? preferred : traversal.path(from, point);
     if (!leg.length) return { status: 'blocked', path, segments, invalidSegment: segments.length + 1 };
     const cost = routeMovement(map, from, leg, difficult).cost + leg.length * traversal.extra;
     cumulative += cost;
@@ -1320,41 +1403,63 @@ function readWaypoints(map, points) {
   return points.map(point => coordinates(map, point?.x, point?.y));
 }
 
-function movementPreviewBudget(actor, combat) {
+function movementPreviewBudget(actor, combat, map) {
   const ownTurn = combat.activeId === actor.id;
-  const speed = currentSpeed(actor, ownTurn ? combat : null);
+  const active = ownTurn ? combat : null;
+  const speed = currentSpeed(actor, active, isAirborne(actor), nativeSwimAt(map, actor));
   const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || speed === 0;
-  return { ownTurn, immobile, remaining: immobile ? 0 : ownTurn ? remainingMovement(actor, combat) : speed };
+  return { ownTurn, immobile, remaining: immobile ? 0 : movementAt(map, actor, active) };
+}
+
+function routeBudget(map, actor, combat, path, difficult, extra = 0) {
+  let cost = 0, previous = actor;
+  const options = groundTravelOptions(actor, difficult);
+  for (const point of path) {
+    cost += (isAirborne(actor) ? flightMovementCost(difficultFlightTile(map, point, actor.size, difficult))
+      : stepCost(map, previous, point, options)) + extra;
+    if (cost > movementAt(map, actor, combat, point)) return false;
+    previous = point;
+  }
+  return true;
 }
 
 function previewPlannedMovement(state, session, map, combat, actor, data) {
   requireGame(combat.order.some(turn => turn.id === actor.id), 'Join the encounter to plan movement.', 409);
   const points = readWaypoints(map, data.waypoints ?? []);
   if (data.x !== undefined || data.y !== undefined) points.push(coordinates(map, data.x, data.y));
-  const { ownTurn, immobile, remaining } = movementPreviewBudget(actor, combat);
+  const { ownTurn, immobile, remaining } = movementPreviewBudget(actor, combat, map);
   const geometry = movementGeometry(state, session, map, actor);
-  const result = orderedMovement(geometry, actor, points);
-  return { ...result, revision: state.revision, turnId: ownTurn ? combat.turnId ?? null : null, ownTurn, remaining, immobile,
+  const result = orderedMovement(geometry, actor, points, ownTurn ? combat : null);
+  const budgetCombat = ownTurn ? combat : null;
+  const rate = result.path?.length ? movementAt(geometry.map, actor, budgetCombat, result.path.at(-1)) : remaining;
+  const fitsBudget = !immobile && routeBudget(geometry.map, actor, budgetCombat, result.path ?? [], geometry.difficult,
+    heldCreature(geometry.state, actor) ? dragExtra(actor, heldCreature(geometry.state, actor)) : 0);
+  return { ...result, revision: state.revision, turnId: ownTurn ? combat.turnId ?? null : null, ownTurn, remaining: rate, fitsBudget, immobile,
     paused: Boolean(combat.reaction), flying: isAirborne(actor), staggering: !isAirborne(actor) && actor.drunkUntil > Date.now() };
 }
 
 function movementGeometry(state, session, map, actor) {
-  return session.role === 'player' ? knownMovement(state, map, actor)
+  return session.role === 'player' ? knownMovement(state, map, actor, movementViewer(state, session, actor))
     : { state, map, difficult: difficultSpellTiles(state, map, null, actor.altitude), canSee: () => true };
 }
 
 export function previewMovementRange(state, session, data) {
   requireGame(pauseAllows(session, state.gamePaused === true, 'previewMovement'), 'Gameplay is paused.', 409);
   requireGame(!session.previewActorId, 'Exit player preview to check movement range.', 409);
-  const actor = controlled(state, session, data.actorId);
+  const actor = controlledCreature(state, session, data.actorId);
   const map = findMap(state, actor.mapId);
   const combat = encounterAt(state, map.id);
   requireGame(combat?.order.some(turn => turn.id === actor.id) && map.travel?.startedAt == null, 'Join the encounter to check movement range.', 409);
   const geometry = movementGeometry(state, session, map, actor);
-  const { ownTurn, remaining } = movementPreviewBudget(actor, combat);
-  const tiles = remaining > 0
-    ? movementTraversal(geometry.state, geometry.map, actor, geometry.difficult).reachable(remaining).filter(geometry.canSee)
-    : [];
+  const { ownTurn, remaining } = movementPreviewBudget(actor, combat, map);
+  const budgetCombat = ownTurn ? combat : null;
+  const swimBudget = !isAirborne(actor) && rules.swimmingSpeed(actor) > 0 && actor.hp > 0 && !incapacitated(actor)
+    ? budgetCombat ? remainingMovement(actor, budgetCombat, false, true) : currentSpeed(actor, null, false, true) : 0;
+  const walkBudget = !isAirborne(actor) && actor.hp > 0 && !incapacitated(actor)
+    ? budgetCombat ? remainingMovement(actor, budgetCombat, false) : currentSpeed(actor, null, false) : remaining;
+  const budget = Math.max(walkBudget, swimBudget);
+  const tiles = budget > 0 ? movementTraversal(geometry.state, geometry.map, actor, geometry.difficult,
+    (point, cost) => cost <= movementAt(geometry.map, actor, budgetCombat, point)).reachable(budget).filter(geometry.canSee) : [];
   return { revision: state.revision, ownTurn, remaining, tiles, flying: isAirborne(actor) };
 }
 
@@ -1364,14 +1469,16 @@ function commitPlannedMovement(state, session, actor, map, combat, data) {
     'The turn or map changed. Review the movement plan again.', 409);
   const points = readWaypoints(map, data.waypoints);
   requireGame(points.length > 0, 'Choose a waypoint.');
-  const known = orderedMovement(movementGeometry(state, session, map, actor), actor, points);
-  const remaining = remainingMovement(actor, combat);
-  requireGame(known.status === 'ready' && known.cost <= remaining, 'Choose a reachable route within your remaining movement.', 409);
+  const geometry = movementGeometry(state, session, map, actor);
+  const known = orderedMovement(geometry, actor, points, combat);
+  const extra = heldCreature(state, actor) ? dragExtra(actor, heldCreature(state, actor)) : 0;
+  requireGame(known.status === 'ready' && routeBudget(geometry.map, actor, combat, known.path, geometry.difficult, extra),
+    'Choose a reachable route within your remaining movement.', 409);
 
   const difficult = difficultSpellTiles(state, map, null, actor.altitude);
   const actual = movementTraversal(state, map, actor, difficult);
   const valid = path => path.every((point, index) => actual.allows(path[index - 1] ?? actor, point))
-    && routeMovement(map, actor, path, difficult).cost + path.length * actual.extra <= remaining;
+    && routeBudget(map, actor, combat, path, difficult, actual.extra);
   requireGame(valid(known.path), 'That route is unavailable. Choose another path.', 409);
 
   let path = known.path;
@@ -1388,15 +1495,15 @@ function commitPlannedMovement(state, session, actor, map, combat, data) {
 export function previewMovement(state, session, data, { now = Date.now() } = {}) {
   requireGame(pauseAllows(session,state.gamePaused===true,'previewMovement'),'Gameplay is paused.',409);
   requireGame(!session.previewActorId, 'Exit player preview to plan movement.', 409);
-  const actor = controlled(state, session, data.actorId);
+  const actor = controlledCreature(state, session, data.actorId);
   const map = findMap(state, actor.mapId);
   const combat = encounterAt(state, map.id);
   requireGame(combat && !map.travel?.startedAt, 'Movement previews are available during combat.', 409);
   if (data.plan === true) return previewPlannedMovement(state, session, map, combat, actor, data);
   const destination = coordinates(map, data.x, data.y);
   const ownTurn = combat.activeId === actor.id;
-  const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || currentSpeed(actor, ownTurn ? combat : null) === 0;
-  const remaining = ownTurn ? immobile ? 0 : remainingMovement(actor, combat) : null;
+  const immobile = actor.hp <= 0 || Boolean(incapacitated(actor)) || currentSpeed(actor, ownTurn ? combat : null, isAirborne(actor), nativeSwimAt(map, actor)) === 0;
+  const remaining = ownTurn ? immobile ? 0 : movementAt(map, actor, combat, destination) : null;
   const budget = remaining ?? Infinity;
   const common = {
     revision: state.revision, remaining, paused: Boolean(combat.reaction), immobile,
@@ -1405,18 +1512,20 @@ export function previewMovement(state, session, data, { now = Date.now() } = {})
   if (actor.x === destination.x && actor.y === destination.y) return { ...common, status: 'here', cost: 0, path: [] };
 
   if (session.role === 'player') {
-    const known = knownMovement(state, map, actor);
+    const known = knownMovement(state, map, actor, movementViewer(state, session, actor));
     if (!known.canSee(destination)) return { ...common, status: 'unseen' };
-    const perceived = planMove(known.state, known.map, actor, destination, { remaining: budget, now, difficult: known.difficult });
+    const perceived = planMove(known.state, known.map, actor, destination, { remaining: budget, now, combat: ownTurn ? combat : null, difficult: known.difficult });
     if (!perceived.path.length) return { ...common, status: 'blocked' };
-    const actual = planMove(state, map, actor, destination, { remaining: budget, now });
+    const actual = planMove(state, map, actor, destination, { remaining: budget, now, combat: ownTurn ? combat : null });
     // A difference can involve hidden actors or tiles. Keep the undisclosed route off the client.
     if (JSON.stringify(perceived) !== JSON.stringify(actual)) return { ...common, status: 'uncertain' };
-    return { ...common, status: 'ready', ...actual };
+    return { ...common, status: 'ready', ...actual,
+      ...(ownTurn ? { fitsBudget: routeBudget(known.map, actor, combat, perceived.path, known.difficult) } : {}) };
   }
 
-  const plan = planMove(state, map, actor, destination, { remaining: budget, now });
-  return plan.path.length ? { ...common, status: 'ready', ...plan } : { ...common, status: 'blocked' };
+  const plan = planMove(state, map, actor, destination, { remaining: budget, now, combat: ownTurn ? combat : null });
+  return plan.path.length ? { ...common, status: 'ready', ...plan,
+    ...(ownTurn ? { fitsBudget: routeBudget(map, actor, combat, plan.path, difficultSpellTiles(state, map, null, actor.altitude)) } : {}) } : { ...common, status: 'blocked' };
 }
 
 function groundSpellCells(map, tiles) {
@@ -2455,12 +2564,68 @@ function opportunityRequests(state, combat, map, mover, destination) {
   });
 }
 
+function recentRunUp(actor) {
+  const move = actor.lastMove;
+  return move?.walkingAt != null && gameplayTime() - move.walkingAt <= 5000 ? move.walkingFeet ?? 0 : 0;
+}
+
+function jumpContext(state, session, actor, map, combat, data) {
+  const to = coordinates(map, data.x, data.y);
+  requireGame(!isAirborne(actor) && !actor.conditions?.includes('prone') && !heldCreature(state, actor)
+    && currentSpeed(actor, combat, false) > 0, 'Stand on solid ground and release any grapple before jumping.', 409);
+  requireGame(data.kind === undefined || ['long', 'high'].includes(data.kind), 'Choose a long or high jump.');
+  requireGame(data.override !== true || session.role === 'dm', 'Only the DM can override jump distances.', 403);
+  const walking = combat ? combat.jumpRunUp ?? 0 : recentRunUp(actor);
+  const options = { running: walking >= 10, high: data.kind === 'high', override: data.override === true };
+  if (session.role === 'player') {
+    const known = knownMovement(state, map, actor, movementViewer(state, session, actor));
+    requireGame(known.canSee(to), 'Choose a landing you can see.', 409);
+    const visible = jumpPlan(known.map, actor, to, options);
+    requireGame(!visible.reason, visible.reason, 409);
+  }
+  return { to, options };
+}
+
+function finishJump(state, combat, map, actor, to, options) {
+  const jump = jumpPlan(map, actor, to, options);
+  if (jump.reason || !groundSpaceOpen(state, map, { ...to, size: actor.size })
+    || combat && jump.feet > remainingMovement(actor, combat, false)) return false;
+  if (combat) combat.jumpRunUp = 0;
+  if (actor.lastMove) delete actor.lastMove.walkingFeet;
+  if (jump.obstacle) {
+    const check = rules.abilityCheck(actor, { ability: 'str', skill: 'athletics', dc: 10 });
+    const passed = check.total >= 10;
+    const row = tell(state, `${actor.name} ${passed ? 'clears' : 'fails to clear'} the obstacle.`, 'combat', null,
+      diceEvent('Jump · Athletics', check, { summary: passed ? 'Cleared' : 'Stopped', outcome: passed ? 'success' : 'failure' }));
+    row.sightActors = [actor.id];
+    if (!passed) {
+      if (combat) {
+        const { spent, dashes } = movementUsed(actor, combat);
+        combat.movementSpent = spent + jump.feet;
+        combat.movementDashes = dashes;
+        combat.movement = remainingMovement(actor, combat, false);
+      }
+      return true;
+    }
+  }
+  const moved = walkPath(state, combat, map, actor, [to], { skipFirstOpportunity: true, jump: { ...jump, high: options.high } });
+  if (moved && jump.difficultLanding && actor.hp > 0) {
+    const check = rules.abilityCheck(actor, { ability: 'dex', skill: 'acrobatics', dc: 10 });
+    const passed = check.total >= 10;
+    if (!passed) actor.conditions = [...new Set([...(actor.conditions ?? []), 'prone'])];
+    const row = tell(state, `${actor.name} ${passed ? 'lands on their feet' : 'lands prone'}.`, 'combat', null,
+      diceEvent('Landing · Acrobatics', check, { summary: passed ? 'Steady landing' : 'Prone', outcome: passed ? 'success' : 'failure' }));
+    row.sightActors = [actor.id];
+  }
+  return moved;
+}
+
 function continueInterruptedMove(state, combat, map) {
   const move = combat.interruptedMove;
   if (!move) return;
   const actor = findActor(state, move.actorId);
   const flying = isAirborne(actor) || isAirborne(move.path[0]);
-  if (actor.hp > 0 && !incapacitated(actor) && currentSpeed(actor, combat, flying) > 0) {
+  if (actor.hp > 0 && !incapacitated(actor) && currentSpeed(actor, combat, flying, nativeSwimAt(map, actor)) > 0) {
     while (move.requests.length) {
       const request = move.requests.shift();
       if (!canReact(combat, findActor(state, request.responderId))) continue;
@@ -2468,13 +2633,14 @@ function continueInterruptedMove(state, combat, map) {
       return;
     }
     delete combat.interruptedMove;
-    walkPath(state, combat, map, actor, move.path, { skipFirstOpportunity: true });
+    if (move.jump) finishJump(state, combat, map, actor, move.path[0], move.jump);
+    else walkPath(state, combat, map, actor, move.path, { skipFirstOpportunity: true });
   } else {
     delete combat.interruptedMove;
   }
 }
 
-function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false } = {}) {
+function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump } = {}) {
   const from = actorPosition(actor);
   const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
@@ -2484,9 +2650,10 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
   const walked = [];
   let dragTrack;
   let blockedDrag;
+  let walkingFeet = combat ? 0 : recentRunUp(actor);
   for (const [index, point] of path.entries()) {
     const previousPoint = actorPosition(actor);
-    if (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point)) break;
+    if (!jump && (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point))) break;
     const dragged = !forced ? heldCreature(state, actor) : null;
     const dragTo = dragged && dragPoint(map, actor, dragged, point);
     // Validate the pair before charging movement. Exclude the moving source from
@@ -2497,9 +2664,9 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     }
     if (combat) {
       const flightDifficult = point.altitude === actor.altitude ? difficult : difficultSpellTiles(state, map, null, point.altitude);
-      const cost = (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
-        { size: actor.size, prone: actor.conditions?.includes('prone'), difficult }));
-      if (cost > remainingMovement(actor, combat, flying)) break;
+      const cost = jump?.feet ?? (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
+        groundTravelOptions(actor, difficult)));
+      if (cost > movementAt(map, actor, combat, point)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
       if (requests.length) {
         combat.interruptedMove = { actorId: actor.id, path: path.slice(index), requests };
@@ -2514,6 +2681,11 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     Object.assign(actor, point);
     if (point.altitude === null) delete actor.altitude;
     walked.push(point);
+    const walking = !jump && !forced && !flying && !actor.conditions?.includes('prone')
+      && !swimmingAt(map, { ...actor, ...previousPoint }) && !swimmingAt(map, actor)
+      && elevationLinkAt(map, previousPoint, point) !== 'ladder';
+    walkingFeet = walking ? walkingFeet + 5 : 0;
+    if (combat) combat.jumpRunUp = walking ? (combat.jumpRunUp ?? 0) + 5 : 0;
     if (dragged) {
       const previous = actorPosition(dragged);
       clearSeat(dragged);
@@ -2539,10 +2711,13 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     customZoneSaves(state, map, actor, { from: previousPoint, checked });
     damagingSpellAreas(state, map, { actor, from: { ...previousPoint, altitude: previousPoint.altitude }, checked });
     if (actor.guardianSlow && !spellAreasFor(state, map).some(area => area.guardians)) delete actor.guardianSlow;
-    if (combat) combat.movement = remainingMovement(actor, combat);
-    if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat) === 0))) break;
+    if (combat) combat.movement = movementAt(map, actor, combat);
+    if (actor.deathSaves?.dead || (!forced && (actor.hp === 0 || incapacitated(actor) || currentSpeed(actor, combat, isAirborne(actor), nativeSwimAt(map, actor)) === 0))) break;
   }
-  if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked, ...(concealed ? { concealed } : {}) };
+  if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked,
+    ...(jump ? { jump: { arc: jump.arc, high: jump.high } } : {}),
+    ...(walkingFeet && !combat ? { walkingAt: gameplayTime(), walkingFeet } : {}),
+    ...(concealed ? { concealed } : {}) };
   if (blockedDrag && walked.length) {
     tell(state, `${actor.name} cannot drag ${blockedDrag.name} farther.`, 'combat',
       actor.hidden || blockedDrag.hidden ? '__dm_only__' : null, undefined,
@@ -2571,11 +2746,12 @@ function startTurn(state, combat, index, round) {
   combat.activeId = actor.id;
   combat.round = round;
   combat.movementSpent = 0;
+  combat.jumpRunUp = 0;
   combat.movementDashes = 0;
   burningWebDamage(state, findMap(state, actor.mapId), actor);
   webSave(state, findMap(state, actor.mapId), actor);
   customZoneSaves(state, findMap(state, actor.mapId), actor);
-  combat.movement = actor.hp > 0 ? currentSpeed(actor, combat) : 0;
+  combat.movement = actor.hp > 0 ? movementAt(findMap(state, actor.mapId), actor, combat) : 0;
   combat.action = actor.hp > 0;
   combat.bonus = actor.hp > 0;
   combat.attacksRemaining = 0;
@@ -2686,6 +2862,57 @@ function removeFromEncounter(state, mapId, id) {
   else if (index >= 0 && index < combat.index) combat.index -= 1;
 }
 
+function removeSummon(state, creature) {
+  const map = findMap(state, creature.mapId);
+  removeFromEncounter(state, map.id, creature.id);
+  endConcentration(state, creature);
+  clearTargetLinks(map, creature.id);
+  state.actors = state.actors.filter(actor => actor !== creature);
+  const entry = tell(state, `${creature.name} vanishes.`, 'magic');
+  entry.mapId = map.id;
+  if (creature.hidden) entry.dmOnly = true;
+  else if (visionActive(state, map)) {
+    entry.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id
+      && actorVisible(state, map, viewer, creature, visibleTo(state, map, viewer))).map(viewer => viewer.id);
+  }
+}
+
+export function expireCompanions(state, now = Date.now()) {
+  if (state.gameplayRollReview) return false;
+  const expired = state.actors.filter(actor => actor.kind !== 'player' && actor.companionExpiresAt <= now
+    && !encounterAt(state, actor.mapId)?.reaction);
+  for (const creature of expired) removeSummon(state, creature);
+  if (expired.length) {
+    cleanGrapples(state, { distance, incapacitated });
+    cleanSpellAreas(state);
+    cleanEffects(state, encounterAt);
+    refreshExploration(state);
+  }
+  return expired.length > 0;
+}
+
+function followCompanions(state, owner) {
+  const map = findMap(state, owner.mapId);
+  if (owner.hp <= 0 || encounterAt(state, map.id) || map.travel?.startedAt != null || isAirborne(owner)) return;
+  const field = visionActive(state, map) ? visibleTo(state, map, owner) : null;
+  for (const creature of state.actors) {
+    if (!companionOf(owner, creature) || !creature.companionFollow || creature.seatedAt || isAirborne(creature)
+      || creature.stealth || creature.grapple || heldCreature(state, creature) || incapacitated(creature)
+      || currentSpeed(creature, null) === 0 || distance(map, creature, owner) <= 10
+      || !actorVisible(state, map, owner, creature, field)) continue;
+    const known = knownMovement(state, map, creature, owner);
+    const budget = Math.min(currentSpeed(creature, null), Math.max(5, distance(map, creature, owner) - 5));
+    const candidates = movementTraversal(known.state, known.map, creature, known.difficult).reachable(budget)
+      .filter(point => point.cost > 0 && known.canSee(point) && distance(map, { ...creature, ...point }, owner) > 0);
+    const goal = candidates.sort((a, b) => distance(map, { ...creature, ...a }, owner) - distance(map, { ...creature, ...b }, owner)
+      || a.cost - b.cost)[0];
+    if (goal && distance(map, { ...creature, ...goal }, owner) < distance(map, creature, owner)) {
+      const path = movementTraversal(known.state, known.map, creature, known.difficult).path(creature, goal);
+      walkPath(state, null, map, creature, path);
+    }
+  }
+}
+
 function takeCharacterOutOfPlay(state, actor) {
   delete actor.rage;
   requireGame(actor.kind === 'player', 'Choose a player character.');
@@ -2787,7 +3014,7 @@ const sharedActions = {
   },
 
   escapeWeb(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
     const area = spellAreasFor(state, map).find(area => area.id === data.areaId && area.spellId === 'web');
@@ -2932,7 +3159,7 @@ const sharedActions = {
   },
 
   playEmote(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     const emote = emoteById(data.emoteId);
     requireGame(emote, 'Choose an emote from the wheel.');
     requireGame(canEmote(actor), 'This character cannot emote right now.', 409);
@@ -3051,6 +3278,26 @@ const sharedActions = {
     else (actor.slots ??= {})[level] = next;
   },
 
+  setCompanionFollow(state, session, data) {
+    const creature = controlledCreature(state, session, data.actorId);
+    requireGame(creature.companionOwnerId && typeof data.follow === 'boolean', 'Choose a companion and a follow setting.', 409);
+    creature.companionFollow = data.follow;
+  },
+
+  dismissCompanion(state, session, data) {
+    const creature = controlledCreature(state, session, data.actorId);
+    requireGame(creature.companionOwnerId, 'Choose an assigned companion.', 409);
+    const combat = encounterAt(state, creature.mapId);
+    requireGame(!combat?.reaction, 'Resolve the pending reaction first.', 409);
+    if (creature.companionExpiresAt) {
+      requireGame(session.role === 'dm' || !combat || combat.activeId === creature.id, 'Dismiss a summon on its turn.', 409);
+      removeSummon(state, creature);
+    } else {
+      delete creature.companionOwnerId;
+      delete creature.companionFollow;
+    }
+  },
+
   moveCompanion(state, session, data) {
     requireGame(session.role === 'player', 'Use normal creature controls as DM.', 403);
     const owner = controlled(state, session, session.characterId);
@@ -3099,7 +3346,7 @@ const sharedActions = {
   },
 
   move(state, session, data, directStep = false) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
     const destination = data.waypoints === undefined ? coordinates(map, data.x, data.y) : null;
@@ -3107,21 +3354,65 @@ const sharedActions = {
     const combat = turnFor(state, actor);
     const flying = isAirborne(actor);
     const overloaded = actor.kind === 'player' && rules.carryingLoad(actor).overloaded;
-    requireGame(!overloaded && currentSpeed(actor, combat) > 0,
+    const canMove = currentSpeed(actor, combat, flying, nativeSwimAt(map, actor)) > 0;
+    requireGame(!overloaded && canMove,
       overloaded ? `${actor.name} is carrying more than their capacity.` : `${actor.name} cannot move under their current conditions.`, 409);
     if (!destination) return commitPlannedMovement(state, session, actor, map, combat, data);
-    const remaining = combat ? remainingMovement(actor, combat) : Infinity;
-    const plan = planMove(state, map, actor, destination, { directStep, remaining });
+    const remaining = combat ? movementAt(map, actor, combat, destination) : Infinity;
+    const plan = planMove(state, map, actor, destination, { directStep, remaining, combat });
     const path = plan.path;
+    if (session.role === 'player' && actor.id !== session.characterId) {
+      const known = knownMovement(state, map, actor, movementViewer(state, session, actor));
+      requireGame(path.every(known.canSee), 'Choose a route you can see.', 409);
+    }
     const dragged = heldCreature(state, actor);
     const cost = plan.cost + (dragged ? path.length * dragExtra(actor, dragged) : 0);
     requireGame(path.length, 'There is no open path to that square.', 409);
-    requireGame(cost <= remaining, `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
+    requireGame(!combat || routeBudget(map, actor, combat, path, difficultSpellTiles(state, map, null, actor.altitude),
+      dragged ? dragExtra(actor, dragged) : 0), `That path uses ${cost} ft, and ${remaining} ft remains this turn.`, 409);
     return walkPath(state, combat, map, actor, path, { reportBlockedDrag: true });
   },
 
+  jump(state, session, data) {
+    const actor = controlledCreature(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const combat = turnFor(state, actor);
+    const { to, options } = jumpContext(state, session, actor, map, combat, data);
+    const plan = jumpPlan(map, actor, to, options);
+    const hidden = session.role === 'player';
+    requireGame(!plan.reason && groundSpaceOpen(state, map, { ...to, size: actor.size }),
+      hidden ? 'That landing or jump path is blocked.' : plan.reason ?? 'The landing is occupied or unstable.', 409);
+    requireGame(!combat || plan.feet <= remainingMovement(actor, combat, false), 'You do not have enough movement left to jump.', 409);
+    const requests = combat ? opportunityRequests(state, combat, map, actor, to) : [];
+    if (requests.length) {
+      combat.interruptedMove = { actorId: actor.id, path: [to], requests, jump: options };
+      continueInterruptedMove(state, combat, map);
+      return;
+    }
+    return finishJump(state, combat, map, actor, to, options);
+  },
+
+  fly(state, session, data) {
+    const actor = controlledCreature(state, session, data.actorId);
+    liveActor(actor);
+    requireGame(actor.kind !== 'player' && flightSpeed(actor) > 0, 'Choose a creature with a Fly Speed.', 409);
+    const dz = data.dz;
+    requireGame(dz === 1 || dz === -1, 'Choose to ascend or descend 5 ft.');
+    requireGame(dz < 0 || !actor.conditions?.includes('prone'), 'Stand up before taking flight.', 409);
+    const combat = turnFor(state, actor);
+    requireGame(currentSpeed(actor, combat, true) >= flightMovementCost(), 'This creature cannot fly under its current conditions.', 409);
+    const map = findMap(state, actor.mapId);
+    requireGame(!heldCreature(state,actor), 'Release the grapple before changing altitude.',409);
+    const to = flightDestination(map, actor, dz);
+    requireGame(to && canFlyStep(map, actor, to, flightOptions(state, map, actor)), 'There is no room to fly or land there.', 409);
+    const difficult = difficultSpellTiles(state, map, null, to.altitude);
+    requireGame(!combat || remainingMovement(actor, combat, true) >= flightMovementCost(difficultFlightTile(map, to, actor.size, difficult)),
+      'You do not have enough movement to change altitude.', 409);
+    return walkPath(state, combat, map, actor, [to]);
+  },
   step(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     const dx = integer(data.dx, -1, 1, 'Horizontal step');
     const dy = integer(data.dy, -1, 1, 'Vertical step');
     const map = findMap(state, actor.mapId);
@@ -3139,7 +3430,7 @@ const sharedActions = {
   },
 
   unarmedControl(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     const target = targetFor(state, session, actor, data.targetId);
     const map = findMap(state, actor.mapId);
@@ -3202,7 +3493,7 @@ const sharedActions = {
   },
 
   escapeGrapple(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     requireGame(actor.grapple && actor.conditions?.includes('grappled'), 'There is no tracked grapple to escape.', 409);
     requireGame(['athletics','acrobatics'].includes(data.skill), 'Choose Athletics or Acrobatics.');
@@ -3221,7 +3512,7 @@ const sharedActions = {
   },
 
   releaseGrapple(state,session,data) {
-    const actor = controlled(state,session,data.actorId);
+    const actor = controlledCreature(state,session,data.actorId);
     const target = heldCreature(state,actor);
     requireGame(target,'No tracked grapple to release.',409);
     requireGame(!encounterAt(state,actor.mapId)?.reaction,'Resolve the pending reaction first.',409);
@@ -3232,7 +3523,7 @@ const sharedActions = {
   },
 
   attack(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     const target = targetFor(state, session, actor, data.targetId);
     requireGame(target.id !== actor.id && (!target.deathSaves?.dead && (target.hp > 0 || target.kind === 'player')),
@@ -3330,7 +3621,7 @@ const sharedActions = {
     const combat = encounterAt(state, map.id);
     const reaction = combat?.reaction;
     requireGame(reaction && data.reactionId === reaction.id, 'That reaction is no longer pending.', 409);
-    requireGame(session.role === 'dm' || session.characterId === reaction.responderId, 'You do not control this reaction.', 403);
+    if (session.role !== 'dm') controlledCreature(state, session, reaction.responderId);
     requireGame(data.choice === 'use' || data.choice === 'pass', 'Choose to use the reaction or pass.');
     const responder = findActor(state, reaction.responderId);
     if (reaction.kind === 'custom-spell') {
@@ -3384,7 +3675,7 @@ const sharedActions = {
     const combat = encounterAt(state, mapId);
     requireGame(combat, 'There is no encounter in progress.', 409);
     const id = data.actorId ?? (session.role === 'dm' ? combat.activeId : session.characterId);
-    const actor = controlled(state, session, id);
+    const actor = controlledCreature(state, session, id);
     turnFor(state, actor);
     requireGame(combat.activeId === actor.id, 'Only the active creature can end its turn.', 409);
     const map = findMap(state, mapId);
@@ -3394,7 +3685,7 @@ const sharedActions = {
   },
 
   readyAction(state,session,data){
-    const actor=controlled(state,session,data.actorId);liveActor(actor);
+    const actor=controlledCreature(state,session,data.actorId);liveActor(actor);
     const combat=turnFor(state,actor,'action');requireGame(combat,'Ready is an encounter action.',409);
     requireGame(['attack','spell','manual'].includes(data.kind),'Choose attack, spell or DM-adjudicated action.');
     const trigger=text(data.trigger,160,'a perceptible trigger');
@@ -3418,7 +3709,7 @@ const sharedActions = {
     if(r.kind==='spell')offerCounterspell(state,combat,rules.spellFor(actor,r.spellId),{mode:'ready',actorId:actor.id,targetId:actor.id,spellId:r.spellId,prepared:r.prepared});
   },
   resolveReady(state,session,data){
-    const actor=controlled(state,session,data.actorId),combat=encounterAt(state,actor.mapId);
+    const actor=controlledCreature(state,session,data.actorId),combat=encounterAt(state,actor.mapId);
     const r=combat?.readyActions?.[actor.id];
     requireGame(r&&r.id===data.readyId&&readyValid(combat,actor,r,incapacitated),'The Ready action has expired.',409);
     requireGame(!combat.reaction,'Resolve the pending reaction first.',409);
@@ -3471,7 +3762,7 @@ const sharedActions = {
     const e=tell(state,actor.name+' resolves a readied action; the DM adjudicates its effect.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
   },
   combatAction(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     const combat = turnFor(state, actor, 'action');
     requireGame(combat, 'This action is only used during an encounter.', 409);
@@ -3489,7 +3780,7 @@ const sharedActions = {
   },
 
   hide(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     requireGame(!actor.stealth, 'That creature is already hiding.', 409);
     requireGame(!data.override || session.role === 'dm', 'Only the DM can rule that a creature can attempt to hide.', 403);
@@ -3517,13 +3808,13 @@ const sharedActions = {
   },
 
   stand(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     requireGame(actor.conditions?.includes('prone'), 'That creature is already standing.', 409);
     requireGame(!actor.conditions.some((condition) => ['grappled', 'restrained'].includes(condition)),
       'You cannot stand while your Speed is 0.', 409);
     const combat = turnFor(state, actor);
-    const cost = Math.floor(currentSpeed(actor, combat) / 2);
+    const cost = Math.floor(currentSpeed(actor, combat, isAirborne(actor), nativeSwimAt(findMap(state, actor.mapId), actor)) / 2);
     requireGame(!combat || remainingMovement(actor, combat) >= cost, 'You do not have enough movement to stand.', 409);
     if (combat) {
       const { spent, dashes } = movementUsed(actor, combat);
@@ -3552,7 +3843,7 @@ const sharedActions = {
         diceEvent(label, roll, { summary: 'Regains 1 HP' }));
       combat.action = true;
       combat.bonus = true;
-      combat.movement = currentSpeed(actor, combat);
+      combat.movement = movementAt(findMap(state, actor.mapId), actor, combat);
       return;
     }
     if (total >= 10) saves.successes += 1;
@@ -3587,7 +3878,7 @@ const sharedActions = {
   },
 
   check(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     const dc = data.dc == null ? null : integer(data.dc, 1, 40, 'Difficulty Class');
     const result = rules.abilityCheck(actor, { ...data, dc: session.role === 'player' ? dc : undefined });
     const name = data.skill ? catalogEntry('skills', data.skill)?.name : catalogEntry('abilities', data.ability)?.name;
@@ -3646,7 +3937,7 @@ const sharedActions = {
   },
 
   standFromSeat(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     requireGame(actor.seatedAt, 'This creature is already standing.', 409);
     const map = findMap(state, actor.mapId);
@@ -4151,11 +4442,42 @@ const dmActions = {
   assignCompanion(state, _session, data) {
     const creature = findActor(state, data.actorId);
     requireGame(creature.kind !== 'player' && !encounterAt(state, creature.mapId), 'Assign a non-player creature outside combat.', 409);
-    if (!data.ownerId) { delete creature.companionOwnerId; return; }
+    if (!data.ownerId) { delete creature.companionOwnerId; delete creature.companionFollow; return; }
     const owner = findActor(state, data.ownerId);
-    requireGame(owner.kind === 'player' && owner.mapId === creature.mapId && !creature.hidden && !findMap(state, owner.mapId).travel,
+    requireGame(owner.kind === 'player' && owner.mapId === creature.mapId && owner.hp > 0 && creature.hp > 0 && !creature.hidden && findMap(state, owner.mapId).travel?.startedAt == null,
       'Choose a player and visible creature on the same static scene.', 409);
+    if (creature.companionOwnerId !== owner.id) delete creature.companionFollow;
     creature.companionOwnerId = owner.id;
+  },
+
+  summonCompanion(state, _session, data) {
+    const owner = findActor(state, data.ownerId);
+    const map = findMap(state, owner.mapId);
+    const combat = encounterAt(state, map.id);
+    requireGame(owner.kind === 'player' && owner.hp > 0 && map.travel?.startedAt == null && !combat?.reaction,
+      'Choose a living owner in a scene with no pending reaction or travel.', 409);
+    requireGame(state.actors.length < 240, 'The campaign has too many creatures.', 409);
+    const minutes = integer(data.minutes, 1, 1440, 'Summon duration in minutes');
+    const creature = makePlacement({ mapId: map.id, ...actorPosition(owner), kind: 'npc',
+      monsterId: data.monsterId, name: data.name, color: creatureTokenColor('npc') });
+    const point = data.x === undefined && data.y === undefined ? nearestGroundSpace(state, map, creature)
+      : coordinates(map, data.x, data.y);
+    requireGame(point && !isAirborne(point) && groundSpaceOpen(state, map, { ...creature, ...point }),
+      'Choose an open space for the summon.', 409);
+    Object.assign(creature, point, { companionOwnerId: owner.id, companionExpiresAt: gameplayTime() + minutes * 60000 });
+    delete creature.altitude;
+    state.actors.push(creature);
+    if (combat) {
+      const { turn } = rollInitiative(creature);
+      // Keep the committed turn in place, even when the new creature rolled higher.
+      const active = combat.activeId;
+      combat.order.push(turn);
+      combat.order.sort(compareInitiative);
+      combat.index = combat.order.findIndex(entry => entry.id === active);
+    }
+    const entry = tell(state, `${creature.name} appears beside ${owner.name}.`, 'magic');
+    entry.mapId = map.id;
+    entry.sightActors = [owner.id, creature.id];
   },
 
   relocateGroup(state, _session, data) {
@@ -4237,24 +4559,6 @@ const dmActions = {
   },
   ...inspirationActions.dm,
   ...createSecretRollActions({ requireGame, tell }),
-  fly(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
-    liveActor(actor);
-    requireGame(actor.kind !== 'player' && flightSpeed(actor) > 0, 'Choose a creature with a Fly Speed.', 409);
-    const dz = data.dz;
-    requireGame(dz === 1 || dz === -1, 'Choose to ascend or descend 5 ft.');
-    requireGame(dz < 0 || !actor.conditions?.includes('prone'), 'Stand up before taking flight.', 409);
-    const combat = turnFor(state, actor);
-    requireGame(currentSpeed(actor, combat, true) >= flightMovementCost(), 'This creature cannot fly under its current conditions.', 409);
-    const map = findMap(state, actor.mapId);
-    requireGame(!heldCreature(state,actor), 'Release the grapple before changing altitude.',409);
-    const to = flightDestination(map, actor, dz);
-    requireGame(to && canFlyStep(map, actor, to, flightOptions(state, map, actor)), 'There is no room to fly or land there.', 409);
-    const difficult = difficultSpellTiles(state, map, null, to.altitude);
-    requireGame(!combat || remainingMovement(actor, combat, true) >= flightMovementCost(difficultFlightTile(map, to, actor.size, difficult)),
-      'You do not have enough movement to change altitude.', 409);
-    return walkPath(state, combat, map, actor, [to]);
-  },
   ...soundscapeActions({ requireGame, findMap, integer }),
   ...soundEmitterActions({ requireGame, findMap, integer }),
 
@@ -4288,7 +4592,10 @@ const dmActions = {
     requireGame(!state.actors.some(actor => ids.has(actor.id)), 'Take the player out of play before deleting the account.', 409);
     revokePlayerBrowsers(state, account.id);
     state.outOfPlay = (state.outOfPlay ?? []).filter(actor => !ids.has(actor.id));
-    for (const actor of state.actors) if (ids.has(actor.companionOwnerId)) delete actor.companionOwnerId;
+    for (const actor of state.actors) if (ids.has(actor.companionOwnerId)) {
+      delete actor.companionOwnerId;
+      delete actor.companionFollow;
+    }
     delete state.playerAccounts[account.id];
   },
 
@@ -4723,7 +5030,8 @@ const dmActions = {
     if (data.actorIds !== undefined) requireGame(Array.isArray(data.actorIds), 'Select encounter participants.');
     const participants = state.actors.filter((actor) => {
       if (actor.mapId !== map.id || actor.hp <= 0) return false;
-      return data.actorIds ? data.actorIds.includes(actor.id) : !actor.hidden && actor.kind !== 'npc';
+      return data.actorIds ? data.actorIds.includes(actor.id) : !actor.hidden && (actor.kind !== 'npc'
+        || companionOf(state.actors.find(owner => owner.id === actor.companionOwnerId), actor));
     });
     requireGame(participants.length >= 2, 'Place or reveal at least two participants on this map.', 409);
     const rolls = participants.map(rollInitiative);
@@ -4860,6 +5168,8 @@ function performAction(state, session, data) {
     && state.inspirationRolls?.[priorCharacterId]?.id === previousInspiredRoll
     && !['redirectInspiration', 'setWeaponSheathed', 'chat'].includes(data.type)) clearInspirationRoll(state, priorCharacterId);
   if (changed === false) return false;
+  const leader = state.actors.find(actor => actor.id === moverId);
+  if (leader?.kind === 'player' && leader.lastMove?.id && leader.lastMove.id !== previousMove) followCompanions(state, leader);
   recordMapEdit(state, data, beforeEdit);
   // A preview or out-of-character message does not advance what a creature notices.
   if (data.type !== 'setVisionPreview' && data.type !== 'chat') {

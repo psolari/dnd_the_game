@@ -57,6 +57,12 @@ export function validatePortableState(s,tiles,check){
       check(list == null || Array.isArray(list) && list.every(id => !isCustomSpellId(id) || spellIds.has(id)),
         'Custom spell list references an unknown definition.');
     }
+    if (a.companionOwnerId !== undefined || a.companionFollow !== undefined || a.companionExpiresAt !== undefined) {
+      check(placed === true && a.kind !== 'player' && (a.companionOwnerId === undefined || id(a.companionOwnerId))
+        && (a.companionFollow === undefined || typeof a.companionFollow === 'boolean' && a.companionOwnerId)
+        && (a.companionExpiresAt === undefined || Number.isSafeInteger(a.companionExpiresAt) && a.companionExpiresAt > 0),
+      'Invalid companion assignment or duration.');
+    }
     if (a.spellRitual !== undefined) {
       const ritual = a.spellRitual;
       check(placed === true && obj(ritual) && id(ritual.id) && ritual.id === a.concentrationId
@@ -79,6 +85,9 @@ export function validatePortableState(s,tiles,check){
     if(a.characterId!=null)owned.add(a.characterId);
     check(arr(a.inactiveCharacters,1000),'Invalid inactive characters.');for(const c of a.inactiveCharacters)actor(c,null,true);
   }
+  const possibleOwners = new Set([...s.actors, ...(s.outOfPlay ?? []),
+    ...accounts.flatMap(([, account]) => account.inactiveCharacters)].filter(actor => actor.kind === 'player').map(actor => actor.id));
+  check(s.actors.every(actor => !actor.companionOwnerId || possibleOwners.has(actor.companionOwnerId)), 'Invalid companion owner.');
   check(seen.size<=1500&&[...active].every(x=>owned.has(x)),'Invalid or unowned player character.');
   for(const key of ['log','journal','rollRequests','dungeonPieces','enemyGroups','tavernGames','timedConditions','hazards','triggerQueue','musicLibrary'])if(s[key]!==undefined)check(arr(s[key],key==='musicLibrary'?64:5000),'Invalid '+key);
   check(!(s.rollRequests??[]).some(r=>r?.review),'Resolve roll reviews first.');

@@ -120,7 +120,9 @@ test('only an assigned player may move a visible companion and cannot take over 
   assert.throws(() => act(two, 'moveCompanion', move));
   act(one, 'moveCompanion', move);
   assert.deepEqual([actor(pet).x, actor(pet).y], [5,4]);
-  assert.throws(() => act(one, 'move', { actorId: pet, x: 6, y: 4 }), { status: 403 });
+  act(one, 'move', { actorId: pet, x: 6, y: 4 });
+  assert.equal(actor(pet).x, 6);
+  assert.throws(() => act(two, 'move', { actorId: pet, x: 7, y: 4 }), { status: 403 });
   act(dm, 'assignCompanion', { actorId: pet, ownerId: '' });
   assert.throws(() => act(one, 'moveCompanion', { actorId: pet, x: 6, y: 4 }));
 });
