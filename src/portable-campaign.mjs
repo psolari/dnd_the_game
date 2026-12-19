@@ -1,3 +1,4 @@
+import { canRotateMechanism, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack } from './environmental-attacks.mjs';
 import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propTiles } from '../public/prop-catalog.mjs';
 import { durabilityConfig, validMoveWeight } from '../public/object-interactions.mjs';
@@ -53,8 +54,14 @@ export function validatePortableState(s,tiles,check){
         'Invalid object movement permission.');
       check(o.moveWeight === undefined || validMoveWeight(o.moveWeight), 'Invalid object weight.');
       check(o.slideId == null || id(o.slideId), 'Invalid object movement stamp.');
+      if (o.mechanism !== undefined) check(obj(o.mechanism) && canRotateMechanism(o) && validMechanism(o.mechanism), 'Invalid rotating mechanism.');
+      if (o.ropeLink !== undefined) {
+        const end = (m.objects ?? []).find(other => other?.id === o.ropeLink?.targetId);
+        check(o.type === 'rope-anchor' && end?.type === 'rope-anchor' && end.id !== o.id
+          && end.ropeLink?.targetId === o.id && end.ropeLink.dc === o.ropeLink.dc && validRopeCheck(o.ropeLink.dc), 'Invalid rope anchors.');
+      }
       if (o.environmentAttack !== undefined) {
-        configureEnvironmentalAttack({ ...o.environmentAttack, damageType: o.environmentAttack.type }, check);
+        configureEnvironmentalAttack({ ...o.environmentAttack, damageType: o.environmentAttack.type }, check, o);
         check(canConfigureEnvironmentalAttack(o), 'Invalid environmental attack source.');
       }
       check(o.environmentSpent === undefined || Boolean(o.environmentAttack) && typeof o.environmentSpent === 'boolean',

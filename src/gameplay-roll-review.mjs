@@ -5,7 +5,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { hasBardicInspiration } from '../public/class-features.mjs';
 
 const ACTIONS = new Set(['attack', 'attackObject', 'shiftObject', 'jump', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
-  'move', 'step', 'fly', 'moveCompanion', 'endTurn', 'standFromSeat', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'escapeWeb', 'applyHazard', 'releaseEnvironmentalAttack', 'advanceTriggers', 'updateObject', 'resolveReady']);
+  'move', 'step', 'fly', 'moveCompanion', 'endTurn', 'standFromSeat', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'escapeWeb', 'applyHazard', 'releaseEnvironmentalAttack', 'traverseRope', 'rotateMechanism', 'advanceTriggers', 'updateObject', 'resolveReady']);
 const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);
 const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGameplayDice === true

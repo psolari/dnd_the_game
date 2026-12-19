@@ -663,7 +663,7 @@ function renderScene() {
       <div class="form-stack">${map.objects.filter(object => object.environmentAttack).map(object => `<div class="sheet-item">
         <div><strong>${escape(object.environmentAttack.name)}</strong><small>${escape(object.name)}${object.environmentSpent ? ' · Spent' : ''}</small></div>
         ${action('Preview impact', 'environment-preview', { value: object.id })}
-        ${object.environmentSpent ? action('Rearm attack', 'environment-rearm', { value: object.id }) : ''}</div>`).join('')}</div></details>` : ''}
+        ${object.environmentSpent ? action('Rearm attack', 'environment-rearm', { value: object.id, disabled: object.destroyed }) : ''}</div>`).join('')}</div></details>` : ''}
     ${!viewedCombat() && map?.travel?.startedAt == null && candidates.length > 1 ? `<details><summary>Choose encounter participants</summary><form data-form="start-encounter" class="form-stack">
       <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${(entry.kind !== 'npc' || entry.companionOwnerId) && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
       <button class="button ghost compact" type="submit">Start encounter</button>
@@ -1132,7 +1132,7 @@ function renderDetail() {
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
       if (entries.length && (!['update-actor', 'body-settings'].includes(formKey) || detail.dataset.actor === selectedId)
-        && (!['object-settings', 'environmental-attack'].includes(formKey) || detail.dataset.object === selectedObjectId)
+        && (!['object-settings', 'environmental-attack', 'rope-link', 'rotating-mechanism'].includes(formKey) || detail.dataset.object === selectedObjectId)
         && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
@@ -1628,7 +1628,7 @@ function renderObjectFocus(actor) {
   const key = JSON.stringify([object, combat?.activeId, combat?.action, combat?.attacksRemaining, combat?.reaction?.id, propDistance(actor, object, map), actor.hp, actor.seatedAt, actor.lyingDown, actor.light, actor.inventory?.includes('oil')]);
   if (objectSnapshot === key) return;
   objectSnapshot = key;
-  element.innerHTML = renderPropFocus(object, actor, objectUI, map, combat);
+  element.innerHTML = renderPropFocus(object, actor, { ...objectUI, director: isDM() }, map, combat);
 }
 
 let autosaveQueue = Promise.resolve();
@@ -2729,6 +2729,18 @@ document.addEventListener('click', async (event) => {
     if (button.isConnected) button.disabled = false;
     return;
   }
+  if (command === 'mechanism-reset' && isDM()) {
+    return run('resetMechanism', { mapId: viewedMap()?.id, objectId: value });
+  }
+  if (['rope-stand', 'rope-traverse', 'mechanism-turn'].includes(command)) {
+    const actor = currentActor(), object = selectedObject();
+    if (!actor || !object) return;
+    if (command === 'rope-stand') return run('move', { actorId: actor.id, x: object.x, y: object.y });
+    if (command === 'rope-traverse') return run('traverseRope', {
+      actorId: actor.id, objectId: object.id, override: value === 'override',
+    });
+    return run('rotateMechanism', { actorId: actor.id, objectId: object.id, direction: value });
+  }
   if (command === 'object-attack') {
     const actor = currentActor();
     const object = selectedObject();
@@ -2993,11 +3005,21 @@ document.addEventListener('submit', async (event) => {
     if (await run('updateActor', { actorId: form.dataset.actorId, bodyMovable: fields.has('body-movable'),
       bodyWeight: number('body-weight') ?? null }, form)) clearDraft(formName);
   }
+  if (formName === 'rope-link' && isDM() && selectedObject()) {
+    if (await run('configureRope', { mapId: viewedMap()?.id, objectId: selectedObjectId,
+      targetId: get('rope-target') || null, dc: number('rope-dc') ?? null }, form)) clearDraft(formName);
+  }
+  if (formName === 'rotating-mechanism' && isDM() && selectedObject()) {
+    const mechanism = fields.has('mechanism-enabled') ? { steps: number('mechanism-steps'),
+      start: number('mechanism-start') - 1, activation: number('mechanism-activation') - 1 } : null;
+    if (await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, mechanism }, form)) clearDraft(formName);
+  }
   if (formName === 'environmental-attack' && isDM() && selectedObject()) {
     const ability = get('environment-save');
     const environmentAttack = fields.has('environment-enabled') ? {
       name: get('environment-name'), radius: number('environment-radius'), dice: get('environment-dice'),
       damageType: get('environment-type'),
+      ...(get('environment-style') === 'blast' ? { style: 'blast', onBreak: get('environment-on-break') === 'break' } : {}),
       save: ability ? { ability, dc: number('environment-dc'), success: get('environment-success') } : null,
     } : null;
     if (await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, environmentAttack }, form)) clearDraft(formName);

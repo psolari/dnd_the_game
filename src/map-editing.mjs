@@ -10,7 +10,7 @@ import { acceptsProp, isWalkableSpace } from './maps.mjs';
 const labels = {
   setTile: 'terrain', paintTiles: 'terrain', carveDungeon: 'terrain',
   paintElevation: 'elevation', paintRoof: 'roof paint', setElevationLink: 'elevation link',
-  placeObject: 'object placement', updateObject: 'object edit', deleteObject: 'object removal',
+  placeObject: 'object placement', updateObject: 'object edit', configureRope: 'rope links', deleteObject: 'object removal',
   setSpawn: 'party spawn', stampDungeonPiece: 'prefab placement', placeBuilding: 'building placement',
   addStorey: 'new floor', linkStoreys: 'linked stairs', renameMap: 'rename', resizeMap: 'resize',
 };
@@ -272,6 +272,8 @@ function validateLocalEdit(state, before, map, maps, requireGame) {
         && propType(other.type)?.layer === definition?.layer && propCovers(other, x, y)),
       `Clear the space for ${object.name} first.`, 409);
     }
+    if (object.ropeLink) requireGame(newObjects.get(object.ropeLink.targetId)?.ropeLink?.targetId === object.id,
+      'This rope route needs both linked anchors.', 409);
     if (object.linkId) requireGame(newObjects.has(object.linkId)
       || (old?.linkId === object.linkId && !oldObjects.has(object.linkId)), 'This object’s linked fixture is missing.', 409);
     for (const { targetId } of object.trigger?.effects ?? []) {

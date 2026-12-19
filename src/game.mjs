@@ -1,3 +1,4 @@
+import { canRotateMechanism, isPuzzleSwitch, ropeSpan, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
 import { elevationLinkAt } from '../public/map-geometry.mjs';
 import { jumpPlan } from './jumping.mjs';
@@ -373,6 +374,8 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       const rubbleLoot = object.destroyed && propType(type)?.interaction === 'loot';
+      const ropeEnd = object.ropeLink && (scene.objects ?? []).find(other => other.id === object.ropeLink.targetId
+        && other.ropeLink?.targetId === id && !other.hidden);
       return {
         id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name,
         open: rubbleLoot || open, locked: !rubbleLoot && locked, lit, light, hooded, armed, spent, on,
@@ -382,6 +385,9 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}),
         ...(object.slideId ? { slideId: object.slideId } : {}),
         ...(object.environmentSpent === true && type === 'chandelier' ? { environmentSpent: true } : {}),
+        ...(ropeEnd && ropeSpan(scene, object, ropeEnd) ? { canTraverseRope: true,
+          ...(positionKnown(ropeEnd) ? { visibleRopeEnd: ropeEnd.id } : {}) } : {}),
+        ...(object.mechanism && !object.destroyed ? { mechanismSteps: object.mechanism.steps, mechanismPosition: object.mechanism.position } : {}),
         canUse: rubbleLoot || !object.destroyed && !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
         ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: !object.destroyed && object.trigger?.event === 'use' && !object.triggerFired,
@@ -947,6 +953,7 @@ function triggerEffect(state, map, { targetId, action }, { preview = false } = {
   if (kind === 'light') return setPlacedLight(fixture, action === 'toggle' ? !fixture.lit : action === 'ignite');
   if (kind === 'trap') fixture.armed = action !== 'disarm';
   if (action === 'reset') {
+    if (fixture.mechanism) resetMechanism(state, map, fixture);
     fixture.triggerFired = false;
     fixture.spent = false;
     fixture.on = false;
@@ -968,13 +975,95 @@ function buildSwitchPuzzle(state, map, object, data) {
   requireGame(!object.durability, 'Disable durability before setting a switch puzzle.', 409);
   requireGame(object.trigger?.event === 'sequence', 'Choose the switch sequence event first.', 409);
   requireGame(Array.isArray(order) && order.length >= 2 && order.length <= 8 && new Set(order).size === order.length
-    && order.every(id => map.objects.some(candidate => candidate.id === id && propType(candidate.type)?.interaction === 'lever')),
-  'Choose 2–8 distinct levers.');
+    && order.every(id => map.objects.some(candidate => candidate.id === id && isPuzzleSwitch(candidate))),
+  'Choose 2–8 distinct levers or dials.');
   requireGame(data.failureEffects == null || Array.isArray(data.failureEffects), 'Choose valid wrong-switch effects.');
   const failureEffects = data.failureEffects?.length
     ? configureTrigger(map, object, { event: 'use', reset: 'auto', effects: data.failureEffects }, state.actors).effects : [];
   requireGame(failureEffects.every(effect => !effect.delay), 'Failure effects must be immediate.');
   return { order: [...order], progress: 0, completed: false, failureEffects };
+}
+
+function resetMechanism(state, map, object) {
+  object.mechanism.position = object.mechanism.start;
+  object.triggerFired = false;
+  clearSourceQueue(state, map, object);
+}
+
+function signalSwitch(state, map, switchId) {
+  for (const anchor of map.objects ?? []) {
+    const puzzle = anchor.switchPuzzle;
+    if (!puzzle) continue;
+    const result = advanceSequence(puzzle, switchId);
+    if (result === 'success' && fireObjectTrigger(state, map, anchor, 'sequence')) puzzle.completed = true;
+    if (result === 'failure') for (const effect of puzzle.failureEffects ?? []) triggerEffect(state, map, effect);
+  }
+}
+
+function detachRope(map, anchor) {
+  const end = map.objects?.find(object => object.id === anchor.ropeLink?.targetId);
+  if (end?.ropeLink?.targetId === anchor.id) delete end.ropeLink;
+  delete anchor.ropeLink;
+}
+
+function availableRope(map, from, to) {
+  const span = ropeSpan(map, from, to);
+  if (!span || from.type !== 'rope-anchor' || to.type !== 'rope-anchor'
+    || ![from, to].every(point => isWalkable(map, point.x, point.y) && !swimmingAt(map, point))) return null;
+  if (span.mode === 'cross' && !hasLineOfSight(map, from, to, { checkRoofs: true })) return null;
+  if (span.mode === 'climb') {
+    const [low, high] = [from, to].sort((left, right) => elevationAt(map, left.x, left.y) - elevationAt(map, right.x, right.y));
+    if (describeAirspace(map).crossesRoof(low.x, low.y, elevationAt(map, low.x, low.y) + .1, elevationAt(map, high.x, high.y) + .5)) return null;
+  }
+  return span;
+}
+
+function planRopeTraversal(state, map, actor, combat, request) {
+  const from = map.objects?.find(object => object.id === request.objectId);
+  const end = map.objects?.find(object => object.id === from?.ropeLink?.targetId);
+  const span = from && end && end.ropeLink?.targetId === from.id && availableRope(map, from, end);
+  requireGame(span && end.id === request.targetId && end.x === request.x && end.y === request.y
+    && (request.director || (!from.hidden && !end.hidden)), 'This rope route is unavailable.', 409);
+  requireGame(!isAirborne(actor) && !actor.seatedAt && !actor.grapple && !heldCreature(state, actor)
+    && !actor.conditions?.includes('prone') && gridWidth(actor) === 1 && actor.x === from.x && actor.y === from.y,
+  'Stand on the anchor tile with your hands free. The rope fits creatures up to Medium size.', 409);
+  const destination = { x: end.x, y: end.y };
+  requireGame(groundSpaceOpen(state, map, destination, actor.id), 'The landing is blocked.', 409);
+  const difficult = difficultSpellTiles(state, map, null, actor.altitude);
+  const feet = span.feet * 2 + stepCost(map, end, end, groundTravelOptions(actor, difficult)) - 5;
+  requireGame(currentSpeed(actor, combat) > 0 && (!combat || feet <= movementAt(map, actor, combat)),
+    `Using this rope costs ${feet} ft of movement.`, 409);
+  return { ...span, feet, destination, dc: request.override ? null : from.ropeLink.dc };
+}
+
+function finishRopeTraversal(state, map, actor, combat, request) {
+  let route;
+  try { route = planRopeTraversal(state, map, actor, combat, request); }
+  catch (error) {
+    if (!(error instanceof GameError)) throw error;
+    const notice = tell(state, error.message, 'system', request.sessionId);
+    notice.mapId = map.id;
+    return true;
+  }
+  if (route.dc != null) {
+    const roll = rules.abilityCheck(actor, { ability: 'str', skill: 'athletics', dc: route.dc });
+    const passed = roll.total >= route.dc;
+    const row = tell(state, `${actor.name} ${passed ? 'gets a grip on the rope' : 'loses their grip and stays at the anchor'}.`, 'dice',
+      actor.hidden ? request.sessionId : null, diceEvent('Rope · Athletics', roll,
+        { summary: passed ? 'Success' : 'Failed', outcome: passed ? 'success' : 'failure' }));
+    row.sightActors = [actor.id];
+    row.mapId = map.id;
+    if (!passed) {
+      if (combat) {
+        const { spent, dashes } = movementUsed(actor, combat);
+        combat.movementSpent = spent + route.feet;
+        combat.movementDashes = dashes;
+        combat.movement = movementAt(map, actor, combat);
+      }
+      return true;
+    }
+  }
+  return walkPath(state, combat, map, actor, [route.destination], { rope: route, skipFirstOpportunity: true });
 }
 
 function clearSourceQueue(state, map, object) {
@@ -983,7 +1072,7 @@ function clearSourceQueue(state, map, object) {
 
 function updateTriggerConfiguration(state, map, object, next, data) {
   if (data.trigger !== undefined) {
-    const trigger = configureTrigger(map, object, data.trigger, state.actors) ?? undefined;
+    const trigger = configureTrigger(map, next, data.trigger, state.actors) ?? undefined;
     if (JSON.stringify(trigger) !== JSON.stringify(object.trigger)) next.triggerFired = false;
     next.trigger = trigger;
     if (trigger) next.linkId = undefined;
@@ -1032,7 +1121,8 @@ export function dryRunTrigger(state, session, data) {
     const switchIds = data.wrongSwitch === true ? [puzzle.order.find(id => id !== remaining[0])] : remaining;
     for (const id of switchIds) {
       const lever = objectAt(map, id);
-      lever.on = !lever.on;
+      if (lever.mechanism) lever.mechanism.position = lever.mechanism.activation;
+      else lever.on = !lever.on;
       const status = advanceSequence(puzzle, id);
       result.switches.push({ id, status });
       if (status === 'failure') {
@@ -1049,14 +1139,17 @@ export function dryRunTrigger(state, session, data) {
   // Keep this test focused on the draft. Live queued actions and mechanisms
   // on any levers used in the sequence are independent of the test.
   draft.triggerQueue = [];
-  if (trigger.event === 'destroy') source.destroyed = true;
+  if (trigger.event === 'destroy') {
+    source.destroyed = true;
+    if (source.environmentAttack?.onBreak) releaseEnvironmentalAttack(draft, map, source, true, true);
+  }
   const activated = fireObjectTrigger(draft, map, source, trigger.event, apply);
   for (step = 1; draft.triggerQueue.length && step <= 160; step++) advanceTriggers(draft, map, apply);
   return { ...result, status: activated ? 'activated' : 'no-effect', reset: trigger.reset };
 }
 
-function environmentalAttackAvailable(state, map, source) {
-  return Boolean(source.environmentAttack && !source.environmentSpent && !source.destroyed
+function environmentalAttackAvailable(state, map, source, breaking = false) {
+  return Boolean(source.environmentAttack && !source.environmentSpent && (!source.destroyed || breaking)
     && canConfigureEnvironmentalAttack(source) && map.travel?.startedAt == null && !encounterAt(state, map.id)?.reaction);
 }
 
@@ -1073,14 +1166,20 @@ export function previewEnvironmentalAttack(state, session, data) {
   };
 }
 
-function releaseEnvironmentalAttack(state, map, source, preview = false) {
-  if (!environmentalAttackAvailable(state, map, source)) return false;
+function releaseEnvironmentalAttack(state, map, source, preview = false, breaking = false) {
+  if (!environmentalAttackAvailable(state, map, source, breaking)) return false;
   const { origin, cells, targets } = environmentalAttackPlan(state, map, source);
   if (!cells.length) return false;
   source.environmentSpent = true;
+  const attack = source.environmentAttack;
+  // A barrel blast consumes the fixture. It affects creatures in the area.
+  if (attack.style === 'blast') {
+    source.destroyed = true;
+    source.durability = { ...source.durability, hp: 0 };
+    clearSourceQueue(state, map, source);
+  }
   // Trigger dry-runs exercise availability on a copy with no random rolls.
   if (preview) return true;
-  const attack = source.environmentAttack;
   resetVisibilityCache(state);
   const limited = visionActive(state, map);
   const stealth = stealthScene(state, map);
@@ -1102,7 +1201,7 @@ function releaseEnvironmentalAttack(state, map, source, preview = false) {
       label: `${actor.name} · ${group.label}${attack.save.ability === 'dex' ? coverCaption(cover, 'DEX save') : ''}` })))];
   const animation = {
     kind: 'environment', mapId: map.id, from: origin, to: origin, cells, damageType: attack.type,
-    fixture: source.type === 'chandelier' ? 'chandelier' : 'debris',
+    fixture: attack.style === 'blast' ? 'blast' : source.type === 'chandelier' ? 'chandelier' : 'debris',
     targets: outcomes.map(({ actor, damage }) => ({
       id: actor.id, ...actorPosition(actor), size: actor.size, hit: damage > 0, defeated: defeatedBy(actor, damage),
     })),
@@ -1124,6 +1223,7 @@ function releaseEnvironmentalAttack(state, map, source, preview = false) {
 
 function finishObjectDestruction(state, map, object) {
   clearSourceQueue(state, map, object);
+  if (object.environmentAttack?.onBreak) releaseEnvironmentalAttack(state, map, object, false, true);
   fireObjectTrigger(state, map, object, 'destroy');
 }
 
@@ -2829,6 +2929,7 @@ function continueInterruptedMove(state, combat, map) {
     }
     delete combat.interruptedMove;
     if (move.scenery) finishSceneryMove(state, combat, map, actor, move.scenery);
+    else if (move.rope) finishRopeTraversal(state, map, actor, combat, move.rope);
     else if (move.jump) finishJump(state, combat, map, actor, move.path[0], move.jump);
     else walkPath(state, combat, map, actor, move.path, { skipFirstOpportunity: true });
   } else {
@@ -2836,7 +2937,7 @@ function continueInterruptedMove(state, combat, map) {
   }
 }
 
-function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump, stopAtHazard, sceneryExtraCost = 0, allowBlockedStart = false } = {}) {
+function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump, rope, stopAtHazard, sceneryExtraCost = 0, allowBlockedStart = false } = {}) {
   const from = actorPosition(actor);
   const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
@@ -2849,7 +2950,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
   let walkingFeet = combat ? 0 : recentRunUp(actor);
   for (const [index, point] of path.entries()) {
     const previousPoint = actorPosition(actor);
-    if (!jump && (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point, allowBlockedStart && index === 0))) break;
+    if (!jump && !rope && (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point, allowBlockedStart && index === 0))) break;
     const dragged = !forced ? heldCreature(state, actor) : null;
     const dragTo = dragged && dragPoint(map, actor, dragged, point);
     // Validate the pair before charging movement. Exclude the moving source from
@@ -2860,7 +2961,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     }
     if (combat) {
       const flightDifficult = point.altitude === actor.altitude ? difficult : difficultSpellTiles(state, map, null, point.altitude);
-      const cost = jump?.feet ?? sceneryExtraCost + (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
+      const cost = rope?.feet ?? jump?.feet ?? sceneryExtraCost + (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
         groundTravelOptions(actor, difficult)));
       if (cost > movementAt(map, actor, combat, point)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
@@ -2877,7 +2978,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     Object.assign(actor, point);
     if (point.altitude === null) delete actor.altitude;
     walked.push(point);
-    const walking = !jump && !forced && !flying && !actor.conditions?.includes('prone')
+    const walking = !jump && !rope && !forced && !flying && !actor.conditions?.includes('prone')
       && !swimmingAt(map, { ...actor, ...previousPoint }) && !swimmingAt(map, actor)
       && elevationLinkAt(map, previousPoint, point) !== 'ladder';
     walkingFeet = walking ? walkingFeet + 5 : 0;
@@ -2921,6 +3022,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
   }
   if (walked.length) actor.lastMove = { id: randomUUID(), from, path: walked,
     ...(jump ? { jump: { arc: jump.arc, high: jump.high } } : {}),
+    ...(rope ? { rope: rope.mode } : {}),
     ...(walkingFeet && !combat ? { walkingAt: gameplayTime(), walkingFeet } : {}),
     ...(concealed ? { concealed } : {}) };
   if (blockedDrag && walked.length) {
@@ -3287,7 +3389,7 @@ function finishSceneryMove(state, combat, map, actor, move) {
   commitSceneryMove(state, combat, map, actor, move, plan);
 }
 
-const manualTravelActions = new Set(['move', 'step', 'jump', 'fly', 'approachObject', 'approachPartyMember', 'shiftObject']);
+const manualTravelActions = new Set(['move', 'step', 'jump', 'fly', 'approachObject', 'approachPartyMember', 'shiftObject', 'traverseRope']);
 
 function takeCharacterOutOfPlay(state, actor) {
   delete actor.rage;
@@ -4480,6 +4582,58 @@ const sharedActions = {
       diceEvent(`${actor.name} · Search`, roll, { summary: result + lightNote }));
   },
 
+  traverseRope(state, session, data) {
+    const actor = controlledCreature(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const anchor = visibleObject(state, map, session, data.objectId);
+    const end = map.objects?.find(object => object.id === anchor.ropeLink?.targetId && object.id !== anchor.id);
+    requireGame(end, 'This rope route is unavailable.', 409);
+    requireGame(!data.override || session.role === 'dm', 'Only the Dungeon Master can waive the rope check.', 403);
+    const combat = turnFor(state, actor);
+    const request = { objectId: anchor.id, targetId: end.id, x: end.x, y: end.y,
+      director: session.role === 'dm', sessionId: session.id, override: data.override === true };
+    const route = planRopeTraversal(state, map, actor, combat, request);
+    if (combat) {
+      const requests = opportunityRequests(state, combat, map, actor, route.destination);
+      if (requests.length) {
+        combat.interruptedMove = { actorId: actor.id, path: [route.destination], requests, rope: request };
+        continueInterruptedMove(state, combat, map);
+        return true;
+      }
+    }
+    return finishRopeTraversal(state, map, actor, combat, request);
+  },
+
+  rotateMechanism(state, session, data) {
+    const actor = controlledCreature(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const object = visibleObject(state, map, session, data.objectId);
+    requireGame(object.mechanism && !object.destroyed && canReachObject(map, actor, object),
+      'Stand within 5 ft and clear sight of an enabled mechanism.', 409);
+    requireGame(data.direction === 'left' || data.direction === 'right', 'Choose a direction.');
+    useObjectAction(state, actor);
+    const { steps, position, activation } = object.mechanism;
+    const turn = data.direction === 'left' ? -1 : 1;
+    object.mechanism.position = (position + turn + steps) % steps;
+    if (object.mechanism.position === activation) {
+      fireObjectTrigger(state, map, object, 'rotate');
+      signalSwitch(state, map, object.id);
+    }
+    const row = tell(state, `${actor.name} turns ${object.name} to position ${object.mechanism.position + 1}.`, 'system',
+      actor.hidden || object.hidden ? session.id : null);
+    if (!row.privateTo && visionActive(state, map)) {
+      resetVisibilityCache(state);
+      row.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id).filter(viewer => {
+        const sight = visibleTo(state, map, viewer);
+        return sight.canSee(object) && actorVisible(state, map, viewer, actor, sight);
+      }).map(viewer => viewer.id);
+    }
+    row.sightActors = [actor.id];
+    row.mapId = map.id;
+  },
+
   interactObject(state, session, data) {
     const actor = controlled(state, session, data.actorId);
     liveActor(actor);
@@ -4684,7 +4838,7 @@ const sharedActions = {
       }
       const fired = fireTrigger();
       object.on = !object.on;
-      for(const anchor of map.objects??[]){const puzzle=anchor.switchPuzzle;if(!puzzle)continue;const result=advanceSequence(puzzle,object.id);if(result==='success'){if(fireObjectTrigger(state,map,anchor,'sequence'))puzzle.completed=true;}else if(result==='failure'){for(const effect of puzzle.failureEffects??[])triggerEffect(state,map,effect);}}
+      signalSwitch(state, map, object.id);
       tell(state, `${actor.name} pulls ${object.name}.${fixture || fired ? ' The mechanism clicks.' : ''}`, 'system', privateTo);
       return;
     }
@@ -5284,7 +5438,7 @@ const dmActions = {
     const id = randomUUID();
     const object = source ? { ...structuredClone(source), id, x, y, rotation }
       : standardObject(id, type, x, y, { rotation });
-    if (source) {renewLock(object);delete object.switchPuzzle;delete object.placementPuzzle;if(['place','sequence'].includes(object.trigger?.event))delete object.trigger;}
+    if (source) {delete object.ropeLink;renewLock(object);delete object.switchPuzzle;delete object.placementPuzzle;if(['place','sequence'].includes(object.trigger?.event))delete object.trigger;}
     if (object.targetStairId) {
       delete object.targetMapId;
       delete object.targetPoint;
@@ -5308,6 +5462,32 @@ const dmActions = {
     const object = objectAt(map, data.objectId);
     requireGame(object.environmentAttack && object.environmentSpent && !object.destroyed, 'Choose a spent environmental attack.', 409);
     object.environmentSpent = false;
+  },
+
+  configureRope(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const anchor = objectAt(map, data.objectId);
+    requireGame(anchor.type === 'rope-anchor', 'Choose a rope anchor.');
+    if (data.targetId == null) {
+      detachRope(map, anchor);
+      return;
+    }
+    const end = objectAt(map, data.targetId);
+    requireGame(end.id !== anchor.id && availableRope(map, anchor, end),
+      'Use two clear anchors within 30 ft. Climbing anchors must be adjacent and level crossings must be straight.', 409);
+    requireGame(!end.ropeLink || end.ropeLink.targetId === anchor.id, 'Unlink the other anchor before joining it to this one.', 409);
+    requireGame(validRopeCheck(data.dc), 'Choose an Athletics DC of 1–40, or leave it blank.');
+    detachRope(map, anchor);
+    const dc = data.dc ?? null;
+    anchor.ropeLink = { targetId: end.id, dc };
+    end.ropeLink = { targetId: anchor.id, dc };
+  },
+
+  resetMechanism(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const object = objectAt(map, data.objectId);
+    requireGame(object.mechanism && !object.destroyed, 'Choose an intact rotating mechanism.', 409);
+    resetMechanism(state, map, object);
   },
 
   updateObject(state, _session, data) {
@@ -5354,11 +5534,31 @@ const dmActions = {
         'Link a door, light, or trap.');
       next.linkId = fixture?.id;
     }
+    let mechanismChanged = false;
+    if (data.mechanism !== undefined) {
+      const config = data.mechanism;
+      if (config === null) {
+        requireGame(!(map.objects ?? []).some(item => item.switchPuzzle?.order.includes(object.id)),
+          'Remove this dial from switch sequences before disabling it.', 409);
+        mechanismChanged = Boolean(object.mechanism);
+        next.mechanism = undefined;
+        if (next.trigger?.event === 'rotate' && data.trigger === undefined) next.trigger = undefined;
+      } else {
+        const { steps, start, activation } = config;
+        requireGame(canRotateMechanism(next) && validMechanism({ steps, start, activation, position: start }),
+          'Choose 2–8 positions and a valid starting and activation position.');
+        mechanismChanged = !object.mechanism || ['steps', 'start', 'activation'].some(key => object.mechanism[key] !== config[key]);
+        if (mechanismChanged) next.mechanism = { steps, start, activation, position: start };
+      }
+      if (mechanismChanged) next.triggerFired = false;
+    }
     const sequenceChanged = updateTriggerConfiguration(state, map, object, next, data);
+    requireGame(next.trigger?.event !== 'rotate' || next.mechanism, 'Enable rotation before setting a rotate trigger.');
     if (data.environmentAttack !== undefined) {
-      next.environmentAttack = data.environmentAttack === null ? undefined : configureEnvironmentalAttack(data.environmentAttack, requireGame);
+      next.environmentAttack = data.environmentAttack === null ? undefined : configureEnvironmentalAttack(data.environmentAttack, requireGame, next);
       if (!next.environmentAttack) next.environmentSpent = undefined;
     }
+    requireGame(next.environmentAttack?.style !== 'blast' || next.durability, 'Disable the barrel blast before removing durability.');
     requireGame(!next.environmentAttack || canConfigureEnvironmentalAttack(next), 'Choose ordinary scenery for an environmental attack.');
     if (data.targetMapId !== undefined && definition.interaction === 'travel') {
       const destination = data.targetMapId ? findMap(state, data.targetMapId) : null;
@@ -5376,6 +5576,10 @@ const dmActions = {
       requireGame(setPlacedLight(next, next.lit), 'This light needs fresh fuel before lighting it.', 409);
     }
     if (changesPosition || propBlocks(next) !== propBlocks(object)) validateObjectPosition(state, map, next);
+    if (changesPosition && next.ropeLink) {
+      const end = map.objects.find(item => item.id === next.ropeLink.targetId);
+      requireGame(end && availableRope(map, next, end), 'Unlink the rope before moving its anchor there.', 409);
+    }
     if (next.targetMapId !== object.targetMapId) {
       clearStairLink(state, object);
       next.targetPoint = undefined;
@@ -5383,7 +5587,7 @@ const dmActions = {
     }
     const newlyDestroyed = !object.destroyed && next.destroyed;
     Object.assign(object, next);
-    if (sequenceChanged) clearSourceQueue(state, map, object);
+    if (sequenceChanged || mechanismChanged) clearSourceQueue(state, map, object);
     if (newlyDestroyed) finishObjectDestruction(state, map, object);
   },
 
@@ -5397,6 +5601,7 @@ const dmActions = {
         'Clear the bridge and the party spawn before removing it.', 409);
     }
     clearStairLink(state, object);
+    if (object.ropeLink) detachRope(map, object);
     map.objects = map.objects.filter(candidate => candidate.id !== object.id);
     clearTargetLinks(map, object.id);
   },
@@ -5406,6 +5611,7 @@ const dmActions = {
     const object = objectAt(map, data.objectId);
     requireGame(object.trigger?.reset === 'manual', 'Only a manual trigger needs to be reset.', 409);
     object.triggerFired = false;
+    if (object.mechanism) resetMechanism(state, map, object);
     state.triggerQueue=(state.triggerQueue??[]).filter(q=>q.mapId!==map.id||q.sourceId!==object.id);
     object.on = false;
     if (propType(object.type)?.interaction === 'trap') object.armed = true;

@@ -27,7 +27,7 @@ const objectInfo = {
   flame: [.52, .37], candle: [.32, .18], lantern: [.35, .20], 'bullseye-lantern': [.39, .23],
   'revealing-lantern': [.35, .20], lamp: [.24, .21], urn: [.44, .24], bed: [.62, .70],
   fountain: [.83, .46], lever: [.62, .22], 'magic-crystal': [.77, .27], boulder: [.61, .45],
-  'pressure-plate': [.13, .40], trapdoor: [.14, .41], rug: [.07, .75], 'rune-trap': [.14, .44],
+  'rope-anchor': [.43, .37], 'rotary-dial': [.89, .47], 'pressure-plate': [.13, .40], trapdoor: [.14, .41], rug: [.07, .75], 'rune-trap': [.14, .44],
   mushrooms: [.24, .27], flowers: [.18, .30], books: [.17, .19], scroll: [.13, .22], feast: [.22, .22],
   bones: [.15, .32], mug: [.24, .17], bedroll: [.18, .38], sack: [.34, .22],
 };
@@ -42,9 +42,14 @@ export function propElevation(object, objects) {
   return propType(propSupport(object, objects)?.type)?.surface ?? 0;
 }
 
-function forge(mesh, object, elevation, alpha) {
+export function mechanismAngle(object) {
+  const steps = object.mechanism?.steps ?? object.mechanismSteps;
+  return steps ? (object.mechanism?.position ?? object.mechanismPosition) * Math.PI * 2 / steps : 0;
+}
+
+function forge(mesh, object, elevation, alpha, turn) {
   const anchor = propAnchor(object);
-  const angle = (object.rotation ?? 0) * Math.PI / 2;
+  const angle = (object.rotation ?? 0) * Math.PI / 2 + (turn ?? mechanismAngle(object));
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
   const tint = values => alpha === 1 ? values : [...values.slice(0, 3), (values[3] ?? 1) * alpha];
@@ -514,6 +519,27 @@ function chandelier(g, spent) {
 export function drawEnvironmentalImpact(mesh, frame, elevation, reducedMotion) {
   const { event, elapsed, impactAt } = frame;
   const { x, y } = event.to;
+  if (event.fixture === 'blast') {
+    if (elapsed < impactAt) {
+      if (!reducedMotion) mesh.pillar(x + .5, elevation + .16, y + .5, .22, .07, .28, [1, .53, .17, .76], 8);
+      return;
+    }
+    const t = reducedMotion ? .45 : Math.min(1, (elapsed - impactAt) / 550);
+    if (t === 1) return;
+    const flash = 1 - t;
+    mesh.ring(x + .5, elevation + .08, y + .5, .29 + 1.5 * t, .10, [1, .45, .14, flash * .76], 32);
+    if (!reducedMotion) {
+      for (let i = 0; i < 12; i++) {
+        const angle = i * Math.PI / 6;
+        const reach = .16 + t * (.9 + (i % 4) * .17);
+        const yLift = .21 + Math.sin(t * Math.PI) * (.2 + (i % 3) * .53);
+        mesh.box(x + .5 + Math.cos(angle) * reach, elevation + yLift, y + .5 + Math.sin(angle) * reach,
+          .32 * flash + .08, .24 * flash + .05, .28 * flash + .06,
+          i % 2 ? [1, .41, .09, flash] : [.48, .34, .25, flash * .72], angle + t * 2);
+      }
+    }
+    return;
+  }
   if (elapsed < impactAt && !reducedMotion) {
     const fall = (elapsed / impactAt) ** 2;
     if (event.fixture === 'chandelier') {
@@ -541,9 +567,9 @@ export function drawEnvironmentalImpact(mesh, frame, elevation, reducedMotion) {
   }
 }
 
-export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevation = 0, alpha = object.hidden ? .46 : 1 } = {}) {
+export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevation = 0, alpha = object.hidden ? .46 : 1, turn } = {}) {
   const { type } = object;
-  const g = forge(mesh, object, elevation, alpha);
+  const g = forge(mesh, object, elevation, alpha, turn);
   const damage = objectDamageStage(object);
   const color = propType(type)?.color ?? '#9b8b76';
   const material = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255);
@@ -560,7 +586,23 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
     }
     return;
   }
-  if (type === 'chandelier') chandelier(g, object.environmentSpent);
+  if (type === 'rope-anchor') {
+    g.box(0, -.012, 0, .40, .065, .30, DARK_WOOD);
+    g.pillar(0, .01, 0, .10, .075, .30, WOOD, 8);
+    g.ring(.27, .12, .061, BRASS, 12);
+    g.ring(.055, .25, .063, [.62, .48, .28], 14, .72);
+    g.ring(.088, .23, .052, [.74, .59, .32], 14, .72);
+  } else if (type === 'rotary-dial') {
+    g.pillar(0, -.02, 0, .37, .32, .18, IRON, 12);
+    g.pillar(0, .16, 0, .30, .39, .38, DARK_WOOD, 12);
+    g.ring(.55, .31, .037, BRASS, 24);
+    for (let i = 0; i < 8; i++) {
+      const theta = Math.PI * i / 4;
+      g.box(Math.sin(theta) * .25, .56, Math.cos(theta) * .25, .040, .031, .088, BRASS, theta);
+    }
+    g.box(0, .58, .10, .080, .093, .35, [.83, .57, .21]);
+    g.pillar(0, .57, 0, .095, .087, .14, IRON, 8);
+  } else if (type === 'chandelier') chandelier(g, object.environmentSpent);
   else if (type === 'mug') tankardMesh(g, !object.spent);
   else if (['chair', 'stool', 'bench', 'throne'].includes(type)) chair(g, type);
   else if (['table', 'desk', 'workbench', 'banquet-table', 'bar-counter'].includes(type)) {
@@ -634,6 +676,10 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
   else if (['tent', 'cart', 'well', 'market-stall', 'fountain'].includes(type)) camp(g, type);
   else if (['pillar', 'statue', 'shrine', 'altar', 'gravestone', 'lever', 'pressure-plate', 'spike-trap', 'bear-trap', 'rune-trap'].includes(type)) dungeon(g, type, object);
   else decor(g, type, object.spent);
+  if (type !== 'rotary-dial' && (object.mechanism || object.mechanismSteps)) {
+    g.ring(.045, .43, .035, BRASS, 18);
+    g.box(0, .08, .42, .145, .068, .18, BRASS);
+  }
   if (damage !== 'intact') {
     const broken = damage === 'badly-damaged';
     const [w, d] = propType(type)?.size ?? [1, 1];

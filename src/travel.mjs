@@ -10,11 +10,11 @@ import { computeVisibility, SIGHT } from './vision.mjs';
 const MAX_MAPS = 24;
 const actorActions = new Set([
   'move', 'step', 'jump', 'fly', 'attack', 'attackObject', 'shiftObject', 'cast', 'combatAction', 'stand', 'deathSave', 'unarmedControl', 'escapeGrapple', 'releaseGrapple',
-  'approachObject', 'setWeaponSheathed', 'interactObject', 'hide', 'searchObjects', 'standFromSeat', 'deleteActor',
+  'approachObject', 'traverseRope', 'rotateMechanism', 'setWeaponSheathed', 'interactObject', 'hide', 'searchObjects', 'standFromSeat', 'deleteActor',
 ]);
 const mapActions = new Set([
   'setTile', 'paintTiles', 'paintRoof', 'paintElevation', 'setElevationLink', 'setSpawn',
-  'spawnActor', 'placeObject', 'updateObject', 'deleteObject', 'releaseEnvironmentalAttack', 'rearmEnvironmentalAttack', 'advanceTriggers', 'resetObjectTrigger', 'carveDungeon',
+  'spawnActor', 'placeObject', 'updateObject', 'configureRope', 'resetMechanism', 'deleteObject', 'releaseEnvironmentalAttack', 'rearmEnvironmentalAttack', 'advanceTriggers', 'resetObjectTrigger', 'carveDungeon',
   'saveDungeonPiece', 'stampDungeonPiece', 'spawnEnemyGroup',
 ]);
 

@@ -5,10 +5,15 @@ import { validateHazard } from './dm-effects.mjs';
 import { elevationAt } from './maps.mjs';
 import { canBeAffected } from './spell-area.mjs';
 
-export function configureEnvironmentalAttack(input, requireGame) {
+export function configureEnvironmentalAttack(input, requireGame, source) {
   requireGame(input && Number.isInteger(input.radius) && input.radius >= 0 && input.radius <= 20 && input.radius % 5 === 0,
     'Choose a radius from 0 to 20 ft in 5-ft steps.');
-  return { ...validateHazard(input, requireGame), radius: input.radius };
+  const blast = input.style === 'blast';
+  requireGame(input.style == null || input.style === 'impact' || blast, 'Choose an environmental attack style.');
+  requireGame(!blast || (source?.type === 'barrel' && source.durability), 'Enable durability on a barrel before making it explosive.');
+  requireGame(input.onBreak == null || blast && typeof input.onBreak === 'boolean', 'Choose whether the barrel explodes when broken.');
+  return { ...validateHazard(input, requireGame), radius: input.radius,
+    ...(blast ? { style: 'blast', onBreak: input.onBreak === true } : {}) };
 }
 
 export function environmentalAttackPlan(state, map, source) {

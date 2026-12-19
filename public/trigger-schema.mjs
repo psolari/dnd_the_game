@@ -1,6 +1,6 @@
 import { propType } from './prop-catalog.mjs';
 
-export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave', 'place', 'sequence', 'destroy']);
+export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave', 'place', 'sequence', 'destroy', 'rotate']);
 export const TRIGGER_RESETS = Object.freeze(['auto', 'once', 'manual']);
 export const TRIGGER_CONDITION_FIELDS = Object.freeze(['open', 'locked', 'lit', 'armed', 'on', 'spent', 'hidden']);
 
@@ -17,7 +17,7 @@ const triggerActions = Object.freeze({
 export function triggerActionsFor(target) {
   if (!target) return [];
   const interaction = propType(target.type)?.interaction;
-  return [...(triggerActions[interaction] ?? []), 'reveal', 'hide', ...(target.environmentAttack ? ['release-hazard'] : []), ...(target.mimic?['reveal-mimic']:[])];
+  return [...(triggerActions[interaction] ?? []), 'reveal', 'hide', ...(target.environmentAttack ? ['release-hazard'] : []), ...(target.mechanism ? ['reset'] : []), ...(target.mimic?['reveal-mimic']:[])];
 }
 
 export function configureTrigger(map, source, input, actors) {
@@ -27,6 +27,7 @@ export function configureTrigger(map, source, input, actors) {
     || !Array.isArray(effects) || effects.length < 1 || effects.length > 8) {
     throw new TypeError('Choose a trigger event, reset mode, and one to eight effects.');
   }
+  if (input.event === 'rotate' && !source.mechanism) throw new TypeError('Enable rotation before setting a rotate trigger.');
   let condition;
   if(input.condition!=null){const c=input.condition;const target=map.objects?.find(o=>o.id===c.targetId);if(!target||!TRIGGER_CONDITION_FIELDS.includes(c.field)||typeof c.value!=='boolean')throw new TypeError('Choose a valid trigger condition.');condition={targetId:c.targetId,field:c.field,value:c.value};}
   return {

@@ -1,3 +1,4 @@
+import { ropeSpan } from './prop-mechanics.mjs';
 import { objectDamageStage } from './object-interactions.mjs';
 import { deepWaterAt } from './swimming.mjs';
 import { spellObscurement } from './spell-area.mjs';
@@ -7,7 +8,7 @@ import { createCombatTimeline, tileCenter } from './world-combat.mjs';
 import { createManoeuvreTimeline, drawManoeuvreCues, isRecentManoeuvre, MANOEUVRE_CONTACT, poseGrapples } from './world-manoeuvres.mjs';
 import { bakeLighting, describeRooms, makeRoofs, roofView, ROOM_CEILING_HEIGHT } from './world-lighting.mjs';
 import { customSpellAreaColor, drawCombatEffect } from './world-effects.mjs';
-import { drawEnvironmentalImpact, propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
+import { drawEnvironmentalImpact, mechanismAngle, propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
@@ -695,8 +696,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   function renderStaticProps() {
     if (!graphics) return;
     const mesh = new Mesh();
-    for (const { object, elevation, start, slide } of propVisuals.values()) {
-      if (!slide && start === null && !indoorsBlocked(object.x, object.y) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
+    for (const { object, elevation, start, slide, turn } of propVisuals.values()) {
+      if (!slide && !turn && start === null && !indoorsBlocked(object.x, object.y) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
     }
     graphics.setProps(mesh);
   }
@@ -706,7 +707,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const key = JSON.stringify(next.map(object => [
       object.id, object.type, object.name, object.x, object.y, object.rotation, object.canActivate,
       object.hidden, object.open, object.locked, object.lit, object.armed, object.on, object.spent,
-      object.items?.length, object.coins, object.light, objectDamageStage(object), object.slideId, object.attackable, object.movable, object.environmentSpent, elevationAt(scene, object.x, object.y),
+      object.items?.length, object.coins, object.light, objectDamageStage(object), object.slideId, object.attackable, object.movable, object.environmentSpent, object.mechanism, object.mechanismSteps, object.mechanismPosition, object.ropeLink, object.visibleRopeEnd, elevationAt(scene, object.x, object.y),
     ]));
     sceneObjects = next;
     if (key === propLayout && !reset) return;
@@ -731,7 +732,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const changed = oldStage && stage !== oldStage && !reducedMotion.matches;
       const burst = changed ? { at: now, repair: stage === 'intact' || oldStage === 'destroyed'
         || (oldStage === 'badly-damaged' && stage === 'damaged') } : previous?.burst;
-      propVisuals.set(object.id, { object, elevation, start, current, from, slide, burst });
+      const angle = mechanismAngle(object);
+      const previousAngle = previous?.displayAngle ?? (previous ? mechanismAngle(previous.object) : angle);
+      const changedAngle = previous && mechanismAngle(previous.object) !== angle && !reducedMotion.matches;
+      const turn = changedAngle ? {
+        from: previousAngle, delta: Math.atan2(Math.sin(angle - previousAngle), Math.cos(angle - previousAngle)), at: now,
+      } : previous?.turn;
+      propVisuals.set(object.id, { object, elevation, start, current, from, slide, burst, turn, displayAngle: turn ? previousAngle : angle });
     }
     renderStaticProps();
   }
@@ -1044,7 +1051,27 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
+  function paintRopes(mesh) {
+    const paired = new Set();
+    for (const anchor of sceneObjects) {
+      const endId = anchor.visibleRopeEnd ?? anchor.ropeLink?.targetId;
+      if (!endId || paired.has(anchor.id)) continue;
+      const end = sceneObjects.find(object => object.id === endId);
+      const span = end && ropeSpan(map, anchor, end);
+      if (!span || [anchor, end].some(point => indoorsBlocked(point.x, point.y) || visibilityAt(point.x, point.y) < 2)) continue;
+      paired.add(end.id);
+      const a = [anchor.x + .5, elevationAt(map, anchor.x, anchor.y) + .32, anchor.y + .5];
+      const b = [end.x + .5, elevationAt(map, end.x, end.y) + .32, end.y + .5];
+      const midpoint = a.map((value, index) => (value + b[index]) / 2);
+      if (span.mode === 'cross') midpoint[1] -= .12;
+      const tint = [.67, .52, .33, anchor.hidden || end.hidden ? .55 : 1];
+      mesh.beam(a, midpoint, .052, tint, 5);
+      mesh.beam(midpoint, b, .052, tint, 5);
+    }
+  }
+
   function paintProps(mesh, effects, now, animations) {
+    paintRopes(effects);
     for (const tile of sceneryDestinations) markTile(effects, tile, [.81, .68, .36, .9]);
     let finished = false;
     const screenObjects = [];
@@ -1073,9 +1100,15 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           finished = true;
         }
       }
-      if (visual.slide || visual.start !== null) {
+      if (visual.turn) {
+        const t = reducedMotion.matches ? 1 : clamp((now - visual.turn.at) / 350, 0, 1);
+        visual.displayAngle = visual.turn.from + visual.turn.delta * t * t * (3 - 2 * t);
+        if (t >= 1) { visual.turn = null; finished = true; }
+      }
+      if (visual.slide || visual.turn || visual.start !== null) {
         animations.active = true;
-        propMesh(mesh, shown, { elevation: floor, openness: visual.start === null ? Number(Boolean(object.open)) : visual.current });
+        propMesh(mesh, shown, { elevation: floor, openness: visual.start === null ? Number(Boolean(object.open)) : visual.current,
+          turn: visual.displayAngle });
       }
       const anchor = propAnchor(shown, floor);
       if (visual.burst) {
@@ -1099,7 +1132,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (!top || !ground || !edge || ground.x < -60 || ground.x > width + 60 || ground.y < -90 || top.y > height + 36) continue;
       if (propGlow(effects, shown, now, floor, reducedMotion.matches)) animations.active = true;
       const half = Math.max(8, Math.abs(ground.x - edge.x));
-      if (editor || propType(object.type)?.interaction || object.canActivate || object.movable || object.attackable || object.destroyed) {
+      if (editor || propType(object.type)?.interaction || object.canActivate || object.movable || object.attackable || object.mechanism || object.mechanismSteps || object.destroyed) {
         screenObjects.push({ id: object.id, object, top, ground, anchor, depth: ground.depth,
           left: Math.min(top.x, ground.x) - half, right: Math.max(top.x, ground.x) + half,
           topEdge: top.y - 6, bottom: Math.max(top.y + 8, ground.y + 5) });

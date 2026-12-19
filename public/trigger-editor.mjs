@@ -1,9 +1,10 @@
+import { isPuzzleSwitch } from './prop-mechanics.mjs';
 import { propType } from './prop-catalog.mjs';
 import { configureTrigger, TRIGGER_CONDITION_FIELDS, triggerActionsFor } from './trigger-schema.mjs';
 
 const events = [
   ['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves'],
-  ['place', 'When the correct item is placed'], ['sequence', 'When a switch sequence is solved'], ['destroy', 'When the object is destroyed'],
+  ['place', 'When the correct item is placed'], ['sequence', 'When a switch sequence is solved'], ['destroy', 'When the object is destroyed'], ['rotate', 'When the dial reaches its activation position'],
 ];
 const resets = [['auto', 'Repeat automatically'], ['manual', 'DM resets after firing'], ['once', 'Fire once']];
 const statuses = {
@@ -73,7 +74,7 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
     const { map, source, actors } = current;
     const objects = map.objects ?? [];
     if (key === 'condition') return objects;
-    if (key === 'order') return objects.filter(object => propType(object.type)?.interaction === 'lever');
+    if (key === 'order') return objects.filter(isPuzzleSwitch);
     return [...objects, ...actors.filter(actor => actor.kind !== 'player' && actor.mapId === map.id)]
       .filter(target => target.id !== source.id);
   }
@@ -88,7 +89,7 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
     const picker = `<select data-trigger-field="target" data-group="${key}" data-index="${index}">
       ${options([['', 'Choose target']], selected)}
       ${[...groups].map(([group, entries]) => `<optgroup label="${escape(group)}">${options(entries, selected)}</optgroup>`).join('')}</select>`;
-    return `<div class="trigger-target-picker">${field(key === 'order' ? 'Lever' : key === 'condition' ? 'Object to check' : 'Target', picker)}
+    return `<div class="trigger-target-picker">${field(key === 'order' ? 'Lever or dial' : key === 'condition' ? 'Object to check' : 'Target', picker)}
       ${command('Pick on map', 'pick', `data-group="${key}" data-index="${index}" ${groups.size ? '' : 'disabled'}`)}</div>`;
   }
 
@@ -133,13 +134,13 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
       <div class="trigger-editor-body form-stack">
         <section class="trigger-flow-section">
           <h3>Event</h3>
-          ${field('When it fires', `<select data-trigger-field="event">${options(events, edit.event)}</select>`)}
+          ${field('When it fires', `<select data-trigger-field="event">${options(events.filter(([id]) => id !== 'rotate' || source.mechanism), edit.event)}</select>`)}
           ${edit.event === 'destroy' ? '<p class="empty">Enable durability on the source to let it fire when reduced to 0 HP.</p>' : ''}
           ${edit.event === 'place' ? '<p class="empty">Set the required item in the object’s Puzzle logic. The test assumes the correct item was placed.</p>' : ''}
         </section>
         ${sequence ? `<section class="trigger-flow-section">
           <h3>Switch sequence</h3>
-          <p class="empty">Choose 2–8 distinct levers in the order they must be pulled.</p>
+          <p class="empty">Choose 2–8 distinct levers or dials in the order they must be operated.</p>
           ${source.switchPuzzle ? `<p class="empty">Live sequence · ${source.switchPuzzle.completed ? 'Solved'
             : (source.switchPuzzle.progress ?? 0) + ' of ' + source.switchPuzzle.order.length + ' correct switches'}</p>` : ''}
           <ol class="trigger-flow-rows">${edit.order.map((id, index) => `<li class="trigger-flow-card">
@@ -199,7 +200,7 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
     if (trigger?.event === 'sequence') {
       const levers = roster('order');
       if (edit.order.length < 2 || new Set(edit.order).size !== edit.order.length
-        || edit.order.some(id => !levers.some(lever => lever.id === id))) throw new Error('Choose 2–8 distinct levers.');
+        || edit.order.some(id => !levers.some(lever => lever.id === id))) throw new Error('Choose 2–8 distinct levers or dials.');
       const failureEffects = edit.failures.length ? configureTrigger(map, source, {
         event: 'use', reset: 'auto', effects: edit.failures,
       }, actors).effects : [];
@@ -221,7 +222,7 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
     if (!picking || !context()) return false;
     const { key, index } = picking;
     if (id && !roster(key).some(target => target.id === id)) {
-      notice(key === 'order' ? 'Pick a lever on this floor.' : 'Choose an eligible object or creature on this floor.', true);
+      notice(key === 'order' ? 'Pick a lever or dial on this floor.' : 'Choose an eligible object or creature on this floor.', true);
       return true;
     }
     if (id) setTarget(key, index, id);
@@ -273,7 +274,7 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
     if (cmd === 'pick') {
       picking = { key: group, index };
       dialog.close();
-      prompt.querySelector('strong').textContent = group === 'order' ? 'Choose a lever' : 'Choose a trigger target';
+      prompt.querySelector('strong').textContent = group === 'order' ? 'Choose a switch' : 'Choose a trigger target';
       prompt.hidden = false;
       activatePick();
       return;

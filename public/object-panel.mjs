@@ -1,3 +1,4 @@
+import { canRotateMechanism, ropeSpan } from './prop-mechanics.mjs';
 import { OBJECT_DAMAGE_TYPES, objectDamageStage } from './object-interactions.mjs';
 import { PROP_CATALOG, PROP_CATEGORIES, canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propSize, propTiles, propType, propWeight } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
@@ -105,6 +106,11 @@ function environmentalAttackEditor(object, ui) {
     <form class="form-stack" data-form="environmental-attack">
       ${checkbox('environment-enabled', 'Enable environmental attack', Boolean(config))}
       ${field('Attack name', `<input name="environment-name" maxlength="60" value="${escape(config?.name ?? (object.type === 'chandelier' ? 'Falling chandelier' : 'Falling debris'))}">`)}
+      ${object.type === 'barrel' ? `<div class="form-grid">
+        ${field('Impact style', `<select name="environment-style">${option('impact', 'Falling debris', config?.style ?? 'impact')}${option('blast', 'Explosive barrel', config?.style ?? 'impact')}</select>`)}
+        ${field('Barrel release', `<select name="environment-on-break">${option('linked', 'DM or linked trigger', config?.onBreak ? 'break' : 'linked')}${option('break', 'Also when broken', config?.onBreak ? 'break' : 'linked')}</select>`)}
+        <p class="empty">Explosive barrels need durability. Repair and rearm a spent barrel to reuse it.</p>
+      </div>` : ''}
       <div class="form-grid">
         ${field('Radius', `<select name="environment-radius">${[0, 5, 10, 15, 20].map(feet => option(String(feet),
           feet ? feet + ' ft' : 'Source tile only', String(config?.radius ?? 5))).join('')}</select>`)}
@@ -122,8 +128,45 @@ function environmentalAttackEditor(object, ui) {
       <div class="button-row">
         <button type="submit" class="button compact">Save environmental attack</button>
         ${config ? action('Preview impact', 'environment-preview', { value: object.id }) : ''}
-        ${object.environmentSpent ? action('Rearm attack', 'environment-rearm', { value: object.id }) : ''}
+        ${object.environmentSpent ? action('Rearm attack', 'environment-rearm', { value: object.id, disabled: object.destroyed }) : ''}
       </div>${feedback()}
+    </form>
+  </details>`;
+}
+
+function ropeAnchorEditor(object, map, ui) {
+  if (object.type !== 'rope-anchor') return '';
+  const { escape, field, option, feedback } = ui;
+  const anchors = (map.objects ?? []).filter(other => other.type === 'rope-anchor' && other.id !== object.id
+    && (other.id === object.ropeLink?.targetId || ropeSpan(map, object, other)));
+  return `<details${object.ropeLink ? ' open' : ''}><summary>Rope route</summary>
+    <form class="form-stack" data-form="rope-link">
+      ${field('Other anchor', `<select name="rope-target">
+        ${option('', 'Unlinked', object.ropeLink?.targetId ?? '')}
+        ${anchors.map(anchor => option(anchor.id, `${anchor.name} · ${anchor.x + 1}, ${anchor.y + 1}`, object.ropeLink?.targetId)).join('')}
+      </select>`)}
+      ${field('Athletics DC (optional)', `<input name="rope-dc" type="number" min="1" max="40" value="${escape(object.ropeLink?.dc ?? '')}">`)}
+      <p class="empty">Use adjacent anchors at different heights to climb, or a straight same-level route to cross. Maximum 30 ft.</p>
+      <button type="submit" class="button compact">Save rope route</button>${feedback()}
+    </form>
+  </details>`;
+}
+
+function rotaryEditor(object, ui) {
+  if (!canRotateMechanism(object)) return '';
+  const { action, field, feedback } = ui;
+  const mechanism = object.mechanism;
+  return `<details${mechanism ? ' open' : ''}><summary>Rotating mechanism</summary>
+    <form class="form-stack" data-form="rotating-mechanism">
+      ${checkbox('mechanism-enabled', 'Enable rotation', Boolean(mechanism))}
+      <div class="form-grid">
+        ${field('Number of positions', `<input name="mechanism-steps" type="number" min="2" max="8" value="${mechanism?.steps ?? 4}">`)}
+        ${field('Starting position', `<input name="mechanism-start" type="number" min="1" max="8" value="${(mechanism?.start ?? 0) + 1}">`)}
+        ${field('Activation position', `<input name="mechanism-activation" type="number" min="1" max="8" value="${(mechanism?.activation ?? 1) + 1}">`)}
+      </div>
+      ${mechanism ? `<p class="empty">Current position ${mechanism.position + 1} of ${mechanism.steps}.</p>` : ''}
+      <div class="button-row"><button type="submit" class="button compact">Save mechanism</button>
+        ${mechanism && !object.destroyed ? action('Reset dial', 'mechanism-reset', { value: object.id }) : ''}</div>${feedback()}
     </form>
   </details>`;
 }
@@ -197,12 +240,14 @@ export function renderPropEditor(object, map, maps, items, ui) {
       ${feedback()}
     </form>
     ${environmentalAttackEditor(object, ui)}
+    ${ropeAnchorEditor(object, map, ui)}
+    ${rotaryEditor(object, ui)}
   </div>`;
 }
 
 export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable || object.destroyed || object.attackable || object.durability) && !object.hidden && propDistance(actor, object, map) <= 20)
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable || object.destroyed || object.attackable || object.durability || object.mechanism || object.mechanismSteps) && !object.hidden && propDistance(actor, object, map) <= 20)
     .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
@@ -224,17 +269,25 @@ export function renderPropFocus(object, actor, ui, map, combat) {
   const loot = definition.interaction === 'loot' && (object.open || object.destroyed) && distance <= 5 && actor.hp > 0;
   const available = !combat || combat.activeId === actor.id && !combat.reaction;
   const canAct = available && (!combat || combat.action);
-  const attackable = !object.destroyed && (object.attackable || object.durability);
+  const attackable = !object.destroyed && (object.attackable || object.durability || object.mechanism || object.mechanismSteps);
+  const rotary = object.mechanism ?? (object.mechanismSteps ? { steps: object.mechanismSteps, position: object.mechanismPosition } : null);
+  const rope = object.canTraverseRope || object.ropeLink;
   const moveable = usable && object.movable === true && !map.travel && !actor.seatedAt;
   const portable = itemLight(lightItemForProp(object.type));
   const hooded = object.light?.hooded ?? object.hooded;
   const fuel = object.light ? remainingLightMs(object.light) : object.lit ? portable?.durationMs ?? 0 : 0;
   const deadline = object.light?.lit ? object.light.startedAt + object.light.fuelMs : '';
   return `<div class="object-focus-heading">
-    ${picture(object.type)}<div><strong>${escape(object.name)}</strong><small>${[status, `${distance} ft`].filter(Boolean).join(' · ')}${portable ? ` · <span data-fuel-until="${deadline}">${fuelTimeLabel(fuel)}</span>` : ''}</small></div>
+    ${picture(object.type)}<div><strong>${escape(object.name)}</strong><small>${[status, rotary && `Position ${rotary.position + 1} of ${rotary.steps}`, `${distance} ft`].filter(Boolean).join(' · ')}${portable ? ` · <span data-fuel-until="${deadline}">${fuelTimeLabel(fuel)}</span>` : ''}</small></div>
     <button type="button" class="icon-button" data-action="object-clear" title="Close panel" aria-label="Close panel">${ui.icon('x')}</button>
   </div>
   <div class="object-focus-actions">
+    ${rope && usable && !map.travel?.startedAt ? distance > 0
+      ? action('Stand at anchor', 'rope-stand', { disabled: !available, icon: 'arrow' })
+      : action('Traverse rope', 'rope-traverse', { disabled: !available, icon: 'route', variant: 'primary' }) : ''}
+    ${rope && usable && distance === 0 && ui.director ? action('Traverse without check', 'rope-traverse', { value: 'override', disabled: !available }) : ''}
+    ${rotary && usable ? action('Turn left', 'mechanism-turn', { value: 'left', disabled: !available, icon: 'rotate-left' })
+      + action('Turn right', 'mechanism-turn', { value: 'right', disabled: !available, icon: 'rotate-right' }) : ''}
     ${distance > 5 ? action('Approach', 'object-approach', { icon: 'arrow', variant: 'primary' }) : ''}
     ${usable && (object.canPlace||object.placementPuzzle&&!object.placementPuzzle.completed) ? `<label class="field"><span>Choose item to place</span><select id="puzzle-item">${[...new Set(actor.inventory??[])].map(id=>`<option value="${escape(id)}">${escape(lookupName('items',id))}</option>`).join('')}</select></label>${action('Place item','object-use',{value:'place-item'})}` : ''}
     ${usable && command==='combination' ? '<label class="field"><span>Combination</span><input id="lock-combination" type="password" maxlength="64" autocomplete="off"></label>' : ''}

@@ -50,6 +50,7 @@ const definitions = [
   ['stairs', 'Stairway', 2, '#9c9a89', exit],
   ['ladder', 'Ladder', 2, '#b08b57', exit],
   ['bridge', 'Wooden bridge', 2, '#b48661', { layer: 'floor', bridge: true, size: [1, 2] }],
+  ['rope-anchor', 'Rope anchor', 2, '#b09a71', { layer: 'anchor', interaction: 'rope' }],
   ['trapdoor', 'Trapdoor', 2, '#a88357', { layer: 'floor', ...exit }],
 
   ['torch', 'Brazier torch', 3, '#e0a051', { ...light, blocks: false }],
@@ -63,6 +64,7 @@ const definitions = [
   ['magic-crystal', 'Runelight crystal', 3, '#8d9add', light],
 
   ['lever', 'Iron lever', 4, '#999587', remote],
+  ['rotary-dial', 'Rotary dial', 4, '#a88252', {}],
   ['pressure-plate', 'Pressure plate', 4, '#a58d75', { ...hazard, damage: '1d6' }],
   ['spike-trap', 'Spike trap', 4, '#bfa68d', { ...hazard, damage: '2d6' }],
   ['bear-trap', 'Steel jaw trap', 4, '#bbc0b3', { ...hazard, damage: '1d8' }],
