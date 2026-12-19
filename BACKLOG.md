@@ -4,7 +4,7 @@ This is the source of truth for the next development work, approved scope, owner
 
 ## Release phases and owner acceptance
 
-**Phase 1 is the current release.** The high-priority feature scope remaining for Phase 1 is F13, F14, F16–F20, and E08–E10. J05–J09 are complete. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
+**Phase 1 is the current release.** The high-priority feature scope remaining for Phase 1 is F13, F14, and F16–F20. J05–J09 and E08–E10 are complete. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
 
 **Phase 2 is locked.** All other unfinished implementation work belongs to Phase 2. Development on Phase 2 tasks may begin only after Paolo has completed testing and fine-tuning Phase 1 and explicitly confirms that Phase 2 can start. If Phase 1 work is blocked, continue with another eligible Phase 1 task or report the blocker.
 
@@ -305,9 +305,9 @@ To start, Paolo can tell Codex **"Implement the next steps in BACKLOG.md"**. Fet
 - [x] **E05 — Summoning/companions.** DM-approved assignment of familiars, companions and summoned creatures to player control; own movement/actions/permissions as applicable. Add dismissal and expiry, prevent acting as unauthorised actors, support multiple controlled creatures without breaking character selection. ChatGPT foundation: DM assignment/revocation of visible non-player creatures to a same-scene PC; owner-only visible companion IDs and explicit free-roam ground movement using existing pathing, without changing character/account selection. **Codex remaining:** board selection, actions/turns/initiative, dismiss and expiry, ownership lifecycle cleanup, follow/travel where appropriate, companion visual feedback and full multiplayer/visibility regression.
 - [x] **E06 — Jumping.** Select jump destination, validate distance, path, height and movement budget under applicable rules; animate and synchronise landing. DM override and handle blocked landing safely.
 - [x] **E07 — Swimming.** Water traversal, swim animation and applicable swim movement costs; preserve ordinary obstacles and flying. No automatic drowning system; DM hazard controls from A10 where relevant.
-- [ ] **E08 — Critical hit effects.** **Phase 1 · High priority.** Optional short visual/sound feedback for server-confirmed criticals; do not delay combat resolution or alter damage. Respect reduced motion and audio settings.
-- [ ] **E09 — Death animations.** **Phase 1 · High priority.** Appropriate collapse/defeat poses; distinguish unconscious/downed PCs from dead actors, restore on healing/revival and preserve visibility/footprints. No automatic corpse looting.
-- [ ] **E10 — Ghost spectator mode.** **Phase 1 · High priority.** Optional DM-enabled spectator camera for dead characters only; restrict to DM-authorised visibility and scene, no movement/interaction or hidden data leak. Can disable immediately. Depends on E09.
+- [x] **E08 — Critical hit effects.** **Phase 1 · High priority.** Optional short visual/sound feedback for server-confirmed criticals; do not delay combat resolution or alter damage. Respect reduced motion and audio settings.
+- [x] **E09 — Death animations.** **Phase 1 · High priority.** Appropriate collapse/defeat poses; distinguish unconscious/downed PCs from dead actors, restore on healing/revival and preserve visibility/footprints. No automatic corpse looting.
+- [x] **E10 — Ghost spectator mode.** **Phase 1 · High priority.** Optional DM-enabled spectator camera for dead characters only; restrict to DM-authorised visibility and scene, no movement/interaction or hidden data leak. Can disable immediately. Depends on E09.
 
 ### F — Character animations and customisation (20)
 

@@ -176,13 +176,12 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     }
   }
 
-  function playBell(point) {
+  function playCue(partials, volume, point) {
     const { context } = playback;
     const start = context.currentTime;
-    const channel = createChannel('ambience', 65, point);
+    const channel = createChannel('ambience', volume, point);
     const { gain } = channel;
     cues.add(channel);
-    const partials = [[784, .18, .52], [1318, .085, .39], [2352, .045, .23]];
     let remaining = partials.length;
     for (const [frequency, amplitude, duration] of partials) {
       const tone = context.createOscillator();
@@ -289,7 +288,9 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     for (const { id, audioCue } of log) {
       if (audioCue?.kind !== 'bell' || audioCue.mapId !== map?.id || heard.has(id)) continue;
       heard.add(id);
-      if (!changedScene && playback?.context.state === 'running' && serverTime - audioCue.startedAt <= 1500) playBell(audioCue);
+      if (!changedScene && playback?.context.state === 'running' && serverTime - audioCue.startedAt <= 1500) {
+        playCue([[784, .18, .52], [1318, .085, .39], [2352, .045, .23]], 65, audioCue);
+      }
     }
     if (heard.size > 300) heard = new Set(log.filter(entry => entry.audioCue).map(entry => entry.id));
   }
@@ -331,6 +332,10 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
 
   return {
     enable, update, listen, needsGesture,
+    critical() {
+      if (playback?.context.state !== 'running' || preferences.muted) return;
+      playCue([[147, .20, .21], [523, .14, .34], [784, .06, .29]], 57);
+    },
     volume(next) {
       preferences = next;
       applyVolume();

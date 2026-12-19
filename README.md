@@ -524,3 +524,11 @@ Under **Discovery**, the DM can reveal a location to everyone or reveal it for a
 Use **World map markers** for notes, quests, and points of interest. The DM can share markers or allow players to create private markers from **Map settings**. Linked journal entries keep their own visibility.
 
 For **Overworld travel**, link both ends of a road to playable scenes, then assign an existing scrolling scene under **Overworld travel**. Select either end to set out with the characters currently at that location. The DM can pause, resume, arrive, or return to the origin. Run one overworld journey at a time. The optional route distance is descriptive.
+
+### Critical hits, defeat, and ghost spectators
+
+Server-confirmed critical hits display a short marker at impact. When sound is enabled, they also play a cue that follows your mute, overall, and ambience settings. Toggle the extra feedback in **Sound → Your audio → Critical hit effects**. With reduced motion enabled, the marker is static.
+
+At 0 HP, a player character collapses with an **Unconscious** marker while they can still make death saves or recover. A confirmed death shows **Dead** and a distinct resting pose. Defeated NPCs and monsters keep their creature models. Healing or DM revival returns the character upright when applicable.
+
+To let a dead player keep watching, open **Characters & Creatures**, select the dead character, and choose a conscious player character in **Ghost spectator**. Click **Save spectator access**. The spectator can orbit and zoom around that character in the authorised scene. The view uses the chosen character’s line of sight even if regular scene vision is disabled. Set access to **Off** to revoke it immediately. Revival, leaving the authorised scene, or losing the chosen viewpoint also ends access.

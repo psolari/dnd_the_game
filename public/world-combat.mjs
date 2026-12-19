@@ -151,8 +151,7 @@ function targetReaction(frame, target, nowPose, attackerPose) {
     shock, hit,
     offsetX: (hit ? dx : -dz) / span * shock * (hit ? 0.21 : 0.16),
     offsetZ: (hit ? dz : dx) / span * shock * (hit ? 0.21 : 0.16),
-    showStanding: Boolean((hit || event.grazed) && (target.defeated || event.defeated) && age < 420),
-    fall: hit && (target.defeated || event.defeated) ? smooth((age - 75) / 320) : 0,
+    beforeDefeat: Boolean((target.defeated || event.defeated) && age < 0),
   };
 }
 
@@ -213,12 +212,17 @@ export function createCombatTimeline() {
         }
         item.start ??= now;
         const elapsed = now - item.start;
-        if (elapsed >= item.duration) {
+        const ended = elapsed >= item.duration;
+        const criticalDue = !item.criticalShown && item.event.critical === true
+          && item.event.hit === true && elapsed >= item.impactAt;
+        if (ended) {
           pending.splice(index, 1);
-          continue;
+          // Busy renderers can skip over the whole impact window in one frame.
+          if (!criticalDue || elapsed > item.duration + 1600) continue;
+        } else {
+          index++;
+          if (kind !== 'environment') occupied.add(item.event.actorId);
         }
-        index++;
-        if (kind !== 'environment') occupied.add(item.event.actorId);
         if (item.event.kind === 'drink') {
           drinks.set(item.event.actorId, drinkPose(reducedMotion ? 870 : elapsed));
           continue;
@@ -228,9 +232,16 @@ export function createCombatTimeline() {
           continue;
         }
         const frame = {
-          ...item, elapsed, targetTiles: targetsFor(item.event),
+          ...item, elapsed, criticalOnly: ended, targetTiles: targetsFor(item.event),
           rememberLaunch(point) { item.launch ??= point; },
+          takeCritical() {
+            if (!criticalDue || item.criticalShown) return false;
+            item.criticalShown = true;
+            return true;
+          },
         };
+        frames.push(frame);
+        if (ended) continue;
         if (kind !== 'environment') {
           const action = attackPose(frame);
           const target = frame.targetTiles[0];
@@ -249,11 +260,9 @@ export function createCombatTimeline() {
           const next = targetReaction(frame, target, poses.get(target.id), visual);
           const current = reactions.get(target.id);
           if (next && (!current || next.shock >= current.shock)) {
-            next.showStanding ||= current?.showStanding ?? false;
             reactions.set(target.id, next);
           }
         }
-        frames.push(frame);
       }
       return { frames, attacks, drinks, meals, reactions, active: pending.some(item => item.ready) };
     },

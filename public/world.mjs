@@ -3,7 +3,7 @@ import { objectDamageStage } from './object-interactions.mjs';
 import { deepWaterAt } from './swimming.mjs';
 import { spellObscurement } from './spell-area.mjs';
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
-import { advancePose, createPose, displayedPose, sleepingPose, SLEEP_TRANSITION_MS, updatePose } from './world-motion.mjs';
+import { advancePose, createPose, defeatPose, defeatState, displayedPose, sleepingPose, SLEEP_TRANSITION_MS, updatePose } from './world-motion.mjs';
 import { createCombatTimeline, tileCenter } from './world-combat.mjs';
 import { createManoeuvreTimeline, drawManoeuvreCues, isRecentManoeuvre, MANOEUVRE_CONTACT, poseGrapples } from './world-manoeuvres.mjs';
 import { bakeLighting, describeRooms, makeRoofs, roofView, ROOM_CEILING_HEIGHT } from './world-lighting.mjs';
@@ -493,7 +493,7 @@ function cameraInputsAllowed(target) {
   return !target?.closest?.('input,select,textarea,[contenteditable],dialog') && !document.querySelector('dialog[open]');
 }
 
-export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onWaypoint, onAudioListener, mapPingStatus } = {}) {
+export function createWorld(element, { onTile, onActor, onObject, onPaint, onStep, onError, onMovementPreview, onWaypoint, onAudioListener, onCritical, mapPingStatus } = {}) {
   const canvas = document.createElement('canvas');
   const labels = document.createElement('div');
   canvas.tabIndex = 0;
@@ -504,7 +504,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   const objectLabel = document.createElement('div');
   objectLabel.className = 'world-prop-label';
   objectLabel.hidden = true;
-  labels.append(objectLabel);
+  const criticalLabel = document.createElement('div');
+  criticalLabel.className = 'world-critical-label';
+  criticalLabel.textContent = 'Critical hit';
+  criticalLabel.hidden = true;
+  labels.append(objectLabel, criticalLabel);
   element.replaceChildren(canvas, labels);
   const movementPreview = createMovementPreview(element, onMovementPreview, schedule);
   const pingMarkers = createMapPingMarkers(labels, mapPingStatus);
@@ -555,6 +559,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let spellAreas = [];
   let groupRelocation;
   let director = false;
+  let spectator = false;
+  let criticalEffects = false;
+  let criticalImpact;
   let hideRoofs = false;
   let roofKey;
   let selectedObjectId;
@@ -848,6 +855,13 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     spellAreas = state.spellAreas ?? [];
     groupRelocation = state.groupRelocation;
     director = Boolean(state.director);
+    spectator = Boolean(state.spectator);
+    criticalEffects = state.criticalEffects === true;
+    if (mapChanged || !criticalEffects) criticalImpact = undefined;
+    if (spectator) {
+      hover = undefined;
+      keyState.clear();
+    }
     hideRoofs = Boolean(state.hideRoofs);
     drunkEndsAt = state.drunkEndsAt ?? 0;
     serverClockOffset = state.serverClockOffset ?? 0;
@@ -1019,7 +1033,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function move(now) {
     const controlled = actors.find(actor => actor.id === controlledId);
-    if (traveling || !controlled || pose.get(controlledId)?.path[0]?.ladder || mode !== 'follow' || !keyState.size || !camera || !cameraInputsAllowed(document.activeElement)) return;
+    if (spectator || traveling || !controlled || pose.get(controlledId)?.path[0]?.ladder || mode !== 'follow' || !keyState.size || !camera || !cameraInputsAllowed(document.activeElement)) return;
     if (combat && (combat.activeId !== controlledId || combat.movement < 5)) return;
     if (now - movementClock < 164) return;
     movementClock = now;
@@ -1549,20 +1563,24 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         continue;
       }
       const highlighted = actor.id === hover?.actor;
-      const attack = activeCombat.attacks.get(actor.id);
-      const activity = tavern.get(actor.id);
+      const status = defeatState(actor);
+      const reaction = activeCombat.reactions.get(actor.id);
+      const defeat = defeatPose(position, status, now, reducedMotion.matches, reaction?.beforeDefeat);
+      animations.active ||= defeat.active;
+      const attack = status ? null : activeCombat.attacks.get(actor.id);
+      const activity = status ? null : tavern.get(actor.id);
       const carryId = carryWeaponId(actor);
       const carry = weaponCarryBlend(position, carryId, actor.weaponSheathed === true, now, {
         reducedMotion: reducedMotion.matches, attacking: drawsWeapon(attack),
       });
       animations.active ||= carry.active;
-      const drink = activity?.drink ?? activeCombat.drinks.get(actor.id);
+      const drink = status ? null : activity?.drink ?? activeCombat.drinks.get(actor.id);
       const meal = !traveling && !visual.climb && actor.hp !== 0 ? activeCombat.meals.get(actor.id) : null;
-      const manoeuvre = actor.hp === 0 && actor.bodyMovable ? { prone: 1 } : grapples.poses.get(actor.id);
+      const manoeuvre = status ? null : grapples.poses.get(actor.id);
       const manoeuvrePose = attack || drink || meal || activity ? { prone: manoeuvre?.prone } : manoeuvre;
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
       const furniture = actor.seatedAt && propVisuals.get(actor.seatedAt);
-      const seated = furniture && !actor.lyingDown ? furniture.object : null;
+      const seated = furniture && !status && !actor.lyingDown ? furniture.object : null;
       position.seatBlend ??= seated ? 1 : 0;
       if (seated) {
         position.seatHeight = propType(seated.type)?.seatHeight ?? .37;
@@ -1571,7 +1589,6 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const goal = Number(Boolean(seated && !visual.moving));
       position.seatBlend = reducedMotion.matches ? goal : mix(position.seatBlend, goal, .22);
       if (Math.abs(position.seatBlend - goal) > .012) animations.active = true;
-      const reaction = activeCombat.reactions.get(actor.id);
       const bedding = furniture && actor.lyingDown && propType(furniture.object.type)?.sleepSurface;
       let sleepSurface;
       if (bedding && !visual.moving && !traveling && actor.hp !== 0) {
@@ -1583,7 +1600,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       const sleeping = sleepingPose(position, sleepSurface, now, reducedMotion.matches);
       animations.active ||= sleeping.active;
-      const sleep = attack || drink || activity || manoeuvrePose?.gesture || reaction?.shock ? null : sleeping.sleep;
+      const sleep = status || attack || drink || activity || manoeuvrePose?.gesture || reaction?.shock ? null : sleeping.sleep;
       const event = !sleep && !traveling && !visual.moving && !attack && !drink && !meal && !manoeuvrePose?.gesture
         && !reaction?.shock && actor.hp !== 0 ? actor.emote : null;
       const poseForEmote = event && emotePose(event.id, now + serverClockOffset - event.startedAt, reducedMotion.matches);
@@ -1601,14 +1618,16 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         }
       }
       const heightScale = miniatureHeight(actor.miniature) * sizeModelScale(actor.size);
-      const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, visual, {
+      const modelPose = defeat.amount > .95 ? { ...visual, gait: 0, moving: false, airborne: false, now: 0 } : visual;
+      const prone = Math.max(defeat.amount, manoeuvre?.prone ?? 0);
+      const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, modelPose, {
         selected: selectedId === actor.id, hovering: highlighted,
-        active: combat?.activeId === actor.id, controlled: controlledId === actor.id,
+        active: combat?.activeId === actor.id, controlled: !spectator && controlledId === actor.id, defeat,
         reducedMotion: reducedMotion.matches, action: attack, drink, meal: activity ? null : meal, reaction,
         emote: manoeuvrePose?.gesture ?? activity?.gesture ?? poseForEmote,
-        manoeuvre: manoeuvrePose, sleep, tavern: activity, weaponCarry: carry.blend,
+        manoeuvre: manoeuvrePose, sleep, tavern: activity, weaponCarry: status ? 0 : carry.blend,
         seat: position.seatBlend > .012 ? { blend: position.seatBlend, height: position.seatHeight, yaw: visual.moving ? visual.yaw : position.seatYaw } : null,
-      }) : { height: mix(mix(1.1, .35, manoeuvre?.prone ?? 0) * heightScale, (sleep?.y ?? floor) - floor + .3, sleep?.blend ?? 0),
+      }) : { height: mix(mix(1.1, .35, prone) * heightScale, (sleep?.y ?? floor) - floor + .3, sleep?.blend ?? 0),
         radius: gridWidth(actor) * .37 };
       const modelCenter = model.center ?? [visual.x, floor + .63 * heightScale, visual.z];
       anchors.set(actor.id, { ...model, center: modelCenter, ground: model.ground ?? [visual.x, floor + .05, visual.z] });
@@ -1626,7 +1645,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.display = onScreen ? 'grid' : 'none';
       if (!onScreen) continue;
       const emote = poseForEmote && emoteById(event.id);
-      const gesture = manoeuvre?.label || activity?.label || (meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '');
+      label.wrapper.dataset.defeat = status ?? '';
+      const gesture = status === 'dead' ? 'Dead' : status === 'downed' ? 'Unconscious' : manoeuvre?.label || activity?.label || (meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '');
       if (label.gesture.textContent !== gesture) {
         label.gesture.textContent = gesture;
         label.gesture.hidden = !gesture;
@@ -1647,7 +1667,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
         id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase,
-        drink, meal, sleep, prone: manoeuvre?.prone ?? 0, weaponCarry: carry.blend, visual,
+        drink, meal, sleep, prone, weaponCarry: status ? 0 : carry.blend, visual,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
         top: Math.min(modelTop.y - 18, feet.y - 12),
@@ -1724,7 +1744,31 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         }
       }
       while (blade.length && elapsed - blade[0].elapsed > 227) blade.shift();
-      drawCombatEffect(isAirborne(event.from) || isAirborne(event.to) ? aerialEffects : effects, clip, source, target, reducedMotion.matches);
+      const impactMesh = isAirborne(event.from) || isAirborne(event.to) ? aerialEffects : effects;
+      if (clip.takeCritical() && criticalEffects && target && !document.hidden) {
+        const point = project(camera, target.center, width, height);
+        if (point && point.x >= 0 && point.y >= 0 && point.x <= width && point.y <= height) {
+          criticalImpact = { id: event.targetId, target, startedAt: now };
+          onCritical?.();
+        }
+      }
+      if (!clip.criticalOnly) {
+        const visualClip = !criticalEffects && event.critical ? { ...clip, event: { ...event, critical: false } } : clip;
+        drawCombatEffect(impactMesh, visualClip, source, target, reducedMotion.matches);
+      }
+    }
+    if (criticalImpact && now - criticalImpact.startedAt >= 900) criticalImpact = undefined;
+    const criticalTarget = criticalImpact && (criticalImpact.id ? anchors.get(criticalImpact.id) : criticalImpact.target);
+    const criticalPoint = criticalTarget && project(camera, criticalTarget.center, width, height);
+    criticalLabel.hidden = !criticalPoint;
+    if (criticalPoint) {
+      animations.active = true;
+      criticalLabel.style.left = `${clamp(criticalPoint.x, 64, Math.max(64, width - 64))}px`;
+      criticalLabel.style.top = `${Math.max(34, criticalPoint.y - 52)}px`;
+      if (!reducedMotion.matches) {
+        const age = (now - criticalImpact.startedAt) / 460;
+        if (age < 1) aerialEffects.ring(...criticalTarget.center, .24 + age * .72, .035, [1, .72, .27, (1 - age) * .92], 24);
+      }
     }
     if (graphics) {
       graphics.paint(camera, mesh, flyers, effects, aerialEffects, mode === 'overhead' && !traveling, routeShift, traveling, travelSight);
@@ -1943,6 +1987,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function hoverAt(event) {
+    if (spectator) { canvas.style.cursor = 'grab'; return; }
     hoverPointer = event.pointerType === 'touch' ? undefined : { x: event.clientX, y: event.clientY };
     const next = hitAt(event.clientX, event.clientY);
     const changed = next.actor !== hover?.actor || next.object !== hover?.object || next.tile?.x !== hover?.tile?.x || next.tile?.y !== hover?.tile?.y;
@@ -2024,7 +2069,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const wasClick = !pointer.dragging && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) <= 7;
     pointer = undefined;
     hoverAt(event);
-    if (!wasClick || map === PREVIEW || traveling) return;
+    if (!wasClick || spectator || map === PREVIEW || traveling) return;
     if (event.button === 2 && !event.altKey && hover.tile && !indoorsBlocked(hover.tile.x, hover.tile.y)) {
       onWaypoint?.(hover.tile);
       return;
@@ -2064,7 +2109,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   window.addEventListener('keydown', event => {
     const key = event.key.toLowerCase();
     const overhead = director && mode === 'overhead';
-    if ((!overhead && (traveling || !controlledId || mode !== 'follow'))
+    if (spectator || (!overhead && (traveling || !controlledId || mode !== 'follow'))
       || !KEY_AXES.has(key) || !cameraInputsAllowed(event.target) || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     keyState.add(key);
@@ -2088,6 +2133,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     },
     clearCombatAnimations() {
       combatTimeline.clear();
+      criticalImpact = undefined;
       manoeuvreTimeline.clear();
       tavernTimeline.clear();
       schedule();

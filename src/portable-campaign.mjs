@@ -96,6 +96,12 @@ export function validatePortableState(s,tiles,check){
         && (a.companionExpiresAt === undefined || Number.isSafeInteger(a.companionExpiresAt) && a.companionExpiresAt > 0),
       'Invalid companion assignment or duration.');
     }
+    if (a.ghostSpectator !== undefined) {
+      const grant = a.ghostSpectator;
+      check(placed === true && a.kind === 'player' && a.hp === 0 && a.deathSaves?.dead === true
+        && obj(grant) && grant.mapId === a.mapId && id(grant.witnessId) && grant.witnessId !== a.id,
+      'Invalid ghost spectator grant.');
+    }
     check(a.bodyMovable === undefined || typeof a.bodyMovable === 'boolean', 'Invalid body movement permission.');
     check(a.bodyWeight === undefined || validMoveWeight(a.bodyWeight), 'Invalid body weight.');
     if (a.partyFollow !== undefined) {

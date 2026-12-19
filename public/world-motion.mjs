@@ -28,6 +28,29 @@ export function sleepingPose(pose, surface, now, reducedMotion) {
   };
 }
 
+export function defeatState(actor) {
+  if (actor.hp === 0 && (actor.kind !== 'player' || actor.deathSaves?.dead)) return 'dead';
+  if (actor.hp === 0 || actor.conditions?.includes('unconscious')) return 'downed';
+  return null;
+}
+
+export function defeatPose(pose, status, now, reducedMotion, beforeImpact = false) {
+  const goal = status && beforeImpact && !reducedMotion ? null : status;
+  const ending = goal ? 1 : 0;
+  const side = goal === 'dead' ? 1 : 0;
+  const motion = pose.defeatMotion ??= { goal, from: ending, side, startedAt: now };
+  const progress = reducedMotion ? 1 : Math.min(1, (now - motion.startedAt) / 520);
+  const ease = progress * progress * (3 - 2 * progress);
+  const amount = motion.from + (Number(Boolean(motion.goal)) - motion.from) * ease;
+  const roll = motion.side + (Number(motion.goal === 'dead') - motion.side) * ease;
+  if (motion.goal !== goal) Object.assign(motion, { goal, from: amount, side: roll, startedAt: now });
+  return {
+    amount: reducedMotion ? ending : amount,
+    roll: reducedMotion ? side : roll,
+    active: !reducedMotion && (amount !== ending || roll !== side),
+  };
+}
+
 function moveId(actor) {
   return typeof actor.lastMove?.id === 'string' ? actor.lastMove.id : null;
 }

@@ -236,7 +236,7 @@ const viewedCombat = () => isDM() && !isVisionPreview() ? view.encounters?.[view
 const selectedActor = () => actorBy(selectedId);
 const objectBy = id => viewedMap()?.objects?.find(object => object.id === id);
 const selectedObject = () => objectBy(selectedObjectId);
-const currentActor = () => actorBy(view?.previewActorId ?? (isDM() ? pilotId : companionPilotId ?? view?.characterId));
+const currentActor = () => view?.spectator ? undefined : actorBy(view?.previewActorId ?? (isDM() ? pilotId : companionPilotId ?? view?.characterId));
 const displayActor = () => heldHealth(isDM() ? selectedActor() || currentActor() : currentActor());
 const spellForActor = (actor, id) => data('spells', id) ?? customSpellFor(actor, id);
 const targetingSpell = () => spellForActor(actorBy(areaCasterId) ?? currentActor(), preparedSpell);
@@ -268,7 +268,7 @@ const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: ()
 const overworldPanel = createOverworldPanel($('#overworld-dialog'), $('#open-overworld'), { escape, run, confirmAction, reviewMap,
   openJournalEntry: id => journalPanel.showEntry(id) });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
-const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI });
+const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI, onCriticalPreference: () => renderMapControls() });
 const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
   send: (payload, form) => run('pingMap', payload, form),
   escape, onClose: () => $('[data-action="ping-map"]')?.focus(),
@@ -351,7 +351,19 @@ function acceptView(next) {
   const changedCharacter = view?.role === 'player'
     && (view.characterId !== next.characterId || view.characterOutOfPlay !== next.characterOutOfPlay);
   const changedPlayerScene = view && !isDM() && (changedCharacter || next.mapId !== view.mapId);
-  const changedPerspective = changedPlayerScene || next.previewActorId !== view?.previewActorId;
+  const changedGhost = next.spectator?.witnessId !== view?.spectator?.witnessId;
+  const changedPerspective = changedPlayerScene || changedGhost || next.previewActorId !== view?.previewActorId;
+  if (changedGhost) {
+    selectedId = null;
+    selectedObjectId = null;
+    selectedBodyId = null;
+    preparedSpell = null;
+    preparedRitualId = null;
+    readySpellTargets = undefined;
+    sceneryMove = undefined;
+    if (workbenchDialog.open) workbenchDialog.close();
+    if ($('#reading-dialog').open) $('#reading-dialog').close();
+  }
   if (changedPerspective) {
     cancelConfirmation();
     pendingAttacks.clear();
@@ -494,6 +506,7 @@ async function transferCampaign(mode,file,expectedRevision){
 
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
+  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter'].includes(type)) return false;
   if (view?.role==='player' && view.gamePaused && !['chat', 'cancelPartyFollow'].includes(type)) { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
@@ -575,7 +588,7 @@ function partyCard(actor, member = false) {
   const current = actor.id === selectedId || member && actor.id === view?.characterId;
   return `<button class="party-card${current ? ' selected' : ''}" type="button" data-action="select-actor" data-value="${escape(actor.id)}" aria-pressed="${current}">${actorIcon(actor)}
     <span class="party-content"><span class="party-name">${escape(actor.name)}</span>
-    ${member && ratio !== null ? `<span class="party-health"><span class="health-track"><i style="width: ${ratio}%"></i></span><span>${isDM() || actor.id === view.characterId ? `${escape(actor.hp)}/${escape(actor.maxHp)} HP` : ['Down', 'Critical', 'Hurt', 'Wounded', 'Healthy'][Number(actor.hp)] || 'HP'}</span></span>` : `<span class="party-health">${actor.hidden ? 'Hidden · ' : ''}${escape(title(actor.kind))}${pilotId === actor.id ? ' · Piloting' : ''}</span>`}
+    ${member && ratio !== null ? `<span class="party-health"><span class="health-track"><i style="width: ${ratio}%"></i></span><span>${isDM() || actor.id === view.characterId ? `${escape(actor.hp)}/${escape(actor.maxHp)} HP` : actor.deathSaves?.dead ? 'Dead' : ['Down', 'Critical', 'Hurt', 'Wounded', 'Healthy'][Number(actor.hp)] || 'HP'}</span></span>` : `<span class="party-health">${actor.hidden ? 'Hidden · ' : ''}${escape(title(actor.kind))}${pilotId === actor.id ? ' · Piloting' : ''}</span>`}
     ${actor.exhaustion ? `<small class="condition-text">Exhaustion ${escape(actor.exhaustion)}</small>` : ''}${actor.load?.overloaded ? '<small class="condition-text">Overloaded</small>' : ''}
     </span></button>`;
 }
@@ -592,7 +605,7 @@ function renderRoster() {
     const actor = actorBy(entry.id);
     return [entry.id, entry.initiative, actor?.name, actor?.color];
   });
-  const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded]),
+  const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load, deathSaves }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded, deathSaves?.dead]),
     groups.map(group => group.name), companions.map(({ id, name }) => [id, name]), companionPilotId, selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
   if (snapshot === rosterSnapshot) return;
   rosterSnapshot = snapshot;
@@ -621,7 +634,7 @@ function renderChronicle() {
     if (!diceTray.isPending(id)) pendingChronicleFollowUps.delete(id);
   }
   const followUps = new Set([...pendingChronicleFollowUps.values()].flat());
-  const visibleLog = log.filter(({ id }) => !diceTray.isPending(id) && !followUps.has(id));
+  const visibleLog = log.filter(({ id, text }) => text && !diceTray.isPending(id) && !followUps.has(id));
   const snapshot = JSON.stringify(visibleLog);
   if (snapshot === logSnapshot) return;
   logSnapshot = snapshot;
@@ -781,7 +794,8 @@ function renderActors() {
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
       ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
-    </div>` : `<div class="button-row">${action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' })}</div>`}<form data-form="update-actor" class="form-stack">
+    </div>
+    ${actor.hp === 0 && actor.deathSaves?.dead ? renderGhostPermission(actor, actors) : ''}` : `<div class="button-row">${action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' })}</div>`}<form data-form="update-actor" class="form-stack">
       ${field('Name', `<input name="name" maxlength="${actor.kind === 'player' ? 60 : 48}" required value="${escape(actor.name)}">`)}
       <div class="form-grid">${field('Current HP', `<input name="hp" type="number" min="0" max="2000" value="${escape(actor.hp)}">`)}${field('Maximum HP', `<input name="maxHp" type="number" min="1" max="2000" value="${escape(actor.maxHp)}">`)}
       ${field('Armor class', `<input name="ac" type="number" min="0" max="${actor.kind === 'player' ? 60 : 40}" value="${escape(actor.ac)}">`)}
@@ -816,6 +830,17 @@ function renderActors() {
     ${actor.kind === 'player' ? `<form data-form="award-xp" class="form-stack">${field('Award XP', '<input name="amount" type="number" min="1" max="100000" required value="100">')}<button class="button ghost compact" type="submit">Award experience</button>${feedback()}</form>` : ''}
     <form data-form="give-item" class="form-stack">${catalogField('Give item', 'itemId', items, { blank: 'Choose item', category: equipmentCategory })}<button class="button ghost compact" type="submit">Add to inventory</button>${feedback()}</form>` : ''}
   </div>`;
+}
+
+function renderGhostPermission(actor, actors) {
+  const witnesses = actors.filter(candidate => candidate.kind === 'player' && candidate.hp > 0
+    && !candidate.hidden && !candidate.conditions?.includes('unconscious'));
+  return `<form data-form="ghost-spectator" class="form-stack">
+    ${field('Ghost spectator', `<select name="witnessId">${option('', 'Off', actor.ghostSpectator?.witnessId ?? '')}
+      ${witnesses.map(candidate => option(candidate.id, candidate.name, actor.ghostSpectator?.witnessId)).join('')}</select>`)}
+    <p class="empty">The player can orbit and zoom using this character’s line of sight.</p>
+    <button class="button compact" type="submit">Save spectator access</button>${feedback()}
+  </form>`;
 }
 
 function renderChecks(actor) {
@@ -1106,12 +1131,12 @@ function renderDetail() {
   const encounter = viewedCombat();
   const webs = view?.webRestraints?.filter(row => row.actorId === actor?.id) ?? [];
   const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
-  const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
+  const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.spectator?.witnessId, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
     inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
-    isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId]) : null,
+    isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId,entry.conditions?.includes('unconscious')]) : null,
     !isDM() ? view?.actors?.map(entry=>[entry.id,entry.name,entry.kind,entry.hp > 0]) : null,
     inMapEditor() ? view?.mapEditHistory?.[map?.id] : null,
     ['presets', 'groups'].includes(panel) ? presetPanel.snapshot() : null,
@@ -1156,6 +1181,9 @@ function renderDetail() {
   if (!view) detail.innerHTML = renderJoin();
   else if (isVisionPreview()) detail.innerHTML = `<div class="detail-content">${panelHeader('Player preview', 'eye')}<p class="empty">Viewing the scene as ${escape(currentActor()?.name ?? 'the selected character')}.</p>${action('Exit player preview', 'exit-player-preview', { variant: 'primary' })}</div>`;
   else if (isDM()) detail.innerHTML = renderDMDetail(map, actor, encounter);
+  else if (view.spectator) detail.innerHTML = `<div class="detail-content">${panelHeader('Ghost spectator', 'eye')}
+    <p>Watching through ${escape(actorBy(view.spectator.witnessId)?.name)}. Drag to orbit and scroll to zoom.</p>
+    ${action('Player account', 'open-player-account')}</div>`;
   else if (view.characterOutOfPlay) {
     const name = view.characters.find(character => character.id === view.characterId)?.name;
     detail.innerHTML = `<div class="detail-content">${panelHeader('Character out of play', 'users')}
@@ -1332,6 +1360,7 @@ function cancelPreparedSpell() {
 function renderMapControls(combatAnimations = []) {
   const map = viewedMap();
   const actor = currentActor();
+  const spectator = view?.spectator;
   const combat = viewedCombat();
   const active = actorBy(combat?.activeId);
   const ownTurn = Boolean(actor && combat?.activeId === actor.id && !combat.reaction);
@@ -1387,6 +1416,8 @@ function renderMapControls(combatAnimations = []) {
   if (jumpActorId) help.textContent = 'Choose a landing tile · Esc cancels';
   else if (!view) help.innerHTML = '';
   else if (view.characterOutOfPlay) help.textContent = '';
+  else if (spectator) help.textContent = 'Ghost spectator · Drag to orbit · Scroll to zoom';
+  else if (view.characterDead) help.textContent = 'Dead · Ask the DM about revival or spectator access';
   else if (preview) help.textContent = 'Player vision preview · Drag to orbit';
   else if (travelling) help.textContent = 'Travelling · Pause to explore this part of the route';
   else if (tool === 'group-relocate') help.textContent = 'Click the formation anchor’s destination · Esc cancels';
@@ -1415,7 +1446,9 @@ function renderMapControls(combatAnimations = []) {
   else help.textContent = 'Create a character to move through the map.';
 
   const hud = $('#active-actor');
-  if (preview) hud.innerHTML = `${icon('eye')}<span>Viewing as <strong>${escape(actor?.name)}</strong></span>`;
+  if (spectator) hud.innerHTML = `${icon('eye')}<span>Watching ${escape(actorBy(spectator.witnessId)?.name)}</span>`;
+  else if (view?.characterDead) hud.innerHTML = `${icon('shield')}<span>Dead</span>`;
+  else if (preview) hud.innerHTML = `${icon('eye')}<span>Viewing as <strong>${escape(actor?.name)}</strong></span>`;
   else if (view?.characterOutOfPlay) hud.innerHTML = `${icon('users')}<span>Out of play</span>`;
   else if (travelling) hud.innerHTML = `${icon('compass')}<span>Travelling</span>`;
   else if (combat?.reaction) hud.innerHTML = `${icon('shield')}<span><strong>Reaction pending</strong></span>`;
@@ -1471,7 +1504,7 @@ function renderMapControls(combatAnimations = []) {
   if (isDM() && pilotId) buttons.push(action('Stop piloting', 'pilot-actor', { value: pilotId, icon: 'eye' }));
   const walkingControl = actor?.kind === 'player' && map?.travel && !isDM() ? travelWalkButton(actor, escape) : '';
   if (walkingControl && !combat) buttons.push(walkingControl);
-  const markup = preview ? action('Exit preview', 'exit-player-preview') : travelling
+  const markup = preview ? action('Exit preview', 'exit-player-preview') : spectator ? '' : travelling
     ? (isDM() ? action('Pause journey', 'travel-toggle', { value: 'pause', variant: 'primary' }) : walkingControl)
     : buttons.join('');
   if (markup !== actionsSnapshot) {
@@ -1505,12 +1538,13 @@ function renderMapControls(combatAnimations = []) {
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
   world?.update({
-    map, showInteriors: canSeeInside, director, drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
+    map, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(),
+    drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
     serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
-    controlledId: editing || tool === 'group-relocate' ? undefined : actor?.id,
+    controlledId: editing || tool === 'group-relocate' ? undefined : spectator?.witnessId ?? actor?.id,
     selectedId,
-    mode: actor && !editing ? playerCamera : 'overhead',
+    mode: spectator ? 'follow' : actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, environmentCells, sceneryDestinations, sceneryTargeting: Boolean(sceneryMove), areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
     movementPreview: !jumpActorId && canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
@@ -1600,7 +1634,7 @@ function render(combatAnimations = []) {
   if ($('#reading-dialog').open) updateReadingActions();
   $('#chat-form').hidden = !view || preview;
   $('#chronicle').hidden = !view;
-  $('#dice-panel').hidden = !view || preview;
+  $('#dice-panel').hidden = !view || preview || Boolean(view.spectator);
   rollRequestPanel.update(view);
   secretRollPanel.update(view);
   shortRestPanel.update(view);
@@ -1614,7 +1648,7 @@ function render(combatAnimations = []) {
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
   $('#camera-tools').hidden = false;
-  $('#camera-switch').hidden = !currentActor() || editing;
+  $('#camera-switch').hidden = !currentActor() || editing || Boolean(view?.spectator);
   renderRoster();
   renderDetail();
   mountContextControls();
@@ -2761,6 +2795,7 @@ document.addEventListener('click', async (event) => {
   if (command === 'reveal-stealth') run('revealStealth', { actorId: value });
   if (command === 'object-stand') run('standFromSeat', { actorId: currentActor()?.id });
   if (command === 'offer-contest') return tavernPanel.open();
+  if (command === 'open-player-account') return openSession();
   if (command === 'open-actions') { if (isDM()) { selectedId = currentActor()?.id; panel='sheet'; } sheetTab='actions'; render(); return; }
   if (command === 'toggle-sheet-condition') {
     const split=value.lastIndexOf(':');
@@ -3005,6 +3040,10 @@ document.addEventListener('submit', async (event) => {
     if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
     if (await run('updateActor', payload, form)) clearDraft(formName);
   }
+  if (formName === 'ghost-spectator' && isDM()) {
+    await run('setGhostSpectator', { actorId: selectedId, witnessId: fields.get('witnessId') || null }, form);
+    return;
+  }
   if (formName === 'body-settings' && isDM()) {
     if (await run('updateActor', { actorId: form.dataset.actorId, bodyMovable: fields.has('body-movable'),
       bodyWeight: number('body-weight') ?? null }, form)) clearDraft(formName);
@@ -3098,6 +3137,7 @@ async function start() {
       mapPingStatus: $('#map-ping-status'),
       onError: message => notice(message, true),
       onAudioListener: soundPanel.listen,
+      onCritical: soundPanel.critical,
       onMovementPreview: (point, signal) => request(`/api/movement-preview?${movementPreviewQuery(point)}`, { signal }),
       onWaypoint: tile => combatMovement.add(tile),
     });

@@ -4,7 +4,7 @@ import { SOUND_RANGE_FT } from './spatial-audio.mjs';
 import { createSoundEmitterPanel } from './sound-emitter-panel.mjs';
 
 const preferenceKey = 'tablebound.audio';
-const defaults = { volume: 72, ambience: 78, music: 70, muted: false };
+const defaults = { volume: 72, ambience: 78, music: 70, muted: false, criticalEffects: true };
 
 function savedPreferences() {
   const result = { ...defaults };
@@ -14,6 +14,7 @@ function savedPreferences() {
       if (Number.isInteger(stored?.[key]) && stored[key] >= 0 && stored[key] <= 100) result[key] = stored[key];
     }
     result.muted = stored?.muted === true;
+    result.criticalEffects = stored?.criticalEffects !== false;
   } catch {}
   return result;
 }
@@ -24,7 +25,7 @@ function range(label, attributes, value, ariaLabel = label) {
     <output aria-hidden="true">${value}%</output></label>`;
 }
 
-export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToken }) {
+export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToken, onCriticalPreference }) {
   const { icon, feedback, escape } = ui;
   const preferences = savedPreferences();
   dialog.innerHTML = `
@@ -46,6 +47,7 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
           ${range('Ambience', 'data-sound-local="ambience"', preferences.ambience, 'Ambience volume')}
           ${range('Music', 'data-sound-local="music"', preferences.music, 'Music volume')}
         </div>
+        <label class="field check-field"><input type="checkbox" data-critical-effects${preferences.criticalEffects ? ' checked' : ''}> Critical hit effects</label>
       </section>
       <div class="sound-columns">
         <section class="sound-mix" aria-labelledby="sound-mix-title">
@@ -252,6 +254,12 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
 
   dialog.addEventListener('change', async event => {
     const input = event.target;
+    if (input.matches('[data-critical-effects]')) {
+      preferences.criticalEffects = input.checked;
+      updatePreferences();
+      onCriticalPreference?.();
+      return;
+    }
     if (!isDirector() || !scene) return;
     if (input === fileInput) {
       uploadButton.disabled = uploading || !fileInput.files.length;
@@ -291,5 +299,6 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     }
   });
 
-  return { update, listen: audio.listen, close: () => { if (dialog.open) dialog.close(); } };
+  return { update, listen: audio.listen, criticalEffects: () => preferences.criticalEffects,
+    critical: audio.critical, close: () => { if (dialog.open) dialog.close(); } };
 }

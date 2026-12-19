@@ -496,9 +496,9 @@ function creatureBounds(mesh, start, x, z, floor) {
 
 export function actorMesh(mesh, actor, state, flags) {
   const { moving, phase, airborne, swimming, jumping = 0 } = state;
-  const downed = actor.hp === 0 && actor.bodyMovable;
-  const gait = downed ? 0 : state.gait;
-  const climbing = state.climb && !flags.reducedMotion;
+  const { defeat } = flags;
+  const gait = defeat?.amount ? 0 : state.gait;
+  const climbing = state.climb && !defeat?.amount && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat, emote, sleep, tavern, manoeuvre } = flags;
   const drink = climbing ? null : flags.drink;
@@ -509,7 +509,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const recline = sleep?.blend ?? 0;
   const turn = (sleep?.yaw ?? heading) - heading;
   const yaw = heading + Math.atan2(Math.sin(turn), Math.cos(turn)) * recline;
-  const alive = actor.hp === undefined || actor.hp > 0 || moving || reaction?.showStanding;
+  const collapsed = defeat?.amount >= .95;
   const hit = flags.selected || flags.hovering;
   const amber = [0.93, 0.73, 0.40];
   const faction = actor.kind === 'enemy' && !actor.isCompanion ? [0.80, 0.29, 0.22] : [0.46, 0.70, 0.66];
@@ -517,8 +517,8 @@ export function actorMesh(mesh, actor, state, flags) {
   const base = state.groundFloor ?? floorHeight;
   const space = spaceWidth(actor);
   const widthScale = sizeModelScale(actor.size);
-  const shadow = [0.13, 0.15, 0.12, alive ? 0.42 : 0.26];
-  if (!climbing) mesh.ring(x + 0.07, base + 0.053, z + 0.08, space * (alive ? .44 : .56), space * (alive ? .44 : .56), shadow, 18, .69);
+  const shadow = [0.13, 0.15, 0.12, collapsed ? 0.26 : 0.42];
+  if (!climbing) mesh.ring(x + 0.07, base + 0.053, z + 0.08, space * (collapsed ? .52 : .44), space * (collapsed ? .52 : .44), shadow, 18, .69);
   if (!climbing && (space !== 1 || hit || flags.active || flags.controlled)) {
     const tint = flags.active ? amber : faction;
     const radius = space / 2 - .031;
@@ -533,15 +533,6 @@ export function actorMesh(mesh, actor, state, flags) {
       mesh.box(x + radius, height, z, rim, .002, space - .062, edge);
     }
   }
-  if (!alive && !downed) {
-    const fallenScale = sizeModelScale(actor.size);
-    mesh.beam([x - .24 * fallenScale, floorHeight + .09 * fallenScale, z - .16 * fallenScale],
-      [x + .22 * fallenScale, floorHeight + .09 * fallenScale, z + .16 * fallenScale], .105 * fallenScale, shade(accent, .64), 5);
-    mesh.pillar(x + .27 * fallenScale, floorHeight + .032, z + .20 * fallenScale, .09 * fallenScale, .065 * fallenScale,
-      .115 * fallenScale, [.36, .34, .30], 5, yaw);
-    return { height: .28 * fallenScale };
-  }
-
   const cosine = Math.cos(yaw);
   const sine = Math.sin(yaw);
   const player = actor.kind === 'player';
@@ -561,7 +552,9 @@ export function actorMesh(mesh, actor, state, flags) {
   const bedAngle = recline * Math.PI / 2;
   const bedCos = Math.cos(bedAngle), bedSin = Math.sin(bedAngle);
   const hip = .60 * heightScale;
-  const prone = sleep ? 0 : manoeuvre?.prone ?? 0;
+  const prone = sleep ? 0 : Math.max(defeat?.amount ?? 0, manoeuvre?.prone ?? 0);
+  const sideAngle = (defeat?.roll ?? 0) * prone * .60;
+  const sideCos = Math.cos(sideAngle), sideSin = Math.sin(sideAngle);
   const groundAngle = prone * Math.PI / 2;
   const groundCos = Math.cos(groundAngle), groundSin = Math.sin(groundAngle);
   const bedScale = sleep ? Math.min(1, sleep.length / (heightScale * 1.26)) : 1;
@@ -571,7 +564,6 @@ export function actorMesh(mesh, actor, state, flags) {
   const stride = Math.sin(phase) * gait * (1 - attack) * (1 - prone * .2);
   const lift = Math.cos(phase) * gait * (1 - attack) * (1 - prone * .2);
   const sit = seat?.blend ?? 0;
-  const fall = flags.reducedMotion ? 0 : (reaction?.fall ?? 0);
   const posture = action?.stance;
   const lean = (swimming ? -.22 : jumping * .13) + (posture?.[6] ?? (meal?.reach ?? 0) * .11) * (flags.reducedMotion ? .35 : 1);
   const gesture = emote?.strength ?? 0;
@@ -602,12 +594,14 @@ export function actorMesh(mesh, actor, state, flags) {
     const altitude = Math.max(.035, (y + bob + rise - upper * crouch) * heightScale - upper * seatDrop);
     if (prone > 0) {
       const fromHip = altitude - hip;
-      const level = Math.max(.05, mix(hip, .14 * widthScale, prone) + fromHip * groundCos - oz * groundSin);
+      const level = fromHip * groundCos - oz * groundSin;
+      const side = ox * sideCos - level * sideSin;
+      const height = Math.max(.05, mix(hip, .16 * widthScale, prone) + ox * sideSin + level * sideCos);
       const depth = oz * groundCos + fromHip * groundSin * .83;
-      return [x + cosine * ox - sine * depth, floorHeight + level, z + sine * ox + cosine * depth];
+      return [x + cosine * side - sine * depth, floorHeight + height, z + sine * side + cosine * depth];
     }
-    const face = oz * Math.cos(fall * 1.48) + altitude * Math.sin(fall * 1.48);
-    const normalY = Math.max(.05, altitude * Math.cos(fall * 1.48) - oz * Math.sin(fall * 1.48));
+    const face = oz;
+    const normalY = altitude;
     if (sleep) {
       const fromHip = normalY - hip;
       const depth = face * bedCos + fromHip * bedSin * bedScale;

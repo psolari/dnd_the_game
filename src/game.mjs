@@ -338,15 +338,43 @@ function mapPingView(state, mapPings, now, { full, active, viewer, field }) {
   });
 }
 
+function isDeadCharacter(actor) {
+  return actor?.kind === 'player' && actor.hp === 0 && actor.deathSaves?.dead === true;
+}
+
+function eligibleWitness(actor, candidate) {
+  return candidate?.kind === 'player' && candidate.mapId === actor.mapId && candidate.hp > 0
+    && !candidate.hidden && !candidate.conditions?.includes('unconscious');
+}
+
+function ghostWitness(state, actor) {
+  const grant = actor?.ghostSpectator;
+  if (!isDeadCharacter(actor) || grant?.mapId !== actor.mapId) return;
+  return state.actors.find(candidate => candidate.id === grant.witnessId && eligibleWitness(actor, candidate));
+}
+
+function playerSight(state, map, actor) {
+  const dead = isDeadCharacter(actor);
+  const witness = ghostWitness(state, actor);
+  const observer = witness ?? actor;
+  const restricted = dead || visionActive(state, map);
+  return { observer, witness, restricted, dead };
+}
+
+function forceLineOfSight(map, forced) {
+  return forced ? { ...map, vision: { ...sceneVision(map), enabled: true } } : map;
+}
+
 export function canStreamSceneMusic(state, session, id) {
   if (session.role === 'dm' && !session.previewActorId) return true;
   const viewer = characterForSeat(state, session);
   const map = state.maps.find(entry => entry.id === (viewer?.mapId ?? state.mapId));
   const layer = map?.soundscape?.layers?.find(entry => entry.id === id);
   if (!layer) return false;
-  if (!layer.position || !visionActive(state, map)) return true;
-  const scene = projectTravelMap(map, { restricted: true, player: true });
-  return visibleTo(state, scene, viewer).canSee(layer.position);
+  const { observer, restricted, dead } = playerSight(state, map, viewer);
+  if (!layer.position || !restricted) return true;
+  const scene = forceLineOfSight(projectTravelMap(map, { restricted: true, player: true }), dead);
+  return visibleTo(state, scene, observer).canSee(layer.position);
 }
 
 export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}) {
@@ -359,16 +387,16 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
   const full = session.role === 'dm' && !preview;
   const viewerId = viewer?.id;
   const viewerSessionId = preview ? playerAccountForCharacter(state, preview.id)?.id : session.id;
-  const restricted = !full && visionActive(state, active);
-  const scene = active && !full ? projectTravelMap(active, { restricted, now, player: true }) : null;
-  const field = restricted ? visibleTo(state, scene, viewer) : null;
+  const { observer, witness, restricted, dead } = full ? {} : playerSight(state, active, viewer);
+  const scene = active && !full ? forceLineOfSight(projectTravelMap(active, { restricted, now, player: true }), dead) : null;
+  const field = restricted ? visibleTo(state, scene, observer) : null;
   const stealth = !full && active && state.actors.some(actor => actor.mapId === mapId && actor.stealth)
     ? stealthScene(state, scene) : null;
-  const positionKnown = position => !restricted || field.canSee(position);
+  const positionKnown = position => !restricted || Boolean(position && field.canSee(position));
   const maps = full ? state.maps.map(map => ({
     ...projectTravelMap(map, { now }), vision: sceneVision(map), soundscape: sceneSoundscapeView(state, map, { director: true }),
     storeyExterior: projectStoreyExterior(state.maps, map),
-  })) : active ? [addTravelLeadingRow(state, active, {
+  })) : active ? [addTravelLeadingRow(state, forceLineOfSight(active, dead), {
     ...projectVision(state, scene, viewer, field),
     soundscape: sceneSoundscapeView(state, active, { positionKnown }),
     storeyExterior: projectStoreyExterior(state.maps, active, field),
@@ -395,13 +423,24 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         ...(open || rubbleLoot ? { items, coins } : {}),
       };
     }),
-  }, viewer)] : [];
+  }, observer)] : [];
   const actors = state.actors.filter(actor => full || (actor.mapId === mapId
-    && actorVisible(state, scene, viewer, actor, field, stealth)));
+    && (actor.id === viewerId || actorVisible(state, scene, observer, actor, field, stealth))));
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
     if (!full && entry.dmOnly === true) return [];
+    // A witness grants board visibility only, never access to their dice, rolls, or readings.
+    if (witness && kind !== 'chat') {
+      if (entry.privateTo || !animation || (entry.mapId ?? animation.mapId) !== mapId
+        || !actorIds.has(animation.actorId) || !actorIds.has(animation.targetId)
+        || !positionKnown(animation.from) || !positionKnown(animation.to)
+        || (animation.destination && !positionKnown(animation.destination))) return [];
+      return [{ id, kind, animation: {
+        ...animation, targets: animation.targets?.filter(target => actorIds.has(target.id) && positionKnown(target)),
+        cells: animation.cells?.filter(positionKnown),
+      } }];
+    }
     const privateForViewer = !full && entry.privateTo && entry.privateTo !== viewerSessionId;
     const visibleEscape = privateForViewer && entry.playerPrivateRoll
       && animation?.kind === 'manoeuvre' && animation.verb === 'escape';
@@ -477,8 +516,10 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       })),
     } : {}),
     ...(!full && viewerId ? { companionIds } : {}),
+    ...(dead ? { characterDead: true } : {}),
+    ...(witness ? { spectator: { witnessId: witness.id } } : {}),
     gamePaused: state.gamePaused === true,
-    tavernGames: tavernView(state,session,full,actorIds),
+    tavernGames: witness ? [] : tavernView(state,session,full,actorIds),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     spellAreas: projectSpellAreas(state, full ? state.maps : scene ? [scene] : [], {
       full, canSee: positionKnown, canSeeVeil: (point, id) => field?.canSeeVeil(point, id),
@@ -488,7 +529,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     spellConditions: (state.timedConditions ?? []).filter(row => row.spellEffect && (full || row.targetId === viewerId))
       .map(({ targetId, condition, remaining, spellAreaId }) => ({ targetId, condition, remaining: spellAreaId ? null : remaining })),
     mapPings: mapPingView(state, mapPings, now, { full, active, viewer, field }),
-    actors: actors.map(({ emote, ...actor }) => {
+    actors: actors.map(({ emote, ghostSpectator, ...actor }) => {
       const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
       if (!full && actor.grapple && !actors.some(other => other.id === actor.grapple.sourceId)) actor = { ...actor, grapple: {} };
@@ -496,7 +537,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       if (full || actor.id === viewerId) actor = { ...actor, holdingGrapple: Boolean(heldCreature(state,actor)) };
       if (full || actor.id === viewerId) return actor.kind === 'player' ? {
         ...actor, ...activeEmote, swimSpeed: rules.swimmingSpeed(actor), load: rules.carryingLoad(actor), travelWalking: actor.travelWalking !== false,
-        ...(full ? { playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
+        ...(full ? { ghostSpectator, playerName: playerAccountForCharacter(state, actor.id)?.name } : {}),
       } : { ...actor, ...activeEmote, creatureVisual, travellingCompanion: actor.companionFollow === true, swimSpeed: rules.swimmingSpeed(actor), flySpeed: flightSpeed(actor) };
       if (companionIds.includes(actor.id)) {
         const { id, name, mapId, x, y, altitude, kind, color, hp, maxHp, ac, size, speed, senses,
@@ -514,6 +555,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision))));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
+        ...(isDeadCharacter(actor) ? { deathSaves: { dead: true } } : {}),
         ...(actor.weaponSheathed === true ? { weaponSheathed: true } : {}),
         ...(rules.isRaging(actor) ? { raging: true } : {}),
         ...(actor.grapple && actors.some(other => other.id === actor.grapple.sourceId) ? { grapple: { sourceId: actor.grapple.sourceId } } : {}),
@@ -526,12 +568,14 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
     }),
-    combat, log,
-    rollRequests: rollRequestView(state, session, full),
-    shortRests: shortRestView(state, session, full, rules, encounterAt),
-    inspiration: inspirationView(state, session, full),
-    gameplayReview: gameplayReviewView(state, session, full),
-    journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview) }),
+    combat: witness && combat ? { round: combat.round, order: combat.order } : combat, log,
+    ...(!witness ? {
+      rollRequests: rollRequestView(state, session, full),
+      shortRests: shortRestView(state, session, full, rules, encounterAt),
+      inspiration: inspirationView(state, session, full),
+      gameplayReview: gameplayReviewView(state, session, full),
+    } : {}),
+    journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview || witness) }),
   };
 }
 
@@ -639,7 +683,9 @@ function controlled(state, session, actorId) {
     requireGame(session.characterId, 'Create your character first.', 409);
     requireGame(!actorId || actorId === session.characterId, 'You can only control your own character.', 403);
     requireGame(!outOfPlayCharacter(state, session.characterId), 'The Dungeon Master can bring your character back into play.', 409);
-    return findActor(state, session.characterId);
+    const actor = findActor(state, session.characterId);
+    requireGame(!ghostWitness(state, actor), 'Ghost spectators can only watch the scene.', 403);
+    return actor;
   }
   requireGame(actorId, 'Select a creature to control.');
   return findActor(state, actorId);
@@ -1482,7 +1528,10 @@ function updateHp(state, actor, value) {
     actor.deathSaves = { successes: 0, failures: 0, stable: false, dead: false };
     tell(state, `${actor.name} falls unconscious.`, 'combat').sightActors = [actor.id];
   }
-  if (actor.hp > 0) delete actor.deathSaves;
+  if (actor.hp > 0) {
+    delete actor.deathSaves;
+    delete actor.ghostSpectator;
+  }
   if (actor.rage && !rules.canRage(actor)) delete actor.rage;
 }
 
@@ -3394,6 +3443,7 @@ function finishSceneryMove(state, combat, map, actor, move) {
 const manualTravelActions = new Set(['move', 'step', 'jump', 'fly', 'approachObject', 'approachPartyMember', 'shiftObject', 'traverseRope']);
 
 function takeCharacterOutOfPlay(state, actor) {
+  delete actor.ghostSpectator;
   delete actor.rage;
   delete actor.partyFollow;
   requireGame(actor.kind === 'player', 'Choose a player character.');
@@ -3708,6 +3758,7 @@ const sharedActions = {
     session.inactiveCharacters.splice(index, 1);
     if (current) {
       endHiding(current);
+      delete current.ghostSpectator;
       delete current.lastMove;
       delete current.partyFollow;
       clearSeat(current);
@@ -5055,6 +5106,17 @@ export function previewGroupRelocation(state, session, data) {
 const dmActions = {
   editOverworld: regionalActions.editOverworld,
   manageOverworldJourney: regionalActions.manageOverworldJourney,
+  setGhostSpectator(state, _session, data) {
+    const actor = findActor(state, data.actorId);
+    requireGame(isDeadCharacter(actor), 'Ghost spectators must be dead player characters.', 409);
+    if (data.witnessId === null) {
+      delete actor.ghostSpectator;
+      return;
+    }
+    const witness = state.actors.find(candidate => candidate.id === data.witnessId);
+    requireGame(eligibleWitness(actor, witness), 'Choose a conscious player character in the same scene.', 409);
+    actor.ghostSpectator = { witnessId: witness.id, mapId: actor.mapId };
+  },
   resolveOverworldVisit: regionalActions.resolveOverworldVisit,
   resolveSpellArea(state, _session, data) {
     const area = state.spellAreas?.find(area => area.id === data.areaId && area.mapId === data.mapId);
@@ -5825,6 +5887,9 @@ const dmActions = {
 };
 
 export function perform(state, session, data) {
+  if (session.role === 'player' && ghostWitness(state, characterForSeat(state, session))) {
+    requireGame(['chat', 'selectCharacter', 'createCharacter'].includes(data?.type), 'Ghost spectators can only watch the scene.', 403);
+  }
   if (data?.type === 'cancelPartyFollow') {
     requireGame(session.role === 'player', 'Only players can cancel their own follow setting.', 403);
     const actor = controlled(state, session, data.actorId);
@@ -5912,6 +5977,9 @@ function performAction(state, session, data) {
   cleanSpellRituals(state);
   cleanTriggerQueue(state);
   cleanOverworld(state);
+  for (const actor of state.actors) {
+    if (actor.ghostSpectator && !ghostWitness(state, actor)) delete actor.ghostSpectator;
+  }
   // Clear invalidated Rage after condition, equipment or class changes, so it cannot reappear later.
   for (const actor of state.actors) if (actor.rage && !rules.isRaging(actor)) delete actor.rage;
   if (session.role === 'player' && changed !== false && previousInspiredRoll
