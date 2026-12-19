@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSyn
 import { readFile, stat } from 'node:fs/promises';
 import { dirname, extname, resolve, sep, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { canStreamSceneMusic, createMapPing, dryRunTrigger, expireCompanions, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
+import { canStreamSceneMusic, createMapPing, dryRunTrigger, expireCompanions, GameError, mapIdForSeat, migrateCreatureSizes, newCampaign, perform, previewAreaSpell, previewAttackCover, previewEnvironmentalAttack, previewMovement, previewMovementRange, previewSelectedSpell, register, requestPlayerAccess, tokenDigest, viewFor } from './game.mjs';
 import { catalog, migratePactMagic } from './rules.mjs';
 import { expireLights, nextLightExpiry } from './scene-objects.mjs';
 import { browserSession, migratePlayerAccounts, playerAccountAdminView } from './player-accounts.mjs';
@@ -373,6 +373,14 @@ const server = createServer(async (request, response) => {
         }
         throw error;
       }
+      return;
+    }
+    if (request.method === 'GET' && pathname === '/api/environmental-attack-preview') {
+      const session = sessionFor(bearer(request));
+      rateLimit(movementQueries, session.id, 120, 10_000);
+      sendJson(response, 200, previewEnvironmentalAttack(campaign, session, {
+        mapId: url.searchParams.get('mapId'), objectId: url.searchParams.get('objectId'),
+      }));
       return;
     }
     if (request.method === 'GET' && pathname === '/api/group-relocation-preview') {

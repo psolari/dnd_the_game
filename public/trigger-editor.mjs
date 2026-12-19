@@ -21,7 +21,7 @@ const statuses = {
   'no-effect': 'The trigger activates no effects in this setup.',
 };
 const emptyEffect = () => ({ targetId: '', action: '', delay: 0 });
-const label = id => ({ ignite: 'Light', 'reveal-mimic': 'Reveal disguised creature' })[id]
+const label = id => ({ ignite: 'Light', 'release-hazard': 'Release environmental attack', 'reveal-mimic': 'Reveal disguised creature' })[id]
   ?? (id ? id[0].toUpperCase() + id.slice(1) : '');
 
 export function createTriggerEditor(dialog, prompt, { getContext, activatePick, run, simulate, notice, escape }) {

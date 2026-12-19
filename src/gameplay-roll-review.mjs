@@ -5,7 +5,7 @@ import { hasPendingRollReview } from './roll-reviews.mjs';
 import { hasBardicInspiration } from '../public/class-features.mjs';
 
 const ACTIONS = new Set(['attack', 'attackObject', 'shiftObject', 'jump', 'cast', 'resolveReaction', 'deathSave', 'startCombat', 'setCharacterPresence',
-  'move', 'step', 'fly', 'moveCompanion', 'endTurn', 'standFromSeat', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'escapeWeb', 'applyHazard', 'resolveReady']);
+  'move', 'step', 'fly', 'moveCompanion', 'endTurn', 'standFromSeat', 'approachObject', 'approachPartyMember', 'hide', 'searchObjects', 'interactObject', 'useItem', 'useClassFeature', 'check', 'unarmedControl', 'escapeGrapple', 'escapeWeb', 'applyHazard', 'releaseEnvironmentalAttack', 'advanceTriggers', 'updateObject', 'resolveReady']);
 const character = (state, id) => state.actors.find(actor => actor.id === id) ?? (state.outOfPlay ?? []).find(actor => actor.id === id);
 const accountFor = (state, actorId) => Object.values(state.playerAccounts ?? {}).find(account => !account.removed && account.characterId === actorId);
 const eligible = (state, actor) => actor?.kind === 'player' && actor.reviewGameplayDice === true
@@ -181,7 +181,7 @@ export function performWithGameplayReview(state, session, data, { execute, requi
     return execute(state, session, data);
   }
   const candidates = data?.type === 'setCharacterPresence' ? [...state.actors, ...(state.outOfPlay ?? [])] : state.actors;
-  if (!ACTIONS.has(data?.type) || (data.type !== 'unarmedControl' && !candidates.some(actor => eligible(state, actor) || (hasBardicInspiration(actor) && accountFor(state, actor.id))))) return execute(state, session, data);
+  if (!ACTIONS.has(data?.type) || (data.type === 'updateObject' && data.durability?.hp !== 0) || (data.type !== 'unarmedControl' && !candidates.some(actor => eligible(state, actor) || (hasBardicInspiration(actor) && accountFor(state, actor.id))))) return execute(state, session, data);
   requireGame(!session.previewActorId, 'Exit player preview before making changes.', 409);
   const seat = { role: session.role, id: session.id, name: session.name, characterId: session.characterId };
   return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, context: contextDigest(state), seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell });

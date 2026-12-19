@@ -84,7 +84,9 @@ export const hazardDefaults=[
 export function validateHazard(data,requireGame){
   requireGame(typeof data.name==='string'&&data.name.trim().length>=1&&data.name.trim().length<=60,'Enter a hazard name.');
   requireGame(typeof data.dice==='string'&&data.dice.length<=50,'Enter damage dice.');
-  const parsed=parseDice(data.dice);
+  let parsed;
+  try { parsed = parseDice(data.dice); }
+  catch (error) { requireGame(false, error.message); }
   requireGame(parsed.modifier>=0&&parsed.modifier<=2000&&parsed.dice.every(d=>d.sign===1)&&parsed.dice.reduce((n,d)=>n+d.count*d.sides,parsed.modifier)<=2000,'Use nonnegative damage up to 2,000.');
   requireGame([...damageTypes,'untyped'].includes(data.damageType),'Choose a damage type.');
   requireGame(data.save==null||(['str','dex','con','int','wis','cha'].includes(data.save.ability)&&Number.isInteger(data.save.dc)&&data.save.dc>=1&&data.save.dc<=40&&['half','none'].includes(data.save.success)),'Choose a valid saving throw.');

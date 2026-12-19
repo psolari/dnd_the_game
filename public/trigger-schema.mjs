@@ -17,7 +17,7 @@ const triggerActions = Object.freeze({
 export function triggerActionsFor(target) {
   if (!target) return [];
   const interaction = propType(target.type)?.interaction;
-  return [...(triggerActions[interaction] ?? []), 'reveal', 'hide', ...(target.mimic?['reveal-mimic']:[])];
+  return [...(triggerActions[interaction] ?? []), 'reveal', 'hide', ...(target.environmentAttack ? ['release-hazard'] : []), ...(target.mimic?['reveal-mimic']:[])];
 }
 
 export function configureTrigger(map, source, input, actors) {

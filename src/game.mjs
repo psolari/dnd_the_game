@@ -1,3 +1,4 @@
+import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
 import { elevationLinkAt } from '../public/map-geometry.mjs';
 import { jumpPlan } from './jumping.mjs';
 import { swimmingAt } from '../public/swimming.mjs';
@@ -32,7 +33,7 @@ import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurnin
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visionActive, visibleTo } from './vision.mjs';
 import { endHiding, HIDE_DC, stealthScene as buildStealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
-import { canDamageProp, canMoveProp, propBlocks, propCovers, propSize, propSupport, propTiles, propType, propWeight } from '../public/prop-catalog.mjs';
+import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propBlocks, propCovers, propSize, propSupport, propTiles, propType, propWeight } from '../public/prop-catalog.mjs';
 import { bodyWeight, durabilityConfig, objectDamageStage, SCENERY_DIRECTIONS, validMoveWeight } from '../public/object-interactions.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
@@ -380,6 +381,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
           attackable: !object.destroyed, canBreak: !object.destroyed && object.durability.breakDc != null } : {}),
         ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}),
         ...(object.slideId ? { slideId: object.slideId } : {}),
+        ...(object.environmentSpent === true && type === 'chandelier' ? { environmentSpent: true } : {}),
         canUse: rubbleLoot || !object.destroyed && !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
         ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
         canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: !object.destroyed && object.trigger?.event === 'use' && !object.triggerFired,
@@ -402,17 +404,22 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     if (entry.areaResults) {
       const results = entry.areaResults.filter(result => full || result.id === viewerId
         || (actorIds.has(result.id) && result.seenBy.includes(viewerId)));
-      const canSeeCast = full || animation.actorId === viewerId || ((!audience || audience.includes(viewerId))
-        && actorIds.has(animation.actorId) && positionKnown(animation.from) && positionKnown(animation.to));
+      const environmental = animation.kind === 'environment';
+      const canSeeCast = full || (environmental ? audience?.includes(viewerId) && positionKnown(animation.to)
+        : animation.actorId === viewerId || ((!audience || audience.includes(viewerId))
+          && actorIds.has(animation.actorId) && positionKnown(animation.from) && positionKnown(animation.to)));
       if (!canSeeCast) {
         const own = results.find(result => result.id === viewerId);
         if (!own) return [];
-        const outcome = own.passed ? 'Save passed' : 'Save failed';
-        return [{ id, kind, text: `An area spell reaches you. ${outcome} · ${own.damage} damage.` }];
+        const outcome = environmental && own.passed == null ? '' : (own.passed ? 'Save passed · ' : 'Save failed · ');
+        const introduction = environmental ? 'An environmental attack reaches you.' : 'An area spell reaches you.';
+        return [{ id, kind, text: `${introduction} ${outcome}${own.damage} damage.` }];
       }
       const visibleIds = new Set(results.map(result => result.id));
-      const passed = results.filter(result => result.passed).length;
-      const summary = results.length ? `${passed} passed · ${results.length - passed} failed` : 'Area damage';
+      const rolls = environmental ? results.filter(result => result.passed != null) : results;
+      const passed = rolls.filter(result => result.passed).length;
+      const summary = rolls.length ? `${passed} passed · ${rolls.length - passed} failed`
+        : environmental ? 'Environmental impact' : 'Area damage';
       const groups = dice?.groups.filter(group => !group.actorId || visibleIds.has(group.actorId));
       const targets = animation.targets.filter(target => visibleIds.has(target.id) && (target.id === viewerId || positionKnown(target)));
       return [{ id, text, kind, dice: dice && { ...dice, summary, groups }, animation: { ...animation, targets,
@@ -915,7 +922,7 @@ function revealDisguise(state,map,object){
   return true;
 }
 
-function triggerEffect(state, map, { targetId, action }) {
+function triggerEffect(state, map, { targetId, action }, { preview = false } = {}) {
   const fixture = (map.objects ?? []).find(entry => entry.id === targetId);
   const target = fixture ?? state.actors.find(actor => actor.id === targetId && actor.mapId === map.id && actor.kind !== 'player');
   if (!target) return false;
@@ -926,6 +933,7 @@ function triggerEffect(state, map, { targetId, action }) {
     return true;
   }
   if (!fixture || fixture.illusion || fixture.destroyed) return false;
+  if (action === 'release-hazard') return releaseEnvironmentalAttack(state, map, fixture, preview);
   const kind = propType(fixture.type)?.interaction;
   if (kind === 'door' || kind === 'loot') {
     if (action === 'unlock') fixture.locked = false;
@@ -1012,7 +1020,7 @@ export function dryRunTrigger(state, session, data) {
   if (!trigger) return { ...result, status: 'disabled' };
   let step = 0;
   const apply = (copy, scene, effect) => {
-    const accepted = Boolean(triggerEffect(copy, scene, effect));
+    const accepted = Boolean(triggerEffect(copy, scene, effect, { preview: true }));
     result.steps.push({ step, targetId: effect.targetId, action: effect.action, accepted });
     return accepted;
   };
@@ -1045,6 +1053,73 @@ export function dryRunTrigger(state, session, data) {
   const activated = fireObjectTrigger(draft, map, source, trigger.event, apply);
   for (step = 1; draft.triggerQueue.length && step <= 160; step++) advanceTriggers(draft, map, apply);
   return { ...result, status: activated ? 'activated' : 'no-effect', reset: trigger.reset };
+}
+
+function environmentalAttackAvailable(state, map, source) {
+  return Boolean(source.environmentAttack && !source.environmentSpent && !source.destroyed
+    && canConfigureEnvironmentalAttack(source) && map.travel?.startedAt == null && !encounterAt(state, map.id)?.reaction);
+}
+
+export function previewEnvironmentalAttack(state, session, data) {
+  requireGame(session.role === 'dm' && !session.previewActorId, 'Only the Dungeon Master can preview environmental attacks.', 403);
+  const map = findMap(state, data.mapId);
+  const source = objectAt(map, data.objectId);
+  requireGame(source.environmentAttack && canConfigureEnvironmentalAttack(source), 'Configure an environmental attack first.', 409);
+  const { cells, targets } = environmentalAttackPlan(state, map, source);
+  return {
+    revision: state.revision, attack: source.environmentAttack, cells,
+    available: environmentalAttackAvailable(state, map, source) && cells.length > 0,
+    targets: targets.map(({ actor, cover }) => ({ id: actor.id, name: actor.name, cover, hidden: Boolean(actor.hidden) })),
+  };
+}
+
+function releaseEnvironmentalAttack(state, map, source, preview = false) {
+  if (!environmentalAttackAvailable(state, map, source)) return false;
+  const { origin, cells, targets } = environmentalAttackPlan(state, map, source);
+  if (!cells.length) return false;
+  source.environmentSpent = true;
+  // Trigger dry-runs exercise availability on a copy with no random rolls.
+  if (preview) return true;
+  const attack = source.environmentAttack;
+  resetVisibilityCache(state);
+  const limited = visionActive(state, map);
+  const stealth = stealthScene(state, map);
+  const viewers = state.actors.filter(actor => actor.kind === 'player' && actor.mapId === map.id)
+    .map(other => ({ other, sight: limited ? visibleTo(state, map, other) : null }));
+  const damageRoll = targets.length ? rules.rollDice(attack.dice, { label: 'Damage · ' + attack.type }) : undefined;
+  const outcomes = targets.map(({ actor, cover }) => {
+    const advantage = attack.save?.ability === 'dex' && actor.dodging && currentSpeed(actor, encounterAt(state, map.id)) > 0
+      ? 'advantage' : undefined;
+    const save = attack.save && rules.spellSavingThrow(actor, attack.save.ability, attack.save.dc, { cover, advantage });
+    const passed = save ? save.total >= attack.save.dc : null;
+    const raw = passed ? (attack.save.success === 'half' ? Math.floor(damageRoll.total / 2) : 0) : damageRoll.total;
+    const damage = rules.applyDamageDefenses(actor, attack.type, raw);
+    const seenBy = viewers.filter(({ other, sight }) => actorVisible(state, map, other, actor, sight, stealth)).map(({ other }) => other.id);
+    return { actor, damage, passed, save, seenBy, cover };
+  });
+  const diceGroups = [...(damageRoll?.diceGroups ?? []), ...outcomes.flatMap(({ actor, save, cover }) =>
+    (save?.diceGroups ?? []).map(group => ({ ...group, actorId: actor.id,
+      label: `${actor.name} · ${group.label}${attack.save.ability === 'dex' ? coverCaption(cover, 'DEX save') : ''}` })))];
+  const animation = {
+    kind: 'environment', mapId: map.id, from: origin, to: origin, cells, damageType: attack.type,
+    fixture: source.type === 'chandelier' ? 'chandelier' : 'debris',
+    targets: outcomes.map(({ actor, damage }) => ({
+      id: actor.id, ...actorPosition(actor), size: actor.size, hit: damage > 0, defeated: defeatedBy(actor, damage),
+    })),
+  };
+  const entry = tell(state, `${attack.name} strikes the area.`, 'combat', null, diceEvent(attack.name, { diceGroups }), animation);
+  entry.areaResults = outcomes.map(({ actor, damage, passed, seenBy }) => ({ id: actor.id, damage, passed, seenBy }));
+  entry.audience = source.hidden ? [] : viewers.filter(({ sight }) => !sight || sight.canSee(origin)).map(({ other }) => other.id);
+  for (const { actor, damage } of outcomes) {
+    const previous = state.log.at(-1);
+    hurt(state, actor, damage);
+    for (const followup of state.log.slice(state.log.indexOf(previous) + 1)) {
+      followup.mapId = map.id;
+      followup.sightActors = [actor.id];
+      if (actor.hidden) followup.dmOnly = true;
+    }
+  }
+  return true;
 }
 
 function finishObjectDestruction(state, map, object) {
@@ -4910,9 +4985,15 @@ const dmActions = {
   legendaryAction(state,session,data){return resolveLegendary(state,session,data);},
   legendaryResistance(state,session,data){return resolveLegendary(state,session,data);},
   lairAction(state,session,data){return resolveLegendary(state,session,data);},
-  configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot' && !object.durability && !object.movable,'Choose a loot prop without durability or movement enabled.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
+  configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot' && !object.durability && !object.movable && !object.environmentAttack,'Choose an ordinary loot prop without additional interactions enabled.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
   revealMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(revealDisguise(state,map,object),'No configured disguise or insufficient room.',409);},
-  advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
+  advanceTriggers(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const releases = (state.triggerQueue ?? []).some(row => row.mapId === map.id
+      && row.remaining <= 1 && row.effects.some(effect => effect.action === 'release-hazard'));
+    requireGame(!releases || !encounterAt(state, map.id)?.reaction, 'Resolve the pending reaction before releasing the environmental attack.', 409);
+    advanceTriggers(state, map, triggerEffect);
+  },
   configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(!object.durability,'Disable durability before setting a placement puzzle.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
   configureSwitchPuzzle(state, _session, data) {
     const map = findMap(state, data.mapId);
@@ -5213,6 +5294,22 @@ const dmActions = {
     objects.push(object);
   },
 
+  releaseEnvironmentalAttack(state, session, data) {
+    const preview = previewEnvironmentalAttack(state, session, data);
+    requireGame(data.confirm === true && data.previewRevision === preview.revision,
+      'Review the current impact area before releasing the attack.', 409);
+    const map = findMap(state, data.mapId);
+    requireGame(preview.available && releaseEnvironmentalAttack(state, map, objectAt(map, data.objectId)),
+      'The attack is spent or unavailable. Check the object, travel, and any pending reactions.', 409);
+  },
+
+  rearmEnvironmentalAttack(state, _session, data) {
+    const map = findMap(state, data.mapId);
+    const object = objectAt(map, data.objectId);
+    requireGame(object.environmentAttack && object.environmentSpent && !object.destroyed, 'Choose a spent environmental attack.', 409);
+    object.environmentSpent = false;
+  },
+
   updateObject(state, _session, data) {
     const map = findMap(state, data.mapId);
     const object = objectAt(map, data.objectId);
@@ -5258,6 +5355,11 @@ const dmActions = {
       next.linkId = fixture?.id;
     }
     const sequenceChanged = updateTriggerConfiguration(state, map, object, next, data);
+    if (data.environmentAttack !== undefined) {
+      next.environmentAttack = data.environmentAttack === null ? undefined : configureEnvironmentalAttack(data.environmentAttack, requireGame);
+      if (!next.environmentAttack) next.environmentSpent = undefined;
+    }
+    requireGame(!next.environmentAttack || canConfigureEnvironmentalAttack(next), 'Choose ordinary scenery for an environmental attack.');
     if (data.targetMapId !== undefined && definition.interaction === 'travel') {
       const destination = data.targetMapId ? findMap(state, data.targetMapId) : null;
       requireGame(!destination || destination.id !== map.id, 'Choose a different destination map.');

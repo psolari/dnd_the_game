@@ -42,6 +42,7 @@ const definitions = [
   ['iron-gate', 'Iron portcullis', 2, '#a1a4a1', { ...door, opaque: false }],
   ['stone-door', 'Stone door', 2, '#aaa89a', door],
   ['secret-door', 'Disguised stone door', 2, '#918e7c', door],
+  ['chandelier', 'Hanging chandelier', 2, '#ba9258', { layer: 'overhead' }],
   ['pillar', 'Stone pillar', 2, '#a39b85', { blocks: true, opaque: true }],
   ['arch', 'Stone arch', 2, '#aa9d82', { layer: 'floor' }],
   ['fence', 'Fence section', 2, '#a98058', furniture],
@@ -115,6 +116,12 @@ export const canDamageProp = object => {
 
 export const canMoveProp = object => ['Furniture', 'Loot & storage'].includes(propType(object.type)?.category)
   && !object.illusion && !object.mimic && !object.destroyed && !object.targetMapId;
+
+export function canConfigureEnvironmentalAttack(object) {
+  const definition = propType(object.type);
+  return !object.illusion && !object.mimic && (object.type === 'chandelier'
+    || definition?.layer === 'object' && !['door', 'travel'].includes(definition.interaction));
+}
 
 export function propSupport(object, objects) {
   if (propType(object.type)?.layer !== 'detail') return undefined;

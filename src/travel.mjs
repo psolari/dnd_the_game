@@ -14,7 +14,7 @@ const actorActions = new Set([
 ]);
 const mapActions = new Set([
   'setTile', 'paintTiles', 'paintRoof', 'paintElevation', 'setElevationLink', 'setSpawn',
-  'spawnActor', 'placeObject', 'updateObject', 'deleteObject', 'resetObjectTrigger', 'carveDungeon',
+  'spawnActor', 'placeObject', 'updateObject', 'deleteObject', 'releaseEnvironmentalAttack', 'rearmEnvironmentalAttack', 'advanceTriggers', 'resetObjectTrigger', 'carveDungeon',
   'saveDungeonPiece', 'stampDungeonPiece', 'spawnEnemyGroup',
 ]);
 

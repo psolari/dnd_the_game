@@ -1,4 +1,5 @@
-import { canDamageProp, canMoveProp, propTiles } from '../public/prop-catalog.mjs';
+import { configureEnvironmentalAttack } from './environmental-attacks.mjs';
+import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propTiles } from '../public/prop-catalog.mjs';
 import { durabilityConfig, validMoveWeight } from '../public/object-interactions.mjs';
 import { validFireWall } from './damaging-spell-areas.mjs';
 import { obscurementRadius, spellObscurement } from '../public/spell-area.mjs';
@@ -52,6 +53,12 @@ export function validatePortableState(s,tiles,check){
         'Invalid object movement permission.');
       check(o.moveWeight === undefined || validMoveWeight(o.moveWeight), 'Invalid object weight.');
       check(o.slideId == null || id(o.slideId), 'Invalid object movement stamp.');
+      if (o.environmentAttack !== undefined) {
+        configureEnvironmentalAttack({ ...o.environmentAttack, damageType: o.environmentAttack.type }, check);
+        check(canConfigureEnvironmentalAttack(o), 'Invalid environmental attack source.');
+      }
+      check(o.environmentSpent === undefined || Boolean(o.environmentAttack) && typeof o.environmentSpent === 'boolean',
+        'Invalid environmental attack state.');
       if (o.durability || o.movable) check(propTiles(o).every(tile => point(m, tile)), 'Object footprint extends beyond this map.');
     }
     check(m.travel?.startedAt==null,'Stop active travel first.');maps.set(m.id,m);

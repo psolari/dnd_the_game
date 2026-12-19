@@ -7,7 +7,7 @@ import { createCombatTimeline, tileCenter } from './world-combat.mjs';
 import { createManoeuvreTimeline, drawManoeuvreCues, isRecentManoeuvre, MANOEUVRE_CONTACT, poseGrapples } from './world-manoeuvres.mjs';
 import { bakeLighting, describeRooms, makeRoofs, roofView, ROOM_CEILING_HEIGHT } from './world-lighting.mjs';
 import { customSpellAreaColor, drawCombatEffect } from './world-effects.mjs';
-import { propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
+import { drawEnvironmentalImpact, propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
@@ -558,6 +558,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let roofKey;
   let selectedObjectId;
   let sceneryDestinations = [];
+  let environmentCells = [];
   let sceneryTargeting = false;
   const propVisuals = new Map();
   const combatTimeline = createCombatTimeline();
@@ -705,7 +706,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const key = JSON.stringify(next.map(object => [
       object.id, object.type, object.name, object.x, object.y, object.rotation, object.canActivate,
       object.hidden, object.open, object.locked, object.lit, object.armed, object.on, object.spent,
-      object.items?.length, object.coins, object.light, objectDamageStage(object), object.slideId, object.attackable, object.movable, elevationAt(scene, object.x, object.y),
+      object.items?.length, object.coins, object.light, objectDamageStage(object), object.slideId, object.attackable, object.movable, object.environmentSpent, elevationAt(scene, object.x, object.y),
     ]));
     sceneObjects = next;
     if (key === propLayout && !reset) return;
@@ -848,6 +849,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     tavernTimeline.update(state.tavernGames, nextMap.id, state.serverTime ?? Date.now());
     selectedObjectId = state.selectedObjectId;
     sceneryDestinations = state.sceneryDestinations ?? [];
+    environmentCells = state.environmentCells ?? [];
     sceneryTargeting = Boolean(state.sceneryTargeting);
     showInteriors = Boolean(state.showInteriors);
     const liveIds = new Set(actors.map(actor => actor.id));
@@ -1640,6 +1642,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     hitBoxes = seen;
     const marks = groupRelocation ? groupHighlights() : areaHighlights();
+    for (const tile of environmentCells) marks.push({ tile, tint: [.99, .63, .30, .76] });
     if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
     const range = reachableEdges();
     const rangeMesh = movementRange?.flying ? aerialEffects : effects;
@@ -1656,6 +1659,14 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const obscured = point => point && !isAirborne(point)
         && spaceTiles(point).every(({ x, y }) => indoorsBlocked(x, y) || visibilityAt(x, y) < 2);
       if (obscured(event.from) || obscured(event.to)) continue;
+      if (event.kind === 'environment') {
+        drawEnvironmentalImpact(effects, clip, elevationAt(map, event.to.x, event.to.y), reducedMotion.matches);
+        const strength = reducedMotion.matches ? .5 : 1 - (elapsed - impactAt) / 500;
+        if (elapsed >= impactAt && strength > 0) {
+          for (const tile of event.cells) if (!obscured(tile)) markTile(effects, tile, [1, .66, .30, strength * .62]);
+        }
+        continue;
+      }
       const source = anchors.get(event.actorId) ?? atTile(event.from);
       let target = anchors.get(event.targetId) ?? atTile(event.to);
       if (event.bearing && event.cells?.length) {

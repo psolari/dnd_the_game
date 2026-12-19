@@ -34,7 +34,7 @@ const objectInfo = {
 
 export function propAnchor(object, elevation = 0) {
   const [width, height] = propSize(object);
-  const [top, radius] = object.destroyed ? [.26, .46] : objectInfo[object.type] ?? [.70, .43];
+  const [top, radius] = object.type === 'chandelier' ? [object.environmentSpent ? .35 : 1.92, .52] : object.destroyed ? [.26, .46] : objectInfo[object.type] ?? [.70, .43];
   return { x: object.x + width / 2, z: object.y + height / 2, height: top + elevation, radius };
 }
 
@@ -493,6 +493,54 @@ function decor(g, id, spent) {
   }
 }
 
+function chandelier(g, spent) {
+  const base = spent ? .10 : 1.19;
+  g.pillar(0, base - .06, 0, .11, .11, .14, BRASS, 8);
+  if (!spent) {
+    g.line([0, base, 0], [0, 1.84, 0], .037, IRON);
+    g.box(0, 1.84, 0, .12, .056, .12, BRASS);
+  }
+  for (let i = 0; i < 6; i++) {
+    const angle = i * Math.PI / 3;
+    const x = Math.cos(angle) * .43, z = Math.sin(angle) * .43;
+    const y = base + (spent ? .015 * (i % 3) : .086);
+    g.line([x * .20, base, z * .20], [x, y, z], .051, BRASS);
+    g.pillar(x, y - .036, z, .075, .075, .045, IRON, 8);
+    g.pillar(x, y, z, .035, .035, spent ? .06 : .17, PAPER, 7);
+    if (!spent) g.pillar(x, y + .17, z, .021, 0, .062, [.99, .63, .24], 5);
+  }
+}
+
+export function drawEnvironmentalImpact(mesh, frame, elevation, reducedMotion) {
+  const { event, elapsed, impactAt } = frame;
+  const { x, y } = event.to;
+  if (elapsed < impactAt && !reducedMotion) {
+    const fall = (elapsed / impactAt) ** 2;
+    if (event.fixture === 'chandelier') {
+      propMesh(mesh, { x, y, type: 'chandelier', environmentSpent: true }, { elevation: elevation + 1.38 * (1 - fall) });
+    } else {
+      for (let i = 0; i < 7; i++) {
+        const angle = i * 2.4;
+        mesh.box(x + .5 + Math.cos(angle) * .28, elevation + .08 + (1.1 + i * .07) * (1 - fall),
+          y + .5 + Math.sin(angle) * .28, .13, .12, .15, [.49, .40, .28], angle + fall);
+      }
+    }
+    return;
+  }
+  const impact = reducedMotion ? .5 : Math.min(1, (elapsed - impactAt) / 575);
+  if (impact < 0 || impact === 1) return;
+  mesh.ring(x + .5, elevation + .075, y + .5, .18 + .91 * impact, .036,
+    [.96, .74, .44, .67 * (1 - impact)], 24);
+  if (reducedMotion) return;
+  for (let i = 0; i < 11; i++) {
+    const angle = i * Math.PI * 2 / 11;
+    const scatter = .15 + impact * (.52 + (i % 4) * .12);
+    const height = .085 + Math.sin(impact * Math.PI) * (.17 + i % 3 * .14);
+    mesh.box(x + .5 + Math.sin(angle) * scatter, elevation + height, y + .5 + Math.cos(angle) * scatter,
+      .09, .08, .105, [.81, .64, .43, 1 - impact], angle);
+  }
+}
+
 export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevation = 0, alpha = object.hidden ? .46 : 1 } = {}) {
   const { type } = object;
   const g = forge(mesh, object, elevation, alpha);
@@ -512,7 +560,8 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
     }
     return;
   }
-  if (type === 'mug') tankardMesh(g, !object.spent);
+  if (type === 'chandelier') chandelier(g, object.environmentSpent);
+  else if (type === 'mug') tankardMesh(g, !object.spent);
   else if (['chair', 'stool', 'bench', 'throne'].includes(type)) chair(g, type);
   else if (['table', 'desk', 'workbench', 'banquet-table', 'bar-counter'].includes(type)) {
     const wide = type === 'banquet-table' || type === 'bar-counter';

@@ -169,6 +169,7 @@ let sheetTab = 'sheet';
 let selectedId = null;
 let selectedBodyId;
 let sceneryMove;
+let environmentPreview;
 let sceneryBusy = false;
 let pilotId = null;
 let companionPilotId = null;
@@ -658,6 +659,11 @@ function renderScene() {
     </form></details>` : ''}
     ${renderVision(map)}
     ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
+    ${map?.objects?.some(object => object.environmentAttack) ? `<details open><summary>Environmental attacks</summary>
+      <div class="form-stack">${map.objects.filter(object => object.environmentAttack).map(object => `<div class="sheet-item">
+        <div><strong>${escape(object.environmentAttack.name)}</strong><small>${escape(object.name)}${object.environmentSpent ? ' · Spent' : ''}</small></div>
+        ${action('Preview impact', 'environment-preview', { value: object.id })}
+        ${object.environmentSpent ? action('Rearm attack', 'environment-rearm', { value: object.id }) : ''}</div>`).join('')}</div></details>` : ''}
     ${!viewedCombat() && map?.travel?.startedAt == null && candidates.length > 1 ? `<details><summary>Choose encounter participants</summary><form data-form="start-encounter" class="form-stack">
       <div class="participant-list">${candidates.map((entry) => `<label class="field check-field"><input type="checkbox" name="actorIds" value="${escape(entry.id)}"${(entry.kind !== 'npc' || entry.companionOwnerId) && !entry.hidden ? ' checked' : ''}> ${escape(entry.name)}${entry.hidden ? ' (hidden)' : ''}</label>`).join('')}</div>
       <button class="button ghost compact" type="submit">Start encounter</button>
@@ -1126,7 +1132,7 @@ function renderDetail() {
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
       if (entries.length && (!['update-actor', 'body-settings'].includes(formKey) || detail.dataset.actor === selectedId)
-        && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)
+        && (!['object-settings', 'environmental-attack'].includes(formKey) || detail.dataset.object === selectedObjectId)
         && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
@@ -1327,6 +1333,7 @@ function renderMapControls(combatAnimations = []) {
   const active = actorBy(combat?.activeId);
   const ownTurn = Boolean(actor && combat?.activeId === actor.id && !combat.reaction);
   const sceneryDestinations = renderSceneryControls(actor, map, combat);
+  const environmentCells = renderEnvironmentalPreview(map);
   const preview = isVisionPreview();
   const travelling = Boolean(map?.travel?.startedAt);
   const canPing = Boolean(isDM() && map && !preview && !travelling && !inMapEditor());
@@ -1501,7 +1508,7 @@ function renderMapControls(combatAnimations = []) {
     controlledId: editing || tool === 'group-relocate' ? undefined : actor?.id,
     selectedId,
     mode: actor && !editing ? playerCamera : 'overhead',
-    combat, selectedObjectId, sceneryDestinations, sceneryTargeting: Boolean(sceneryMove), areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
+    combat, selectedObjectId, environmentCells, sceneryDestinations, sceneryTargeting: Boolean(sceneryMove), areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
     movementPreview: !jumpActorId && canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
       ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
@@ -1998,6 +2005,60 @@ function chooseProp(type) {
   render();
 }
 
+async function previewEnvironmentalImpact(objectId) {
+  const map = viewedMap();
+  if (!map || !isDM() || isVisionPreview()) return;
+  const draft = { objectId, mapId: map.id };
+  environmentPreview = draft;
+  renderMapControls();
+  try {
+    const query = new URLSearchParams({ mapId: map.id, objectId });
+    draft.result = await request('/api/environmental-attack-preview?' + query);
+  } catch (error) {
+    draft.error = error.message;
+  }
+  if (environmentPreview === draft) {
+    renderMapControls();
+    const panel = $('#environmental-preview');
+    panel.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    panel.querySelector('button')?.focus({ preventScroll: true });
+  }
+}
+
+function renderEnvironmentalPreview(map) {
+  const panel = $('#environmental-preview');
+  const draft = environmentPreview;
+  if (!draft || draft.mapId !== map?.id || !isDM() || isVisionPreview()) {
+    environmentPreview = undefined;
+    panel.hidden = true;
+    return [];
+  }
+  const preview = draft.result;
+  const stale = preview && preview.revision !== view.revision;
+  const fingerprint = JSON.stringify([draft, stale]);
+  panel.hidden = false;
+  if (panel.dataset.snapshot !== fingerprint) {
+    panel.dataset.snapshot = fingerprint;
+    panel.innerHTML = `<div class="area-target-heading"><strong>${escape(preview?.attack.name ?? 'Environmental attack')}</strong>
+      ${action('Close', 'environment-close')}</div>
+      ${draft.error ? `<p class="area-target-status error" role="status">${escape(draft.error)}</p>` : ''}
+      ${!preview && !draft.error ? '<p class="empty" role="status">Calculating impact area…</p>' : ''}
+      ${stale ? '<p class="empty">The scene changed. Refresh the preview before releasing.</p>' : ''}
+      ${preview && !stale ? `<p class="empty">${escape(preview.attack.dice)} ${escape(preview.attack.type)} damage
+        ${preview.attack.save ? ` · ${escape(preview.attack.save.ability.toUpperCase())} DC ${preview.attack.save.dc}
+          · ${preview.attack.save.success === 'half' ? 'Half on success' : 'None on success'}` : ''}</p>
+        <p class="empty">${preview.cells.length} impact ${preview.cells.length === 1 ? 'tile' : 'tiles'} · ${preview.targets.length} affected ${preview.targets.length === 1 ? 'creature' : 'creatures'}</p>
+        ${preview.targets.length ? `<ul class="area-target-list">${preview.targets.map(target =>
+          `<li>${escape(target.name)}${target.hidden ? ' · Hidden' : ''}${target.cover === 'none' ? '' : ' · ' + escape(COVER_LABELS[target.cover])}</li>`).join('')}</ul>` : ''}
+        ${preview.available ? '' : '<p class="empty">The attack is currently unavailable.</p>'}` : ''}
+      <div class="button-row">
+        ${action('Refresh preview', 'environment-preview', { value: draft.objectId })}
+        ${action('Release attack', 'environment-release', { variant: 'danger', disabled: !preview?.available || Boolean(stale) })}
+      </div>`;
+  }
+  return !stale && preview ? preview.cells : [];
+}
+
 function renderSceneryControls(actor, map, combat) {
   const prompt = $('#scenery-targeting');
   const bodyFocus = $('#body-focus');
@@ -2370,6 +2431,7 @@ $('#chat-form').addEventListener('submit', async (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]') || event.altKey) return;
+  if (event.key === 'Escape' && environmentPreview) { event.preventDefault(); environmentPreview = undefined; renderMapControls(); return; }
   if (event.key === 'Escape' && sceneryMove) { event.preventDefault(); sceneryMove = undefined; renderMapControls(); renderObjectFocus(currentActor()); return; }
   if (event.key === 'Escape' && triggerEditor.picking) { event.preventDefault(); triggerEditor.endPick(); return; }
   if (event.key === 'Escape' && jumpActorId) { jumpActorId = undefined; render(); return; }
@@ -2652,6 +2714,21 @@ document.addEventListener('click', async (event) => {
     renderMapControls();
     renderObjectFocus(currentActor());
   }
+  if (command === 'environment-preview') return previewEnvironmentalImpact(value);
+  if (command === 'environment-close') { environmentPreview = undefined; renderMapControls(); return; }
+  if (command === 'environment-rearm' && isDM()) {
+    return run('rearmEnvironmentalAttack', { mapId: viewedMap()?.id, objectId: value });
+  }
+  if (command === 'environment-release' && isDM() && environmentPreview?.result?.available) {
+    const draft = environmentPreview;
+    button.disabled = true;
+    const ok = await run('releaseEnvironmentalAttack', {
+      mapId: draft.mapId, objectId: draft.objectId, previewRevision: draft.result.revision, confirm: true,
+    });
+    if (ok && environmentPreview === draft) { environmentPreview = undefined; renderMapControls(); }
+    if (button.isConnected) button.disabled = false;
+    return;
+  }
   if (command === 'object-attack') {
     const actor = currentActor();
     const object = selectedObject();
@@ -2915,6 +2992,15 @@ document.addEventListener('submit', async (event) => {
   if (formName === 'body-settings' && isDM()) {
     if (await run('updateActor', { actorId: form.dataset.actorId, bodyMovable: fields.has('body-movable'),
       bodyWeight: number('body-weight') ?? null }, form)) clearDraft(formName);
+  }
+  if (formName === 'environmental-attack' && isDM() && selectedObject()) {
+    const ability = get('environment-save');
+    const environmentAttack = fields.has('environment-enabled') ? {
+      name: get('environment-name'), radius: number('environment-radius'), dice: get('environment-dice'),
+      damageType: get('environment-type'),
+      save: ability ? { ability, dc: number('environment-dc'), success: get('environment-success') } : null,
+    } : null;
+    if (await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, environmentAttack }, form)) clearDraft(formName);
   }
   if (formName === 'object-settings' && selectedObject()) {
     const payload = { mapId: viewedMap()?.id, objectId: selectedObjectId };

@@ -171,12 +171,13 @@ export function createCombatTimeline() {
       if (reset) pending.length = 0;
       for (const event of events ?? []) {
         if (!event?.id || seen.has(event.id) || event.mapId !== mapId) continue;
-        if (!['attack', 'spell', 'drink', 'eat'].includes(event.kind)) continue;
+        if (!['attack', 'spell', 'drink', 'eat', 'environment'].includes(event.kind)) continue;
         if (event.kind === 'eat' && serverNow - event.startedAt >= EAT_DURATION) continue;
         seen.add(event.id);
         if (seen.size > 240) seen.delete(seen.values().next().value);
         const clip = event.kind === 'drink' ? { duration: DRINK_DURATION }
-          : event.kind === 'eat' ? { duration: EAT_DURATION } : clipFor(event);
+          : event.kind === 'eat' ? { duration: EAT_DURATION }
+          : event.kind === 'environment' ? { duration: 1000, releaseAt: 0, impactAt: 385 } : clipFor(event);
         pending.push({ ...clip, event, queued: now, start: null, launch: null, ready: !event.waitForRoll, blade: [] });
       }
     },
@@ -217,7 +218,7 @@ export function createCombatTimeline() {
           continue;
         }
         index++;
-        occupied.add(item.event.actorId);
+        if (kind !== 'environment') occupied.add(item.event.actorId);
         if (item.event.kind === 'drink') {
           drinks.set(item.event.actorId, drinkPose(reducedMotion ? 870 : elapsed));
           continue;
@@ -230,18 +231,20 @@ export function createCombatTimeline() {
           ...item, elapsed, targetTiles: targetsFor(item.event),
           rememberLaunch(point) { item.launch ??= point; },
         };
-        const action = attackPose(frame);
-        const target = frame.targetTiles[0];
-        const source = visualCenter(visual, item.event.from);
-        const bearing = item.event.bearing;
-        const destination = bearing && source ? { x: source.x + bearing.x, z: source.z + bearing.y }
-          : visualCenter(poses.get(target?.id), target ?? item.event.to);
-        if (visual && destination && Math.hypot(source.x - destination.x, source.z - destination.z) > .13) {
-          const bearing = Math.atan2(destination.x - source.x, source.z - destination.z);
-          const turn = bearing - visual.yaw;
-          action.yaw = visual.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * smooth(elapsed / 125);
+        if (kind !== 'environment') {
+          const action = attackPose(frame);
+          const target = frame.targetTiles[0];
+          const source = visualCenter(visual, item.event.from);
+          const bearing = item.event.bearing;
+          const destination = bearing && source ? { x: source.x + bearing.x, z: source.z + bearing.y }
+            : visualCenter(poses.get(target?.id), target ?? item.event.to);
+          if (visual && destination && Math.hypot(source.x - destination.x, source.z - destination.z) > .13) {
+            const bearing = Math.atan2(destination.x - source.x, source.z - destination.z);
+            const turn = bearing - visual.yaw;
+            action.yaw = visual.yaw + Math.atan2(Math.sin(turn), Math.cos(turn)) * smooth(elapsed / 125);
+          }
+          attacks.set(item.event.actorId, action);
         }
-        attacks.set(item.event.actorId, action);
         for (const target of frame.targetTiles) {
           const next = targetReaction(frame, target, poses.get(target.id), visual);
           const current = reactions.get(target.id);

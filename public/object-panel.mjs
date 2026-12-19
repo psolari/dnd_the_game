@@ -1,5 +1,5 @@
 import { OBJECT_DAMAGE_TYPES, objectDamageStage } from './object-interactions.mjs';
-import { PROP_CATALOG, PROP_CATEGORIES, canDamageProp, canMoveProp, propSize, propTiles, propType, propWeight } from './prop-catalog.mjs';
+import { PROP_CATALOG, PROP_CATEGORIES, canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propSize, propTiles, propType, propWeight } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
@@ -97,6 +97,37 @@ export function renderPropLibrary({ map, category, query, selectedType, tool, ro
     </div>`;
 }
 
+function environmentalAttackEditor(object, ui) {
+  if (!canConfigureEnvironmentalAttack(object)) return '';
+  const { action, field, option, feedback, escape } = ui;
+  const config = object.environmentAttack;
+  return `<details${config ? ' open' : ''}><summary>Environmental attack${object.environmentSpent ? ' · Spent' : ''}</summary>
+    <form class="form-stack" data-form="environmental-attack">
+      ${checkbox('environment-enabled', 'Enable environmental attack', Boolean(config))}
+      ${field('Attack name', `<input name="environment-name" maxlength="60" value="${escape(config?.name ?? (object.type === 'chandelier' ? 'Falling chandelier' : 'Falling debris'))}">`)}
+      <div class="form-grid">
+        ${field('Radius', `<select name="environment-radius">${[0, 5, 10, 15, 20].map(feet => option(String(feet),
+          feet ? feet + ' ft' : 'Source tile only', String(config?.radius ?? 5))).join('')}</select>`)}
+        ${field('Damage dice', `<input name="environment-dice" maxlength="50" value="${escape(config?.dice ?? '2d6')}">`)}
+        ${field('Damage type', `<select name="environment-type">${[...OBJECT_DAMAGE_TYPES, 'untyped'].map(type =>
+          option(type, type[0].toUpperCase() + type.slice(1), config?.type ?? 'bludgeoning')).join('')}</select>`)}
+        ${field('Saving throw', `<select name="environment-save">${[
+          ['', 'No saving throw'], ['str', 'Strength'], ['dex', 'Dexterity'], ['con', 'Constitution'],
+          ['int', 'Intelligence'], ['wis', 'Wisdom'], ['cha', 'Charisma'],
+        ].map(([id, label]) => option(id, label, config ? config.save?.ability ?? '' : 'dex')).join('')}</select>`)}
+        ${field('Save DC', `<input type="number" name="environment-dc" min="1" max="40" value="${config?.save?.dc ?? 13}">`)}
+        ${field('On success', `<select name="environment-success">${option('none', 'No damage', config?.save?.success ?? 'none')}
+          ${option('half', 'Half damage', config?.save?.success ?? 'none')}</select>`)}
+      </div>
+      <div class="button-row">
+        <button type="submit" class="button compact">Save environmental attack</button>
+        ${config ? action('Preview impact', 'environment-preview', { value: object.id }) : ''}
+        ${object.environmentSpent ? action('Rearm attack', 'environment-rearm', { value: object.id }) : ''}
+      </div>${feedback()}
+    </form>
+  </details>`;
+}
+
 export function renderPropEditor(object, map, maps, items, ui) {
   const { escape, action, field, option, feedback } = ui;
   const definition = propType(object.type);
@@ -165,6 +196,7 @@ export function renderPropEditor(object, map, maps, items, ui) {
       ${durabilityControls || movementControls ? '<button type="submit" class="button compact">Save object rules</button>' : ''}
       ${feedback()}
     </form>
+    ${environmentalAttackEditor(object, ui)}
   </div>`;
 }
 
