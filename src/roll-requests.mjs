@@ -49,7 +49,7 @@ function prune(state) {
 }
 
 // Inject the existing rules and game error/log helpers to avoid a circular game import.
-export function createRollRequestActions({ rules, requireGame, tell, diceEvent }) {
+export function createRollRequestActions({ rules, requireGame, tell, diceEvent, bardicSpendVisual }) {
   function requestSpec(data) {
     requireGame(['ability', 'skill', 'save', 'dice'].includes(data.kind), 'Choose a roll type.');
     const advantage = data.advantage ?? 'normal';
@@ -161,6 +161,7 @@ export function createRollRequestActions({ rules, requireGame, tell, diceEvent }
         requireGame(session.role === 'player' && bardicEligible(request, actor) && actor.bardicInspiration.id === review.grantId, 'Bardic Inspiration is unavailable.', 409);
         roll = addBardicDie(roll, rules.rollDice('1d' + review.sides).total, review.sides);
         delete actor.bardicInspiration;
+        bardicSpendVisual?.(state, actor, session.id);
       }
       delete request.review;
       completeRequest(state, request, roll, actor?.name ?? request.actorName, Boolean(review.spent));

@@ -670,7 +670,14 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
     g.box(0,0,.07,.76,.12,.35,DARK_WOOD);
     g.box(0,.12,.08,.68,1.43,.15,BRASS);
     g.box(0,.20,-.005,.54,1.27,.035,[.51,.68,.79]);
-    g.line([-.22,1.32,-.033],[.20,.89,-.033],.012,[.83,.91,.95]);
+    g.box(0,.26,-.028,.43,1.15,.018,[.23,.38,.52]);
+    g.box(0,.29,-.046,.37,1.09,.014,[.29,.48,.62]);
+    g.line([-.17,1.34,-.06],[.16,1.02,-.06],.023,[.76,.90,.98]);
+    g.line([-.16,1.18,-.064],[.03,1,-.064],.012,[.55,.76,.86]);
+    for (const x of [-.32,.32]) {
+      g.pillar(x,.15,.055,.062,.043,1.18,shade(BRASS,.85),6);
+      g.pillar(x,1.32,.055,.096,.045,.10,shade(BRASS,1.22),6);
+    }
   }
   else if (['signpost', 'noticeboard', 'banner'].includes(type)) sign(g, type);
   else if (['tent', 'cart', 'well', 'market-stall', 'fountain'].includes(type)) camp(g, type);

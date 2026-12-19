@@ -1,3 +1,4 @@
+import { createTableVisuals, drawTableCue } from './table-visuals.mjs';
 import { ropeSpan } from './prop-mechanics.mjs';
 import { objectDamageStage } from './object-interactions.mjs';
 import { deepWaterAt } from './swimming.mjs';
@@ -559,6 +560,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let spellAreas = [];
   let groupRelocation;
   let director = false;
+  let tableVisualEffects = true;
   let spectator = false;
   let criticalEffects = false;
   let criticalImpact;
@@ -570,6 +572,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let sceneryTargeting = false;
   const propVisuals = new Map();
   const combatTimeline = createCombatTimeline();
+  const tableVisuals = createTableVisuals();
+  const cueLabels = new Map();
   const manoeuvreTimeline = createManoeuvreTimeline();
   let controlledId;
   let allowSelfTarget;
@@ -897,6 +901,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     syncTravel(now, resetRoute || visionChanged, true);
     combatTimeline.update(state.combatAnimations, nextMap.id, now, mapChanged, now + serverClockOffset);
     manoeuvreTimeline.update(state.combatAnimations, nextMap.id, now, now + serverClockOffset);
+    tableVisualEffects = state.tableVisualEffects !== false;
+    tableVisuals.update(tableVisualEffects ? state.combatAnimations?.filter(event => event.mapId === nextMap.id) : [],
+      now, mapChanged || !tableVisualEffects);
     const pushes = new Map((state.combatAnimations ?? [])
       .filter(event => event.outcome === 'pushed' && isRecentManoeuvre(event, nextMap.id, now + serverClockOffset))
       .map(event => [event.targetId, event.moveId]));
@@ -1524,6 +1531,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         && (visual.airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId));
       return { actor, position, visual, visible };
     });
+    const visualCues = tableVisuals.frame(now);
+    const emerging = new Map(visualCues.filter(cue => cue.cue === 'mimic').map(cue => [cue.targetId, cue]));
     const displayedById = new Map(displayed.map(entry => [entry.actor.id, entry]));
     const manoeuvres = manoeuvreTimeline.frame(displayedById, now, reducedMotion.matches);
     const grapples = poseGrapples(displayedById, manoeuvres, now, reducedMotion.matches);
@@ -1577,7 +1586,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const drink = status ? null : activity?.drink ?? activeCombat.drinks.get(actor.id);
       const meal = !traveling && !visual.climb && actor.hp !== 0 ? activeCombat.meals.get(actor.id) : null;
       const manoeuvre = status ? null : grapples.poses.get(actor.id);
-      const manoeuvrePose = attack || drink || meal || activity ? { prone: manoeuvre?.prone } : manoeuvre;
+      const ready = tableVisualEffects && actor.readied && !visual.moving && !status && !actor.seatedAt && !visual.climb;
+      const readyPose = ready ? { gesture: { strength: .72, crouch: .13, bend: .12,
+        left: [-.30, .88, -.18] }, label: 'Ready' } : null;
+      const manoeuvrePose = attack || drink || meal || activity ? { prone: manoeuvre?.prone } : manoeuvre ?? readyPose;
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
       const furniture = actor.seatedAt && propVisuals.get(actor.seatedAt);
       const seated = furniture && !status && !actor.lyingDown ? furniture.object : null;
@@ -1617,12 +1629,21 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
             [.66, .92, .94, .36], 14, .71);
         }
       }
+      const emergence = emerging.get(actor.id);
+      const reveal = emergence && !reducedMotion.matches ? Math.min(1, emergence.age * 3.8) : 1;
+      if (reveal < 1) {
+        propMesh(mesh, { type: emergence.disguise, x: actor.x, y: actor.y }, { elevation: floor, alpha: 1 - reveal });
+      }
       const heightScale = miniatureHeight(actor.miniature) * sizeModelScale(actor.size);
+      if (tableVisualEffects && !status && (actor.rage || actor.raging)) {
+        const aura = .42 + spaceWidth(actor) * .10;
+        (airborne ? aerialEffects : effects).ring(visual.x, floor + .076, visual.z, aura, .028, [1, .33, .18, .62], 24);
+      }
       const modelPose = defeat.amount > .95 ? { ...visual, gait: 0, moving: false, airborne: false, now: 0 } : visual;
       const prone = Math.max(defeat.amount, manoeuvre?.prone ?? 0);
       const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, modelPose, {
         selected: selectedId === actor.id, hovering: highlighted,
-        active: combat?.activeId === actor.id, controlled: !spectator && controlledId === actor.id, defeat,
+        active: combat?.activeId === actor.id, controlled: !spectator && controlledId === actor.id, defeat, reveal,
         reducedMotion: reducedMotion.matches, action: attack, drink, meal: activity ? null : meal, reaction,
         emote: manoeuvrePose?.gesture ?? activity?.gesture ?? poseForEmote,
         manoeuvre: manoeuvrePose, sleep, tavern: activity, weaponCarry: status ? 0 : carry.blend,
@@ -1646,7 +1667,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (!onScreen) continue;
       const emote = poseForEmote && emoteById(event.id);
       label.wrapper.dataset.defeat = status ?? '';
-      const gesture = status === 'dead' ? 'Dead' : status === 'downed' ? 'Unconscious' : manoeuvre?.label || activity?.label || (meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '');
+      const conditions = (actor.conditions ?? []).filter(value => !['invisible', 'prone', 'grappled', 'unconscious'].includes(value));
+      const ongoing = [actor.rage || actor.raging ? 'Raging' : '', ...conditions].filter(Boolean).join(' · ');
+      const gesture = status === 'dead' ? 'Dead' : status === 'downed' ? 'Unconscious' : manoeuvrePose?.label || activity?.label || ongoing || (meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '');
       if (label.gesture.textContent !== gesture) {
         label.gesture.textContent = gesture;
         label.gesture.hidden = !gesture;
@@ -1736,6 +1759,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           for (const tile of event.cells) if (!obscured(tile)) markTile(effects, tile, tint);
         }
       }
+      if (clip.takeSneak() && tableVisualEffects && anchors.has(event.actorId) && anchors.has(event.targetId)) {
+        tableVisuals.update([{ id: event.id + ':sneak', cue: 'sneak', actorId: event.actorId, targetId: event.targetId }], now);
+        animations.active = true;
+      }
       if (source && elapsed >= releaseAt) {
         clip.rememberLaunch(event.style === 'ray' ? source.head ?? source.center
           : event.kind === 'spell' ? source.tip ?? source.center : source.hand ?? source.center);
@@ -1756,6 +1783,35 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         const visualClip = !criticalEffects && event.critical ? { ...clip, event: { ...event, critical: false } } : clip;
         drawCombatEffect(impactMesh, visualClip, source, target, reducedMotion.matches);
       }
+    }
+    const liveCues = new Set();
+    for (const cue of visualCues) {
+      if (cue.actorId && (!anchors.has(cue.actorId) || !anchors.has(cue.targetId))) continue;
+      const fixture = cue.propId && propVisuals.get(cue.propId);
+      const object = fixture?.object;
+      if (cue.propId && (!object || indoorsBlocked(object.x, object.y) || visibilityAt(object.x, object.y) < 2)) continue;
+      const propPoint = object && propAnchor(object, fixture.elevation);
+      const target = anchors.get(cue.targetId);
+      const origin = propPoint ? [propPoint.x, fixture.elevation, propPoint.z] : target?.ground;
+      if (!origin) continue;
+      const position = project(camera, [origin[0], target?.top?.[1] ?? origin[1] + .9, origin[2]], width, height);
+      if (!position || position.x < 0 || position.x > width || position.y < 0 || position.y > height) continue;
+      animations.active = true;
+      drawTableCue(aerialEffects, origin, cue, reducedMotion.matches);
+      let label = cueLabels.get(cue.id);
+      if (!label) {
+        label = document.createElement('div');
+        label.className = 'world-critical-label table-visual-label';
+        label.textContent = cue.label;
+        labels.append(label);
+        cueLabels.set(cue.id, label);
+      }
+      liveCues.add(cue.id);
+      label.style.left = `${clamp(position.x, 95, Math.max(95, width - 95))}px`;
+      label.style.top = `${Math.max(26, position.y - 67 - 24 * (liveCues.size - 1))}px`;
+    }
+    for (const [id, label] of cueLabels) {
+      if (!liveCues.has(id)) { label.remove(); cueLabels.delete(id); }
     }
     if (criticalImpact && now - criticalImpact.startedAt >= 900) criticalImpact = undefined;
     const criticalTarget = criticalImpact && (criticalImpact.id ? anchors.get(criticalImpact.id) : criticalImpact.target);
@@ -2135,6 +2191,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       combatTimeline.clear();
       criticalImpact = undefined;
       manoeuvreTimeline.clear();
+      tableVisuals.update([], performance.now(), true);
       tavernTimeline.clear();
       schedule();
     },

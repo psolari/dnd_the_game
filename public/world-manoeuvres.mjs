@@ -14,7 +14,7 @@ const pulse = (time, rise, fall, end) => ease(time / rise) * (1 - ease((time - f
 
 export function isRecentManoeuvre(event, mapId, serverNow) {
   return event.kind === 'manoeuvre' && event.mapId === mapId && Number.isFinite(event.startedAt)
-    && serverNow - event.startedAt < 2000;
+    && serverNow - event.startedAt >= -250 && serverNow - event.startedAt < 2000;
 }
 
 export function createManoeuvreTimeline() {
@@ -122,7 +122,7 @@ function responseGesture(event, strength, recoil) {
 }
 
 function sourceLabel({ verb, outcome }, contact) {
-  if (verb === 'grapple') return contact && outcome === 'grappled' ? 'Grapple secured' : 'Grappling';
+  if (verb === 'grapple') return contact ? (outcome === 'grappled' ? 'Grapple secured' : 'Grapple resisted') : 'Grappling';
   if (verb === 'push' || verb === 'prone') return 'Shove';
   if (verb === 'escape') return contact ? (outcome === 'escaped' ? 'Escaped' : 'Still grappled') : 'Breaking free';
   if (verb === 'drag') return 'Drag blocked';
@@ -195,7 +195,7 @@ export function poseGrapples(displayed, moment, now, reducedMotion) {
         label: pair.holding ? (dragging ? 'Dragging' : 'Holding') : (dragging ? 'Being dragged' : 'Grappled'),
       };
       position.lastGrappleGesture = cue.gesture;
-    } else if (!pair && hold > 0 && position.lastGrappleGesture) {
+    } else if (usable(entry) && !pair && hold > 0 && position.lastGrappleGesture) {
       // A disappearing partner leaves no anchor, name or facing to retain.
       cue = { gesture: { ...position.lastGrappleGesture, strength: hold } };
     } else if (!pair) delete position.lastGrappleGesture;

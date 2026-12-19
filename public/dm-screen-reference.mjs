@@ -60,6 +60,7 @@ export const RULES = [
   ['Encounter difficulty', 'Sum each character’s level-based 2024 XP budget and compare the enemy XP total. No monster-count multiplier. Use the encounter calculator and consider terrain and resources.'],
 ];
 export const TABLE_GUIDE = [
+  ['Table visual effects', 'Committed class abilities, hazards, puzzle changes, legendary declarations, and reactions have scene-visible cues. Ready and Rage reflect current status. Legendary cues record declarations for manual adjudication. Each viewer can turn off extra cues in Sound or use reduced motion.'],
   ['Ghost spectator', 'In Characters & Creatures, select a dead player character and choose a conscious character in the same scene under Ghost spectator. Save to grant a read-only camera through that character’s sight. Choose Off to revoke access.'],
   ['Overworld', 'Open Overworld from the campaign header to place locations and roads, link playable scenes, and approve or decline visits. Reveal locations to everyone or selected characters. Place journal-linked markers, or enable private player markers in Map settings. Assign a scrolling scene to a road to start, pause or finish a journey.'],
   ['Cover preview', 'Under the map, open Cover preview and choose a target for a weapon or targeted spell. Area spell previews show cover from the effect’s origin next to visible targets. Tablebound applies +2 or +5 to qualifying Dexterity saves. Sacred Flame ignores partial cover. In Actors, the DM can set a Cover override or restore Automatic.'],

@@ -273,6 +273,9 @@ test('Hellish Rebuke applies Dexterity cover from the reacting caster', () => {
   assert.equal(entry.dice.groups.find(group => group.label === 'DEX save').modifier, -98);
   assert.match(entry.dice.summary, /Half cover \(\+2 DEX save\)/);
   assert.equal(caster.slots[1], 2);
+  const cue = viewFor(state, player).visualEvents.at(-1);
+  assert.equal(cue.cue, 'hellish-rebuke');
+  assert.equal(cue.targetId, target.id);
 });
 
 test('a covered save review preserves the bonus and commits the area only once after reload', () => {

@@ -4,7 +4,7 @@ import { SOUND_RANGE_FT } from './spatial-audio.mjs';
 import { createSoundEmitterPanel } from './sound-emitter-panel.mjs';
 
 const preferenceKey = 'tablebound.audio';
-const defaults = { volume: 72, ambience: 78, music: 70, muted: false, criticalEffects: true };
+const defaults = { volume: 72, ambience: 78, music: 70, muted: false, criticalEffects: true, tableVisualEffects: true };
 
 function savedPreferences() {
   const result = { ...defaults };
@@ -15,6 +15,7 @@ function savedPreferences() {
     }
     result.muted = stored?.muted === true;
     result.criticalEffects = stored?.criticalEffects !== false;
+    result.tableVisualEffects = stored?.tableVisualEffects !== false;
   } catch {}
   return result;
 }
@@ -25,7 +26,7 @@ function range(label, attributes, value, ariaLabel = label) {
     <output aria-hidden="true">${value}%</output></label>`;
 }
 
-export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToken, onCriticalPreference }) {
+export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToken, onEffectsPreference }) {
   const { icon, feedback, escape } = ui;
   const preferences = savedPreferences();
   dialog.innerHTML = `
@@ -47,7 +48,8 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
           ${range('Ambience', 'data-sound-local="ambience"', preferences.ambience, 'Ambience volume')}
           ${range('Music', 'data-sound-local="music"', preferences.music, 'Music volume')}
         </div>
-        <label class="field check-field"><input type="checkbox" data-critical-effects${preferences.criticalEffects ? ' checked' : ''}> Critical hit effects</label>
+        <label class="field check-field"><input type="checkbox" data-effects-preference="criticalEffects"${preferences.criticalEffects ? ' checked' : ''}> Critical hit effects</label>
+        <label class="field check-field"><input type="checkbox" data-effects-preference="tableVisualEffects"${preferences.tableVisualEffects ? ' checked' : ''}> Table visual effects</label>
       </section>
       <div class="sound-columns">
         <section class="sound-mix" aria-labelledby="sound-mix-title">
@@ -254,10 +256,11 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
 
   dialog.addEventListener('change', async event => {
     const input = event.target;
-    if (input.matches('[data-critical-effects]')) {
-      preferences.criticalEffects = input.checked;
+    const key = input.dataset.effectsPreference;
+    if (key) {
+      preferences[key] = input.checked;
       updatePreferences();
-      onCriticalPreference?.();
+      onEffectsPreference?.();
       return;
     }
     if (!isDirector() || !scene) return;
@@ -299,6 +302,6 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     }
   });
 
-  return { update, listen: audio.listen, criticalEffects: () => preferences.criticalEffects,
+  return { update, listen: audio.listen, criticalEffects: () => preferences.criticalEffects, tableVisualEffects: () => preferences.tableVisualEffects,
     critical: audio.critical, close: () => { if (dialog.open) dialog.close(); } };
 }

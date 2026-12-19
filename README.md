@@ -379,7 +379,7 @@ DM preparation → Keys and combinations configures unique keys or server-only c
 
 Object editor linked triggers accept use, enter, leave, correct placement and solved sequence, optional local boolean conditions, up to eight ordered effects and 0–20 DM-step delays. Advance persisted delayed effects explicitly from Puzzle logic; no clock or recursive scripts. Conditions checked at activation. Pending source cannot duplicate; changed/deleted configuration invalidates queued work. Queue capped at 100. Configure item placement with required catalog item and consume/retain choice; wrong items are not consumed, equipped items must be unequipped first. In the trigger editor, switch sequences use two to eight distinct levers and optional immediate wrong-switch effects. **Test draft** tries the remaining correct switches. **Test wrong switch** checks the failure branch. Both tests isolate the selected mechanism, so other triggers linked to those levers stay outside the simulation. Use **Reset live puzzle** to clear saved progress. Solutions and queued effects remain private to the DM.
 
-Magical mirrors use a simple original prop model, existing private handouts and linked triggers to reveal portals or operate mechanisms. Normal travel permissions apply. Configure disguised creatures on empty loot props using catalog creature IDs; replacement on use, linked reveal-mimic or DM instruction requires clear footprint. No automatic attack, encounter start or loot. DM manages those separately. F16/F17 queue specialist animations.
+Magical mirrors use an original framed model, existing private handouts and linked triggers to reveal portals or operate mechanisms. Normal travel permissions apply. Configure disguised creatures on empty loot props using catalog creature IDs; replacement on use, linked reveal-mimic or DM instruction requires clear footprint. No automatic attack, encounter start or loot. DM manages those separately.
 
 ### Ping a location
 
@@ -532,3 +532,12 @@ Server-confirmed critical hits display a short marker at impact. When sound is e
 At 0 HP, a player character collapses with an **Unconscious** marker while they can still make death saves or recover. A confirmed death shows **Dead** and a distinct resting pose. Defeated NPCs and monsters keep their creature models. Healing or DM revival returns the character upright when applicable.
 
 To let a dead player keep watching, open **Characters & Creatures**, select the dead character, and choose a conscious player character in **Ghost spectator**. Click **Save spectator access**. The spectator can orbit and zoom around that character in the authorised scene. The view uses the chosen character’s line of sight even if regular scene vision is disabled. Set access to **Off** to revoke it immediately. Revival, leaving the authorised scene, or losing the chosen viewpoint also ends access.
+
+
+### Table visual effects
+
+The board shows short cues for committed class actions, hazards, condition changes, advancement, puzzle mechanisms, legendary declarations, Ready and reaction spells. Sneak Attack feedback follows the weapon impact. Rage, Ready, grapple and prone poses reflect the current state after a reconnect. The supported grapple and shove animations use the actual defender, contact and resolved position.
+
+Each viewer sees cues for the objects and creatures they are allowed to see. Mirror clues retain their private reading permissions, and puzzle effects do not show combinations or hidden sequence progress. An eligible mimic reveal animates from its visible disguise into the creature. Legendary declarations use generic cues while the DM adjudicates their effects. Ready uses a generic anticipation pose, and the release keeps the normal attack or spell visuals. Counterspell shows the interruption cue when the spell actually stops. Hellish Rebuke and the supported Feather Fall hazard have separate reaction cues.
+
+Turn **Table visual effects** off or on in the Sound panel. Reduced motion uses steady cues and settles transitions immediately. Class, puzzle and reaction cues use visual feedback and follow the existing game rules and scene audio preferences.

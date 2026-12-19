@@ -578,6 +578,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const shape = visual && (creatureShapes[visual.model] ?? specialCreatureShapes[visual.model]);
   const origin = mesh.values.length;
   const point = (px, y, pz) => {
+    const appear = flags.reveal ?? 1;
     const upper = Math.max(0, Math.min(1, (y - .22) / .54));
     const weight = upper * torsoTwist;
     if (!shape) [px, y, pz] = proportions(px, y, pz);
@@ -591,7 +592,7 @@ export function actorMesh(mesh, actor, state, flags) {
     }
     const ox = (px * Math.cos(weight) - pz * Math.sin(weight)) * widthScale;
     const oz = (pz * Math.cos(weight) + px * Math.sin(weight) - upper * lean + upper * (reaction?.shock ?? 0) * .085) * widthScale;
-    const altitude = Math.max(.035, (y + bob + rise - upper * crouch) * heightScale - upper * seatDrop);
+    const altitude = Math.max(.035, ((y + bob + rise - upper * crouch) * heightScale - upper * seatDrop) * appear);
     if (prone > 0) {
       const fromHip = altitude - hip;
       const level = fromHip * groundCos - oz * groundSin;

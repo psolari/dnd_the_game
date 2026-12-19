@@ -48,7 +48,7 @@ function originalSeat(draft, pending, requireGame) {
 // every generated roll (including NPC rolls) until the next decision. A
 // subsequent pass consumes recorded results instead of drawing random dice
 // again. Only the final uninterrupted draft is committed, exactly once.
-function attempt(state, pending, { execute, requireGame, tell }) {
+function attempt(state, pending, { execute, requireGame, tell, bardicSpendVisual }) {
   const draft = structuredClone(state);
   delete draft.gameplayRollReview;
   for (const { actorId, follow } of pending.cancelledFollows ?? []) {
@@ -117,6 +117,9 @@ function attempt(state, pending, { execute, requireGame, tell }) {
         tell(draft, 'Heroic Inspiration spent: d' + sides + ' ' + before + ' → ' + after + '.', 'system', row.accountId).playerPrivateRoll = true;
       }
     }
+    for (const row of tape.filter(entry => entry.decision === 'bardic')) {
+      bardicSpendVisual?.(draft, character(draft, row.actorId), row.accountId);
+    }
     // Never commit a partial action. Preserve object identity of the campaign
     // root so the existing HTTP save/publish transaction continues to work.
     for (const key of Object.keys(state)) if (!Object.hasOwn(draft, key)) delete state[key];
@@ -129,7 +132,7 @@ function attempt(state, pending, { execute, requireGame, tell }) {
   }
 }
 
-export function performWithGameplayReview(state, session, data, { execute, requireGame, rollDice, tell }) {
+export function performWithGameplayReview(state, session, data, { execute, requireGame, rollDice, tell, bardicSpendVisual }) {
   const pending = state.gameplayRollReview;
   if (data?.type === 'setGameplayReviewPreference') {
     requireGame(!pending, 'Finish or cancel the pending gameplay roll first.', 409);
@@ -173,7 +176,7 @@ export function performWithGameplayReview(state, session, data, { execute, requi
       chosen.roll = replaceInspiredDie(row.roll, die, face);
       chosen.replacement = { sides: die.sides, before: die.face, after: face };
     }
-    return attempt(state, next, { execute, requireGame, tell });
+    return attempt(state, next, { execute, requireGame, tell, bardicSpendVisual });
   }
   if (pending) {
     requireGame(['chat', 'redirectInspiration', 'setVisionPreview'].includes(data?.type),
@@ -184,5 +187,5 @@ export function performWithGameplayReview(state, session, data, { execute, requi
   if (!ACTIONS.has(data?.type) || (data.type === 'updateObject' && data.durability?.hp !== 0) || (data.type !== 'unarmedControl' && !candidates.some(actor => eligible(state, actor) || (hasBardicInspiration(actor) && accountFor(state, actor.id))))) return execute(state, session, data);
   requireGame(!session.previewActorId, 'Exit player preview before making changes.', 409);
   const seat = { role: session.role, id: session.id, name: session.name, characterId: session.characterId };
-  return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, context: contextDigest(state), seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell });
+  return attempt(state, { id: randomUUID(), startedAt: Date.now(), revision: state.revision, context: contextDigest(state), seat, data: structuredClone(data), tape: [] }, { execute, requireGame, tell, bardicSpendVisual });
 }

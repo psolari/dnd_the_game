@@ -241,6 +241,7 @@ function importCampaign(archive,session,token){
     else assets.push({file,bytes});
   }
   next.sessions={[tokenDigest(token)]:{id:session.id,name:session.name,role:'dm',characterId:null}};
+  next.visualReset = randomUUID();
   next.revision=campaign.revision;next.outOfPlay??=[];next.playerAccounts??={};next.encounters??={};next.log??=[];next.journal??=[];next.rollRequests??=[];
   try{
     migratePlayerAccounts(next);migrateCreatureSizes(next);

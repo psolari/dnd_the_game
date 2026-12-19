@@ -406,7 +406,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       const ropeEnd = object.ropeLink && (scene.objects ?? []).find(other => other.id === object.ropeLink.targetId
         && other.ropeLink?.targetId === id && !other.hidden);
       return {
-        id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name,
+        id, type, x, y, rotation, ...(object.illusionRevealed ? { illusionRevealed: true } : {}), name: object.illusion&&!object.illusionRevealed?'Stone wall':name,
         open: rubbleLoot || open, locked: !rubbleLoot && locked, lit, light, hooded, armed, spent, on,
         ...(!object.destroyed ? lockView(object, viewer) : { destroyed: true }),
         ...(object.durability ? { damageStage: objectDamageStage(object), damaged: object.durability.hp < object.durability.maxHp,
@@ -486,12 +486,23 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     if (targets && targets.length !== animation.targets.length && publicDice) {
       publicDice = { ...publicDice, groups: publicDice.groups.filter(group => group.label?.startsWith('Damage')), summary: 'Area damage' };
     }
-    return [{ id, text, kind, dice: publicDice, animation: targets ? { ...animation, targets } : animation,
+    return [{ id, text: full ? text : entry.playerText ?? text, kind, dice: publicDice, animation: targets ? { ...animation, targets } : animation,
       ...(full && entry.secretRoll ? { secretRoll: { ...entry.secretRoll } } : {}),
       ...(entry.playerPrivateRoll === true ? { playerPrivateRoll: true } : {}),
       ...(audioCue ? { audioCue } : {}), ...(readerId === viewerSessionId ? { reading, journalEntryId } : {}) }];
   });
   const companionIds = viewerId ? actors.filter(actor => companionOf(viewer, actor, now)).map(actor => actor.id) : [];
+  const visualEvents = witness ? [] : state.log.flatMap(entry => {
+    const visual = entry.visual;
+    if (!visual || !Number.isFinite(visual.startedAt) || now - visual.startedAt > 2400) return [];
+    if (!full && visual.propId && !maps[0]?.objects.some(object => object.id === visual.propId)) return [];
+    if (!full && (entry.dmOnly || visual.mapId !== mapId
+      || (entry.privateTo && entry.privateTo !== viewerSessionId)
+      || (entry.audience && !entry.audience.includes(viewerId))
+      || (visual.actorId && (!actorIds.has(visual.actorId) || !actorIds.has(visual.targetId)))
+      || !positionKnown(visual.from) || !positionKnown(visual.to))) return [];
+    return [{ ...visual, id: entry.id }];
+  });
   const combat = visibleCombat(encounterAt(state, mapId), actors, viewerId, full, companionIds, active);
   const encounters = full ? Object.fromEntries(state.maps.flatMap(map => {
     const encounter = encounterAt(state, map.id);
@@ -499,6 +510,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
   })) : undefined;
   return {
     overworld: overworldView(state, session, full, viewerSessionId ?? null),
+    visualEvents, visualReset: state.visualReset,
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
     playerRoofs: state.playerRoofs !== false,
     ...(session.role === 'player' ? {
@@ -530,8 +542,14 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       .map(({ targetId, condition, remaining, spellAreaId }) => ({ targetId, condition, remaining: spellAreaId ? null : remaining })),
     mapPings: mapPingView(state, mapPings, now, { full, active, viewer, field }),
     actors: actors.map(({ emote, ghostSpectator, ...actor }) => {
+      const encounter = encounterAt(state, actor.mapId);
+      const ready = encounter?.readyActions?.[actor.id];
+      const pending = encounter?.reaction?.strike;
+      const readied = Boolean(!witness && ready && !actor.seatedAt && readyValid(encounter, actor, ready, incapacitated)
+        && !(encounter.reaction?.kind === 'counterspell' && pending?.mode === 'ready' && pending.actorId === actor.id));
       const activeEmote = visibleEmote(state, actor, emote, now);
       const creatureVisual = actor.kind === 'player' ? undefined : resolveCreatureVisual(actor, creatureTemplate(rules.catalog, actor.monsterId));
+      if (readied) actor.readied = true;
       if (!full && actor.grapple && !actors.some(other => other.id === actor.grapple.sourceId)) actor = { ...actor, grapple: {} };
       if (!full && actor.stealth && actor.id === viewerId) actor = { ...actor, stealth: { dc: actor.stealth.dc } };
       if (full || actor.id === viewerId) actor = { ...actor, holdingGrapple: Boolean(heldCreature(state,actor)) };
@@ -547,7 +565,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         return { id, name, mapId, x, y, altitude, kind, color, hp, maxHp, ac, size, speed, swimSpeed: rules.swimmingSpeed(actor), senses,
           attacks, attackId, abilities, conditions, skillBonuses, saveBonuses, proficiency, featureNames, attacksPerAction,
           ...(visibleMove ? { lastMove } : {}), seatedAt, lyingDown, weaponId, concentration, guardianSlow,
-          companionFollow, companionExpiresAt, isCompanion: true, travellingCompanion: companionFollow === true, creatureVisual, flySpeed: flightSpeed(actor), ...activeEmote };
+          companionFollow, companionExpiresAt, ...(readied ? { readied: true } : {}), isCompanion: true, travellingCompanion: companionFollow === true, creatureVisual, flySpeed: flightSpeed(actor), ...activeEmote };
       }
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
         weaponId, armorId, shieldId, seatedAt, lyingDown, light, miniature, ancestryId, lineageId, altitude, size } = actor;
@@ -555,6 +573,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision))));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
+        ...(readied ? { readied: true } : {}),
         ...(isDeadCharacter(actor) ? { deathSaves: { dead: true } } : {}),
         ...(actor.weaponSheathed === true ? { weaponSheathed: true } : {}),
         ...(rules.isRaging(actor) ? { raging: true } : {}),
@@ -584,6 +603,32 @@ function tell(state, message, kind = 'system', privateTo = null, dice, animation
   state.log.push(entry);
   if (state.log.length > 150) state.log.splice(0, state.log.length - 150);
   return entry;
+}
+
+function withVisual(entry, cue, actor, target = actor) {
+  entry.visual = { cue, ...animationLocation('table-visual', actor, target) };
+  entry.mapId = actor.mapId;
+  entry.sightActors = [actor.id, target.id];
+  if (actor.hidden || target.hidden) entry.dmOnly = true;
+  return entry;
+}
+
+function bardicSpendVisual(state, actor, accountId) {
+  if (!actor || !accountId) return;
+  withVisual(tell(state, '', 'visual', accountId), 'bardic-spend', actor);
+}
+
+function objectVisual(state, map, object, cue) {
+  const entry = tell(state, '', 'visual');
+  const at = { x: object.x, y: object.y };
+  entry.mapId = map.id;
+  entry.visual = { mapId: map.id, cue, propId: object.id, from: at, to: at };
+  if (object.hidden) entry.dmOnly = true;
+  else if (visionActive(state, map)) {
+    resetVisibilityCache(state);
+    entry.audience = state.actors.filter(actor => actor.kind === 'player' && actor.mapId === map.id
+      && visibleTo(state, map, actor).canSee(object)).map(actor => actor.id);
+  }
 }
 
 function diceEvent(label, roll, { total = roll.total, summary, outcome } = {}) {
@@ -972,7 +1017,9 @@ function revealDisguise(state,map,object){
   if(!groundSpaceOpen(state,remaining,actor))return false;
   map.objects=remaining.objects;clearTargetLinks(map,object.id);state.actors.push(actor);
   const entry=tell(state,object.name+' reveals itself as '+actor.name+'.','combat',object.hidden?'__dm_only__':null);
-  entry.mapId=map.id;entry.sightActors=[actor.id];if(object.hidden)entry.dmOnly=true;
+  withVisual(entry, object.hidden ? 'emerge' : 'mimic', actor);
+  if(object.hidden)entry.dmOnly=true;
+  else entry.visual.disguise = object.type;
   return true;
 }
 
@@ -983,7 +1030,9 @@ function triggerEffect(state, map, { targetId, action }, { preview = false } = {
   if(action==='reveal-mimic')return Boolean(fixture&&revealDisguise(state,map,fixture));
   if (action === 'reveal' || action === 'hide') {
     if(fixture?.illusion){if(action==='hide'&&!canCloseDoor(state,map,fixture))return false;fixture.illusionRevealed=action==='reveal';fixture.open=fixture.illusionRevealed;return true;}
+    const revealed = target.hidden && action === 'reveal';
     target.hidden = action === 'hide';
+    if (fixture && revealed && !preview) objectVisual(state, map, fixture, fixture.type === 'portal' ? 'portal' : 'discovery');
     return true;
   }
   if (!fixture || fixture.illusion || fixture.destroyed) return false;
@@ -1408,11 +1457,13 @@ function triggerTraps(state, map, actor, previousPoint) {
     const label = `${actor.name} · ${object.name}`;
     const roll = passed ? null : rules.rollDice(propType(object.type).damage, { label: 'Trap damage' });
     const damage = rules.applyDamageDefenses(actor, ({'pressure-plate':'bludgeoning','spike-trap':'piercing','bear-trap':'piercing'})[object.type] ?? 'untyped', roll?.total ?? 0);
-    tell(state, `${actor.name} triggers ${object.name}: ${save.total} vs DC ${object.dc}. ${passed ? 'Avoids the trap.' : `${damage} damage.`}`,
+    const entry = tell(state, `${actor.name} triggers ${object.name}: ${save.total} vs DC ${object.dc}. ${passed ? 'Avoids the trap.' : `${damage} damage.`}`,
       'combat', null, diceEvent(label, { ...save, diceGroups: [...save.diceGroups, ...(roll?.diceGroups ?? [])] }, {
         summary: passed ? `DC ${object.dc} · Trap avoided` : `DC ${object.dc} · ${damage} damage`,
         outcome: passed ? 'success' : 'failure',
-      })).sightActors = [actor.id];
+      }));
+    entry.sightActors = [actor.id];
+    if (damage > 0) withVisual(entry, 'hazard', actor);
     hurt(state, actor, damage);
     if (actor.hp === 0) break;
   }
@@ -2501,7 +2552,7 @@ function finishAttack(state, combat, strike) {
     ...animationLocation('attack', actor, target),
     weaponId: profile.id, mode: profile.mode, style: attackStyle(profile), damageType: profile.damage[0]?.type,
     hit: result.hit, grazed: !result.hit && result.damage > 0,
-    critical: result.critical, defeated: defeatedBy(target, result.damage),
+    critical: result.critical, ...(result.sneakUsed ? { sneak: true } : {}), defeated: defeatedBy(target, result.damage),
   };
   tell(state, result.text + coverCaption(strike.cover), 'combat', privateTo, dice, animation);
   hurt(state, target, result.damage, result.critical, privateTo);
@@ -2791,10 +2842,11 @@ function resumeCast(state,combat,strike){
 function revealVerbalSpell(actor, spell) {
   if (spell.components?.includes('V')) endHiding(actor);
 }
-function reactionLog(state,source,target,message,dice){
+function reactionLog(state,source,target,message,dice,cue){
   const entry=tell(state,message,'magic',null,dice);
   entry.mapId=source.mapId;entry.sightActors=[...new Set([source.id,target.id])];
   if(source.hidden||target.hidden)entry.dmOnly=true;
+  if (cue) withVisual(entry, cue, source, target);
 }
 function finishHazard(state,actor,h,privateTo){
   const save=h.save?rules.abilityCheck(actor,{ability:h.save.ability,save:true,dc:h.save.dc}):null;
@@ -2803,6 +2855,8 @@ function finishHazard(state,actor,h,privateTo){
   const damage=rules.applyDamageDefenses(actor,h.type,raw);
   const entry=tell(state,actor.name+' suffers '+damage+' '+h.type+' damage from '+h.name+'.','combat',privateTo,diceEvent(h.name,{...roll,diceGroups:[...(save?.diceGroups??[]),...roll.diceGroups]},{total:damage,summary:passed?'Save passed':'Environmental damage'}));
   entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
+  if (damage > 0) withVisual(entry, ({ fire: 'hazard-fire', cold: 'hazard-cold', lightning: 'hazard-lightning' })[h.type]
+    ?? (h.id === 'fall' ? 'hazard-fall' : 'hazard'), actor);
   hurt(state,actor,damage,false,privateTo);
 }
 function resolveExtraReaction(state,combat,session,data,reaction,responder){
@@ -2824,7 +2878,7 @@ function resolveExtraReaction(state,combat,session,data,reaction,responder){
         if(combat.activeId===source.id&&strike.prepared.slot>0)combat.spellSlotSpent=false;
         if(strike.mode==='ready')clearReady(combat,source);
       }
-      reactionLog(state,responder,source,responder.name+' casts Counterspell: '+(stop?'spell interrupted; original slot not spent.':'caster succeeds; spell continues.'),diceEvent('Counterspell · Constitution save',check,{summary:'DC '+prepared.saveDc+' · '+(stop?'Interrupted':'Resisted')}));
+      reactionLog(state,responder,source,responder.name+' casts Counterspell: '+(stop?'spell interrupted; original slot not spent.':'caster succeeds; spell continues.'),diceEvent('Counterspell · Constitution save',check,{summary:'DC '+prepared.saveDc+' · '+(stop?'Interrupted':'Resisted')}),stop?'counterspell':undefined);
     }else if(kind==='hellish-rebuke'){
       const map = findMap(state, responder.mapId);
       const cover = attackCover(map, responder, source, state.actors, 60);
@@ -2835,10 +2889,10 @@ function resolveExtraReaction(state,combat,session,data,reaction,responder){
       const caption = check ? coverCaption(cover, 'DEX save') : '';
       const summary = (passed ? 'Save passed · half damage' : 'Save failed') + caption;
       reactionLog(state, responder, source, `${responder.name} casts Hellish Rebuke: ${damage} fire damage.${caption}`,
-        diceEvent('Hellish Rebuke', { ...roll, diceGroups: [...(check?.diceGroups ?? []), ...roll.diceGroups] }, { total: damage, summary }));
+        diceEvent('Hellish Rebuke', { ...roll, diceGroups: [...(check?.diceGroups ?? []), ...roll.diceGroups] }, { total: damage, summary }), 'hellish-rebuke');
       hurt(state,source,damage,false,responder.hidden||source.hidden?session.id:null);
     }else{
-      stop=true;reactionLog(state,responder,source,responder.name+' casts Feather Fall: '+source.name+' takes no damage from this fall.');
+      stop=true;reactionLog(state,responder,source,responder.name+' casts Feather Fall: '+source.name+' takes no damage from this fall.',undefined,'feather-fall');
     }
   }
   delete combat.reaction;
@@ -3495,7 +3549,7 @@ const CONDITIONS = new Set([
   'paralyzed', 'petrified', 'poisoned', 'prone', 'restrained', 'stunned', 'unconscious',
 ]);
 
-const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, diceEvent });
+const rollRequestActions = createRollRequestActions({ rules, requireGame, tell, diceEvent, bardicSpendVisual });
 const shortRestActions = createShortRestActions({ rules, requireGame, encounterAt, tell, diceEvent });
 const inspirationActions = createInspirationActions({ rules, requireGame, tell, diceEvent });
 
@@ -3599,7 +3653,7 @@ const sharedActions = {
       setFeatureRemaining(actor, feature, feature.remaining - 1);
       spend(combat, 'bonus');
       target.bardicInspiration = { id: randomUUID(), sides: bardicDie(actor), turnsLeft: 600 };
-      tell(state, actor.name + ' grants ' + target.name + ' Bardic Inspiration (d' + target.bardicInspiration.sides + ').', 'combat', actor.hidden || target.hidden ? session.id : null);
+      withVisual(tell(state, actor.name + ' grants ' + target.name + ' Bardic Inspiration (d' + target.bardicInspiration.sides + ').', 'combat', actor.hidden || target.hidden ? session.id : null), 'bardic-grant', actor, target);
       return;
     }
     if (feature.id === 'rage') {
@@ -3620,8 +3674,8 @@ const sharedActions = {
       setFeatureRemaining(actor, feature, feature.remaining - 1);
       spend(combat, 'bonus');
       heal(state, actor, amount);
-      tell(state, actor.name + ' uses Second Wind and regains ' + amount + ' HP.', 'dice', actor.hidden ? session.id : null,
-        diceEvent(actor.name + ' · Second Wind', roll, { summary: '+' + amount + ' HP' }));
+      withVisual(tell(state, actor.name + ' uses Second Wind and regains ' + amount + ' HP.', 'dice', actor.hidden ? session.id : null,
+        diceEvent(actor.name + ' · Second Wind', roll, { summary: '+' + amount + ' HP' })), 'second-wind', actor);
       return;
     }
     if (feature.id === 'action-surge') {
@@ -3632,7 +3686,7 @@ const sharedActions = {
       combat.surgeUsed = true;
       combat.surgeAction = true;
       combat.action = true;
-      tell(state, actor.name + ' uses Action Surge for one additional non-Magic action.', 'combat', actor.hidden ? session.id : null);
+      withVisual(tell(state, actor.name + ' uses Action Surge for one additional non-Magic action.', 'combat', actor.hidden ? session.id : null), 'surge', actor);
     }
   },
 
@@ -3653,7 +3707,7 @@ const sharedActions = {
     requireGame(data.expectedRemaining === feature.remaining && data.expectedSlots === actor.slots[level], 'Resources changed. Refresh before continuing.', 409);
     actor.slots[level]--;
     setFeatureRemaining(actor, feature, feature.remaining + 1);
-    tell(state, actor.name + ' expends a spell slot to regain one Bardic Inspiration use.', 'system', actor.hidden ? session.id : null);
+    withVisual(tell(state, actor.name + ' expends a spell slot to regain one Bardic Inspiration use.', 'system', actor.hidden ? session.id : null), 'bardic-recovery', actor);
   },
 
   spendManualBardic(state, session, data) {
@@ -3662,7 +3716,8 @@ const sharedActions = {
     const die = rules.rollDice('1d' + actor.bardicInspiration.sides);
     delete actor.bardicInspiration;
     const account = playerAccountForCharacter(state, actor.id);
-    tell(state, actor.name + ' adds Bardic Inspiration: +' + die.total + ' (DM adjudicates the corrected result).', 'dice', account?.id ?? session.id, diceEvent('Bardic Inspiration', die)).playerPrivateRoll = true;
+    withVisual(tell(state, actor.name + ' adds Bardic Inspiration: +' + die.total + ' (DM adjudicates the corrected result).',
+      'dice', account?.id ?? session.id, diceEvent('Bardic Inspiration', die)), 'bardic-spend', actor).playerPrivateRoll = true;
   },
 
   maintainRage(state, session, data) {
@@ -3779,7 +3834,7 @@ const sharedActions = {
     requireGame(data.confirm===true&&data.expectedRevision===state.revision,'The campaign changed; reopen the level-up wizard and review again.',409);
     requireGame(levelGain(actor,data.sheet?.classLevels),'Add exactly one level without replacing existing classes or subclasses.',409);
     const previous=actor.level;const {hp,deathSaves}=applyCharacterSheet(actor,data.sheet);requireGame(actor.level===previous+1,'Choose exactly one new level.',409);updateHp(state,actor,hp);if(deathSaves)actor.deathSaves=deathSaves;
-    tell(state,actor.name+' advances to level '+actor.level+'.','system',actor.hidden?session.id:null);
+    withVisual(tell(state,actor.name+' advances to level '+actor.level+'.','system',actor.hidden?session.id:null), 'level-up', actor);
   },
   editCharacter(state, session, data) {
     const actor = controlled(state, session, data.actorId);
@@ -4332,9 +4387,17 @@ const sharedActions = {
     requireGame(r&&r.id===data.readyId&&readyValid(combat,actor,r,incapacitated),'The Ready action has expired.',409);
     requireGame(!combat.reaction,'Resolve the pending reaction first.',409);
     requireGame(['use','cancel'].includes(data.choice),'Choose resolve or cancel.');
-    if(data.choice==='cancel'){clearReady(combat,actor);return;}
+    if (data.choice === 'cancel') {
+      clearReady(combat, actor);
+      withVisual(tell(state, '', 'visual'), 'ready-cancel', actor);
+      return;
+    }
     requireGame(data.confirmTrigger===true,'Confirm that the declared trigger occurred.',409);
     requireGame(canReact(combat,actor),'Reaction unavailable.',409);
+    const release = () => {
+      consumeReady(combat, actor, r, requireGame, canReact);
+      withVisual(tell(state, '', 'visual'), 'ready-release', actor);
+    };
     if(r.kind==='attack'){
       const target=targetFor(state,session,actor,data.targetId);
       requireGame(target.id!==actor.id&&!target.deathSaves?.dead&&(target.hp>0||target.kind==='player'),'Choose a valid target.');
@@ -4342,7 +4405,7 @@ const sharedActions = {
       const profile=rules.getAttackProfile(actor,{attackId:data.attackId,unarmedOnly:data.unarmed===true});
       requireGame(!heldCreature(state,actor)||!catalogEntry('weapons',profile.id)?.properties?.includes('two-handed'),'Release the grapple first.',409);
       const cover = checkRange(state, actor, target, profile.longRange ?? profile.range ?? 5, 'attack');
-      consumeReady(combat,actor,r,requireGame,canReact);beginAttack(state,combat,session,actor,target,profile,undefined,cover);return;
+      release();beginAttack(state,combat,session,actor,target,profile,undefined,cover);return;
     }
     if(r.kind==='spell'){
       const spell=rules.spellFor(actor,r.spellId);
@@ -4350,7 +4413,7 @@ const sharedActions = {
       if (hasSelectedTargets(spell)) {
         requireGame(data.previewRevision === state.revision, 'Review the updated targets before releasing the spell.', 409);
         const recipients = selectedSpellRecipients(state, session, actor, spell, data);
-        consumeReady(combat, actor, r, requireGame, canReact);
+        release();
         resumeSelectedSpell(state, combat, selectedSpellStrike(actor, spell, r.prepared, recipients));
         return;
       }
@@ -4364,7 +4427,7 @@ const sharedActions = {
         const map=findMap(state,actor.mapId);
         const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,cover),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
         if (prepared.attackRolls?.length) endHiding(actor);
-        consumeReady(combat,actor,r,requireGame,canReact);
+        release();
         const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,saveCover,privateTo:actor.hidden||target.hidden?session.id:null};
         const hit=prepared.attackRolls?.findLast(x=>x.hit);
         if((hit||spell.id==='magic-missile'&&!combat.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
@@ -4372,11 +4435,11 @@ const sharedActions = {
       }
       // AoE targeting requires its existing preview transaction; Ready records the release
       // and slot use but the DM adjudicates an area effect instead of silently auto-targeting.
-      consumeReady(combat,actor,r,requireGame,canReact);
+      release();
       if(spell.concentration)beginConcentration(state,actor,spell.name);
       const e=tell(state,actor.name+' releases a readied area spell; the DM resolves its effect.','magic',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;return;
     }
-    consumeReady(combat,actor,r,requireGame,canReact);
+    release();
     const e=tell(state,actor.name+' resolves a readied action; the DM adjudicates its effect.','combat',actor.hidden?session.id:null);e.sightActors=[actor.id];if(actor.hidden)e.dmOnly=true;
   },
   combatAction(state, session, data) {
@@ -4625,7 +4688,15 @@ const sharedActions = {
     const discovered = (map.objects ?? []).filter(object => ((object.hidden && object.discoverable)||(object.illusion&&!object.illusionRevealed))
       && canReachObject(map, actor, object, 10) && propTiles(object).some(tile => playerCanSee(state, session, map, tile)
         && (stealth.observe(actor, tile) === SIGHT.dim ? roll.total : normal) >= object.dc));
-    for (const object of discovered) {object.hidden=false;if(object.illusion){object.illusionRevealed=true;object.open=true;object.locked=false;}}
+    for (const object of discovered) {
+      object.hidden = false;
+      if (object.illusion) {
+        object.illusionRevealed = true;
+        object.open = true;
+        object.locked = false;
+      }
+      objectVisual(state, map, object, object.illusion ? 'illusion' : 'discovery');
+    }
     const summary = discovered.length ? `Found ${discovered.map(object => object.name).join(', ')}.` : 'Found nothing concealed nearby.';
     const creatures = state.actors.filter(other => other.mapId === map.id && other.id !== actor.id && !other.hidden && other.stealth
       && distance(map, actor, other) <= 10 && !stealth.detects(actor, other) && stealth.find(actor, other, normal, roll.total));
@@ -4725,6 +4796,10 @@ const sharedActions = {
     if (type === 'read' && action === 'use') {
       if (!privateTo) tell(state, `${actor.name} inspects ${object.name}.`);
       const entry = tell(state, object.text ? `${actor.name} reads ${object.name}: ${object.text}` : `${actor.name} examines ${object.name}.`, 'system', session.id);
+      if (object.type === 'magical-mirror') {
+        withVisual(entry, 'mirror', actor);
+        entry.visual.propId = object.id;
+      }
       entry.readerId = session.id;
       const reading = {
         title: object.name, body: object.text || propType(object.type)?.description || 'There is no writing on this object.',
@@ -5058,7 +5133,9 @@ function resolveLegendary(state,session,data){
   requireGame(!combat?.reaction&&!state.gameplayRollReview,'Resolve pending reactions and rolls first.',409);
   const description=spendLegendary(actor,combat,data,requireGame,incapacitated);
   const entry=tell(state,actor.name+' '+description,'combat',actor.hidden?session.id:null);
-  entry.mapId=actor.mapId;entry.sightActors=[actor.id];if(actor.hidden)entry.dmOnly=true;
+  const cue = { legendaryAction: 'legendary-action', legendaryResistance: 'legendary-resistance', lairAction: 'lair-action' }[data.type];
+  withVisual(entry, cue, actor);
+  entry.playerText = actor.name + ({ legendaryAction: ' declares a legendary action.', legendaryResistance: ' uses Legendary Resistance.', lairAction: ' declares a lair action.' })[data.type];
 }
 
 function planGroupRelocation(state, data) {
@@ -5906,6 +5983,7 @@ export function perform(state, session, data) {
   requireGame(pauseAllows(session,state.gamePaused===true,data?.type), 'The DM has paused gameplay. Chat remains available.', 409);
   if (['createCheckpoint','deleteCheckpoint','restoreCheckpoint','undoCombatAction'].includes(data?.type)) {
     const changed=checkpointAction(state,session,data,requireGame);
+    if (['restoreCheckpoint', 'undoCombatAction'].includes(data.type)) state.visualReset = randomUUID();
     resetVisibilityCache(state);
     return changed;
   }
@@ -5920,12 +5998,13 @@ export function perform(state, session, data) {
   }
   const before=beforeCombatUndo(state,session,data);
   const lastLogId = state.log.at(-1)?.id;
-  const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell });
+  const changed = performWithGameplayReview(state, session, data, { execute: performAction, requireGame, rollDice: rules.rollDice, tell, bardicSpendVisual });
   if (changed !== false) {
     // Gameplay review replays drafts at the original roll time. Stamp visual
     // events only once the resulting log is committed to the live campaign.
     for (let index = state.log.length - 1; index >= 0 && state.log[index].id !== lastLogId; index--) {
-      const animation = state.log[index].animation;
+      const { animation, visual } = state.log[index];
+      if (visual) visual.startedAt ??= Date.now();
       if (animation?.kind === 'manoeuvre') animation.startedAt ??= Date.now();
     }
     afterCombatUndo(state,before);

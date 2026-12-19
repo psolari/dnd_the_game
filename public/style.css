@@ -773,3 +773,13 @@ fieldset.preset-member .button-row > button { flex: 0 1 auto; }
   white-space: nowrap;
   box-shadow: 0 2px 10px #100b08aa;
 }
+
+.table-visual-label {
+  border-color: #758a9a;
+  background: #18242d;
+  color: #ecf5fa;
+  font-size: .78rem;
+  max-width: 190px;
+  white-space: normal;
+  text-align: center;
+}

@@ -1,3 +1,4 @@
+import { projectedVisualChanges } from './table-visuals.mjs';
 import { createOverworldPanel } from './overworld.mjs';
 import { bodyWeight, OBJECT_DAMAGE_TYPES, SCENERY_DIRECTIONS } from './object-interactions.mjs';
 import { swimmingAt } from './swimming.mjs';
@@ -268,7 +269,7 @@ const creatureEditor = createCreatureEditor({ catalog, ui: objectUI, onReady: ()
 const overworldPanel = createOverworldPanel($('#overworld-dialog'), $('#open-overworld'), { escape, run, confirmAction, reviewMap,
   openJournalEntry: id => journalPanel.showEntry(id) });
 const journalPanel = createJournalPanel($('#journal-dialog'), { run, onLocate: locateJournalEntry, ui: objectUI });
-const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI, onCriticalPreference: () => renderMapControls() });
+const soundPanel = createSoundPanel($('#sound-dialog'), $('#open-sound'), { run, uploadMusic, getToken: () => token, ui: objectUI, onEffectsPreference: () => renderMapControls() });
 const mapPingDialog = createMapPingDialog($('#map-ping-dialog'), {
   send: (payload, form) => run('pingMap', payload, form),
   escape, onClose: () => $('[data-action="ping-map"]')?.focus(),
@@ -352,7 +353,8 @@ function acceptView(next) {
     && (view.characterId !== next.characterId || view.characterOutOfPlay !== next.characterOutOfPlay);
   const changedPlayerScene = view && !isDM() && (changedCharacter || next.mapId !== view.mapId);
   const changedGhost = next.spectator?.witnessId !== view?.spectator?.witnessId;
-  const changedPerspective = changedPlayerScene || changedGhost || next.previewActorId !== view?.previewActorId;
+  const changedPerspective = changedPlayerScene || changedGhost || next.previewActorId !== view?.previewActorId
+    || next.visualReset !== view?.visualReset;
   if (changedGhost) {
     selectedId = null;
     selectedObjectId = null;
@@ -395,6 +397,12 @@ function acceptView(next) {
     }
     return { ...animation, id, waitForRoll };
   });
+  if (view && !changedPerspective && next.revision === view.revision + 1) {
+    const mapId = isDM() && editorMapId ? editorMapId : next.mapId;
+    const previousIds = new Set((view.visualEvents ?? []).map(event => event.id));
+    combatAnimations.push(...(next.visualEvents ?? []).filter(event => !previousIds.has(event.id)),
+      ...projectedVisualChanges(view, next, mapId));
+  }
   lastRevision = next.revision ?? lastRevision;
   view = next;
   viewReceivedAt = performance.now();
@@ -1538,7 +1546,7 @@ function renderMapControls(combatAnimations = []) {
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
   world?.update({
-    map, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(),
+    map, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
     drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
     serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),

@@ -148,8 +148,10 @@ test('a successful Counterspell prevents Grease placement and refunds its spell 
   const reaction = viewFor(state, dm).combat.reaction;
   assert.equal(reaction.kind, 'counterspell');
   assert.deepEqual(status(dm), []);
+  assert.equal(viewFor(state, mage).visualEvents.length, 0);
   act(ally, 'resolveReaction', { reactionId: reaction.id, choice: 'use' });
   assert.deepEqual(status(dm), []);
   assert.equal(who(mage).slots[1], 4);
   assert.equal(who(ally).slots[3], 0);
+  assert.equal(viewFor(state, mage).visualEvents.at(-1).cue, 'counterspell');
 });

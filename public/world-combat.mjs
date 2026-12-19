@@ -215,10 +215,11 @@ export function createCombatTimeline() {
         const ended = elapsed >= item.duration;
         const criticalDue = !item.criticalShown && item.event.critical === true
           && item.event.hit === true && elapsed >= item.impactAt;
+        const sneakDue = !item.sneakShown && item.event.sneak === true && item.event.hit === true && elapsed >= item.impactAt;
         if (ended) {
           pending.splice(index, 1);
           // Busy renderers can skip over the whole impact window in one frame.
-          if (!criticalDue || elapsed > item.duration + 1600) continue;
+          if ((!criticalDue && !sneakDue) || elapsed > item.duration + 1600) continue;
         } else {
           index++;
           if (kind !== 'environment') occupied.add(item.event.actorId);
@@ -234,6 +235,11 @@ export function createCombatTimeline() {
         const frame = {
           ...item, elapsed, criticalOnly: ended, targetTiles: targetsFor(item.event),
           rememberLaunch(point) { item.launch ??= point; },
+          takeSneak() {
+            if (!sneakDue || item.sneakShown) return false;
+            item.sneakShown = true;
+            return true;
+          },
           takeCritical() {
             if (!criticalDue || item.criticalShown) return false;
             item.criticalShown = true;
