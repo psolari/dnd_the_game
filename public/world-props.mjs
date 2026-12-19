@@ -1,5 +1,6 @@
+import { objectDamageStage } from './object-interactions.mjs';
 import { cameraMatrix, color, Mesh, project, shade } from './world-mesh.mjs';
-import { propSize, propType } from './prop-catalog.mjs';
+import { propSize, propSupport, propType } from './prop-catalog.mjs';
 import { tankardMesh } from './world-tankard.mjs';
 
 const WOOD = [0.48, 0.32, 0.20];
@@ -33,15 +34,12 @@ const objectInfo = {
 
 export function propAnchor(object, elevation = 0) {
   const [width, height] = propSize(object);
-  const [top, radius] = objectInfo[object.type] ?? [.70, .43];
+  const [top, radius] = object.destroyed ? [.26, .46] : objectInfo[object.type] ?? [.70, .43];
   return { x: object.x + width / 2, z: object.y + height / 2, height: top + elevation, radius };
 }
 
 export function propElevation(object, objects) {
-  if (propType(object.type)?.layer !== 'detail') return 0;
-  const stand = objects.find(other => propType(other.type)?.surface && object.x >= other.x && object.y >= other.y
-    && object.x < other.x + propSize(other)[0] && object.y < other.y + propSize(other)[1]);
-  return propType(stand?.type)?.surface ?? 0;
+  return propType(propSupport(object, objects)?.type)?.surface ?? 0;
 }
 
 function forge(mesh, object, elevation, alpha) {
@@ -498,6 +496,22 @@ function decor(g, id, spent) {
 export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevation = 0, alpha = object.hidden ? .46 : 1 } = {}) {
   const { type } = object;
   const g = forge(mesh, object, elevation, alpha);
+  const damage = objectDamageStage(object);
+  const color = propType(type)?.color ?? '#9b8b76';
+  const material = [1, 3, 5].map(index => parseInt(color.slice(index, index + 2), 16) / 255);
+  if (damage === 'destroyed') {
+    const [w, d] = propType(type)?.size ?? [1, 1];
+    for (let i = 0; i < w * d * 7; i++) {
+      const x = (Math.sin(i * 12.7 + 1.2) * .37) * w;
+      const z = (Math.cos(i * 7.9 + .3) * .36) * d;
+      g.box(x, .029 + i % 3 * .024, z, .24 + i % 3 * .073, .055 + i % 3 * .057, .12 + i % 2 * .075,
+        shade(material, .58 + i % 4 * .13), i * .78);
+    }
+    if (propType(type)?.interaction === 'loot' && (object.items?.length || object.coins)) {
+      g.box(.09, .14, -.11, .18, .083, .13, BRASS, -.3);
+    }
+    return;
+  }
   if (type === 'mug') tankardMesh(g, !object.spent);
   else if (['chair', 'stool', 'bench', 'throne'].includes(type)) chair(g, type);
   else if (['table', 'desk', 'workbench', 'banquet-table', 'bar-counter'].includes(type)) {
@@ -571,6 +585,22 @@ export function propMesh(mesh, object, { openness = object.open ? 1 : 0, elevati
   else if (['tent', 'cart', 'well', 'market-stall', 'fountain'].includes(type)) camp(g, type);
   else if (['pillar', 'statue', 'shrine', 'altar', 'gravestone', 'lever', 'pressure-plate', 'spike-trap', 'bear-trap', 'rune-trap'].includes(type)) dungeon(g, type, object);
   else decor(g, type, object.spent);
+  if (damage !== 'intact') {
+    const broken = damage === 'badly-damaged';
+    const [w, d] = propType(type)?.size ?? [1, 1];
+    const fragments = broken ? 6 : 3;
+    for (let i = 0; i < fragments; i++) {
+      const angle = .9 + i * 2.36;
+      g.box(Math.cos(angle) * w * .44, .025, Math.sin(angle) * d * .44, .13, .068, .105,
+        shade(material, .57 + i % 2 * .27), angle);
+    }
+    const top = propAnchor(object).height;
+    const [a, b, c] = [[-.38, .44, .38], [-.26, .53, .40], [-.35, .65, .35]]
+      .map(([x, y, z]) => [x * w, y * top, z * d]);
+    g.line(a, b, .028, shade(material, .36));
+    g.line(b, c, .025, shade(material, .36));
+    if (broken) g.line(b, [-.15 * w, .36 * top, .42 * d], .025, shade(material, .36));
+  }
 }
 
 export function propGlow(mesh, object, now, elevation, reducedMotion) {

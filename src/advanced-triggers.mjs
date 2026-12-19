@@ -32,7 +32,7 @@ export function advanceTriggers(state,map,apply){
   let completed=0;
   for(const q of active){
     const source=map.objects?.find(o=>o.id===q.sourceId);
-    if(!source||JSON.stringify(source.trigger)!==q.signature)continue;
+    if (!source?.trigger || JSON.stringify(source.trigger) !== q.signature || (source.trigger.event === 'destroy' && !source.destroyed)) continue;
     q.remaining--;
     if(q.remaining>0){state.triggerQueue.push(q);continue;}
     const effects=q.effects;
@@ -51,7 +51,7 @@ export function cleanTriggerQueue(state){
   if(!state.triggerQueue)return;
   state.triggerQueue=state.triggerQueue.filter(q=>{
     const source=state.maps.find(m=>m.id===q.mapId)?.objects?.find(o=>o.id===q.sourceId);
-    return source&&JSON.stringify(source.trigger)===q.signature;
+    return source?.trigger && JSON.stringify(source.trigger) === q.signature && (source.trigger.event !== 'destroy' || source.destroyed);
   });
 }
 export function advanceSequence(puzzle,switchId){

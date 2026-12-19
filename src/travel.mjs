@@ -9,7 +9,7 @@ import { computeVisibility, SIGHT } from './vision.mjs';
 
 const MAX_MAPS = 24;
 const actorActions = new Set([
-  'move', 'step', 'jump', 'fly', 'attack', 'cast', 'combatAction', 'stand', 'deathSave', 'unarmedControl', 'escapeGrapple', 'releaseGrapple',
+  'move', 'step', 'jump', 'fly', 'attack', 'attackObject', 'shiftObject', 'cast', 'combatAction', 'stand', 'deathSave', 'unarmedControl', 'escapeGrapple', 'releaseGrapple',
   'approachObject', 'setWeaponSheathed', 'interactObject', 'hide', 'searchObjects', 'standFromSeat', 'deleteActor',
 ]);
 const mapActions = new Set([

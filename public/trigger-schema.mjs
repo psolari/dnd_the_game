@@ -1,6 +1,6 @@
 import { propType } from './prop-catalog.mjs';
 
-export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave', 'place', 'sequence']);
+export const TRIGGER_EVENTS = Object.freeze(['use', 'enter', 'leave', 'place', 'sequence', 'destroy']);
 export const TRIGGER_RESETS = Object.freeze(['auto', 'once', 'manual']);
 export const TRIGGER_CONDITION_FIELDS = Object.freeze(['open', 'locked', 'lit', 'armed', 'on', 'spent', 'hidden']);
 

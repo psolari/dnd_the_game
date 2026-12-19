@@ -1,3 +1,5 @@
+import { canDamageProp, canMoveProp, propTiles } from '../public/prop-catalog.mjs';
+import { durabilityConfig, validMoveWeight } from '../public/object-interactions.mjs';
 import { validFireWall } from './damaging-spell-areas.mjs';
 import { obscurementRadius, spellObscurement } from '../public/spell-area.mjs';
 import { customRitualDuration, customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
@@ -36,7 +38,22 @@ export function validatePortableState(s,tiles,check){
     check(Number.isInteger(m.width)&&Number.isInteger(m.height)&&m.width>=1&&m.height>=1&&m.width<=48&&m.height<=48,'Invalid dimensions.');
     check(arr(m.tiles,48)&&m.tiles.length===m.height&&m.tiles.every(row=>Array.isArray(row)&&row.length===m.width&&row.every(t=>tiles.includes(t))),'Invalid terrain.');
     check(point(m,m.spawn)&&arr(m.objects??[],3000),'Invalid scene spawn or objects.');
-    const ids=new Set();for(const o of m.objects??[]){check(obj(o)&&id(o.id)&&!ids.has(o.id)&&name(o.type,100)&&point(m,o),'Invalid or duplicate scene object.');ids.add(o.id);}
+    const ids = new Set();
+    for (const o of m.objects ?? []) {
+      check(obj(o) && id(o.id) && !ids.has(o.id) && name(o.type, 100) && point(m, o), 'Invalid or duplicate scene object.');
+      ids.add(o.id);
+      if (o.durability !== undefined) {
+        try { durabilityConfig(o.durability); }
+        catch (error) { check(false, error.message); }
+        check(canDamageProp(o) && (o.durability.hp === 0) === (o.destroyed === true), 'Invalid object durability state.');
+      }
+      check(o.destroyed === undefined || typeof o.destroyed === 'boolean' && (!o.destroyed || o.durability), 'Invalid object destruction state.');
+      check(o.movable === undefined || typeof o.movable === 'boolean' && (!o.movable || canMoveProp({ ...o, destroyed: false })),
+        'Invalid object movement permission.');
+      check(o.moveWeight === undefined || validMoveWeight(o.moveWeight), 'Invalid object weight.');
+      check(o.slideId == null || id(o.slideId), 'Invalid object movement stamp.');
+      if (o.durability || o.movable) check(propTiles(o).every(tile => point(m, tile)), 'Object footprint extends beyond this map.');
+    }
     check(m.travel?.startedAt==null,'Stop active travel first.');maps.set(m.id,m);
   }
   check(maps.has(s.mapId),'Missing active scene.');
@@ -63,6 +80,8 @@ export function validatePortableState(s,tiles,check){
         && (a.companionExpiresAt === undefined || Number.isSafeInteger(a.companionExpiresAt) && a.companionExpiresAt > 0),
       'Invalid companion assignment or duration.');
     }
+    check(a.bodyMovable === undefined || typeof a.bodyMovable === 'boolean', 'Invalid body movement permission.');
+    check(a.bodyWeight === undefined || validMoveWeight(a.bodyWeight), 'Invalid body weight.');
     if (a.partyFollow !== undefined) {
       check(placed === true && a.kind === 'player' && obj(a.partyFollow) && id(a.partyFollow.leaderId) && a.partyFollow.mapId === a.mapId
         && ['following', 'waiting', 'blocked'].includes(a.partyFollow.status), 'Invalid party follow setting.');

@@ -1,3 +1,4 @@
+import { objectDamageStage } from './object-interactions.mjs';
 import { deepWaterAt } from './swimming.mjs';
 import { spellObscurement } from './spell-area.mjs';
 import { cameraMatrix, groundAt, Mesh, mix, project } from './world-mesh.mjs';
@@ -556,6 +557,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let hideRoofs = false;
   let roofKey;
   let selectedObjectId;
+  let sceneryDestinations = [];
+  let sceneryTargeting = false;
   const propVisuals = new Map();
   const combatTimeline = createCombatTimeline();
   const manoeuvreTimeline = createManoeuvreTimeline();
@@ -691,8 +694,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   function renderStaticProps() {
     if (!graphics) return;
     const mesh = new Mesh();
-    for (const { object, elevation, start } of propVisuals.values()) {
-      if (start === null && !indoorsBlocked(object.x, object.y) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
+    for (const { object, elevation, start, slide } of propVisuals.values()) {
+      if (!slide && start === null && !indoorsBlocked(object.x, object.y) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
     }
     graphics.setProps(mesh);
   }
@@ -702,7 +705,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const key = JSON.stringify(next.map(object => [
       object.id, object.type, object.name, object.x, object.y, object.rotation, object.canActivate,
       object.hidden, object.open, object.locked, object.lit, object.armed, object.on, object.spent,
-      object.items?.length, object.coins, object.light, elevationAt(scene, object.x, object.y),
+      object.items?.length, object.coins, object.light, objectDamageStage(object), object.slideId, object.attackable, object.movable, elevationAt(scene, object.x, object.y),
     ]));
     sceneObjects = next;
     if (key === propLayout && !reset) return;
@@ -715,9 +718,19 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const elevation = elevationAt(scene, object.x, object.y) + propElevation(object, next);
       const flipped = previous && object.open !== previous.object.open && !reducedMotion.matches;
       const start = flipped ? now : previous?.start ?? null;
-      const current = previous?.current ?? Number(previous?.object.open ?? object.open);
+      const current = previous?.current ?? Number(Boolean(previous?.object.open ?? object.open));
       const from = flipped ? current : previous?.from ?? current;
-      propVisuals.set(object.id, { object, elevation, start, current, from });
+      const slid = previous && object.slideId && object.slideId !== previous.object.slideId && !reducedMotion.matches
+        && Math.abs(object.x - previous.object.x) + Math.abs(object.y - previous.object.y) === 1;
+      const slide = slid ? {
+        x: previous.object.x, y: previous.object.y, elevation: previous.elevation, at: now,
+      } : previous?.slide;
+      const stage = objectDamageStage(object);
+      const oldStage = previous && objectDamageStage(previous.object);
+      const changed = oldStage && stage !== oldStage && !reducedMotion.matches;
+      const burst = changed ? { at: now, repair: stage === 'intact' || oldStage === 'destroyed'
+        || (oldStage === 'badly-damaged' && stage === 'damaged') } : previous?.burst;
+      propVisuals.set(object.id, { object, elevation, start, current, from, slide, burst });
     }
     renderStaticProps();
   }
@@ -834,6 +847,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       && nextMap.travel?.startedAt == null), serverClockOffset);
     tavernTimeline.update(state.tavernGames, nextMap.id, state.serverTime ?? Date.now());
     selectedObjectId = state.selectedObjectId;
+    sceneryDestinations = state.sceneryDestinations ?? [];
+    sceneryTargeting = Boolean(state.sceneryTargeting);
     showInteriors = Boolean(state.showInteriors);
     const liveIds = new Set(actors.map(actor => actor.id));
     for (const [id, label] of actorLabels) {
@@ -1028,30 +1043,61 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   }
 
   function paintProps(mesh, effects, now, animations) {
+    for (const tile of sceneryDestinations) markTile(effects, tile, [.81, .68, .36, .9]);
     let finished = false;
     const screenObjects = [];
     for (const visual of propVisuals.values()) {
       const { object, elevation } = visual;
       if (indoorsBlocked(object.x, object.y) || frameVisibility && visibilityAt(object.x, object.y) < 2) continue;
+      let shown = object;
+      let floor = elevation;
+      if (visual.slide) {
+        const slide = visual.slide;
+        const progress = reducedMotion.matches ? 1 : clamp((now - slide.at) / 340, 0, 1);
+        const ease = progress * progress * (3 - 2 * progress);
+        if (progress < 1) {
+          shown = { ...object, x: mix(slide.x, object.x, ease), y: mix(slide.y, object.y, ease) };
+          floor = mix(slide.elevation, elevation, ease);
+        } else {
+          visual.slide = null;
+          finished = true;
+        }
+      }
       if (visual.start !== null) {
         const progress = reducedMotion.matches ? 1 : clamp((now - visual.start) / 390, 0, 1);
-        visual.current = mix(visual.from, Number(object.open), progress * progress * (3 - 2 * progress));
-        if (progress < 1) {
-          animations.active = true;
-          propMesh(mesh, object, { elevation, openness: visual.current });
-        } else {
+        visual.current = mix(visual.from, Number(Boolean(object.open)), progress * progress * (3 - 2 * progress));
+        if (progress >= 1) {
           visual.start = null;
           finished = true;
         }
       }
-      const anchor = propAnchor(object, elevation);
+      if (visual.slide || visual.start !== null) {
+        animations.active = true;
+        propMesh(mesh, shown, { elevation: floor, openness: visual.start === null ? Number(Boolean(object.open)) : visual.current });
+      }
+      const anchor = propAnchor(shown, floor);
+      if (visual.burst) {
+        const { at, repair } = visual.burst;
+        const t = (now - at) / 540;
+        if (t >= 1 || reducedMotion.matches) visual.burst = null;
+        else {
+          animations.active = true;
+          for (let i = 0; i < 8; i++) {
+            const angle = i * Math.PI / 4;
+            const reach = repair ? .52 * (1 - t) : .22 + t * .49;
+            const y = repair ? .10 + t * .85 : .10 + Math.sin(t * Math.PI) * .44;
+            effects.box(anchor.x + Math.cos(angle) * reach, floor + y, anchor.z + Math.sin(angle) * reach,
+              .062, .058, .064, repair ? [.55, .88, .73, 1 - t] : [.77, .63, .43, 1 - t], angle + t);
+          }
+        }
+      }
       const top = project(camera, [anchor.x, anchor.height, anchor.z], width, height);
-      const ground = project(camera, [anchor.x, elevation + .06, anchor.z], width, height);
-      const edge = project(camera, [anchor.x + camera.right[0] * anchor.radius, mix(elevation, anchor.height, .42), anchor.z + camera.right[2] * anchor.radius], width, height);
+      const ground = project(camera, [anchor.x, floor + .06, anchor.z], width, height);
+      const edge = project(camera, [anchor.x + camera.right[0] * anchor.radius, mix(floor, anchor.height, .42), anchor.z + camera.right[2] * anchor.radius], width, height);
       if (!top || !ground || !edge || ground.x < -60 || ground.x > width + 60 || ground.y < -90 || top.y > height + 36) continue;
-      if (propGlow(effects, object, now, elevation, reducedMotion.matches)) animations.active = true;
+      if (propGlow(effects, shown, now, floor, reducedMotion.matches)) animations.active = true;
       const half = Math.max(8, Math.abs(ground.x - edge.x));
-      if (editor || propType(object.type)?.interaction || object.canActivate) {
+      if (editor || propType(object.type)?.interaction || object.canActivate || object.movable || object.attackable || object.destroyed) {
         screenObjects.push({ id: object.id, object, top, ground, anchor, depth: ground.depth,
           left: Math.min(top.x, ground.x) - half, right: Math.max(top.x, ground.x) + half,
           topEdge: top.y - 6, bottom: Math.max(top.y + 8, ground.y + 5) });
@@ -1477,7 +1523,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       animations.active ||= carry.active;
       const drink = activity?.drink ?? activeCombat.drinks.get(actor.id);
       const meal = !traveling && !visual.climb && actor.hp !== 0 ? activeCombat.meals.get(actor.id) : null;
-      const manoeuvre = grapples.poses.get(actor.id);
+      const manoeuvre = actor.hp === 0 && actor.bodyMovable ? { prone: 1 } : grapples.poses.get(actor.id);
       const manoeuvrePose = attack || drink || meal || activity ? { prone: manoeuvre?.prone } : manoeuvre;
       if (attack?.yaw != null && !visual.moving) visual.yaw = attack.yaw;
       const furniture = actor.seatedAt && propVisuals.get(actor.seatedAt);
@@ -1941,7 +1987,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     if (event.button !== 0) return;
     journalTile = undefined;
-    const tileOnly = planningMovement || areaTargeting || event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
+    const tileOnly = sceneryTargeting || planningMovement || areaTargeting || event.shiftKey || (editor?.tool && !['select', 'erase-prop'].includes(editor.tool));
     if (!tileOnly && hover.actor) onActor?.(hover.actor);
     else if (!tileOnly && hover.object) onObject?.(hover.object);
     else if (hover.tile) onTile?.(hover.tile.x, hover.tile.y);

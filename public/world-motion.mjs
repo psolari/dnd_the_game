@@ -109,7 +109,7 @@ export function updatePose(pose, actor, now, map, reducedMotion = false) {
   const firstRise = first.altitude !== null || movement.origin.altitude !== null
     ? pointHeight(map, first) - pointHeight(map, movement.origin) : 0;
   const speed = singleStep
-    ? Math.hypot(horizontalDistance(movement.origin, first), firstRise) * 6.25
+    ? Math.hypot(horizontalDistance(movement.origin, first), firstRise) * (actor.lastMove?.draggedBody ? 3.7 : 6.25)
     : 4.7 + Math.min(1.2, Math.max(0, movement.path.length - 8) * 0.06);
   let from = movement.origin;
   for (const point of movement.path) {

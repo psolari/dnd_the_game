@@ -32,7 +32,8 @@ import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurnin
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visionActive, visibleTo } from './vision.mjs';
 import { endHiding, HIDE_DC, stealthScene as buildStealthScene } from './stealth.mjs';
 import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs';
-import { canDamageProp, canMoveProp, propBlocks, propCovers, propTiles, propType } from '../public/prop-catalog.mjs';
+import { canDamageProp, canMoveProp, propBlocks, propCovers, propSize, propSupport, propTiles, propType, propWeight } from '../public/prop-catalog.mjs';
+import { bodyWeight, durabilityConfig, objectDamageStage, SCENERY_DIRECTIONS, validMoveWeight } from '../public/object-interactions.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
@@ -370,12 +371,19 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     storeyExterior: projectStoreyExterior(state.maps, active, field),
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
       const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
+      const rubbleLoot = object.destroyed && propType(type)?.interaction === 'loot';
       return {
-        id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name, open, locked, lit, light, hooded, armed, spent, on,
-        ...lockView(object,viewer), ...(object.destroyed === true ? { destroyed: true } : {}), ...(object.durability && !object.destroyed ? { damaged: object.durability.hp < object.durability.maxHp } : {}), ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}), canUse: !object.destroyed && !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
+        id, type, x, y, rotation, name: object.illusion&&!object.illusionRevealed?'Stone wall':name,
+        open: rubbleLoot || open, locked: !rubbleLoot && locked, lit, light, hooded, armed, spent, on,
+        ...(!object.destroyed ? lockView(object, viewer) : { destroyed: true }),
+        ...(object.durability ? { damageStage: objectDamageStage(object), damaged: object.durability.hp < object.durability.maxHp,
+          attackable: !object.destroyed, canBreak: !object.destroyed && object.durability.breakDc != null } : {}),
+        ...(object.movable === true && canMoveProp(object) ? { movable: true } : {}),
+        ...(object.slideId ? { slideId: object.slideId } : {}),
+        canUse: rubbleLoot || !object.destroyed && !object.illusion && Boolean(propType(type)?.interaction || object.trigger?.event==='use' || object.placementPuzzle),
         ...(object.placementPuzzle?{canPlace:!object.placementPuzzle.completed}:{}),
-        canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: object.trigger?.event === 'use' && !object.triggerFired,
-        ...(open ? { items, coins } : {}),
+        canLink: Boolean(linkId), canTravel: Boolean(targetMapId), travelScope, canActivate: !object.destroyed && object.trigger?.event === 'use' && !object.triggerFired,
+        ...(open || rubbleLoot ? { items, coins } : {}),
       };
     }),
   }, viewer)] : [];
@@ -499,6 +507,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
         ...(kind === 'player' ? { miniature, ancestryId, lineageId, travelWalking: actor.travelWalking !== false }
           : { creatureVisual }),
         ...(seenMove ? { lastMove } : {}),
+        ...(actor.hp === 0 && actor.bodyMovable === true ? { bodyMovable: true } : {}),
         hp: hp === 0 ? 0 : Math.ceil((hp / maxHp) * 4), maxHp: 4,
       };
     }),
@@ -916,7 +925,7 @@ function triggerEffect(state, map, { targetId, action }) {
     target.hidden = action === 'hide';
     return true;
   }
-  if (!fixture||fixture.illusion) return false;
+  if (!fixture || fixture.illusion || fixture.destroyed) return false;
   const kind = propType(fixture.type)?.interaction;
   if (kind === 'door' || kind === 'loot') {
     if (action === 'unlock') fixture.locked = false;
@@ -939,7 +948,8 @@ function triggerEffect(state, map, { targetId, action }) {
 
 function fireObjectTrigger(state, map, object, event, apply = triggerEffect) {
   const trigger = object.trigger;
-  if (!triggerReady(state,map,object,event) || propType(object.type)?.interaction === 'trap' && !object.armed) return false;
+  if ((object.destroyed && event !== 'destroy') || !triggerReady(state, map, object, event)
+    || (propType(object.type)?.interaction === 'trap' && !object.armed)) return false;
   const activated = executeTrigger(state, map, object, trigger, apply);
   if (activated && trigger.reset !== 'auto') object.triggerFired = true;
   return activated;
@@ -947,6 +957,7 @@ function fireObjectTrigger(state, map, object, event, apply = triggerEffect) {
 
 function buildSwitchPuzzle(state, map, object, data) {
   const order = data?.order;
+  requireGame(!object.durability, 'Disable durability before setting a switch puzzle.', 409);
   requireGame(object.trigger?.event === 'sequence', 'Choose the switch sequence event first.', 409);
   requireGame(Array.isArray(order) && order.length >= 2 && order.length <= 8 && new Set(order).size === order.length
     && order.every(id => map.objects.some(candidate => candidate.id === id && propType(candidate.type)?.interaction === 'lever')),
@@ -997,6 +1008,7 @@ export function dryRunTrigger(state, session, data) {
   cleanTriggerQueue(draft);
   const result = { steps: [], switches: [] };
   const trigger = source.trigger;
+  if (source.destroyed && trigger?.event !== 'destroy') return { ...result, status: 'destroyed' };
   if (!trigger) return { ...result, status: 'disabled' };
   let step = 0;
   const apply = (copy, scene, effect) => {
@@ -1029,9 +1041,24 @@ export function dryRunTrigger(state, session, data) {
   // Keep this test focused on the draft. Live queued actions and mechanisms
   // on any levers used in the sequence are independent of the test.
   draft.triggerQueue = [];
+  if (trigger.event === 'destroy') source.destroyed = true;
   const activated = fireObjectTrigger(draft, map, source, trigger.event, apply);
   for (step = 1; draft.triggerQueue.length && step <= 160; step++) advanceTriggers(draft, map, apply);
   return { ...result, status: activated ? 'activated' : 'no-effect', reset: trigger.reset };
+}
+
+function finishObjectDestruction(state, map, object) {
+  clearSourceQueue(state, map, object);
+  fireObjectTrigger(state, map, object, 'destroy');
+}
+
+function damageObject(state, map, object, damage) {
+  if (damage <= 0) return;
+  object.durability.hp = Math.max(0, object.durability.hp - damage);
+  if (object.durability.hp === 0) {
+    object.destroyed = true;
+    finishObjectDestruction(state, map, object);
+  }
 }
 
 function storeLight(actor, next, now) {
@@ -1359,11 +1386,11 @@ function groundMovementBlocked(state, map, actor, x, y) {
   return groundObstructed(state, map, { x, y, size: actor.size }, actor.id);
 }
 
-function groundStep(state, map, actor, from, to) {
+function groundStep(state, map, actor, from, to, allowBlockedStart = false) {
   const blocked = (x, y) => groundMovementBlocked(state, map, actor, x, y);
   if (blocked(to.x, to.y)) return false;
   if (gridWidth(actor) > 1 && from.x !== to.x && from.y !== to.y && (blocked(to.x, from.y) || blocked(from.x, to.y))) return false;
-  return canTraverse(map, from, to, { fromSeat: Boolean(actor.seatedAt), size: actor.size, swim: true });
+  return canTraverse(map, from, to, { fromSeat: allowBlockedStart || Boolean(actor.seatedAt), size: actor.size, swim: true });
 }
 
 function flightOptions(state, map, actor) {
@@ -2726,14 +2753,15 @@ function continueInterruptedMove(state, combat, map) {
       return;
     }
     delete combat.interruptedMove;
-    if (move.jump) finishJump(state, combat, map, actor, move.path[0], move.jump);
+    if (move.scenery) finishSceneryMove(state, combat, map, actor, move.scenery);
+    else if (move.jump) finishJump(state, combat, map, actor, move.path[0], move.jump);
     else walkPath(state, combat, map, actor, move.path, { skipFirstOpportunity: true });
   } else {
     delete combat.interruptedMove;
   }
 }
 
-function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump, stopAtHazard } = {}) {
+function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = false, forced = false, reportBlockedDrag = false, jump, stopAtHazard, sceneryExtraCost = 0, allowBlockedStart = false } = {}) {
   const from = actorPosition(actor);
   const concealed = Boolean(actor.stealth);
   const flying = isAirborne(actor) || isAirborne(path[0]);
@@ -2746,7 +2774,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
   let walkingFeet = combat ? 0 : recentRunUp(actor);
   for (const [index, point] of path.entries()) {
     const previousPoint = actorPosition(actor);
-    if (!jump && (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point))) break;
+    if (!jump && (air ? !canFlyStep(map, previousPoint, point, air) : !groundStep(state, map, actor, previousPoint, point, allowBlockedStart && index === 0))) break;
     const dragged = !forced ? heldCreature(state, actor) : null;
     const dragTo = dragged && dragPoint(map, actor, dragged, point);
     // Validate the pair before charging movement. Exclude the moving source from
@@ -2757,7 +2785,7 @@ function walkPath(state, combat, map, actor, path, { skipFirstOpportunity = fals
     }
     if (combat) {
       const flightDifficult = point.altitude === actor.altitude ? difficult : difficultSpellTiles(state, map, null, point.altitude);
-      const cost = jump?.feet ?? (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
+      const cost = jump?.feet ?? sceneryExtraCost + (dragged ? dragExtra(actor, dragged) : 0) + (flying ? flightMovementCost(difficultFlightTile(map, point, actor.size, flightDifficult)) : stepCost(map, previousPoint, point,
         groundTravelOptions(actor, difficult)));
       if (cost > movementAt(map, actor, combat, point)) break;
       const requests = skipFirstOpportunity && index === 0 ? [] : opportunityRequests(state, combat, map, actor, point);
@@ -3074,7 +3102,117 @@ function followParty(state, leader) {
   return moved;
 }
 
-const manualTravelActions = new Set(['move', 'step', 'jump', 'fly', 'approachObject', 'approachPartyMember']);
+function planSceneryMove(state, map, actor, combat, move) {
+  requireGame(!map.travel && !isAirborne(actor) && !swimmingAt(map, actor) && !actor.seatedAt && !actor.conditions?.includes('prone')
+    && !incapacitated(actor) && !actor.grapple && !heldCreature(state, actor) && currentSpeed(actor, combat) > 0,
+  'Stand on solid ground and free your hands before moving scenery.', 409);
+  const { mode, dx, dy, objectId, bodyId, origin, actorFrom } = move;
+  const body = bodyId && state.actors.find(candidate => candidate.id === bodyId && candidate.mapId === map.id);
+  const object = objectId && (map.objects ?? []).find(candidate => candidate.id === objectId);
+  const subject = body || object;
+  requireGame(subject && subject.x === origin.x && subject.y === origin.y && actor.x === actorFrom.x && actor.y === actorFrom.y,
+    'The positions have changed. Choose the move again.', 409);
+  if (body) {
+    requireGame(body.bodyMovable === true && body.hp === 0 && !isAirborne(body) && mode === 'drag',
+      'The DM must enable dragging for this downed creature.', 409);
+    requireGame(distance(map, actor, body) <= 5 && hasSpaceLineOfSight(map, actor, body, { reach: 5 }),
+      'Stand within 5 ft of the body with clear sight.', 409);
+  } else {
+    requireGame(object.movable === true && canMoveProp(object), 'The DM has not enabled moving this object.', 409);
+    requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight first.', 409);
+    requireGame(!state.actors.some(other => other.seatedAt === object.id), 'Clear the occupant first.', 409);
+  }
+
+  const actorTo = mode === 'drag' ? { ...actor, x: actor.x + dx, y: actor.y + dy } : actor;
+  const subjectTo = { ...subject, x: subject.x + dx, y: subject.y + dy };
+  const [width, height] = body ? [gridWidth(body), gridWidth(body)] : propSize(object);
+  const center = gridWidth(actor) / 2;
+  const direction = dx * (subject.x + width / 2 - actor.x - center) + dy * (subject.y + height / 2 - actor.y - center);
+  requireGame(mode === 'shift' || (mode === 'push' ? direction >= 0 : direction < 0),
+    mode === 'push' ? 'Push the target away from you.' : 'Drag the target toward you.', 409);
+  const translated = tile => ({ x: tile.x + dx, y: tile.y + dy });
+  const levelGround = tile => {
+    const to = translated(tile);
+    return to.x >= 0 && to.y >= 0 && to.x < map.width && to.y < map.height
+      && elevationAt(map, to.x, to.y) === elevationAt(map, tile.x, tile.y) && !swimmingAt(map, to);
+  };
+  const carried = object ? [object, ...(map.objects ?? []).filter(detail => propSupport(detail, map.objects)?.id === object.id)] : [];
+  const positions = carried.map(item => ({ ...item, ...translated(item) }));
+  const footprint = body ? spaceTiles(body) : propTiles(object);
+  requireGame(footprint.every(levelGround) && (mode !== 'drag' || spaceTiles(actor).every(levelGround)),
+    'The move needs level, solid ground across both footprints.', 409);
+  const geometry = object ? { ...map, objects: map.objects.filter(item => !carried.includes(item)).concat(positions) } : map;
+  const placement = { ...state, actors: state.actors.map(other => other.id === actor.id ? actorTo : other) };
+  if (body) {
+    requireGame(!spacesOverlap(actorTo, subjectTo) && groundSpaceOpen(placement, geometry, subjectTo, body.id)
+      && !state.actors.some(other => other.hp === 0 && other.id !== body.id && other.mapId === map.id && spacesOverlap(other, subjectTo)),
+    'The body needs a clear destination.', 409);
+  } else {
+    requireGame(positions.every(item => !propTiles(item).some(tile => occupied(placement, map.id, tile.x, tile.y))),
+      'The destination is occupied.', 409);
+    for (const next of positions) validateObjectPosition(placement, geometry, next);
+  }
+  if (mode === 'drag') requireGame(groundStep(state, geometry, actor, actor, actorTo, true), 'There is no open space for you to step back.', 409);
+  const load = rules.carryingLoad(actor);
+  const weight = body ? (body.bodyWeight ?? bodyWeight(body)) + rules.carryingLoad(body).weight
+    : carried.reduce((sum, item) => sum + propWeight(item) + rules.carryingLoad({ inventory: item.items, gold: item.coins }).weight, 0);
+  requireGame(weight + load.weight <= load.capacity * 2, 'This is too heavy for your Strength and size.', 409);
+  const extra = weight + load.weight > load.capacity ? 5 : 0;
+  const base = mode === 'drag' ? stepCost(geometry, actor, actorTo,
+    groundTravelOptions(actor, difficultSpellTiles(state, map, null, actor.altitude))) : 5;
+  const cost = base + extra;
+  requireGame(cost <= movementAt(map, actor, combat, actorTo), `This move needs ${cost} ft of movement.`, 409);
+  return { subject, carried, positions, actorTo, subjectTo, extra, cost };
+}
+
+function commitSceneryMove(state, combat, map, actor, move, plan) {
+  const { subject, carried, positions, actorTo, subjectTo, extra, cost } = plan;
+  const bodyFrom = move.bodyId && actorPosition(subject);
+  if (move.bodyId) {
+    Object.assign(subject, { x: subjectTo.x, y: subjectTo.y });
+    clearSeat(subject);
+    subject.lastMove = { id: randomUUID(), from: bodyFrom, path: [actorPosition(subject)], draggedBody: true };
+  } else {
+    for (const [index, object] of carried.entries()) {
+      const next = positions[index];
+      Object.assign(object, { x: next.x, y: next.y, slideId: randomUUID() });
+    }
+  }
+  if (move.mode === 'drag') walkPath(state, combat, map, actor, [{ x: actorTo.x, y: actorTo.y }],
+    { skipFirstOpportunity: true, sceneryExtraCost: extra, allowBlockedStart: true });
+  else if (combat) {
+    const { spent, dashes } = movementUsed(actor, combat);
+    combat.movementSpent = spent + cost;
+    combat.movementDashes = dashes;
+    combat.movement = movementAt(map, actor, combat);
+  }
+  if (bodyFrom) triggerTraps(state, map, subject, bodyFrom);
+  const verb = ({ shift: 'shifts', push: 'pushes', drag: 'drags' })[move.mode];
+  const row = tell(state, `${actor.name} ${verb} ${subject.name}.`, 'system', actor.hidden || subject.hidden ? move.seatId : null);
+  row.sightActors = move.bodyId ? [actor.id, subject.id] : [actor.id];
+  row.mapId = map.id;
+  if (!row.privateTo && !move.bodyId && visionActive(state, map)) {
+    resetVisibilityCache(state);
+    row.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id).filter(viewer => {
+      const field = visibleTo(state, map, viewer);
+      return actorVisible(state, map, viewer, actor, field) && field.canSee(subject);
+    }).map(viewer => viewer.id);
+  }
+}
+
+function finishSceneryMove(state, combat, map, actor, move) {
+  let plan;
+  try {
+    plan = planSceneryMove(state, map, actor, combat, move);
+  } catch (error) {
+    if (!(error instanceof GameError)) throw error;
+    tell(state, 'The move was interrupted before the target could be dragged.', 'system', move.seatId);
+    return;
+  }
+  commitSceneryMove(state, combat, map, actor, move, plan);
+}
+
+const manualTravelActions = new Set(['move', 'step', 'jump', 'fly', 'approachObject', 'approachPartyMember', 'shiftObject']);
 
 function takeCharacterOutOfPlay(state, actor) {
   delete actor.rage;
@@ -3704,6 +3842,70 @@ const sharedActions = {
     entry.sightActors=[actor.id,target.id];
   },
 
+  attackObject(state, session, data) {
+    const actor = controlledCreature(state, session, data.actorId);
+    liveActor(actor);
+    const map = findMap(state, actor.mapId);
+    const object = visibleObject(state, map, session, data.objectId);
+    requireGame(canDamageProp(object) && object.durability && !object.destroyed, 'The DM has not enabled attacks on this object.', 409);
+    requireGame(!state.actors.some(other => other.seatedAt === object.id), 'Clear the occupant before damaging this object.', 409);
+    const combat = turnFor(state, actor);
+    const check = data.method === 'break';
+    requireGame(data.method == null || ['attack', 'break'].includes(data.method), 'Choose a weapon attack or a Strength check.');
+    const defense = { name: object.name, ...object.durability };
+    let dice, damage, result, outcome, strike;
+    if (check) {
+      requireGame(defense.breakDc != null, 'The DM has not enabled a Strength check for this object.', 409);
+      requireGame(!isAirborne(actor) && !actor.seatedAt && canReachObject(map, actor, object), 'Stand within 5 ft and line of sight.', 409);
+      requireGame(!combat || combat.action, combatResources.action, 409);
+      spend(combat, 'action');
+      dice = rules.abilityCheck(actor, { ability: 'str', dc: defense.breakDc, advantage: data.advantage });
+      const success = dice.total >= defense.breakDc;
+      damage = success ? defense.hp : 0;
+      result = `Strength check ${dice.total} vs DC ${defense.breakDc} · ${success ? 'Broken' : 'Failed'}`;
+      outcome = success ? 'success' : 'failure';
+    } else {
+      requireGame(!combat || combat.action || combat.attacksRemaining > 0, combatResources.action, 409);
+      const profile = rules.getAttackProfile(actor, { attackId: data.attackId, unarmedOnly: data.unarmed === true });
+      requireGame(!heldCreature(state, actor) || !catalogEntry('weapons', profile.id)?.properties?.includes('two-handed'),
+        'Release the grapple before using a two-handed weapon.', 409);
+      const range = profile.longRange ?? profile.range ?? 5;
+      const visibleTiles = propTiles(object).filter(tile => distance(map, actor, tile) <= range
+        && hasSpaceLineOfSight(map, actor, tile, { reach: range, ignoreObjectId: object.id, fromSeat: Boolean(actor.seatedAt) }));
+      requireGame(visibleTiles.length, `Get within ${range} ft and clear line of sight to attack.`, 409);
+      if (combat) {
+        if (combat.action) combat.attacksRemaining = actor.attacksPerAction ?? 1;
+        combat.action = false;
+        combat.attacksRemaining--;
+      }
+      const resolved = rules.resolveAttack(actor, defense, {
+        profile, advantage: data.advantage, distance: Math.min(...visibleTiles.map(tile => distance(map, actor, tile))),
+        context: { disadvantage: actor.conditions?.some(condition => ['blinded', 'prone', 'restrained', 'poisoned'].includes(condition)) },
+      });
+      dice = { ...resolved.roll, diceGroups: resolved.diceGroups };
+      damage = resolved.damage;
+      result = `${profile.name} · ${dice.total} vs AC ${defense.ac} · ${resolved.hit
+        ? (resolved.critical ? 'Critical hit' : 'Hit') + ' · ' + damage + ' damage' : damage ? 'Graze · ' + damage + ' damage' : 'Miss'}`;
+      outcome = resolved.hit ? 'hit' : 'miss';
+      strike = { hit: resolved.hit, checkTotal: dice.total, damage,
+        verdict: (resolved.critical ? 'Critical hit' : resolved.hit ? 'Hit' : damage ? 'Graze' : 'Miss') + ' vs ' + object.name };
+
+    }
+    damageObject(state, map, object, damage);
+    if (object.destroyed && !check) result += ' · Destroyed';
+    endHiding(actor);
+    const event = diceEvent(`${actor.name} · ${object.name}`, dice, { summary: result, outcome });
+    if (event && strike) event.attack = strike;
+    const entry = tell(state, `${actor.name} targets ${object.name}. ${result}.`, 'combat',
+      actor.hidden || object.hidden ? session.id : null, event);
+    entry.sightActors = [actor.id];
+    if (!entry.privateTo && visionActive(state, map)) {
+      resetVisibilityCache(state);
+      entry.audience = state.actors.filter(viewer => viewer.kind === 'player' && viewer.mapId === map.id
+        && visibleTo(state, map, viewer).canSee(object)).map(viewer => viewer.id);
+    }
+  },
+
   attack(state, session, data) {
     const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
@@ -4078,27 +4280,48 @@ const sharedActions = {
   },
 
   shiftObject(state, session, data) {
-    const actor = controlled(state, session, data.actorId);
+    const actor = controlledCreature(state, session, data.actorId);
     liveActor(actor);
     const map = findMap(state, actor.mapId);
-    requireGame(!map.travel && !encounterAt(state, map.id), 'Move scenery only on a static scene outside combat.', 409);
-    requireGame(!isAirborne(actor) && !actor.seatedAt, 'Stand on the ground before moving scenery.', 409);
-    const object = visibleObject(state, map, session, data.objectId);
-    requireGame(object.movable === true && canMoveProp(object), 'The DM has not enabled moving this object.', 409);
-    requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight first.', 409);
-    requireGame(!state.actors.some(a => a.seatedAt === object.id), 'Clear the occupant first.', 409);
-    const offsets = { north: [0,-1], east: [1,0], south: [0,1], west: [-1,0] };
-    requireGame(Object.hasOwn(offsets, data.direction), 'Choose a cardinal direction.');
-    const [dx,dy] = offsets[data.direction];
-    const next = { ...object, x: object.x + dx, y: object.y + dy };
-    for (const tile of propTiles(object)) {
-      const x = tile.x + dx, y = tile.y + dy;
-      requireGame(x >= 0 && y >= 0 && x < map.width && y < map.height
-        && elevationAt(map, x, y) === elevationAt(map, tile.x, tile.y), 'Cannot move scenery across an edge or height change.', 409);
-      requireGame(!occupied(state, map.id, x, y), 'The destination is occupied.', 409);
+    const combat = turnFor(state, actor, 'action');
+    const mode = data.mode ?? 'shift';
+    requireGame(['shift', 'push', 'drag'].includes(mode) && (data.objectId ? !data.bodyId : data.bodyId),
+      'Choose an object to push or a target to drag.');
+    requireGame(mode !== 'shift' || !combat, 'Choose Push or Drag during an encounter.', 409);
+    const subject = data.bodyId ? targetFor(state, session, actor, data.bodyId) : visibleObject(state, map, session, data.objectId);
+    requireGame(data.from == null || data.from.x === subject.x && data.from.y === subject.y,
+      'The target has moved. Select it again.', 409);
+    let dx, dy;
+    if (data.direction != null) {
+      requireGame(Object.hasOwn(SCENERY_DIRECTIONS, data.direction), 'Choose a cardinal direction.');
+      [dx, dy] = SCENERY_DIRECTIONS[data.direction];
+    } else {
+      const target = coordinates(map, data.x, data.y);
+      dx = target.x - subject.x;
+      dy = target.y - subject.y;
+      requireGame(Math.abs(dx) + Math.abs(dy) === 1, 'Choose an adjacent destination in a cardinal direction.', 409);
     }
-    validateObjectPosition(state, map, next);
-    Object.assign(object, next);
+    const move = { mode, dx, dy, objectId: data.objectId, bodyId: data.bodyId,
+      origin: { x: subject.x, y: subject.y }, actorFrom: { x: actor.x, y: actor.y }, seatId: session.id };
+    const plan = planSceneryMove(state, map, actor, combat, move);
+    if (session.role === 'player' && visionActive(state, map)) {
+      const field = visibleTo(state, map, movementViewer(state, session, actor));
+      const destinationTiles = data.bodyId ? spaceTiles(plan.subjectTo) : plan.positions.flatMap(propTiles);
+      requireGame(destinationTiles.every(tile => field.at(tile.x, tile.y) >= SIGHT.darkvision)
+        && (mode !== 'drag' || spaceTiles(plan.actorTo).every(tile => field.at(tile.x, tile.y) >= SIGHT.darkvision)),
+      'Choose a move with a visible destination.', 409);
+    }
+    spend(combat, 'action');
+    if (combat && mode === 'drag') {
+      const point = { x: plan.actorTo.x, y: plan.actorTo.y };
+      const requests = opportunityRequests(state, combat, map, actor, point);
+      if (requests.length) {
+        combat.interruptedMove = { actorId: actor.id, path: [point], requests, scenery: move };
+        continueInterruptedMove(state, combat, map);
+        return;
+      }
+    }
+    commitSceneryMove(state, combat, map, actor, move, plan);
   },
 
   approachObject(state, session, data) {
@@ -4189,11 +4412,12 @@ const sharedActions = {
     const object = visibleObject(state, map, session, data.objectId);
     const definition = propType(object.type);
     const type = definition?.interaction;
-    requireGame(!object.destroyed, 'This object is destroyed.', 409);
+    const action = data.action ?? 'use';
+    const takingLoot = type === 'loot' && ['take', 'take-coins', 'take-all'].includes(action);
+    requireGame(!object.destroyed || takingLoot, 'This object is destroyed.', 409);
     requireGame(type || object.trigger?.event === 'use'||object.placementPuzzle, 'This object is scenery.', 409);
     requireGame(!isAirborne(actor) || !['seat', 'travel'].includes(type), 'Land before using this object.', 409);
     requireGame(canReachObject(map, actor, object), 'Move within 5 ft and line of sight to interact.', 409);
-    const action = data.action ?? 'use';
     requireGame(!object.illusion||object.illusionRevealed,'This appears to be a solid wall.',409);
     const privateTo = object.hidden || actor.hidden ? session.id : null;
     const fireTrigger = () => fireObjectTrigger(state, map, object, 'use');
@@ -4341,8 +4565,8 @@ const sharedActions = {
       fireTrigger();
       return;
     }
-    if (type === 'loot' && ['take', 'take-coins', 'take-all'].includes(action)) {
-      requireGame(object.open, 'Open the container to take its contents.', 409);
+    if (takingLoot) {
+      requireGame(object.open || object.destroyed, 'Open the container to take its contents.', 409);
       const items = object.items ??= [];
       const index = items.indexOf(data.itemId);
       if (action === 'take') requireGame(index >= 0, 'That item has already been taken.', 409);
@@ -4686,10 +4910,10 @@ const dmActions = {
   legendaryAction(state,session,data){return resolveLegendary(state,session,data);},
   legendaryResistance(state,session,data){return resolveLegendary(state,session,data);},
   lairAction(state,session,data){return resolveLegendary(state,session,data);},
-  configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot','Choose a loot disguise.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
+  configureMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.mimic;return;}requireGame(propType(object.type)?.interaction==='loot' && !object.durability && !object.movable,'Choose a loot prop without durability or movement enabled.');requireGame(!(object.items?.length||object.coins),'Empty the disguise container first; configure loot separately.',409);requireGame(catalogEntry('monsters',data.monsterId),'Choose a creature from the catalog.');requireGame(['use','manual'].includes(data.event),'Choose use or linked/manual reveal.');const name=data.name?text(data.name,48,'creature name'):undefined;object.mimic={monsterId:data.monsterId,event:data.event,...(name?{name}:{})};},
   revealMimic(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(revealDisguise(state,map,object),'No configured disguise or insufficient room.',409);},
   advanceTriggers(state,_session,data){const map=findMap(state,data.mapId);advanceTriggers(state,map,triggerEffect);},
-  configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
+  configurePlacementPuzzle(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);if(data.enabled===false){delete object.placementPuzzle;return;}requireGame(catalogEntry('items',data.itemId),'Choose a catalog item.');requireGame(object.trigger?.event==='place','Configure a placement trigger first.',409);requireGame(!object.durability,'Disable durability before setting a placement puzzle.',409);requireGame(typeof data.consume==='boolean','Choose whether the item is consumed.');object.placementPuzzle={itemId:data.itemId,consume:data.consume,completed:false};object.triggerFired=false;},
   configureSwitchPuzzle(state, _session, data) {
     const map = findMap(state, data.mapId);
     const object = objectAt(map, data.objectId);
@@ -4704,7 +4928,7 @@ const dmActions = {
   configureSpecialLock(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(['door','loot'].includes(propType(object.type)?.interaction)&&!object.illusion,'Choose a door or container.');requireGame(data.mode==='none'||!object.open||propType(object.type)?.interaction!=='door'||canCloseDoor(state,map,object),'Clear the doorway first.',409);configureLock(object,data,requireGame);},
   grantLockKey(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId),actor=findActor(state,data.actorId);return grantKey(actor,object,requireGame);},
   configureCompartment(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(propType(object.type)?.interaction==='loot','Choose a container.');requireGame(typeof data.enabled==='boolean','Choose conceal or reveal.');object.hidden=data.enabled;object.discoverable=data.enabled;object.dc=integer(data.dc,1,40,'Discovery DC');if(data.enabled)object.open=false;},
-  configureIllusion(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.type==='secret-door'||object.type==='stone-door','Choose a stone or secret door.');requireGame(['conceal','reveal','remove'].includes(data.mode),'Choose an illusion mode.');if(data.mode==='remove'){delete object.illusion;delete object.illusionRevealed;return;}requireGame(data.mode==='reveal'||canCloseDoor(state,map,object),'Clear the wall footprint first.',409);object.illusion=true;object.illusionRevealed=data.mode==='reveal';object.hidden=false;object.open=object.illusionRevealed;object.locked=false;delete object.specialLock;object.dc=integer(data.dc,1,40,'Discovery DC');},
+  configureIllusion(state,_session,data){const map=findMap(state,data.mapId),object=objectAt(map,data.objectId);requireGame(object.type==='secret-door'||object.type==='stone-door','Choose a stone or secret door.');requireGame(['conceal','reveal','remove'].includes(data.mode),'Choose an illusion mode.');if(data.mode==='remove'){delete object.illusion;delete object.illusionRevealed;return;}requireGame(!object.durability, 'Disable durability before making an illusory wall.', 409);requireGame(data.mode==='reveal'||canCloseDoor(state,map,object),'Clear the wall footprint first.',409);object.illusion=true;object.illusionRevealed=data.mode==='reveal';object.hidden=false;object.open=object.illusionRevealed;object.locked=false;delete object.specialLock;object.dc=integer(data.dc,1,40,'Discovery DC');},
   addTimedCondition(state,_session,data){addEffect(state,data,{requireGame,conditions:CONDITIONS,encounterAt});},
   editTimedCondition(state,_session,data){const row=state.timedConditions?.find(e=>e.id===data.effectId);requireGame(row&&['turn','round'].includes(row.duration),'Choose a timed condition.',404);row.remaining=integer(data.count,1,100,'Remaining duration');},
   removeTimedCondition(state,_session,data){requireGame(removeEffect(state,data.effectId),'Condition effect not found.',404);},
@@ -4996,26 +5220,23 @@ const dmActions = {
     const next = { ...object };
     const changesPosition = data.x !== undefined || data.y !== undefined || data.rotation !== undefined;
     if (changesPosition) {
+      next.slideId = undefined;
       requireGame(!state.actors.some(actor => actor.seatedAt === object.id), 'Ask the occupant to stand before moving the seat.', 409);
       Object.assign(next, coordinates(map, data.x ?? object.x, data.y ?? object.y));
       next.rotation = integer(data.rotation ?? object.rotation, 0, 3, 'Rotation');
     }
     if (data.durability !== undefined) {
-      requireGame(data.durability === null || canDamageProp(object), 'Only ordinary solid scenery without special interactions can be destructible.');
-      if (data.durability === null) {
-        next.durability = undefined;
-        next.destroyed = false;
-      } else {
-        const maxHp = integer(data.durability.maxHp, 1, 1000, 'Object maximum HP');
-        const hp = integer(data.durability.hp, 0, maxHp, 'Object current HP');
-        const ac = integer(data.durability.ac, 1, 40, 'Object Armor Class');
-        requireGame(hp > 0 || !state.actors.some(actor => actor.seatedAt === object.id), 'Clear the occupant before destroying the object.', 409);
-        next.durability = { hp, maxHp, ac };
-        next.destroyed = hp === 0;
-      }
+      next.durability = data.durability === null ? undefined : durabilityConfig(data.durability);
+      next.destroyed = next.durability?.hp === 0;
+      requireGame(!next.destroyed || !state.actors.some(actor => actor.seatedAt === object.id), 'Clear the occupant before destroying the object.', 409);
+    }
+    if (data.moveWeight !== undefined) {
+      requireGame(data.moveWeight === null || validMoveWeight(data.moveWeight), 'Use a weight of 1–100,000 lb.');
+      next.moveWeight = data.moveWeight ?? undefined;
     }
     if (data.movable !== undefined) {
-      requireGame(typeof data.movable === 'boolean' && (!data.movable || next.destroyed || canMoveProp(next)), 'Only eligible furniture and storage can be made moveable.');
+      requireGame(typeof data.movable === 'boolean' && (!data.movable || canMoveProp({ ...next, destroyed: false })),
+        'Only eligible furniture and storage can be made moveable.');
       next.movable = data.movable;
     }
     if (data.name !== undefined) next.name = text(data.name, 60, 'an object name');
@@ -5046,8 +5267,7 @@ const dmActions = {
       requireGame(['party', 'actor'].includes(data.travelScope), 'Choose who can travel through this passage.');
       next.travelScope = data.travelScope;
     }
-    if (next.destroyed) next.movable = false;
-    requireGame(!next.durability || canDamageProp(next), 'Disable destructibility before configuring a puzzle or trigger on this object.');
+    requireGame(!next.durability || canDamageProp(next), 'Disable durability before configuring this object as a special prop.');
     if (next.locked) next.open = false;
     if (next.light && (changesPosition || next.lit !== object.lit)) {
       next.light = { ...next.light, rotation: next.rotation };
@@ -5059,8 +5279,10 @@ const dmActions = {
       next.targetPoint = undefined;
       next.targetStairId = undefined;
     }
+    const newlyDestroyed = !object.destroyed && next.destroyed;
     Object.assign(object, next);
     if (sequenceChanged) clearSourceQueue(state, map, object);
+    if (newlyDestroyed) finishObjectDestruction(state, map, object);
   },
 
   deleteObject(state, _session, data) {
@@ -5164,6 +5386,14 @@ const dmActions = {
       const { x, y } = coordinates(map, data.x ?? actor.x, data.y ?? actor.y);
       requireGame(groundSpaceOpen(state, map, { x, y, size: nextSize }, actor.id), 'Choose open terrain for the entire creature.', 409);
       Object.assign(next, { x, y, mapId: map.id });
+    }
+    if (data.bodyMovable !== undefined) {
+      requireGame(typeof data.bodyMovable === 'boolean', 'Choose whether this body may be dragged.');
+      next.bodyMovable = data.bodyMovable || undefined;
+    }
+    if (data.bodyWeight !== undefined) {
+      requireGame(data.bodyWeight === null || validMoveWeight(data.bodyWeight), 'Use a body weight of 1–100,000 lb.');
+      next.bodyWeight = data.bodyWeight ?? undefined;
     }
     if (data.coverOverride !== undefined) {
       requireGame(data.coverOverride === 'auto' || COVER_LEVELS.includes(data.coverOverride), 'Choose a valid cover override.');

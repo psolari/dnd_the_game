@@ -1,4 +1,5 @@
-import { PROP_CATALOG, PROP_CATEGORIES, canDamageProp, canMoveProp, propSize, propTiles, propType } from './prop-catalog.mjs';
+import { OBJECT_DAMAGE_TYPES, objectDamageStage } from './object-interactions.mjs';
+import { PROP_CATALOG, PROP_CATEGORIES, canDamageProp, canMoveProp, propSize, propTiles, propType, propWeight } from './prop-catalog.mjs';
 import { propThumbnail } from './world-props.mjs';
 import { fuelTimeLabel, itemLight, lightItemForProp, remainingLightMs } from './light-sources.mjs';
 import { elevationAt } from './map-geometry.mjs';
@@ -45,7 +46,8 @@ export function objectUseLabel(object, actor) {
 
 function statusLabel(object) {
   if (object.destroyed) return 'Destroyed · no longer blocks';
-  if (object.damaged || object.durability?.hp < object.durability?.maxHp) return 'Damaged';
+  if (objectDamageStage(object) === 'badly-damaged') return 'Badly damaged';
+  if (objectDamageStage(object) === 'damaged') return 'Damaged';
   switch (propType(object.type)?.interaction) {
     case 'door': case 'loot': return object.locked ? 'Locked' : object.open ? 'Open' : 'Closed';
     case 'light': return object.lit ? (object.light?.hooded ?? object.hooded) ? 'Hood lowered' : 'Lit' : 'Unlit';
@@ -103,6 +105,9 @@ export function renderPropEditor(object, map, maps, items, ui) {
   const fixtures = (map.objects ?? []).filter(other => other.id !== object.id && ['door', 'light', 'trap'].includes(propType(other.type)?.interaction));
   const names = new Map(items.map(item => [item.id, item.name]));
   const [width, height] = propSize(object);
+  const durability = object.durability;
+  const durabilityControls = canDamageProp(object) || durability;
+  const movementControls = canMoveProp({ ...object, destroyed: false }) || object.movable;
   return `<div class="detail-content prop-inspector">
     <div class="prop-identity">
       ${picture(object.type)}
@@ -120,14 +125,27 @@ export function renderPropEditor(object, map, maps, items, ui) {
       ${type === 'read' ? field('Text players can read', `<textarea name="text" maxlength="1200">${escape(object.text)}</textarea>`) : ''}
       ${checkbox('hidden', 'Hidden from players', object.hidden)}
       ${checkbox('discoverable', 'Can be found by searching', object.discoverable)}
-      ${canDamageProp(object) || object.durability ? `<details${object.durability ? ' open' : ''}><summary>Destructible scenery</summary>
-        ${checkbox('destructible', 'Enable destructibility (DM resolves damage manually)', Boolean(object.durability))}
+      ${durabilityControls ? `<details${durability ? ' open' : ''}><summary>Destructibility</summary>
+        ${checkbox('destructible', 'Allow players to attack this object', Boolean(durability))}
         <div class="form-grid">
-          ${field('Maximum HP', `<input name="object-max-hp" type="number" min="1" max="1000" value="${object.durability?.maxHp ?? 10}">`)}
-          ${field('Current HP (0 destroys)', `<input name="object-hp" type="number" min="0" max="1000" value="${object.durability?.hp ?? 10}">`)}
-          ${field('Armor Class', `<input name="object-ac" type="number" min="1" max="40" value="${object.durability?.ac ?? 10}">`)}
-        </div><p class="empty">At 0 HP this object stops blocking movement and sight. Repair by increasing current HP; the destination must be clear. Model damage effects are pending.</p></details>` : ''}
-      ${canMoveProp(object) ? checkbox('movable', 'Players may shift this object (free roam)', object.movable === true) : ''}
+          ${field('Maximum HP', `<input name="object-max-hp" type="number" min="1" max="1000" value="${durability?.maxHp ?? 10}">`)}
+          ${field('Current HP (0 destroys)', `<input name="object-hp" type="number" min="0" max="1000" value="${durability?.hp ?? 10}">`)}
+          ${field('Armor Class', `<input name="object-ac" type="number" min="1" max="40" value="${durability?.ac ?? 10}">`)}
+          ${field('Strength check DC (optional)', `<input name="object-break-dc" type="number" min="1" max="40" value="${durability?.breakDc ?? ''}">`)}
+        </div>
+        <details><summary>Damage defenses</summary>
+          <div class="form-grid">${OBJECT_DAMAGE_TYPES.map(type => {
+            const value = ['immunities', 'resistances', 'vulnerabilities'].find(key => durability?.[key]?.includes(type)) ?? '';
+            return field(type[0].toUpperCase() + type.slice(1), `<select name="defense-${type}">
+              ${[['', 'Normal'], ['resistances', 'Resistant'], ['immunities', 'Immune'], ['vulnerabilities', 'Vulnerable']]
+                .map(([id, name]) => option(id, name, value)).join('')}</select>`);
+          }).join('')}</div></details>
+        <p class="empty">Repair by increasing HP. Clear the footprint first if the repaired object blocks movement.</p></details>` : ''}
+      ${movementControls ? `<details${object.movable ? ' open' : ''}><summary>Push and drag</summary>
+        ${checkbox('movable', 'Allow players to push and drag', object.movable)}
+        ${field('Object weight (lb)', `<input type="number" name="move-weight" min="1" max="100000" placeholder="${propWeight({ ...object, moveWeight: undefined })}" value="${object.moveWeight ?? ''}">`)}
+        <p class="empty">Contents and anything on top count toward the load.</p>
+      </details>` : ''}
       ${lockable ? `<div class="form-grid">${checkbox('open', 'Open', object.open)}${checkbox('locked', 'Locked', object.locked)}</div>` : ''}
       ${type === 'light' ? checkbox('lit', 'Lit', object.lit) : ''}
       ${type === 'trap' ? checkbox('armed', 'Armed', object.armed) : ''}
@@ -144,7 +162,7 @@ export function renderPropEditor(object, map, maps, items, ui) {
         ${action('Add to container', 'object-add-loot', { icon: 'plus' })}
       </div>` : ''}
       <p class="empty">Ordinary settings save automatically.</p>
-      ${canDamageProp(object) || object.durability ? '<button type="submit" class="button compact">Apply durability</button>' : ''}
+      ${durabilityControls || movementControls ? '<button type="submit" class="button compact">Save object rules</button>' : ''}
       ${feedback()}
     </form>
   </div>`;
@@ -152,7 +170,7 @@ export function renderPropEditor(object, map, maps, items, ui) {
 
 export function renderNearbyObjects(objects, actor, selected, ui, map) {
   const { action, escape, panelHeader } = ui;
-  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable || object.destroyed || object.damaged) && !object.hidden && propDistance(actor, object, map) <= 20)
+  const around = (objects ?? []).filter(object => (propType(object.type)?.interaction || object.canActivate || object.canPlace || object.movable || object.destroyed || object.attackable || object.durability) && !object.hidden && propDistance(actor, object, map) <= 20)
     .sort((a, b) => propDistance(actor, a, map) - propDistance(actor, b, map)).slice(0, 14);
   return `<div class="detail-content">
     ${panelHeader('Nearby objects', 'compass')}
@@ -163,7 +181,7 @@ export function renderNearbyObjects(objects, actor, selected, ui, map) {
   </div>`;
 }
 
-export function renderPropFocus(object, actor, ui, map) {
+export function renderPropFocus(object, actor, ui, map, combat) {
   const { escape, action, lookupName } = ui;
   const definition = propType(object.type);
   if (!definition) return '';
@@ -171,7 +189,11 @@ export function renderPropFocus(object, actor, ui, map) {
   const usable = !object.destroyed && distance <= 5 && actor.hp > 0;
   const [verb, command] = objectUseLabel(object, actor);
   const status = statusLabel(object);
-  const loot = definition.interaction === 'loot' && object.open && usable;
+  const loot = definition.interaction === 'loot' && (object.open || object.destroyed) && distance <= 5 && actor.hp > 0;
+  const available = !combat || combat.activeId === actor.id && !combat.reaction;
+  const canAct = available && (!combat || combat.action);
+  const attackable = !object.destroyed && (object.attackable || object.durability);
+  const moveable = usable && object.movable === true && !map.travel && !actor.seatedAt;
   const portable = itemLight(lightItemForProp(object.type));
   const hooded = object.light?.hooded ?? object.hooded;
   const fuel = object.light ? remainingLightMs(object.light) : object.lit ? portable?.durationMs ?? 0 : 0;
@@ -185,7 +207,11 @@ export function renderPropFocus(object, actor, ui, map) {
     ${usable && (object.canPlace||object.placementPuzzle&&!object.placementPuzzle.completed) ? `<label class="field"><span>Choose item to place</span><select id="puzzle-item">${[...new Set(actor.inventory??[])].map(id=>`<option value="${escape(id)}">${escape(lookupName('items',id))}</option>`).join('')}</select></label>${action('Place item','object-use',{value:'place-item'})}` : ''}
     ${usable && command==='combination' ? '<label class="field"><span>Combination</span><input id="lock-combination" type="password" maxlength="64" autocomplete="off"></label>' : ''}
     ${usable && verb ? action(verb, 'object-use', { value: command, variant: 'primary' }) : ''}
-    ${usable && object.movable === true && !map.travel ? ['north','east','south','west'].map(direction => action('Shift ' + direction, 'object-shift', { value: direction })).join('') : ''}
+    ${attackable ? action('Attack object', 'object-attack', { value: 'attack', icon: 'swords',
+      disabled: !available || Boolean(combat && !combat.action && !combat.attacksRemaining) }) : ''}
+    ${attackable && usable && (object.canBreak || object.durability?.breakDc != null)
+      ? action('Break with Strength', 'object-attack', { value: 'break', disabled: !canAct }) : ''}
+    ${moveable ? action('Push', 'object-shift', { value: 'push', icon: 'arrow', disabled: !canAct }) + action('Drag', 'object-shift', { value: 'drag', disabled: !canAct }) : ''}
     ${usable && object.locked && (object.lockMode||object.specialLock) && (object.canPickLock||object.specialLock?.pickAllowed) ? action('Try lock','object-use',{value:'unlock'}) : ''}
     ${usable && verb ? '<kbd>E</kbd>' : ''}
     ${usable && definition.sleepSurface && actor.seatedAt !== object.id ? action('Sit', 'object-use', { value: 'use' }) : ''}

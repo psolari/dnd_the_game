@@ -495,7 +495,9 @@ function creatureBounds(mesh, start, x, z, floor) {
 }
 
 export function actorMesh(mesh, actor, state, flags) {
-  const { moving, phase, gait, airborne, swimming, jumping = 0 } = state;
+  const { moving, phase, airborne, swimming, jumping = 0 } = state;
+  const downed = actor.hp === 0 && actor.bodyMovable;
+  const gait = downed ? 0 : state.gait;
   const climbing = state.climb && !flags.reducedMotion;
   const floorHeight = state.floor ?? 0;
   const { action, reaction, seat, emote, sleep, tavern, manoeuvre } = flags;
@@ -531,7 +533,7 @@ export function actorMesh(mesh, actor, state, flags) {
       mesh.box(x + radius, height, z, rim, .002, space - .062, edge);
     }
   }
-  if (!alive) {
+  if (!alive && !downed) {
     const fallenScale = sizeModelScale(actor.size);
     mesh.beam([x - .24 * fallenScale, floorHeight + .09 * fallenScale, z - .16 * fallenScale],
       [x + .22 * fallenScale, floorHeight + .09 * fallenScale, z + .16 * fallenScale], .105 * fallenScale, shade(accent, .64), 5);

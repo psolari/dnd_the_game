@@ -1,3 +1,4 @@
+import { bodyWeight, OBJECT_DAMAGE_TYPES, SCENERY_DIRECTIONS } from './object-interactions.mjs';
 import { swimmingAt } from './swimming.mjs';
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
 import { customReactionTriggers, customSpellFor, hasSelectedTargets, spellMaterialLabel } from './custom-spells.mjs';
@@ -21,11 +22,11 @@ import { createCoverPreview } from './cover-preview.mjs';
 import { COVER_LABELS, COVER_LEVELS } from './cover.mjs';
 import { catalogField, equipmentCategory } from './catalog-picker.mjs';
 import { cancelConfirmation, confirmAction } from './action-confirmation.mjs';
-import { SIZE_CATEGORIES, sizeLabel } from './creature-size.mjs';
+import { gridWidth, SIZE_CATEGORIES, sizeLabel, spaceGap } from './creature-size.mjs';
 import { requestCampaign, storedToken, storeToken } from './campaign-api.mjs';
 import { createSoundPanel } from './sound-panel.mjs';
 import { characterWorkbench } from './character-workbench.mjs';
-import { propType } from './prop-catalog.mjs';
+import { propSize, propType } from './prop-catalog.mjs';
 import { describeRooms, SCENE_LIGHTS } from './world-lighting.mjs';
 import { createPresetPanel } from './preset-panel.mjs';
 import { renderTravelPanel, travelWalkButton } from './travel-panel.mjs';
@@ -166,6 +167,9 @@ let buildingRotation = 0;
 let storeyTargetId = '';
 let sheetTab = 'sheet';
 let selectedId = null;
+let selectedBodyId;
+let sceneryMove;
+let sceneryBusy = false;
 let pilotId = null;
 let companionPilotId = null;
 let playerCamera = 'follow';
@@ -786,6 +790,13 @@ function renderActors() {
       </div>
       ${feedback()}
     </form>
+    <details${actor.bodyMovable ? ' open' : ''}><summary>Drag when downed</summary>
+      <form data-form="body-settings" data-actor-id="${escape(actor.id)}" class="form-stack">
+        <label class="field check-field"><input type="checkbox" name="body-movable"${actor.bodyMovable ? ' checked' : ''}> Allow players to drag this body at 0 HP</label>
+        ${field('Body weight (lb)', `<input type="number" name="body-weight" min="1" max="100000" placeholder="${bodyWeight(actor)}" value="${actor.bodyWeight ?? ''}">`)}
+        <button type="submit" class="button compact">Save body settings</button>${feedback()}
+      </form>
+    </details>
     <div class="button-row">
       ${action('Relocate', 'map-tool', { value: 'relocate', active: tool === 'relocate', icon: 'compass' })}
       ${actor.stealth ? action('End hiding', 'reveal-stealth', { value: actor.id, icon: 'eye' })
@@ -1114,7 +1125,7 @@ function renderDetail() {
         name: entry.name, value: entry.value, checked: entry.checked, type: entry.type,
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
-      if (entries.length && (formKey !== 'update-actor' || detail.dataset.actor === selectedId)
+      if (entries.length && (!['update-actor', 'body-settings'].includes(formKey) || detail.dataset.actor === selectedId)
         && (formKey !== 'object-settings' || detail.dataset.object === selectedObjectId)
         && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
@@ -1315,6 +1326,7 @@ function renderMapControls(combatAnimations = []) {
   const combat = viewedCombat();
   const active = actorBy(combat?.activeId);
   const ownTurn = Boolean(actor && combat?.activeId === actor.id && !combat.reaction);
+  const sceneryDestinations = renderSceneryControls(actor, map, combat);
   const preview = isVisionPreview();
   const travelling = Boolean(map?.travel?.startedAt);
   const canPing = Boolean(isDM() && map && !preview && !travelling && !inMapEditor());
@@ -1489,7 +1501,7 @@ function renderMapControls(combatAnimations = []) {
     controlledId: editing || tool === 'group-relocate' ? undefined : actor?.id,
     selectedId,
     mode: actor && !editing ? playerCamera : 'overhead',
-    combat, selectedObjectId, areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
+    combat, selectedObjectId, sceneryDestinations, sceneryTargeting: Boolean(sceneryMove), areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
     movementPreview: !jumpActorId && canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
       ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
@@ -1602,13 +1614,14 @@ function render(combatAnimations = []) {
 function renderObjectFocus(actor) {
   const element = $('#object-focus');
   const object = selectedObject();
-  element.hidden = !object || !actor || Boolean(isDM() && !pilotId) || tool !== 'select' || Boolean(preparedSpell);
+  element.hidden = !object || !actor || Boolean(isDM() && !pilotId) || tool !== 'select' || Boolean(preparedSpell || sceneryMove || selectedBodyId);
   if (element.hidden) return;
   const map = viewedMap();
-  const key = JSON.stringify([object, propDistance(actor, object, map), actor.hp, actor.seatedAt, actor.lyingDown, actor.light, actor.inventory?.includes('oil')]);
+  const combat = viewedCombat();
+  const key = JSON.stringify([object, combat?.activeId, combat?.action, combat?.attacksRemaining, combat?.reaction?.id, propDistance(actor, object, map), actor.hp, actor.seatedAt, actor.lyingDown, actor.light, actor.inventory?.includes('oil')]);
   if (objectSnapshot === key) return;
   objectSnapshot = key;
-  element.innerHTML = renderPropFocus(object, actor, objectUI, map);
+  element.innerHTML = renderPropFocus(object, actor, objectUI, map, combat);
 }
 
 let autosaveQueue = Promise.resolve();
@@ -1621,7 +1634,7 @@ function autosaveField(event) {
   const mapId=form.dataset.mapId||viewedMap()?.id, actorId=form.dataset.actorId||selectedId, objectId=selectedObjectId, sessionToken=token;
   const contextMatches=()=>token===sessionToken && isDM()&&!isVisionPreview()
     && (key==='campaign-name'||key==='party-roofs'||viewedMap()?.id===mapId)
-    && (!['update-actor','assign-companion'].includes(key)||selectedId===actorId)
+    && (!['update-actor','assign-companion','body-settings'].includes(key)||selectedId===actorId)
     && (key!=='object-settings'||selectedObjectId===objectId);
   let type, build;
   if(key==='campaign-name'&&name==='name'){type='setCampaignName';build=()=>({name:value});}
@@ -1636,7 +1649,7 @@ function autosaveField(event) {
     const condition=input.value;
     build=()=>({actorId,...(name==='conditions'?{conditions:[...new Set([...(actorBy(actorId)?.conditions??[]).filter(c=>c!==condition),...(value?[condition]:[])])]}:{[name]:value})});
   }
-  if(key==='object-settings'&&['name','text','dc','coins','linkId','targetMapId','travelScope','hidden','discoverable','open','locked','lit','armed','spent','movable'].includes(name)){
+  if(key==='object-settings'&&['name','text','dc','coins','linkId','targetMapId','travelScope','hidden','discoverable','open','locked','lit','armed','spent'].includes(name)){
     type='updateObject';build=()=>({mapId,objectId,[name]:value});
   }
   if(!type)return;
@@ -1963,6 +1976,8 @@ function selectObject(id) {
   const object = objectBy(id);
   if (!object || !visibleInRoom(object)) return;
   selectedObjectId = id;
+  selectedBodyId = undefined;
+  sceneryMove = undefined;
   selectedId = null;
   if (isDM()) {
     panel = inMapEditor() ? 'objects' : 'scene';
@@ -1981,6 +1996,75 @@ function chooseProp(type) {
   tool = 'prop';
   playerCamera = 'overhead';
   render();
+}
+
+function renderSceneryControls(actor, map, combat) {
+  const prompt = $('#scenery-targeting');
+  const bodyFocus = $('#body-focus');
+  const body = actorBy(selectedBodyId);
+  const ready = Boolean(actor?.hp > 0 && map && !map.travel && !inMapEditor() && !isVisionPreview() && !view.gamePaused);
+  const canAct = ready && (!combat || combat.activeId === actor.id && combat.action && !combat.reaction);
+  if (!ready || body?.hp !== 0 || !body?.bodyMovable || body.mapId !== map.id || actor.id === body.id) selectedBodyId = undefined;
+  const object = selectedObject();
+  const target = sceneryMove?.bodyId ? body : object;
+  if (sceneryMove && (!canAct || target?.id !== (sceneryMove.bodyId ?? sceneryMove.objectId)
+    || target?.x !== sceneryMove.x || target?.y !== sceneryMove.y || actor.id !== sceneryMove.actorId
+    || map.id !== sceneryMove.mapId || (sceneryMove.objectId && !object?.movable))) sceneryMove = undefined;
+  bodyFocus.hidden = !selectedBodyId || Boolean(sceneryMove);
+  if (!bodyFocus.hidden) {
+    const nearby = Math.max(...spaceGap(actor, body)) <= 1;
+    const key = JSON.stringify([body.id, body.name, nearby, canAct]);
+    if (bodyFocus.dataset.snapshot !== key) {
+      bodyFocus.dataset.snapshot = key;
+      bodyFocus.innerHTML = `<div class="area-target-heading"><strong>${escape(body.name)}</strong>${action('Close', 'close-body-focus')}</div>
+        ${action('Drag body', 'body-drag', { disabled: !nearby || !canAct })}${nearby ? '' : '<p class="empty">Move within 5 ft to drag the body.</p>'}`;
+    }
+  }
+  prompt.hidden = !sceneryMove;
+  if (!sceneryMove) return [];
+  const { mode } = sceneryMove;
+  const [width, height] = sceneryMove.bodyId ? [gridWidth(body), gridWidth(body)] : propSize(object);
+  const origin = gridWidth(actor) / 2;
+  const destinations = Object.entries(SCENERY_DIRECTIONS).flatMap(([direction, [dx, dy]]) => {
+    const x = target.x + dx;
+    const y = target.y + dy;
+    const dot = dx * (target.x + width / 2 - actor.x - origin) + dy * (target.y + height / 2 - actor.y - origin);
+    if ((mode === 'push' ? dot < 0 : dot >= 0) || x < 0 || y < 0 || x + width > map.width || y + height > map.height) return [];
+    return [{ x, y, direction }];
+  });
+  const key = JSON.stringify([mode, target.name, destinations, Boolean(combat)]);
+  if (prompt.dataset.snapshot !== key) {
+    prompt.dataset.snapshot = key;
+    prompt.innerHTML = `<div class="area-target-heading"><strong>${title(mode)} ${escape(target.name)}</strong>${action('Cancel', 'cancel-scenery-move')}</div>
+      <p class="empty">${mode === 'push' ? 'Move it away from you.' : 'Step back to pull it toward you.'}
+      Choose a highlighted tile or a direction. ${combat ? 'Costs an action and at least 5 ft of movement.' : ''}</p>
+      <div class="button-row">${destinations.map(tile => action(title(tile.direction), 'scenery-direction', { value: tile.direction })).join('')}</div>`;
+  }
+  return destinations;
+}
+
+function startSceneryMove(mode, objectId, bodyId) {
+  const actor = currentActor();
+  const map = viewedMap();
+  const target = bodyId ? actorBy(bodyId) : objectBy(objectId);
+  if (!actor || !target || !map) return;
+  sceneryMove = { mode, objectId, bodyId, actorId: actor.id, mapId: map.id, x: target.x, y: target.y };
+  renderMapControls();
+  renderObjectFocus(actor);
+  $('#scenery-targeting button')?.focus();
+}
+
+async function chooseSceneryDestination(destination) {
+  if (!sceneryMove || sceneryBusy) return;
+  const active = sceneryMove;
+  const payload = { actorId: active.actorId, objectId: active.objectId, bodyId: active.bodyId, mode: active.mode,
+    from: { x: active.x, y: active.y }, ...destination };
+  sceneryBusy = true;
+  try {
+    if (await run('shiftObject', payload) && sceneryMove === active) sceneryMove = undefined;
+    renderMapControls();
+    renderObjectFocus(currentActor());
+  } finally { sceneryBusy = false; }
 }
 
 async function propUse(command, itemId) {
@@ -2060,6 +2144,7 @@ async function jumpAt(x, y) {
 }
 
 async function clickTile(x, y) {
+  if (sceneryMove) return chooseSceneryDestination({ x, y });
   if (triggerEditor.picking) return notice('Click an eligible target on the board.', true);
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
   if (jumpActorId) return jumpAt(x, y);
@@ -2178,6 +2263,20 @@ async function clickActor(id) {
     return;
   }
   const combat = viewedCombat();
+  if (!inMapEditor() && actor && target.hp === 0) {
+    if (target.bodyMovable) {
+      selectedBodyId = id;
+      selectedObjectId = null;
+      sceneryMove = undefined;
+      renderMapControls();
+      renderObjectFocus(actor);
+      return;
+    }
+    if (target.kind !== 'player') {
+      if (isDM()) chooseActor(id);
+      return;
+    }
+  }
   if (!inMapEditor() && !combat?.reaction && actor && actor.id !== id) {
     const confirmNonHostile = !isDM() && needsAttackConfirmation(actor, target);
     if (confirmNonHostile && !await confirmAction(`Attack ${target.name}?`, 'Attack', 'This target is friendly or neutral.')) return;
@@ -2193,7 +2292,7 @@ async function clickActor(id) {
 async function step(dx, dy) {
   const actor = currentActor();
   const combat = viewedCombat();
-  if (!actor || moving || jumpActorId || combatMovement.active || readySpellTargets || hasSelectedTargets(targetingSpell()) || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
+  if (!actor || moving || sceneryMove || jumpActorId || combatMovement.active || readySpellTargets || hasSelectedTargets(targetingSpell()) || isAreaSpell(targetingSpell()) || isVisionPreview() || inMapEditor() || viewedMap()?.travel?.startedAt || isDM() && tool !== 'select'
     || combat && (combat.reaction || combat.activeId !== actor.id)) return;
   moving = true;
   try { await run('step', { actorId: actor.id, dx, dy }); }
@@ -2271,6 +2370,7 @@ $('#chat-form').addEventListener('submit', async (event) => {
 });
 document.addEventListener('keydown', (event) => {
   if (document.querySelector('dialog[open]') || event.altKey) return;
+  if (event.key === 'Escape' && sceneryMove) { event.preventDefault(); sceneryMove = undefined; renderMapControls(); renderObjectFocus(currentActor()); return; }
   if (event.key === 'Escape' && triggerEditor.picking) { event.preventDefault(); triggerEditor.endPick(); return; }
   if (event.key === 'Escape' && jumpActorId) { jumpActorId = undefined; render(); return; }
   if (event.key === 'Escape' && combatMovement.active) {
@@ -2543,9 +2643,20 @@ document.addEventListener('click', async (event) => {
     }
     await run('updateObject', { mapId: viewedMap()?.id, objectId: object.id, items });
   }
-  if (command === 'object-shift') {
-    const actor = currentActor(), object = selectedObject();
-    if (actor && object) await run('shiftObject', { actorId: actor.id, objectId: object.id, direction: value });
+  if (command === 'object-shift') startSceneryMove(value, selectedObjectId);
+  if (command === 'body-drag') startSceneryMove('drag', undefined, selectedBodyId);
+  if (command === 'scenery-direction') return chooseSceneryDestination({ direction: value });
+  if (command === 'cancel-scenery-move' || command === 'close-body-focus') {
+    if (command === 'close-body-focus') selectedBodyId = undefined;
+    sceneryMove = undefined;
+    renderMapControls();
+    renderObjectFocus(currentActor());
+  }
+  if (command === 'object-attack') {
+    const actor = currentActor();
+    const object = selectedObject();
+    if (actor && object) await run('attackObject', { actorId: actor.id, objectId: object.id, method: value,
+      attackId: selectedAttack || undefined, advantage: quickRollMode() });
   }
   if (command === 'object-use') propUse(value);
   if (command === 'object-trigger-edit' && isDM() && !isVisionPreview() && inMapEditor() && selectedObject()) triggerEditor.open(viewedMap(), selectedObject());
@@ -2801,13 +2912,24 @@ document.addEventListener('submit', async (event) => {
     if (selectedActor()?.kind !== 'player') payload.hidden = fields.has('hidden');
     if (await run('updateActor', payload, form)) clearDraft(formName);
   }
-  if (formName === 'object-settings' && selectedObject() && form.elements.namedItem('destructible')) {
-    const durability = fields.has('destructible')
-      ? { maxHp: number('object-max-hp'), hp: number('object-hp'), ac: number('object-ac') } : null;
-    const mapId = viewedMap()?.id;
-    const objectId = selectedObjectId;
+  if (formName === 'body-settings' && isDM()) {
+    if (await run('updateActor', { actorId: form.dataset.actorId, bodyMovable: fields.has('body-movable'),
+      bodyWeight: number('body-weight') ?? null }, form)) clearDraft(formName);
+  }
+  if (formName === 'object-settings' && selectedObject()) {
+    const payload = { mapId: viewedMap()?.id, objectId: selectedObjectId };
+    if (form.elements.namedItem('destructible')) {
+      payload.durability = fields.has('destructible')
+        ? { maxHp: number('object-max-hp'), hp: number('object-hp'), ac: number('object-ac'), breakDc: number('object-break-dc'),
+          ...Object.fromEntries(['immunities', 'resistances', 'vulnerabilities'].map(key =>
+            [key, OBJECT_DAMAGE_TYPES.filter(type => get('defense-' + type) === key)])) } : null;
+    }
+    if (form.elements.namedItem('movable')) {
+      payload.movable = fields.has('movable');
+      payload.moveWeight = number('move-weight') ?? null;
+    }
     await autosaveQueue.catch(() => {});
-    if (await run('updateObject', { mapId, objectId, durability }, form)) clearDraft(formName);
+    if (await run('updateObject', payload, form)) clearDraft(formName);
   }
   if (formName === 'award-xp') run('awardXp', { actorId: selectedId, amount: number('amount') }, form);
   if (formName === 'give-item') run('giveItem', { actorId: selectedId, itemId: get('itemId') }, form);

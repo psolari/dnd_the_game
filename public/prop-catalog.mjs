@@ -107,15 +107,24 @@ export const PROP_CATALOG = definitions.map(([id, name, category, color, options
 const byId = new Map(PROP_CATALOG.map(definition => [definition.id, definition]));
 export const propType = id => byId.get(id);
 
-// Fixed doors, stairs, bridges, hazards and magical props are deliberately excluded.
-// Deliberately limited to ordinary solid scenery, never bridges, doors, loot or puzzle devices.
 export const canDamageProp = object => {
   const def = propType(object.type);
-  return Boolean(def?.blocks && !def.bridge && (!def.interaction || ['read', 'seat'].includes(def.interaction))
-    && !object.illusion && !object.mimic && !object.trigger && !object.placementPuzzle && !object.switchPuzzle);
+  return Boolean(def?.blocks && !def.bridge && (!def.interaction || ['read', 'seat', 'door', 'loot'].includes(def.interaction))
+    && !object.illusion && !object.mimic && !object.placementPuzzle && !object.switchPuzzle);
 };
+
 export const canMoveProp = object => ['Furniture', 'Loot & storage'].includes(propType(object.type)?.category)
-  && !object.illusion && !object.mimic && !object.destroyed;
+  && !object.illusion && !object.mimic && !object.destroyed && !object.targetMapId;
+
+export function propSupport(object, objects) {
+  if (propType(object.type)?.layer !== 'detail') return undefined;
+  return objects.find(other => !other.destroyed && propType(other.type)?.surface && propCovers(other, object.x, object.y));
+}
+
+export function propWeight(object) {
+  return object.moveWeight ?? ({ chair: 15, stool: 10, barrel: 45, crate: 30, chest: 45, cart: 150,
+    bookshelf: 100, wardrobe: 120, bed: 85, 'bar-counter': 140 })[object.type] ?? 30 * propTiles(object).length;
+}
 
 export function propSize(object) {
   const [width, height] = propType(object.type)?.size ?? [1, 1];

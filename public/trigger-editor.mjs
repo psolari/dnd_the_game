@@ -3,12 +3,13 @@ import { configureTrigger, TRIGGER_CONDITION_FIELDS, triggerActionsFor } from '.
 
 const events = [
   ['', 'Off'], ['use', 'When used'], ['enter', 'When a creature enters'], ['leave', 'When a creature leaves'],
-  ['place', 'When the correct item is placed'], ['sequence', 'When a switch sequence is solved'],
+  ['place', 'When the correct item is placed'], ['sequence', 'When a switch sequence is solved'], ['destroy', 'When the object is destroyed'],
 ];
 const resets = [['auto', 'Repeat automatically'], ['manual', 'DM resets after firing'], ['once', 'Fire once']];
 const statuses = {
   disabled: 'This trigger is off.',
   fired: 'This trigger has already fired.',
+  destroyed: 'The source is destroyed.',
   disarmed: 'The source trap is disarmed.',
   pending: 'This trigger has delayed effects waiting on the live scene.',
   'condition-failed': 'The condition does not pass.',
@@ -133,6 +134,7 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
         <section class="trigger-flow-section">
           <h3>Event</h3>
           ${field('When it fires', `<select data-trigger-field="event">${options(events, edit.event)}</select>`)}
+          ${edit.event === 'destroy' ? '<p class="empty">Enable durability on the source to let it fire when reduced to 0 HP.</p>' : ''}
           ${edit.event === 'place' ? '<p class="empty">Set the required item in the object’s Puzzle logic. The test assumes the correct item was placed.</p>' : ''}
         </section>
         ${sequence ? `<section class="trigger-flow-section">
