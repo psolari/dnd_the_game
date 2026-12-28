@@ -158,7 +158,7 @@ The feature implementation queue above is complete. The follow-up queue below go
 
 Use this queue for the annotated Phase 1 playtest. General notes come first, followed by the playtest case order. A suffix splits separate changes under the same case. **Implement the next task** selects the first unchecked entry. **Implement task 22.03** selects the exact ID, or the first unchecked subtask under that case when it is split. Respect dependencies and report a blocker before moving past it. Keep the previous A–J and UAT ticket IDs for reference. Phase 2 stays locked until Paolo signs off after Phase 1 retesting and fine-tuning.
 
-**Change** entries get a feature branch from current remote main and a PR to main. Put the task ID, scope, exact checkout and start instructions, disposable campaign setup, DM/player roles, reproduction steps, expected results and automated/manual test results in the PR. Include any prior behaviour to retest and any limitations or checks still pending. Update the same PR on feedback. Paolo tests before merging.
+**Change** entries get a feature branch from current remote main and a PR to main. Put the task ID, scope, exact checkout and start instructions, campaign setup, DM/player roles, reproduction steps, expected results and automated/manual test results in the PR. Include any prior behaviour to retest and any limitations or checks still pending. Use the default port and the owner’s existing save for manual acceptance unless the ticket needs isolated data or a separate server. Update the same PR on feedback. Paolo tests before merging.
 
 **Audit** entries have independent scope and report the cases reviewed, results and focused corrective tickets. Give any added verification or documentation its own branch and PR.
 
@@ -169,7 +169,7 @@ A recorded pass with an empty Notes field counts as tested. Recheck it in the re
 #### General notes
 
 - [x] **00.01 — Change · Contextual help tooltips.** Move explanatory copy across player and DM screens into nearby information icons. Hover or focus shows the help. Activating the icon pins it until dismissal by clicking away or pressing Escape. Check keyboard and touch access. Keep validation, actual status, permission warnings and required confirmations visible.
-- [ ] **00.02 — Change · Remove autosave filler.** Remove the repeated “changes save automatically” wording throughout the app. Verify auto-save, pending state and error feedback still work.
+- [x] **00.02 — Change · Remove autosave filler.** Remove the repeated “changes save automatically” wording throughout the app. Verify auto-save, pending state and error feedback still work.
 - [ ] **00.03 — Change · Show character-creation errors at the field.** On invalid final submission, navigate to the affected stage, highlight and focus the exact input and display the error beside it. Test fixes and resubmission on an invalid early and late stage.
 - [ ] **00.04 — Change · Delete a player-owned character.** Let players remove characters they created from their own roster with confirmation. Cover inactive and active characters, access checks, cancellation and safe cleanup of board/encounter references.
 - [ ] **00.05 — Change · Bring rest controls together.** Place Short Rest and Long Rest side by side under Adjust HP and Customise Miniatures on the main sheet. Make the Short Rest entry as simple as Long Rest, with required Hit Die selection and review in context. Check both kinds of rest from their new entry points.
