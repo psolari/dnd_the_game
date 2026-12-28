@@ -948,6 +948,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     </div>`);
   }
 
+  const panels = { origins, appearance, abilities: scores, training, features, equipment, magic, record, review };
+
   function render(restoreFocus = false) {
     // Don't carry a new fighting style selection into an ineligible class.
     // Preserve previously saved house-rule styles when editing an unchanged class.
@@ -962,7 +964,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     steps.hidden = levelUpMode;
     steps.innerHTML = stages.map(([id, label], i) =>
       `<button type="button" data-wb="step" data-id="${id}" ${i === index ? 'aria-current="step"' : ''}>${label}</button>`).join('');
-    const panels = { origins, appearance, abilities: scores, training, features, equipment, magic, record, review };
     content.innerHTML = levelUpMode ? levelUpPage() : panels[step]();
     if (step === 'appearance') refreshMiniature();
     if (!restoreFocus) content.scrollTop = 0;
@@ -1397,38 +1398,104 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }));
   }
 
+  const binding = key => `[data-bind="${key}"]`;
+
   function validate() {
-    if (customSpellDraft) return ['magic', 'Apply or cancel the open spell edit before saving the character.'];
-    if(levelUpMode&&!levelGain(original,draft.classLevels))return ['origins','Add exactly one level; do not remove or replace existing classes or subclasses.'];
-    if (!draft.name.trim()) return ['origins', 'Enter your character’s name.'];
-    if (!draft.classLevels.every(entry => Number.isInteger(entry.level) && entry.level >= 1) || level() > 20) {
-      return ['origins', 'Choose class levels totaling 1 to 20.'];
+    if (levelUpMode && !levelGain(original, draft.classLevels)) {
+      return ['origins', binding('classLevels.0.level'), 'Add exactly one level and keep existing classes and subclasses.'];
     }
-    if (rolledScoresActive() && !completeAbilityAssignment(abilityRolls,rollAssignments)) return ['abilities', 'Roll six scores and assign each result to exactly one ability.'];
-    const range = isEdit() ? [1, 30] : [3, 18];
-    if (abilityKeys.some(id => !Number.isInteger(draft.abilities[id]) || draft.abilities[id] < range[0] || draft.abilities[id] > range[1])) {
-      return ['abilities', `Enter six whole-number ability scores from ${range[0]} to ${range[1]}.`];
+    if (!draft.name.trim()) return ['origins', '#wb-name', 'Enter your character’s name.'];
+    const invalidClass = draft.classLevels.findIndex(entry => !Number.isInteger(entry.level) || entry.level < 1 || entry.level > 20);
+    if (invalidClass !== -1 || level() > 20) {
+      return ['origins', binding(`classLevels.${invalidClass === -1 ? draft.classLevels.length - 1 : invalidClass}.level`),
+        'Choose class levels totaling 1 to 20.'];
     }
+    if (!Number.isInteger(draft.xp) || draft.xp < 0 || draft.xp > 1000000000) {
+      return ['origins', binding('xp'), 'Enter a whole number from 0 to 1,000,000,000.'];
+    }
+    if (rolledScoresActive() && !completeAbilityAssignment(abilityRolls, rollAssignments)) {
+      const id = abilityKeys.find(id => rollAssignments[id] == null) ?? abilityKeys[0];
+      return ['abilities', abilityRolls.length ? `[data-roll-ability="${id}"]` : '[data-wb="ability-default"]',
+        'Roll six scores and assign each result to exactly one ability.'];
+    }
+    const [min, max] = !isEdit() && draft.abilityMethod === 'point-buy' ? [8, 15] : isEdit() ? [1, 30] : [3, 18];
+    const invalidScore = abilityKeys.find(id => !Number.isInteger(draft.abilities[id]) || draft.abilities[id] < min || draft.abilities[id] > max);
+    if (invalidScore) return ['abilities', binding(`abilities.${invalidScore}`), `Enter a whole-number score from ${min} to ${max}.`];
     if (!isEdit()) {
       const used = abilityKeys.map(id => draft.abilities[id]);
-      if (draft.abilityMethod === 'standard' && (!used.every(value => standard.includes(value)) || new Set(used).size !== 6)) {
-        return ['abilities', 'Use each standard array score once, or choose a different score method.'];
+      const invalidArrayScore = used.findIndex((value, index) => !standard.includes(value) || used.indexOf(value) !== index);
+      if (draft.abilityMethod === 'standard' && invalidArrayScore !== -1) {
+        return ['abilities', binding(`abilities.${abilityKeys[invalidArrayScore]}`), 'Use each standard array score once.'];
       }
-      if (draft.abilityMethod === 'point-buy' && (used.some(value => value < 8 || value > 15) || used.reduce((sum, value) => sum + pointCosts[value - 8], 0) > 27)) {
-        return ['abilities', 'Point buy uses at most 27 points and base scores from 8 to 15.'];
+      if (draft.abilityMethod === 'point-buy') {
+        let points = 0;
+        const overBudget = abilityKeys.find(id => (points += pointCosts[draft.abilities[id] - 8]) > 27);
+        if (overBudget) return ['abilities', binding(`abilities.${overBudget}`), 'Reduce one or more scores to spend at most 27 points.'];
       }
       const bonuses = Object.values(draft.abilityBonuses).filter(Boolean).sort().join(',');
-      if (bonuses !== '1,2' && bonuses !== '1,1,1') return ['abilities', 'Choose +2 and +1, or three +1 bonuses.'];
+      if (bonuses !== '1,2' && bonuses !== '1,1,1') {
+        const choices = background()?.abilityOptions ?? [];
+        const id = choices.find(id => !draft.abilityBonuses[id]) ?? choices[0];
+        return ['abilities', binding(`abilityBonuses.${id}`), 'Choose +2 and +1, or three +1 bonuses.'];
+      }
     }
     if (draft.hp !== null && draft.maxHp !== null && draft.hp > draft.maxHp && (!initial || initial.hp !== draft.hp)) {
-      return ['abilities', 'Current hit points exceed maximum hit points.'];
+      return ['abilities', binding('hp'), 'Current hit points exceed maximum hit points.'];
     }
-    if ([...Object.values(draft.itemWeightOverrides ?? {}), ...Object.values(draft.customItemWeights ?? {})].some(weight => !validItemWeight(weight))) return ['equipment', 'Enter valid per-item weights between 0 and 100000 lb.'];
-    if (draft.resources.some(resource => !resource.name.trim() || !Number.isInteger(resource.current) || !Number.isInteger(resource.max)
-      || resource.current < 0 || resource.max > 1000 || resource.current > resource.max)) {
-      return ['features', 'Give each resource a name and enter remaining uses from zero to its maximum.'];
+    for (const [index, resource] of draft.resources.entries()) {
+      if (!resource.name.trim()) return ['features', binding(`resources.${index}.name`), 'Enter a name for this resource.'];
+      if (!Number.isInteger(resource.max) || resource.max < 0 || resource.max > 1000) {
+        return ['features', binding(`resources.${index}.max`), 'Enter a whole-number maximum from 0 to 1000.'];
+      }
+      if (!Number.isInteger(resource.current) || resource.current < 0 || resource.current > resource.max) {
+        return ['features', binding(`resources.${index}.current`), 'Enter remaining uses from zero to the maximum.'];
+      }
+    }
+    for (const [kind, weights] of [['catalog', draft.itemWeightOverrides], ['custom', draft.customItemWeights]]) {
+      const invalid = Object.entries(weights ?? {}).find(([, weight]) => !validItemWeight(weight));
+      if (invalid) return ['equipment', `[data-weight-kind="${kind}"][data-weight-key="${CSS.escape(invalid[0])}"]`,
+        'Enter a weight from 0 to 100000 lb.'];
+    }
+    if (customSpellDraft) {
+      return ['magic', '[data-custom-spell="name"]', 'Apply or cancel the open spell edit before saving the character.'];
+    }
+    // The wizard mounts only one stage at a time. Reuse its input bounds
+    // for off-screen stages before submitting a newly built sheet.
+    if (!isEdit()) {
+      const template = document.createElement('template');
+      for (const stage of ['origins', 'abilities', 'training', 'features', 'equipment', 'magic', 'record']) {
+        template.innerHTML = panels[stage]();
+        const invalid = [...template.content.querySelectorAll('input[type="number"][data-bind]')]
+          .find(input => !input.validity.valid);
+        if (invalid) return [stage, binding(invalid.dataset.bind), invalid.validationMessage];
+      }
     }
     return null;
+  }
+
+  function showFieldError([stage, selector, message]) {
+    navigate(levelUpMode ? 'review' : stage);
+    const control = content.querySelector(selector);
+    if (!control) {
+      warning.textContent = message;
+      return;
+    }
+    const error = document.createElement('p');
+    error.id = 'wb-field-error';
+    error.className = 'wb-field-error';
+    error.textContent = message;
+    (control.closest('label') ?? control).after(error);
+    const descriptions = control.getAttribute('aria-describedby')?.split(/\s+/) ?? [];
+    control.setAttribute('aria-describedby', [...descriptions, error.id].join(' '));
+    control.setAttribute('aria-invalid', 'true');
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: 'center', inline: 'nearest' });
+    control.addEventListener('input', () => {
+      control.removeAttribute('aria-invalid');
+      if (descriptions.length) control.setAttribute('aria-describedby', descriptions.join(' '));
+      else control.removeAttribute('aria-describedby');
+      error.remove();
+    }, { once: true });
   }
 
   form.addEventListener('submit', async event => {
@@ -1437,8 +1504,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!isEdit() && step !== 'review') return;
     const error = validate();
     if (error) {
-      navigate(levelUpMode ? 'review' : error[0]);
-      warning.textContent = error[1];
+      showFieldError(error);
       return;
     }
     busy = true;

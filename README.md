@@ -76,6 +76,8 @@ Enter your **Player name** and the shared **Player invite code**. A new player n
 
 Click your player name in the header to open **Your characters**. Use **Create character** to add another character, then choose **Play** beside the character you want on the map. Your account plays one character at a time. Finish the encounter and pause travel before switching active characters.
 
+If character creation finds an invalid field at final submission, the wizard returns you to that stage and focuses the field with an inline message. Correct it, then return to **Review** to submit again.
+
 Existing player seats keep their characters and journal entries. If older seats used the same player name, the extra accounts get numbered names such as `Rowan (2)`. The DM can see each character’s player name in **Characters & Creatures**. Players signed in on their original browser can see the name in their account menu.
 
 ### Manage player accounts
