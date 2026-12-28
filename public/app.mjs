@@ -177,6 +177,8 @@ let sceneryMove;
 let environmentPreview;
 let sceneryBusy = false;
 let pilotId = null;
+let automaticPilot = false;
+let lastPilotTurn;
 let companionPilotId = null;
 let playerCamera = 'follow';
 let showMovementPreview = movementPreviewEnabled();
@@ -1575,7 +1577,39 @@ function renderMapControls(combatAnimations = []) {
 }
 
 
+function setCreatureControl(id, automatic = false) {
+  pilotId = id;
+  automaticPilot = automatic;
+  if (id) selectedId = id;
+  playerCamera = id ? 'follow' : 'overhead';
+  selectedAttack = '';
+  tool = 'select';
+  jumpActorId = undefined;
+  preparedSpell = null;
+  preparedRitualId = undefined;
+  readySpellTargets = undefined;
+  areaCasterId = null;
+  selectedSpellSlot = '';
+}
+
+function followEncounterTurn() {
+  if (!isDM() || inMapEditor() || isVisionPreview() || view.gamePaused) return;
+  const map = viewedMap();
+  const combat = viewedCombat();
+  const turn = combat && JSON.stringify([map?.id, combat.turnId ?? combat.round, combat.activeId]);
+  if (turn === lastPilotTurn) return;
+  lastPilotTurn = turn;
+  const active = actorBy(combat?.activeId);
+  if (active?.hp > 0 && active.mapId === map?.id && active.kind !== 'player' && !active.companionOwnerId) {
+    if (pilotId !== active.id) setCreatureControl(active.id, true);
+  } else if (automaticPilot) {
+    if (pilotId) setCreatureControl(null);
+    else automaticPilot = false;
+  }
+}
+
 function render(combatAnimations = []) {
+  followEncounterTurn();
   overworldPanel.update(view);
   if (preparedRitualId && (!preparedSpell || (actorBy(areaCasterId) ?? currentActor())?.spellRitual?.id !== preparedRitualId)) {
     preparedRitualId = undefined;
@@ -1824,6 +1858,8 @@ function leave() {
   lastRevision = -1;
   selectedId = null;
   pilotId = null;
+  automaticPilot = false;
+  lastPilotTurn = undefined;
   roleChoice = 'player';
   panel = 'scene';
   mapEditing = false;
@@ -2846,18 +2882,8 @@ document.addEventListener('click', async (event) => {
   if (command === 'actor-list-back' && isDM()) { selectedId = null; tool = 'select'; render(); return; }
   if (command === 'dm-tab') { if (value === 'actors' && panel !== 'actors') selectedId = null; changePanel(value); }
   if (command === 'sheet-tab') { sheetTab = value; renderDetail(); }
-  if (command === 'pilot-actor') {
-    if (pilotId === value) {
-      pilotId = null;
-      playerCamera = 'overhead';
-    } else {
-      pilotId = value;
-      selectedId = value;
-      playerCamera = 'follow';
-    }
-    selectedAttack = '';
-    tool = 'select';
-    preparedSpell = null;
+  if (command === 'pilot-actor' && isDM()) {
+    setCreatureControl(pilotId === value ? null : value);
     render();
   }
   if (command === 'delete-actor' && await confirmAction(`Remove ${actorBy(value)?.name || 'this actor'} from the campaign?`, 'Remove creature')) {

@@ -105,6 +105,8 @@ When they return, open the scene you want them in. Under **Characters & Creature
 
 ### Create NPCs and enemies
 
+During encounters, the DM automatically controls each eligible NPC or enemy when its turn starts on the viewed map. A manual change lasts for that turn. Automatic control is released on a player or player-assigned companion turn, or when the encounter ends.
+
 Open **Characters & Creatures → Create creature**. Start from a bestiary creature or a blank stat block, then set the creature's role, type, size, ability scores, defenses, movement, traits, and attacks. An attack can have its own reach or range, attack animation, hit bonus, and multiple damage types. Add traits as text for the DM to adjudicate. Select **Choose map tile** and click a tile. When piloting, pick an attack from the action bar and click its target. Use **Place again** to reuse the prepared creature. The bestiary chooses a model, scale, and palette by default. The creature editor’s **Appearance** controls let you choose a different base model and adjust its colors, size, and details in a rotatable preview. To update a creature already on the map, select it in **Characters & Creatures** and choose **Edit creature sheet** to save its appearance, stats, abilities, and attacks.
 
 Hover over or select a creature category in **Starting stat block**, or search across the whole bestiary. The same pickers are available for enemy groups, model selection, equipment, and linked trigger targets. Find the editable Tablebound **Beholder** under **Aberrations**. It has a flying many-eyed model and three automated ray attacks.
