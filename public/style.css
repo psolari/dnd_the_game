@@ -827,3 +827,17 @@ fieldset.preset-member .button-row > button { flex: 0 1 auto; }
 @media (pointer: coarse) {
   .context-help { width: 2rem; height: 2rem; }
 }
+
+[data-sheet-actions] > .panel-section {
+  min-width: 0;
+  padding: 0;
+}
+[data-sheet-actions] > .panel-section + .panel-section { border-top: 0; }
+[data-sheet-actions] > .panel-section > details > summary {
+  font-size: 11px;
+  padding: 7px;
+}
+[data-sheet-actions] > .panel-section > details > .class-feature-list {
+  min-width: 0;
+  padding: 0 7px 7px;
+}
