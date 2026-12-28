@@ -1,3 +1,4 @@
+import { helpControl } from './context-help.mjs';
 import { estimateEncounter, enemySnapshot } from './encounter-calculator.mjs';
 import { challengeLabel } from './creature-stat-block.mjs';
 
@@ -78,9 +79,9 @@ export function createEncounterCalculator(root, { catalog }) {
     estimate.append(budgets);
     estimate.append(el('p', 'Enemy XP: ' + fmt(result.rawXP) + ' · Adjusted: ' + fmt(result.adjustedXP), 'encounter-total'));
     if (result.remaining != null) estimate.append(el('p', fmt(Math.abs(result.remaining)) + ' XP ' + (result.remaining < 0 ? 'over' : 'remaining in') + ' target budget.', 'empty'));
-    estimate.append(el('p', 'Budget bands: up to Low, up to Moderate, up to High, or above High. Mixed levels use the sum of each character’s budget. No 2014 monster-count multiplier.', 'empty'));
+    estimate.append(helpControl('difficulty budgets', 'Mixed levels use the sum of each character’s budget. Bands are Low, Moderate, High and above High. The calculation uses the 2024 rules.'));
     for (const warning of result.warnings) estimate.append(el('p', warning, 'encounter-warning'));
-    estimate.append(el('p', 'Actual difficulty depends on resources, tactics, terrain and creature abilities. DM judgment takes priority.', 'empty'));
+    estimate.append(helpControl('reading the estimate', 'Actual difficulty depends on resources, tactics, terrain and creature abilities. DM judgment takes priority.'));
   }
   function field(parent, title, value, type, onChange, min, max) {
     const label = el('label', null, 'field');

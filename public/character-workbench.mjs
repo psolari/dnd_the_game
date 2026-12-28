@@ -1,3 +1,4 @@
+import { helpIcon } from './context-help.mjs';
 import { customReactionTriggers } from './custom-spells.mjs';
 import { featureResources } from './class-features.mjs';
 import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
@@ -165,7 +166,7 @@ const choice = (key, data, value, blank) => `<select data-bind="${key}">${select
 const button = (label, command, value = '', extra = '') => `<button type="button" class="button ghost compact ${extra}" data-wb="${command}" data-id="${escape(value)}">${escape(label)}</button>`;
 const toggle = (key, value, label) => `<label class="wb-toggle"><input type="checkbox" data-bind="${key}" ${value ? 'checked' : ''}><span>${escape(label)}</span></label>`;
 const pill = (key, id, label, values) => `<label class="wb-pill"><input type="checkbox" data-list="${key}" value="${escape(id)}"${values?.includes(id) ? ' checked' : ''}><span>${escape(label)}</span></label>`;
-const group = (heading, contents, description = '') => `<section class="wb-group"><h3>${escape(heading)}</h3>${description ? `<p>${escape(description)}</p>` : ''}${contents}</section>`;
+const group = (heading, contents, description = '') => `<section class="wb-group"><h3>${escape(heading)} ${description ? helpIcon(heading, description) : ''}</h3>${contents}</section>`;
 const grid = html => `<div class="wb-grid">${html}</div>`;
 
 export function characterWorkbench(dialog, { catalog, onSave }) {
@@ -358,7 +359,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Age', text('age', draft.age, 60)),
         field('Size', !isEdit() && sizes.length > 1 ? choice('size', sizes.map(size => ({ id: size, name: size })), selectedSize)
           : `<output>${escape(isEdit() ? draft.size ?? selectedSize : selectedSize)}</output>`),
-      ].join('')) + `<p class="wb-note">${escape(backgroundsText[draft.backgroundId] || '')} ${escape(species()?.traits?.join(' · ') ?? '')}</p>`),
+      ].join('')), [backgroundsText[draft.backgroundId], ...(species()?.traits ?? [])].filter(Boolean).join(' · ')),
       group('Class and progression', `${levelUpMode?'<p class="wb-note">Choose exactly one additional level, either in an existing class or a new multiclass entry. Keep existing subclasses; choose a new subclass when eligible. Ask your DM about prerequisites and milestone approval.</p>':''}${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
         'Class features and spell slots follow your level choices. Choose a subclass or enter a custom one.'),
       group('Custom names', grid(
@@ -496,7 +497,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function rollPool() {
     const assigned = Object.values(rollAssignments).length;
-    if (!abilityRolls.length) return '<p class="wb-note">Roll six sets of four six-sided dice. The lowest die in each set is discarded. Then assign each result once.</p>';
+    if (!abilityRolls.length) return helpIcon('rolling ability scores', 'Roll six sets of four six-sided dice. The lowest die in each set is discarded. Assign each result once.');
     return '<div class="wb-roll-pool">'+abilityRolls.map((roll,index)=>{
       const ability = abilityKeys.find(id=>rollAssignments[id]===index);
       return '<div class="wb-roll-card"><div class="wb-roll-heading"><span>Roll '+(index+1)+'</span><strong>'+roll.total+'</strong></div><div class="wb-roll-dice">'+roll.dice.map((die,i)=>'<span class="wb-roll-die'+(i===roll.dropped?' dropped':'')+'" aria-label="'+die+(i===roll.dropped?' discarded':' kept')+'">'+die+'</span>').join('')+'</div><small>'+(ability?escape(nameOf('abilities',ability)):'Unassigned')+'</small></div>';
@@ -620,7 +621,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const equipment = deck('items').map(item => ({ ...item, note: item.cost ? `${item.cost.quantity} ${item.cost.unit}` : item.rarity }));
     return group('Equipment and inventory',
       `<div class="wb-tools">${button('Load class kit', 'kit')}${button('Clear inventory', 'kit-clear')}</div>`
-      + `<p class="wb-note">Edit the weight per item in pounds for house rules. Clear a weight to restore its default (custom items default to 0 lb).</p><div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
+      + `${helpIcon('item weight', 'Edit the weight per item in pounds. Clear a weight to restore its default. Custom items default to 0 lb.')}<div id="wb-inventory" class="wb-list">${inventoryRows()}</div>`
       + `${catalogField('Find equipment', 'equipmentItem', equipment, { blank: 'Choose item', category: equipmentCategory, fieldClass: 'wb-field' })}
         <div class="wb-tools">${button('Add equipment', 'item-add-selected')}</div>`
       + customItemForm())
@@ -925,7 +926,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Find a spell','<input id="wb-spell-query" type="search" value="'+escape(spellQuery)+'" placeholder="Find a spell">')+
         grid(field('List','<select id="wb-spell-filter">'+select([{id:'class',name:'Class and level'},{id:'known',name:'Known'},{id:'all',name:'All spells'}],spellGroup)+'</select>')+field('Spell level','<select id="wb-level-filter">'+select(Array.from({length:10},(_,i)=>({id:i,name:i?'Level '+i:'Cantrip'})),spellLevel,'All levels')+'</select>'))+
         '<div id="wb-spell-results" class="wb-list wb-search">'+spellOptions()+'</div><p id="wb-magic-count" class="wb-note"></p>','Existing spells are retained. Select additional spells yourself; the game does not automatically learn them.') : '')+
-      group('Review','<p class="wb-note">Confirm the advancement to save these changes. Equipment, biography, miniature and unrelated sheet settings remain unchanged.</p>');
+      group('Review', '<p class="wb-note">Confirm the advancement to save these changes.</p>', 'Equipment, biography, miniature and unrelated sheet settings remain unchanged.');
   }
 
   function review() {

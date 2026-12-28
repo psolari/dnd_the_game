@@ -783,3 +783,47 @@ fieldset.preset-member .button-row > button { flex: 0 1 auto; }
   white-space: normal;
   text-align: center;
 }
+
+.context-help-row { display: flex; align-items: center; flex-wrap: wrap; }
+.context-help {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  margin-inline: .35rem .15rem;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  border: 1px solid #8a7955;
+  border-radius: 50%;
+  background: #252820;
+  color: #ebcf96;
+  font: 700 .85rem/1 Georgia, serif;
+  cursor: help;
+  flex: none;
+}
+.context-help:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  outline: 2px solid #e4bd76;
+  outline-offset: 2px;
+  color: #fff0cf;
+}
+.context-help-tooltip {
+  position: fixed;
+  inset: auto;
+  z-index: 1500;
+  box-sizing: border-box;
+  margin: 0;
+  padding: .65rem .8rem;
+  max-width: min(23rem, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+  white-space: normal;
+  font: 400 .86rem/1.45 system-ui, sans-serif;
+  background: #1b211b;
+  color: #f1e8d5;
+  border: 1px solid #967952;
+  border-radius: .55rem;
+  box-shadow: 0 8px 24px #0009;
+}
+@media (pointer: coarse) {
+  .context-help { width: 2rem; height: 2rem; }
+}

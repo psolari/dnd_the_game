@@ -1,3 +1,4 @@
+import { helpIcon } from './context-help.mjs';
 import { isPuzzleSwitch } from './prop-mechanics.mjs';
 import { propType } from './prop-catalog.mjs';
 import { configureTrigger, TRIGGER_CONDITION_FIELDS, triggerActionsFor } from './trigger-schema.mjs';
@@ -135,12 +136,12 @@ export function createTriggerEditor(dialog, prompt, { getContext, activatePick, 
         <section class="trigger-flow-section">
           <h3>Event</h3>
           ${field('When it fires', `<select data-trigger-field="event">${options(events.filter(([id]) => id !== 'rotate' || source.mechanism), edit.event)}</select>`)}
-          ${edit.event === 'destroy' ? '<p class="empty">Enable durability on the source to let it fire when reduced to 0 HP.</p>' : ''}
-          ${edit.event === 'place' ? '<p class="empty">Set the required item in the object’s Puzzle logic. The test assumes the correct item was placed.</p>' : ''}
+          ${edit.event === 'destroy' ? helpIcon('triggering destruction', 'Enable durability on the source to let it fire when reduced to 0 HP.') : ''}
+          ${edit.event === 'place' ? helpIcon('placement triggers', 'Set the required item in the object’s Puzzle logic. The test assumes the correct item was placed.') : ''}
         </section>
         ${sequence ? `<section class="trigger-flow-section">
           <h3>Switch sequence</h3>
-          <p class="empty">Choose 2–8 distinct levers or dials in the order they must be operated.</p>
+          ${helpIcon('switch order', 'Choose 2–8 distinct levers or dials in the order they must be operated.')}
           ${source.switchPuzzle ? `<p class="empty">Live sequence · ${source.switchPuzzle.completed ? 'Solved'
             : (source.switchPuzzle.progress ?? 0) + ' of ' + source.switchPuzzle.order.length + ' correct switches'}</p>` : ''}
           <ol class="trigger-flow-rows">${edit.order.map((id, index) => `<li class="trigger-flow-card">

@@ -1,3 +1,4 @@
+import { helpIcon } from './context-help.mjs';
 import { appendReviewControls } from './roll-review-controls.mjs';
 // DM-requested rolls use the existing campaign API and dice tray. User-provided
 // names and results are written as text, never inserted into markup.
@@ -14,9 +15,9 @@ export function createRollRequestPanel(root, { catalog, run, confirmAction }) {
     + '<label class="field"><span>DC (optional)</span><input name="dc" type="number" min="1" max="40" step="1"></label>'
     + '<label class="roll-request-checkbox"><input type="checkbox" name="privateDc" checked> Keep DC and outcome private</label>'
     + '<label class="roll-request-checkbox" data-group-check><input type="checkbox" name="groupCheck"> Calculate group ability check (half or more succeed)</label>'
-    + '<p class="empty" data-group-help>Select at least two players and enter a DC to calculate a collective outcome.</p>'
+    + '<span data-group-help>' + helpIcon('group checks', 'Select at least two players and enter a DC to calculate a collective outcome.') + '</span>'
     + '<label class="field"><span>Result visibility</span><select name="secretResult"><option value="shared">DM and rolling player</option><option value="blind">DM only (blind roll)</option></select></label>'
-    + '<p class="empty">Other players never receive private requested results. Custom dice use normal rolls.</p>'
+    + helpIcon('roll requests', 'Other players never receive private requested results. Custom dice use normal rolls.')
     + '<button class="button compact" type="submit">Send request</button><p class="form-feedback" data-form-feedback role="status"></p></form></details>'
     + '<div data-requests class="roll-request-list" aria-live="polite"></div>'
     + '<details data-request-history hidden><summary>Roll request history <span class="section-count" data-history-count></span></summary>'

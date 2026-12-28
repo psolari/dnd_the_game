@@ -16,6 +16,8 @@ Open <http://localhost:3000> on the host computer. At startup the terminal print
 
 For both roles on the same computer, use two browser profiles or a normal window and a private window. Join one as **Dungeon Master** and the other as **Adventurer**. In the player window, choose **Create character**. The builder suggests a class kit and spell list that you can customize before joining the map.
 
+Look for the **ⓘ** icons beside controls. Hover or focus to read the explanation. Click, tap or press Enter to keep it open, then click elsewhere or press Escape to dismiss it.
+
 The server only needs to run while the table is playing or the DM is preparing. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 
 To update an existing checkout, stop the server, run `git pull` from the game folder, and start it again with `npm start`. Use the same `SAVE_FILE` to resume the campaign.

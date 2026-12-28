@@ -1,3 +1,4 @@
+import { installContextHelp } from './context-help.mjs';
 import { requestCampaign, sessionStorageKey, storedToken } from './campaign-api.mjs';
 import { confirmAction } from './action-confirmation.mjs';
 
@@ -157,3 +158,5 @@ loadAccounts().then(ok => {
   };
   window.addEventListener('pagehide', () => events.close(), { once: true });
 });
+
+installContextHelp(document);

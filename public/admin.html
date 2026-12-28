@@ -26,15 +26,13 @@
     <div id="account-admin" hidden>
       <form id="add-player" class="admin-card admin-add">
         <div>
-          <h2>Add a player</h2>
-          <p>They can sign in with this name and the player invite code.</p>
+          <h2>Add a player <button type="button" class="context-help" data-context-help="Players sign in with this name and the player invite code." aria-label="About adding a player" aria-expanded="false"><span aria-hidden="true">i</span></button></h2>
         </div>
         <label class="field"><span>Player name</span><input name="name" required maxlength="40" autocomplete="off"></label>
         <button type="submit" class="button">Add account</button>
       </form>
       <section id="pending-accounts" class="admin-card" aria-labelledby="pending-accounts-title" hidden>
-        <h2 id="pending-accounts-title">Pending account requests</h2>
-        <p>Approve a request to let that player sign in, or decline it.</p>
+        <h2 id="pending-accounts-title">Pending account requests <button type="button" class="context-help" data-context-help="Approve a request to let that player sign in, or decline it." aria-label="About account requests" aria-expanded="false"><span aria-hidden="true">i</span></button></h2>
         <ul id="pending-account-list" class="admin-roster" aria-label="Pending requests"></ul>
       </section>
       <section class="admin-card" aria-label="Campaign accounts">

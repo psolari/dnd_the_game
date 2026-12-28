@@ -1,3 +1,4 @@
+import { helpIcon } from './context-help.mjs';
 import { canRotateMechanism, ropeSpan } from './prop-mechanics.mjs';
 import { OBJECT_DAMAGE_TYPES, objectDamageStage } from './object-interactions.mjs';
 import { PROP_CATALOG, PROP_CATEGORIES, canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propSize, propTiles, propType, propWeight } from './prop-catalog.mjs';
@@ -146,7 +147,7 @@ function ropeAnchorEditor(object, map, ui) {
         ${anchors.map(anchor => option(anchor.id, `${anchor.name} · ${anchor.x + 1}, ${anchor.y + 1}`, object.ropeLink?.targetId)).join('')}
       </select>`)}
       ${field('Athletics DC (optional)', `<input name="rope-dc" type="number" min="1" max="40" value="${escape(object.ropeLink?.dc ?? '')}">`)}
-      <p class="empty">Use adjacent anchors at different heights to climb, or a straight same-level route to cross. Maximum 30 ft.</p>
+      ${helpIcon('rope routes', 'Use adjacent anchors at different heights to climb, or a straight same-level route to cross. Maximum 30 ft.')}
       <button type="submit" class="button compact">Save rope route</button>${feedback()}
     </form>
   </details>`;
@@ -218,7 +219,7 @@ export function renderPropEditor(object, map, maps, items, ui) {
       ${movementControls ? `<details${object.movable ? ' open' : ''}><summary>Push and drag</summary>
         ${checkbox('movable', 'Allow players to push and drag', object.movable)}
         ${field('Object weight (lb)', `<input type="number" name="move-weight" min="1" max="100000" placeholder="${propWeight({ ...object, moveWeight: undefined })}" value="${object.moveWeight ?? ''}">`)}
-        <p class="empty">Contents and anything on top count toward the load.</p>
+        ${helpIcon('scenery load', 'Contents and anything on top count toward the load.')}
       </details>` : ''}
       ${lockable ? `<div class="form-grid">${checkbox('open', 'Open', object.open)}${checkbox('locked', 'Locked', object.locked)}</div>` : ''}
       ${type === 'light' ? checkbox('lit', 'Lit', object.lit) : ''}

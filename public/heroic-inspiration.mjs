@@ -1,3 +1,4 @@
+import { helpControl } from './context-help.mjs';
 // Decisions are explicit, and the server validates ownership, eligibility and dice.
 export function createInspirationPanel(root, { run, confirmAction }) {
   root.innerHTML = '<div class="section-heading"><h2>Heroic Inspiration</h2></div>'
@@ -64,7 +65,7 @@ export function createInspirationPanel(root, { run, confirmAction }) {
     player.append(el('p', row.available ? 'Available · 1/1' : 'Not available · 0/1', 'inspiration-status'));
     action(player, row.reviewGameplayDice ? 'Automated dice review: On' : 'Automated dice review: Off', 'setGameplayReviewPreference',
       { enabled: !row.reviewGameplayDice }, row.actorId, null, Boolean(view?.gameplayReview?.waiting));
-    player.append(el('p', 'When enabled, your automated attack, spell, save, healing and other gameplay dice pause for a decision while you have Inspiration. Off by default.', 'empty'));
+    player.append(helpControl('automated dice review', 'When enabled, gameplay dice pause for a decision while you have Inspiration. Off by default.'));
     if (row.awardId) {
       const card = el('div', null, 'inspiration-card');
       card.append(el('strong', 'Additional award'));
@@ -88,6 +89,6 @@ export function createInspirationPanel(root, { run, confirmAction }) {
       card.append(choices);
       action(card, 'Keep original roll', 'dismissInspirationRoll', { actorId: row.actorId, rollId: row.roll.id }, row.roll.id);
       player.append(card);
-    } else if (row.available) player.append(el('p', 'Use after voluntary dice or sheet checks, review requested rolls and Hit Dice in their panels, or enable automated dice review for gameplay rolls.', 'empty'));
+    } else if (row.available) player.append(helpControl('using Heroic Inspiration', 'Use after voluntary dice or sheet checks, review requested rolls and Hit Dice in their panels, or enable automated dice review for gameplay rolls.'));
   }};
 }

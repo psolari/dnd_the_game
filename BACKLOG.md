@@ -168,7 +168,7 @@ A recorded pass with an empty Notes field counts as tested. Recheck it in the re
 
 #### General notes
 
-- [ ] **00.01 — Change · Contextual help tooltips.** Move explanatory copy across player and DM screens into nearby information icons. Hover or focus shows the help. Activating the icon pins it until dismissal by clicking away or pressing Escape. Check keyboard and touch access. Keep validation, actual status, permission warnings and required confirmations visible.
+- [x] **00.01 — Change · Contextual help tooltips.** Move explanatory copy across player and DM screens into nearby information icons. Hover or focus shows the help. Activating the icon pins it until dismissal by clicking away or pressing Escape. Check keyboard and touch access. Keep validation, actual status, permission warnings and required confirmations visible.
 - [ ] **00.02 — Change · Remove autosave filler.** Remove the repeated “changes save automatically” wording throughout the app. Verify auto-save, pending state and error feedback still work.
 - [ ] **00.03 — Change · Show character-creation errors at the field.** On invalid final submission, navigate to the affected stage, highlight and focus the exact input and display the error beside it. Test fixes and resubmission on an invalid early and late stage.
 - [ ] **00.04 — Change · Delete a player-owned character.** Let players remove characters they created from their own roster with confirmation. Cover inactive and active characters, access checks, cancellation and safe cleanup of board/encounter references.
