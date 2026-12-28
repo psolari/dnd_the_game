@@ -10,6 +10,7 @@ export const DAMAGE_TYPES = [
   'poison', 'psychic', 'radiant', 'slashing', 'thunder', 'untyped',
 ];
 export const CREATURE_CHALLENGES = [0, 0.125, 0.25, 0.5, ...Array.from({ length: 30 }, (_, index) => index + 1)];
+export const SPELL_SLOT_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 export const MAX_CREATURE_ATTACKS = 12;
 export const MAX_ATTACK_DAMAGE_PARTS = 6;
 
@@ -41,6 +42,7 @@ export function creatureDefaults(template) {
   return {
     creatureType: template?.creatureType ?? 'humanoid', size: template?.size ?? 'Medium', senses: template?.senses ?? '',
     hp: template?.hp ?? 10, ac: template?.ac ?? 10, speed: template?.speed ?? 30, flySpeed: template?.speeds?.fly ?? 0, swimSpeed: template?.speeds?.swim ?? 0,
+    spellIds: [], spellAbility: 'int', maxSlots: {}, spellAttackOverride: null, spellSaveDcOverride: null,
     hitDice: template?.hitDice ?? '',
     proficiency: template?.proficiency ?? 2, initiative: null, attacksPerAction: template?.attacksPerAction ?? 1,
     challenge: template?.challenge ?? 0, xpReward: template?.xp ?? 0,
@@ -65,6 +67,8 @@ export function creatureStatBlockForActor(actor, template) {
     flySpeed: actor.flySpeed ?? actor.speeds?.fly ?? defaults.flySpeed,
     swimSpeed: actor.swimSpeed ?? actor.speeds?.swim ?? defaults.swimSpeed,
     initiative: actor.sheetOverrides?.initiative ?? defaults.initiative,
+    spellAttackOverride: actor.sheetOverrides?.spellAttack ?? null,
+    spellSaveDcOverride: actor.sheetOverrides?.spellSaveDc ?? null,
     xpReward: actor.xpReward ?? actor.xp ?? defaults.xpReward,
     abilities: { ...defaults.abilities, ...actor.abilities },
     traits: traits ?? defaults.traits,
@@ -167,6 +171,16 @@ function parseAttacks(attacks, previousAttacks = []) {
   });
 }
 
+function spellSlots(values) {
+  assert(record(values), 'Choose spell slot maximums by level.');
+  const slots = {};
+  for (const [level, value] of Object.entries(values)) {
+    assert(/^[1-9]$/.test(level), 'Choose slot levels from 1 to 9.');
+    if (whole(value, [0, 30], 'Spell slots')) slots[level] = value;
+  }
+  return slots;
+}
+
 export function readCreatureStatBlock(statBlock, { template, catalog, previous }) {
   assert(record(statBlock), 'Enter a creature stat block.');
   const defaults = creatureDefaults(template);
@@ -174,12 +188,18 @@ export function readCreatureStatBlock(statBlock, { template, catalog, previous }
   const input = { ...base, ...statBlock };
   assert(CREATURE_TYPES.includes(input.creatureType), 'Choose a creature type.');
   assert(CREATURE_SIZES.includes(input.size), 'Choose a creature size.');
+  assert(abilityIds.includes(input.spellAbility), 'Choose a spellcasting ability.');
   assert(CREATURE_CHALLENGES.includes(input.challenge), 'Choose a challenge rating from 0 to 30.');
   assert(record(input.abilities) && Object.keys(input.abilities).every(id => abilityIds.includes(id)), 'Enter valid ability scores.');
   const scores = { ...base.abilities, ...input.abilities };
   const abilities = Object.fromEntries(abilityIds.map(id => [id, whole(scores[id], CREATURE_NUMBERS.ability, `${id.toUpperCase()} score`)]));
   return {
     creatureType: input.creatureType, size: input.size, challenge: input.challenge,
+    spellIds: validatedList(input.spellIds, new Set((catalog.spells ?? []).map(spell => spell.id)), 'creature spells'),
+    spellAbility: input.spellAbility,
+    maxSlots: spellSlots(input.maxSlots),
+    spellAttackOverride: input.spellAttackOverride === null ? null : whole(input.spellAttackOverride, CREATURE_NUMBERS.modifier, 'Spell attack'),
+    spellSaveDcOverride: input.spellSaveDcOverride === null ? null : whole(input.spellSaveDcOverride, [0, 60], 'Spell save DC'),
     hp: whole(input.hp, CREATURE_NUMBERS.hp, 'Hit points'),
     ac: whole(input.ac, CREATURE_NUMBERS.ac, 'Armor class'),
     speed: whole(input.speed, CREATURE_NUMBERS.speed, 'Speed'),

@@ -180,7 +180,7 @@ A recorded pass with an empty Notes field counts as tested. Recheck it in the re
 - [ ] **00.10 — Change · Align Actions controls.** Size the Unarmed Manoeuvres and Class Abilities dropdowns in the Actions tab consistently with the other controls, using the original Party and Companions width as the reference. Check DM and player layouts at desktop and narrow widths.
 - [ ] **00.11 — Change · DM map coordinate guides.** Show square numbers along one horizontal and one vertical map edge. Subtly highlight the row and column for the hovered tile or selected object's square. Verify the guides track the correct tile while orbiting, panning and zooming.
 - [ ] **00.12 — Change · Auto-control the active NPC or enemy.** When an encounter turn changes to a DM-controlled NPC or enemy, automatically switch control to that creature. Preserve the DM's ability to switch manually. Check turn changes, manual override, non-DM turns and split scenes.
-- [ ] **00.13 — Change · Spellcasting for DM-controlled creatures.** Let the DM configure appropriate creature spells and cast while controlling a creature. Exercise targeting, available spell resources, reactions and the right action costs in free roam and encounters. Coordinate the spell picker with 18.01.
+- [x] **00.13 — Change · Spellcasting for DM-controlled creatures.** Let the DM configure appropriate creature spells and cast while controlling a creature. Exercise targeting, available spell resources, reactions and the right action costs in free roam and encounters. Coordinate the spell picker with 18.01.
 
 #### 01 Hosting and first connection
 

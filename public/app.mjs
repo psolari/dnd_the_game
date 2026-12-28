@@ -932,6 +932,10 @@ function renderRitualClock() {
 
 function renderSpells(actor) {
   const spellIds = actor.spellIds || [];
+  const creatureCasting = actor.kind !== 'player' && spellIds.length && actor.spellAbility;
+  const spellAttack = creatureCasting ? actor.sheetOverrides?.spellAttack
+    ?? actor.proficiency + Math.floor(((actor.abilities?.[actor.spellAbility] ?? 10) - 10) / 2) : actor.spellAttack;
+  const spellSaveDc = creatureCasting ? actor.sheetOverrides?.spellSaveDc ?? 8 + spellAttack : actor.spellSaveDc;
   const slots = Object.entries(actor.maxSlots || {}).filter(([, value]) => value > 0);
   const selectedSpell = preparedSpell && spellForActor(actor, preparedSpell);
   const ritual = actor.spellRitual;
@@ -952,7 +956,7 @@ function renderSpells(actor) {
     <h3>Spell slots ${slots.length || pact ? helpIcon('spell slots', 'Casting spends slots automatically. Adjust the counts here for spells resolved at the table.') : ''}</h3>
     ${slots.length || pact ? `${slots.map(([level, max]) => slotCounter(level, `Level ${escape(level)}`, actor.slots?.[level] ?? 0, max)).join('')}
       ${pact ? slotCounter('pact', `Pact Magic · Level ${escape(pact.level)}`, pact.current, pact.max) : ''}` : '<p class="empty">No spell slots available.</p>'}
-    ${actor.spellAttack != null || actor.spellSaveDc != null ? `<p class="empty">${actor.spellAttack != null ? `Spell attack ${signed(actor.spellAttack)}` : ''}${actor.spellSaveDc != null ? ` · Save DC ${escape(actor.spellSaveDc)}` : ''}</p>` : ''}
+    ${spellAttack != null || spellSaveDc != null ? `<p class="empty">${spellAttack != null ? `Spell attack ${signed(spellAttack)}` : ''}${spellSaveDc != null ? ` · Save DC ${escape(spellSaveDc)}` : ''}</p>` : ''}
   </section>
   ${ritual ? `<section class="sheet-section"><h3>${escape(spellForActor(actor, ritual.spellId)?.name ?? 'Custom ritual')}</h3>
     <p class="empty" data-ritual-clock="${escape(ritual.id)}"></p>
@@ -970,7 +974,7 @@ function renderSpells(actor) {
     ${preparedRitualId ? '<p class="empty">Ritual · Base level · No spell slot</p>' : ''}
     ${selectedSpell.note ? `<p class="empty">${escape(selectedSpell.note)}</p>` : ''}
     ${hasSelectedTargets(selectedSpell) ? '<p class="empty">Select creatures in the map panel, then confirm the cast.</p>' : isAreaSpell(selectedSpell) ? '<p class="empty">Choose a tile on the map, then confirm the preview.</p>' : selectedSpell.target !== 'self' ? '<p class="empty">Select a creature on the map to cast.</p>' : ''}
-    ${!preparedRitualId && Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
+    ${!preparedRitualId && Number(selectedSpell.level) > 0 ? field('Spell slot', `<select id="spell-slot" aria-label="Spell slot">${option('', 'Default', selectedSpellSlot)}${slotOptions}${pact?.level >= selectedSpell.level ? option('pact', `Pact Magic ${pact.level} (${pact.current}/${pact.max})`, selectedSpellSlot) : ''}</select>`) : ''}
     ${dispelTargets.length ? field('Dispel on creature', `<select id="dispel-creature-target"><option value="">Choose a creature</option>
       ${dispelTargets.map(target => option(target.id, target.name)).join('')}</select>`) : ''}
     <div class="button-row">${selectedSpell.target !== 'enemy' && !isAreaSpell(selectedSpell) && !hasSelectedTargets(selectedSpell) ? action(selectedSpell.target === 'self' ? 'Cast spell' : 'Cast on self', 'cast-self', { icon: 'wand' }) : ''}
@@ -985,7 +989,8 @@ function renderSpells(actor) {
       const spell = spellForActor(actor, id);
       const level = spell?.level ?? 0;
       const label = spell?.name || title(id);
-      const prompted = spell?.custom && spell.reactionTrigger || id === 'shield' && viewedCombat();
+      const reactionSpell = ['shield', 'counterspell', 'hellish-rebuke', 'feather-fall'].includes(id);
+      const prompted = spell?.custom && spell.reactionTrigger || (actor.kind === 'player' ? id === 'shield' && viewedCombat() : reactionSpell);
       const trigger = customReactionTriggers.find(([value]) => value === spell?.reactionTrigger)?.[1];
       const rule = [level ? `Level ${level}` : 'Cantrip', spell?.school, spell?.custom ? 'Custom' : '',
         prompted ? trigger ?? 'Cast from the reaction prompt' : spell?.type === 'manual' ? 'DM adjudicates' : spell?.rangeLabel].filter(Boolean);
@@ -2911,7 +2916,7 @@ document.addEventListener('click', async (event) => {
   if (command === 'prepare-spell' || command === 'finish-spell-ritual') {
     const spell = spellForActor(displayActor(), value);
     if (!spell) return;
-    if (isDM() && displayActor()?.id !== pilotId && !isAreaSpell(spell)) {
+    if (isDM() && displayActor()?.id !== pilotId && (displayActor()?.kind !== 'player' || !isAreaSpell(spell))) {
       notice('Pilot this actor before casting a spell.', true);
       return;
     }

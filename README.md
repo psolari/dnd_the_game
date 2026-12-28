@@ -265,6 +265,13 @@ For an ability or skill check with a DC, enable **Calculate group ability check*
 
 The DM can set success or failure, restore the automatic result, or share the collective outcome with the original participants. Results are private by default; sharing does not expose individual dice, other players' requests or private DCs. A blind result remains blind even if the group outcome is shared. If the DM revises an outcome, the new result is not shared until explicitly confirmed again. Active batches are kept intact; completed groups expire together under the existing bounded request history. Existing ungrouped requests remain unchanged.
 
+
+### Creature spellcasting
+
+As DM, open **Spellcasting** when creating a creature or editing its sheet. Choose catalog spells by level, set a casting ability and regular slot maximums, and enter optional attack or save DC overrides from the creature’s stat block. Blank overrides use its ability modifier and proficiency. New creatures start with full slots. Editing unrelated stats preserves spent slots, and you can adjust remaining slots from **Spells**.
+
+Pilot the creature and open **Spells** below the map. Select a spell and use the normal map targeting controls. Available slots, cover, turns, actions and bonus actions use the existing casting rules. In combat use the reaction prompt for spells such as Shield and Counterspell. The existing slot picker also applies to creature casts. Individual at-will leveled spells and separate per-day uses can be adjudicated manually.
+
 ### Short rests
 
 Once the DM decides that characters have finished resting in the story, open **Short rests → Grant a short rest** in the left rail, choose one or more eligible characters, and grant the rest. Each player sees their own Hit Dice pools, current HP, and any eligible recovery. Click **Spend d6/d8/d10/d12** one die at a time to heal, then **Finish short rest** (zero dice is allowed). The server rolls each die with the Constitution modifier, applies at least 1 HP of healing up to maximum HP, and deducts the correct die size for multiclass characters. The DM can see pending rests and cancel them. A cancelled/interrupted rest keeps dice already spent and healing already received, but grants no further recovery. A new encounter cancels outstanding rests on that map; rests are blocked during combat, moving travel and at 0 HP. Grants and progress persist across reloads. No clock, automatic time progression or automatic survival rules are introduced.
