@@ -451,7 +451,10 @@ function acceptView(next) {
   if (selectedObjectId && (!selectedObject() || !visibleInRoom(selectedObject()))) selectedObjectId = null;
   render(combatAnimations);
   if (reading) openReading(reading.reading, reading.journalEntryId);
-  if (needsFirstCharacter) workbench.show();
+  if (needsFirstCharacter) {
+    if (next.characters?.length) openSession();
+    else workbench.show();
+  }
 }
 
 function openReading(reading, entryId) {
@@ -517,7 +520,7 @@ async function transferCampaign(mode,file,expectedRevision){
 
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
-  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter'].includes(type)) return false;
+  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter', 'deleteCharacter'].includes(type)) return false;
   if (view?.role==='player' && view.gamePaused && !['chat', 'cancelPartyFollow'].includes(type)) { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
@@ -1761,7 +1764,10 @@ function renderAccountCharacters() {
           aria-label="Play ${escape(character.name)}"${view.characterOutOfPlay ? ' disabled' : ''}>Play</button>`;
     return `<li>${actorIcon(character)}
       <div><strong>${escape(character.name)}</strong><small>Level ${escape(character.level)} · ${escape(lookupName('classes', character.classId))}</small></div>
-      ${control}</li>`;
+      <div class="account-character-actions">${control}
+        <button type="button" class="button ghost compact" data-action="delete-character"
+          data-value="${escape(character.id)}" aria-label="Delete ${escape(character.name)}">Delete</button>
+      </div></li>`;
   }).join('');
   return `<section class="account-characters" aria-labelledby="account-characters-title">
     <h3 id="account-characters-title">Your characters</h3>
@@ -2695,6 +2701,23 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
+  if (command === 'delete-character' && !isDM()) {
+    const character = view.characters?.find(entry => entry.id === value);
+    if (!character) return;
+    button.disabled = true;
+    try {
+      const confirmed = await confirmAction(`Delete ${character.name}?`, 'Delete character',
+        'This permanently removes the character from your roster and the campaign board.');
+      if (!confirmed) return;
+      if (await run('deleteCharacter', { characterId: value, confirm: true }, $('#session-dialog-body'))) {
+        openSession();
+        $('.account-characters button', dialog)?.focus();
+      }
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
   if(command==='level-up'){
     const actor=actorBy(value);if(actor?.kind==='player'&&actor.level<20&&!viewedCombat()&&(isDM()||actor.id===view.characterId))workbench.show(actor,'origins',{levelUp:true,revision:view.revision});
   }
@@ -3157,7 +3180,7 @@ async function start() {
   const catalogRequest = request('/api/catalog').then((data) => {
     Object.assign(catalog, data);
     render();
-    if (view?.role === 'player' && !view.characterId && !dialog.open) workbench.show();
+    if (view?.role === 'player' && !view.characterId && !view.characters?.length && !dialog.open) workbench.show();
     if (!token) connection('Ready to join', 'live');
   }).catch((error) => { if (!token) { connection('Server unavailable'); notice(error.message, true); } });
   if (token) {
