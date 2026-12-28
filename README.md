@@ -130,6 +130,8 @@ To change size during play, open **Characters & Creatures**, select any creature
 | Use an object | Click it or open **Nearby** in your sheet. **Approach** walks you within reach. Then choose the interaction or press **E**. A chest must be open before you can take individual items or everything. Choose **Stand up** or move away to leave a seat. |
 | Sleep | Select a placed bed or bedroll and choose **Lie down** or press **E** while within reach. Choose **Get up** or move away when you’re ready. The DM can do this while piloting a creature. Sleeping is a visual pose. Use the rest controls separately for recovery. |
 
+The **Toggle map coordinates** button beside the rotation controls shows one-based column and row numbers on stationary maps for either seat. Hover a visible tile or select a visible object to highlight its row and column. The browser remembers the toggle separately for DM and player views.
+
 ### Create and edit a character
 
 1. Open **Create character** and choose a name, species, lineage, background, and class. Set levels, add another class if you are multiclassing, and pick a subclass or enter one used at your table. A custom background lets you choose which abilities receive the background bonuses.
