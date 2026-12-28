@@ -104,7 +104,10 @@ function mountContextControls() {
   const actions = detail.querySelector('[data-sheet-actions]');
   const rest = detail.querySelector('[data-sheet-rest]');
   for (const id of ['grapple-panel','ready-panel','class-feature-panel']) mount(id,actions);
-  mount('short-rest-panel',player && view.shortRests?.some(row=>row.rest?.status==='pending') ? (rest || prompts) : rest);
+  const restActions = detail.querySelector('[data-rest-actions]');
+  const pendingRest = player && view.shortRests?.some(row => row.rest?.status === 'pending');
+  mount('short-rest-panel', restActions || (pendingRest ? prompts : null));
+  shortRestPanel.update(view, Boolean(restActions));
   mount('inspiration-panel',player && view.inspiration?.some(row=>row.roll||row.awardId) ? prompts : rest);
   mount('turn-notifications',player ? prompts : null);
   mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
@@ -1049,6 +1052,7 @@ function renderSheet(actor) {
     <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
     ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
+    ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? '<div data-rest-actions></div>' : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
     ${canFollow ? `<details><summary>Party and companions</summary>
       ${party.length ? `<form data-form="approach-party-member" class="form-stack">
@@ -1070,7 +1074,6 @@ function renderSheet(actor) {
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
     ${player && actor.heroicInspiration ? '<p class="condition-text">★ Heroic Inspiration available</p>' : ''}
     ${player && sheetTab === 'sheet' ? action(actor.heroicInspiration ? 'Remove Heroic Inspiration' : 'Add Heroic Inspiration', 'set-inspiration', { value: actor.id }) : ''}
-    ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? action('Long rest', 'rest', { value: actor.id, icon: 'shield', disabled: Boolean(viewedCombat() || viewedMap()?.travel?.startedAt || actor.hp <= 0) }) : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
@@ -1647,7 +1650,6 @@ function render(combatAnimations = []) {
   $('#dice-panel').hidden = !view || preview || Boolean(view.spectator);
   rollRequestPanel.update(view);
   secretRollPanel.update(view);
-  shortRestPanel.update(view);
   inspirationPanel.update(view);
   gameplayReviewPanel.update(view);
   encounterCalculator.update(view, map);
@@ -2872,7 +2874,6 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
-  if (command === 'rest' && !isDM() && value === view.characterId && await confirmAction('Complete a long rest?', 'Long rest', 'Restore your character’s rest resources. Only proceed when the table has agreed a long rest has elapsed.')) return run('rest', { actorId: value });
   if (command === 'end-turn') run('endTurn', { actorId: value, mapId: viewedMap()?.id });
   if (command === 'end-concentration') return run('endConcentration', { actorId: value });
   if (command === 'escape-web') {
