@@ -273,6 +273,8 @@ Finishing restores Pact Magic slots but not ordinary spell slots. In the charact
 
 ### Heroic Inspiration
 
+Use **Add Heroic Inspiration** or **Remove Heroic Inspiration** beside **Adjust HP** on the main Sheet to record the table’s decision for a player character.
+
 The DM can open **Heroic Inspiration → Award Inspiration** to grant a character one use. Characters cannot hold more than one use. A new award for a character already holding Inspiration may be redirected to another active player character who lacks it, or declined. Human characters gain Inspiration on a long rest; an excess award uses the same redirection rules.
 
 After a voluntary dice roll or character sheet check/save, a player with Inspiration can select one die in the Heroic Inspiration panel and confirm the reroll, or keep the original result. The replacement is compulsory, including when lower. Advantage and disadvantage retain their usual selection rule after replacing exactly one die. The chronicle records the corrected total, and a private roll stays private. The opportunity expires when the character takes another action (except chat or resolving an excess award), starts combat, switches characters or takes a long rest. Use the corrected result before the DM adjudicates the check. The original result is informational, not an automated gameplay effect.
