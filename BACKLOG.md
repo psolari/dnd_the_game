@@ -4,13 +4,13 @@ This is the source of truth for the next development work, approved scope, owner
 
 ## Release phases and owner acceptance
 
-**Phase 1 is the current release.** Phase 1 feature implementation is complete through J05–J09, E08–E10, F13–F14 and F16–F20. Owner playtesting and fine-tuning come next. Follow the Phase 1 queue in section 2 and respect the listed dependencies. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
+**Phase 1 is the current release.** Phase 1 feature implementation is complete through J05–J09, E08–E10, F13–F14 and F16–F20. The active work is the numbered playtest follow-up queue in section 2. Complete its changes and guided tests before Phase 1 sign-off. J09 uses the existing scrolling travel system in Phase 1. Integration with H06 belongs with Phase 2 group travel.
 
 **Phase 2 is locked.** All other unfinished implementation work belongs to Phase 2. Development on Phase 2 tasks may begin only after Paolo has completed testing and fine-tuning Phase 1 and explicitly confirms that Phase 2 can start. If Phase 1 work is blocked, continue with another eligible Phase 1 task or report the blocker.
 
 **Beta acceptance.** Open UAT entries contain a mix of verification and implementation. Existing Phase 1 workflows may use the relevant UAT checks during Phase 1 testing, with fixes and fine-tuning for the agreed Phase 1 scope. Any UAT feature work that expands that scope stays in Phase 2 unless Paolo adds it to Phase 1. Review what is already merged before treating an unchecked UAT item as implementation work.
 
-This phase plan takes precedence over earlier priority tiers, UAT scheduling notes, and historical development rounds.
+The active Phase 1 follow-up queue and its PR workflow take precedence over earlier priority tiers, independent batches, UAT scheduling notes and historical development rounds.
 
 ## Beta feedback round 1 — DM workspace and interaction redesign (2026-12-15)
 
@@ -52,7 +52,7 @@ The character builder UI branch adds separate feat categories, a dedicated Trait
 
 ## 1. Instructions for both development agents
 
-When Paolo says **"implement the next steps"**, read this backlog from the latest remote main. Codex owns E–J; ChatGPT owns A–D. Follow your own ordered queue below; never take the other agent's work unless Paolo explicitly reassigns it. No additional feature briefing should be needed.
+When Paolo says **"implement the next steps"**, read this backlog from the latest remote main. Codex owns E–J; ChatGPT owns A–D. Follow your own ordered queue below; never take the other agent's work unless Paolo explicitly reassigns it. For the active playtest follow-up queue, use the numbered case IDs and the Phase 1 branch, PR and guided-test workflow in section 2.
 
 ### Mandatory workflow: parallel rounds → separate branches → owner tests and merges → next round
 
@@ -148,11 +148,226 @@ Use the active release phase to select work. A–D belong to ChatGPT and E–J b
 
 **Completed ChatGPT queue (reference):** B04 → B05 → B06 → A01 → A03 → B01 → B03 → A02 → A04 → A05 → A06 → A08 → A07 → A09 → A10 → D01 → D02 → D03 → D04 → B02 → B07 → B08 → B09 → B10 → B11 → B12 → B13 → C01 → C09 → C02 → C03 → C04 → C05 → C06 → C07 → C08.
 
-### Phase 1 — High-priority implementation
+### Phase 1 — Completed feature implementation
 
-**Codex order:** J05 → J06 → J07 → J08 → J09 → F13 → F14 → F16 → F17 → F18 → F19 → F20 → E08 → E09 → E10.
+**Historical Codex order:** J05 → J06 → J07 → J08 → J09 → F13 → F14 → F16 → F17 → F18 → F19 → F20 → E08 → E09 → E10.
 
-Verify current main before starting F13. The unarmed manoeuvre work in PR #30 overlaps its scope and should be reused. E09 precedes E10 because spectator eligibility depends on the distinction between downed and dead characters.
+The feature implementation queue above is complete. The follow-up queue below governs acceptance and fine-tuning.
+
+### Phase 1 — Playtest follow-up queue
+
+Use this queue for the annotated Phase 1 playtest. General notes come first, followed by the playtest case order. A suffix splits separate changes under the same case. **Implement the next task** selects the first unchecked entry. **Implement task 22.03** selects the exact ID, or the first unchecked subtask under that case when it is split. Respect dependencies and report a blocker before moving past it. Keep the previous A–J and UAT ticket IDs for reference. Phase 2 stays locked until Paolo signs off after Phase 1 retesting and fine-tuning.
+
+**Change** entries get a feature branch from current remote main and a PR to main. Put the task ID, scope, exact checkout and start instructions, disposable campaign setup, DM/player roles, reproduction steps, expected results and automated/manual test results in the PR. Include any prior behaviour to retest and any limitations or checks still pending. Update the same PR on feedback. Paolo tests before merging.
+
+**Audit** entries have independent scope and report the cases reviewed, results and focused corrective tickets. Give any added verification or documentation its own branch and PR.
+
+**Guided test** entries begin with the current behaviour, a disposable fixture and exact steps Paolo can follow from both relevant seats. Record pass, fail, or blocked, including any untested branches. Use a test-only PR if the walkthrough or test fixture needs a repository change. Otherwise walk through the case together before marking it complete. A discovered defect becomes a scoped follow-up PR with its own acceptance steps. Do not treat a successful build or a blank playtest result as owner acceptance.
+
+A recorded pass with an empty Notes field counts as tested. Recheck it in the relevant PR if a later change affects it. The untested end-of-document visuals are owner acceptance of the implementation already on main.
+
+#### General notes
+
+- [ ] **00.01 — Change · Contextual help tooltips.** Move explanatory copy across player and DM screens into nearby information icons. Hover or focus shows the help. Activating the icon pins it until dismissal by clicking away or pressing Escape. Check keyboard and touch access. Keep validation, actual status, permission warnings and required confirmations visible.
+- [ ] **00.02 — Change · Remove autosave filler.** Remove the repeated “changes save automatically” wording throughout the app. Verify auto-save, pending state and error feedback still work.
+- [ ] **00.03 — Change · Show character-creation errors at the field.** On invalid final submission, navigate to the affected stage, highlight and focus the exact input and display the error beside it. Test fixes and resubmission on an invalid early and late stage.
+- [ ] **00.04 — Change · Delete a player-owned character.** Let players remove characters they created from their own roster with confirmation. Cover inactive and active characters, access checks, cancellation and safe cleanup of board/encounter references.
+- [ ] **00.05 — Change · Bring rest controls together.** Place Short Rest and Long Rest side by side under Adjust HP and Customise Miniatures on the main sheet. Make the Short Rest entry as simple as Long Rest, with required Hit Die selection and review in context. Check both kinds of rest from their new entry points.
+- [ ] **00.06 — Change · Move and rename Follow Companions.** Move Party and Companions to the player left rail below Dice and label it Follow Companions. Check current party-follow and assigned-companion workflows from the new location.
+- [ ] **00.07 — Change · Move manual Heroic Inspiration tracking.** Place the manual Heroic Inspiration control beside the main sheet's HP and rest actions. Use it for recording the table’s decision. See 03.01a and 14.04 for removing automatic behaviour.
+- [ ] **00.08 — Change · Style Duplicate This Map.** Replace the standalone Map Tools heading/control when it contains only Duplicate Scene with Duplicate This Map, matching Rename, Resize and Delete in size and styling. Verify scene duplication still works.
+- [ ] **00.09 — Change · Keep the controlled creature's sheet selected.** While the DM controls a creature, its sheet stays selected through board clicks. An explicit selection from Characters & Creatures can choose a different sheet. Verify the DM can interact with the board without losing the intended sheet.
+- [ ] **00.10 — Change · Align Actions controls.** Size the Unarmed Manoeuvres and Class Abilities dropdowns in the Actions tab consistently with the other controls, using the original Party and Companions width as the reference. Check DM and player layouts at desktop and narrow widths.
+- [ ] **00.11 — Change · DM map coordinate guides.** Show square numbers along one horizontal and one vertical map edge. Subtly highlight the row and column for the hovered tile or selected object's square. Verify the guides track the correct tile while orbiting, panning and zooming.
+- [ ] **00.12 — Change · Auto-control the active NPC or enemy.** When an encounter turn changes to a DM-controlled NPC or enemy, automatically switch control to that creature. Preserve the DM's ability to switch manually. Check turn changes, manual override, non-DM turns and split scenes.
+- [ ] **00.13 — Change · Spellcasting for DM-controlled creatures.** Let the DM configure appropriate creature spells and cast while controlling a creature. Exercise targeting, available spell resources, reactions and the right action costs in free roam and encounters. Coordinate the spell picker with 18.01.
+
+#### 01 Hosting and first connection
+
+- [ ] **01.01 — Change · First DM setup and optional starter scenes.** On the first DM sign-in, ask for the campaign name and whether to include the starter crossing and vault. Choosing a blank campaign leaves the DM with no scenes until they create one. Test both choices and reconnecting to a named campaign.
+- [ ] **01.04 — Change · Simplify DM sign-in.** Use the configured DM code for normal sign-in across browser profiles. Remove the separate recovery-key workflow from the current self-hosted experience. Verify legitimate simultaneous DM sessions, refresh, sign-out and rejected bad codes.
+- [ ] **01.05 — Change · Make creature control discoverable.** Rename Pilot Actor and Stop Piloting to Control Creature and Stop Controlling Creature. Add the selected-creature action to the under-board DM bar beside Ping Map, and make it prominent near the top of the selected creature's quick actions. Check state and theme in both views.
+
+#### 02 Accounts and characters in play
+
+- [ ] **02.05a — Change · Player-only journal entries.** Let players create notes visible only to their own account, including when the DM opens the journal. Check two player accounts, DM view, reconnect and explicit publication if offered.
+- [ ] **02.05b — Change · DM editing of shared journal entries.** Let the DM edit any public entry, including a player's shared note. Verify other players see updates and private notes remain protected. Depends on 02.05a.
+- [ ] **02.06 — Guided test · Permanent account deletion.** With a disposable account and a shared journal entry, walk through temporary removal, cancelled permanent deletion, confirmed deletion and reuse of the old name. Verify the saved roster is removed and shared journal history is preserved.
+
+#### 03 Character creation
+
+- [ ] **03.01a — Change · Start without Heroic Inspiration.** New characters start without Heroic Inspiration. Test creation and reconnect, including after a manual grant.
+- [ ] **03.01b — Change · Same-stage derived values.** Recalculate displayed values immediately when inputs change on the same stage. Reproduce STR 15 with a +2 bonus, then change to +1 and verify the displayed total changes from 17 to 16 without leaving the stage.
+- [ ] **03.01c — Change · Starting HP choices.** Offer class-average and visibly rolled starting HP using the 2024 class Hit Dice rules, including first-level HP and the Constitution modifier. Show the dice in the builder, as with ability scores, and keep the chosen result stable through review and creation. Reuse the approach in 04.04a.
+- [ ] **03.01d — Change · Align saving throw inputs.** Make proficiency controls and modifier overrides distinct and consistently aligned. The playtest screenshot shows repeated two-column checkbox/override pairs with wrapped headers causing the Constitution and Intelligence rows to drop. Verify all six saves at desktop and narrow widths.
+- [ ] **03.01e — Change · Rename Traits and Class Features.** Rename the character builder stage and matching navigation labels, then verify accessibility and creation from that stage.
+- [ ] **03.01f — Change · Expand backgrounds.** Add more permitted 2024 or original backgrounds beyond Sage, Soldier, Criminal and Acolyte. Verify selectable options, valid ability bonuses and starting choices, and compatibility with saved and custom backgrounds.
+- [ ] **03.01g — Audit · Subclass catalog and advancement.** Check supported classes and subclasses against permitted 2024 sources for missing choices, unlock levels and feature entries in creation, sheets and level-up. Use Evoker 5 to 6 as a concrete fixture, and record actionable discrepancies separately.
+- [ ] **03.01h — Audit · Subclass mechanics coverage.** Check subclass feature triggers, modifiers, uses, costs, recovery and level scaling. Distinguish working automation, partial support and manual effects, then queue corrections as scoped PRs.
+- [ ] **03.01i — Audit · Character creation HP.** Check first-level Hit Die maximum, later fixed averages and rolls, Constitution modifiers, subclasses and multiclass Hit Dice. Test draft review, repeats and persistence as a separate audit after 03.01c.
+- [ ] **03.02 — Change · Simplify Magic layout.** Remove the redundant nested borders around spell rows and details. Keep spell choice, expansion, readability and useful grouping.
+- [ ] **03.03 — Change · Widen manual ability scores.** Allow every manual ability score from 0 to 30 inclusive for house rules. Verify valid extremes, invalid values, derived modifiers, save and reload.
+
+#### 04 Sheets and advancement
+
+- [ ] **04.01 — Change · Make conditions perceptible.** Show a clear active-condition indication. Deafened silences in-game audio for that player's browser. Blinded blacks out the game viewport while the HUD remains usable. Check application, removal, reconnect, multiple conditions and two independent player views.
+- [ ] **04.02 — Change · Animate drinking from a waterskin.** Add a Drink action for waterskins that plays a drinking animation only. Verify it changes no stats, conditions, resources or inventory and that authorised observers see the animation. Recheck armour and equipment behaviour from the original case.
+- [ ] **04.03 — Change · Make HP and exhaustion editable on the sheet.** Show exhaustion near HP on the main sheet and make both values directly editable there. Verify persistence, ownership, bounds and immediately updated condition/load indicators and effects.
+- [ ] **04.04a — Change · Level-up HP and completion.** Offer a class-average or visible HP roll at level-up, consistent with 03.01c. Make save/completion discoverable and validation actionable. Walk Paolo through levelling an existing character and verify the chosen level and HP persist. Consider the suggested Beta label if known gaps remain.
+- [ ] **04.04b — Change · Evoker advancement.** Verify that a level 5 Evoker advancing to level 6 receives Sculpt Spells on the sheet and that its supported behaviour is correctly represented. Keep the broader catalog and mechanics audits separate.
+- [ ] **04.04c — Audit · Advancement HP.** Review the level-up HP calculation separately from creation. Test the selected class’s Hit Die, average and rolled paths, applicable Constitution changes, feature interactions and persisted totals after reopening the sheet.
+
+#### 05 Map creation and editing
+
+- [ ] **05.01a — Change · Show party spawn in the map editor.** Display a glowing spawn square that follows spawn edits and remains clear when placed on different terrain and floors.
+- [ ] **05.01b — Change · Refine furnished maps.** Review each furnished layout for detail and usability. Correct misplaced or sideways doors, chairs facing away from tables and other conspicuous prop orientations. Test spawning, pathing, roofs and interactions in the revised templates.
+- [ ] **05.02 — Change · Blend shallow-water tiles.** Remove heavy seams between adjoining shallow-water tiles, retaining a readable pool edge and distinction from deep water and land.
+- [ ] **05.04 — Change · Preview and confirm map crops.** Remove the standing permission checkbox. Highlight tiles to be removed when shrinking and require an inline confirmation beneath Resize Map. Test cancellation, safe crop, invalid content boundaries and map expansion.
+
+#### 06 Buildings, floors and dungeon terrain
+
+- [ ] **06.01a — Change · Local roof cutaway indoors.** Hide all roofs for the player currently inside a building. Restore the configured outdoor view on exit. Verify a second player outside and DM roof settings remain independent.
+- [ ] **06.01b — Change · Fix players vanishing at buildings.** Reproduce player visibility with both players outside, one inside and the other outside, and in separate buildings. Fix roof-related disappearance where the observers are allowed to see each other. Verify normal fog and line-of-sight behaviour.
+- [ ] **06.02 — Guided test · Paired stair destinations.** Walk the DM through creating corresponding upstairs/downstairs landings. Verify each direction spawns at the paired stair, a second player stays put, and an unpaired passage's ordinary spawn behaviour is understandable. File a fix if the pair cannot be configured or fails.
+- [ ] **06.03a — Change · Corridor wall generation.** Enclose new corridor sides as intended while keeping room joins and door openings passable. Test L-shaped corridors and protected pre-existing features.
+- [ ] **06.03b — Change · Group terrain by movement.** Distinguish normal terrain from difficult terrain in the brush tool using the game's actual movement rules.
+- [ ] **06.04a — Change · Blend stairs with terrain.** Match stairs to the surrounding surfaces where feasible. Check grass and stone stairs, their edges and adjacent connectors.
+- [ ] **06.04b — Change · Connect multiple height tiles in one operation.** Let the DM pick non-adjacent endpoints, such as 20 ft and 0 ft, to fill eligible connector segments along a direct path. Preview intervening tiles and reject invalid or obstructed paths safely. Check undo and both travel directions.
+- [ ] **06.05 — Change · Rename Prefabs to Templates.** Apply consistent user-facing terminology in the map editor and relevant help, preserving saved templates, placement and internal links.
+
+#### 07 Creatures and formations
+
+- [ ] **07.01a — Change · Redesign the Cloaker miniature.** Make the Cloaker recognisable in the game's visual style. Check appearance preview, tabletop scale and comparison with other creatures.
+- [ ] **07.01b — Change · Add requested bestiary entries.** Add Donkey and Mind Flayer entries using material available under the project's licensing rules or clearly labelled original equivalents where required. Verify search, category, spawn, size and editable stat block.
+- [ ] **07.03a — Change · Enlarge/Reduce hostile targeting.** Correct the ally-only restriction so valid hostile creatures can be targeted with the applicable rules. Verify friendly and hostile targets, confirmation, saves, size and footprint.
+- [ ] **07.03b — Audit · Spell targeting.** Review all added spells against permitted rules and explicit table overrides. Check self, ally, hostile, creature, object and area eligibility, range, sight, cover, and target counts. Keep this audit separate from the Enlarge/Reduce fix in 07.03a. Record reproductions and queue focused corrections.
+- [ ] **07.03c — Audit · Spell casting and costs.** Check casting time, action/bonus/reaction and ritual eligibility, components, spell slots, Pact Magic, scaling and interruption. Record each discrepancy with a reproducible fixture for a separate PR.
+- [ ] **07.03d — Audit · Spell resolution and lifecycle.** Check attacks and saves, damage, healing and conditions, duration and concentration, dismissal and cleanup, plus multiplayer visibility and reconnection. Record supported rules, documented manual effects and explicit house rules separately.
+- [ ] **07.05 — Change · Align NPC Generator width.** Match the NPC Generator panel to adjacent sections and verify that its inputs and actions remain usable on narrower windows.
+
+#### 08 Free roam and companions
+
+- [ ] **08.02 — Change · Smooth party following.** Reduce lag and oversized spacing when a player follows a leader walking or using a multi-tile destination. Verify blocked paths, intentional stopping distance, reconnect and encounter interruption.
+- [ ] **08.03 — Change · Let companions keep up over a whole route.** Fix companions moving only 5 ft in response to a long click-to-move route. Watch from both player seats and verify catch-up, obstacles, follow ownership and scene transfers.
+
+#### 09 Vision, lighting and roofs
+
+- [ ] **09.02 — Change · Turn bullseye lanterns 45 degrees.** Apply 45-degree increments to the light and visual cone under the supported held/placed controls. Test adjacent directions and persistence.
+- [ ] **09.05 — Change · DM-controlled concealment.** Remove automatic Hide/Search and the Nearby tab. Preserve manual DM hide/reveal for players, creatures and objects, plus ordinary on-board interactions, scene visibility and safe handling of existing saves. Verify manual discoveries around the puzzle workflow in 10.04.
+
+#### 10 Objects, loot and traps
+
+- [ ] **10.03 — Change · Centralise locks and linked map logic.** Start a dedicated Map Editor workspace with a short, clear name for map logic. Let the DM create and reopen a named setup, configure locks and link relevant props in one place. Verify key, case-sensitive combination and optional force/lockpicking paths with DM/player permissions. This is the entry point for 10.04 and 11.00.
+- [ ] **10.04 — Change · Centralise traps and discoveries.** Extend the workspace to configure, link, arm and disarm traps and manage discoveries using DM-controlled concealment. Exercise trap crossing, checks and manual revelation with observers on different sides of visibility. Depends on 09.05 and 10.03.
+
+#### 11 Puzzles, triggers and secrets
+
+- [ ] **11.00 — Change · Complete the named map-logic workflow.** Finish the central workspace for named puzzles, locks, traps and linked objects. Create or edit the scenario's conditional events, ordered actions, delays, resets, switches/dials, offerings, mirrors and disguises from one place. Preserve existing configurations, private solutions and dry-run isolation. The old object UI must no longer be required to stitch one setup together. Depends on 10.03 and 10.04.
+- [ ] **11.01 — Guided test · Linked effects.** Set up a pressure plate that opens a door and a lever that reveals a guard or toggles a light. Verify scoped results, one-time and manual resets. Run after 11.00.
+- [ ] **11.02 — Guided test · Trigger drafts and delays.** Set up two ordered effects with a local condition and a two-step delay. Compare dry run, one live step, reload and final step. Verify no duplicate or premature effect. Run after 11.00.
+- [ ] **11.03 — Guided test · Offerings and switch sequences.** Configure one consumed offering and three switches. Try a wrong item, equipped item, wrong order, reset and correct order. Verify inventory and solution privacy. Run after 11.00.
+- [ ] **11.04 — Guided test · Rotary dial.** Configure a dial with four positions and activation at 3, then test both directions, activation, linked switch participation and reset. Verify the activation position stays private. Run after 11.00.
+- [ ] **11.05 — Guided test · Mirror and mimic.** Configure a private mirror clue and portal reveal. Test a disguised creature with blocked and clear footprints. Check player visibility and the explicit reveal outcome. Run after 11.00.
+
+#### 12 Destructible scenery, rope and hazards
+
+- [ ] **12.01a — Change · Destructibility autosave.** Move Destructibility to the bottom of object editing, autosave valid rule edits and remove Save Object Rules. Verify edits, rejection and rollback, including after refresh.
+- [ ] **12.01b — Change · Contextual lockpicking DC.** Show Lock picking DC for locked objects only and keep it distinct from trap, destruction and other check DCs. Verify when unlocking and re-locking a door or container.
+- [ ] **12.02a — Change · Move the pusher.** When pushing succeeds, advance the character with the object. Check both movement footprints, collisions, action economy and blocked push/drag.
+- [ ] **12.02b — Change · Keep push and drag active.** Let the player repeat directions from the open interaction until choosing Stop Pushing or Stop Dragging. Preview the movement direction with a hover/focus arrow. Test repeating a direction, releasing and obstruction.
+- [ ] **12.02c — Change · Ask nearby players for moving help.** Offer Request Help for a too-heavy object, notifying other player characters on the same map. On acceptance, path the helper to a valid supporting position. Preserve accepted help across consecutive moves. Verify denial, no acceptance, blocked paths or missing positions, and cleanup when support ends. Depends on 12.02a and 12.02b.
+- [ ] **12.03 — Guided test · Linked chandelier.** After 11.00, walk through a configured chandelier, coverage preview, linked lever release, affected targets and rearm. Include cover, different height and repeated activation.
+- [ ] **12.04 — Guided test · Linked explosive barrel.** After 11.00, test damage from breaking an armed barrel, then repair, rearm and release a second blast by a linked trigger. Verify rubble, retained loot, cover and one blast per activation.
+- [ ] **12.06a — Guided test · Saved damage templates.** Walk through creating, locating, reusing and deleting a damage template using the existing DM controls. Confirm where it was stored after reload, and open a discoverability fix if the current flow cannot be found or completed.
+- [ ] **12.06b — Change · Match DM Screen styling.** Add purposeful borders and grouped panels consistent with the rest of the app. Exercise Apply Damage, template controls and pop-out/dock layouts.
+
+#### 13 Tavern play, ambience and weather
+
+- [ ] **13.02 — Change · Put tavern activities in a compact pop-up.** Move dice and cards controls away from the Chronicle area to an object-interaction-style pop-up. Make results clearer and keep them visible long enough to read. Verify both participants, results, card privacy and reconnect.
+- [ ] **13.03 — Guided test · Extend tavern pop-up acceptance.** With the shared UI from 13.02, test arm wrestling and drinking for player versus player and DM-controlled opponents, including decline, rematch, result visibility and expired invites.
+
+#### 14 Dice requests and Inspiration
+
+- [ ] **14.04 — Change · Keep Heroic Inspiration manual.** Remove automatic awards, automatic gameplay roll-review prompts for Heroic Inspiration and built-in Heroic Inspiration rerolls. Preserve the sheet control for manually recording it and ordinary roll controls for manual adjudication. Keep Bardic Inspiration and other independent decision flows separate.
+- [ ] **14.05 — Guided test · Rolls after Heroic Inspiration becomes manual.** Revisit the prior review/cancellation scenario after 14.04. Verify manual tracking and normal dice controls, and check that independent Bardic Inspiration and other pending decisions still resolve safely.
+
+#### 16 Movement in an encounter
+
+- [ ] **16.01 — Change · Board-based movement waypoints.** Remove typed coordinate entry from movement planning. Verify map selection, off-turn planning, path costs and a supported keyboard/touch route for board selection.
+- [ ] **16.04a — Change · Plan long jump and run-up in one move.** Select the landing on the board and let the game choose a legal contiguous run-up when needed, starting from the actual character position. Preview and charge the complete path and retain interruption and obstacle checks. Remove the typed coordinate fields for both jump types.
+- [ ] **16.04b — Guided test · High jump.** Walk through finding High Jump, selecting an elevated destination, movement cost and a blocked landing. Verify it against the post-16.04a controls and file any genuine discoverability or rules gap.
+- [ ] **16.05 — Change · Redesign swimming animation.** Make swimming visibly distinct from walking, including entry, strokes and exit. Verify in both player views with ordinary swim and a Swim Speed, plus reduced motion and unaffected movement costs.
+
+#### 17 Manoeuvres, recovery and class rules
+
+- [ ] **17.01 — Change · Highlight the selected manoeuvre target.** Show the selected grapple opponent clearly on the initiating player's board. Check changing or clearing the target, visibility, confirmation and NPC control.
+- [ ] **17.02a — Guided test · Shove and drag highlighting.** Verify the target highlight from 17.01 with shove, knock prone and applicable grapple/drag states. Check that it clears on cancellation and target changes.
+- [ ] **17.02b — Change · Require standing before voluntary movement.** Apply the requested table rule that a prone character cannot voluntarily move before standing. Keep forced shove/drag separate. Check standing cost, route previews and previously planned routes when prone is applied.
+
+#### 18 Spells and slots
+
+- [ ] **18.01 — Change · Ask which slot to spend.** Show an explicit spell-slot choice for each slot-bearing cast, preselecting the lowest eligible available slot. Require confirmation even when only a higher slot remains and make upcast changes clear. Cover regular/Pact Magic slots, cancellation, no slots, cantrips and DM-controlled casting.
+- [ ] **18.03 — Change · Require ending concentration before another concentration cast.** Apply the requested table rule to block a new concentration cast until the current one is ended. Verify rejected attempts leave the existing effect and resources intact, and a deliberate end allows the next cast.
+
+#### 19 Persistent magic and visibility
+
+- [ ] **19.01 — Change · DM Current Conditions tab.** Provide a scene-wide list of characters, current conditions and concentration effects. Let the DM apply conditions and end concentration in context. Verify status stays synced with the sheet, and ending concentration clears only dependent effects.
+- [ ] **19.03 — Change · Allow object-bound Darkness.** Support the spell on an eligible movable object as well as the existing ground placement. Follow its authoritative position, preserving the spell's rules, per-viewer visibility, concentration and cleanup. Test moving and covering the object.
+- [ ] **19.04a — Change · Redesign Wall of Fire.** Improve the look and readability of both wall shapes and damaging-side cues. Check area boundaries, visibility and reduced motion using the current spell geometry and costs.
+- [ ] **19.04b — Change · Verify Spirit Guardians movement.** Halve the speed of affected creatures in the area as requested. Verify entry, exit, caster movement, visible previews, and protection for designated creatures.
+- [ ] **19.04c — Change · Move Spirit Guardians turn damage to turn start.** Use the requested start-of-turn timing in place of the current end-of-turn check. Test other eligible triggers, saved areas and protection, with no duplicate damage for the same turn.
+
+#### 21 Ready, reactions and legendary rules
+
+- [ ] **21.05 — Guided test · Test legendary actions.** Walk through configuring a legendary creature, action costs, action/Resistance budgets and a lair action. Set up initiative to verify legal and illegal windows, budget spend and refresh, a failed save followed by Resistance and initiative-count-20 lair timing. Demonstrate which outcomes the DM adjudicates.
+
+#### 22 Defeat, revival and ghost spectators
+
+- [ ] **22.01a — Change · Keep death saves private.** Only the rolling player and DM receive death save faces, totals, counters and narration. Compare two player views, DM, reconnect and Chronicle for both ordinary results and confirmed death.
+- [ ] **22.01b — Change · Keep death hidden from peers until confirmed.** The affected player and the DM see the actual death immediately. Other players see Unconscious until a qualifying attempt to heal or stabilise the dead character confirms the death and updates the party-facing label. A failed attempt on a living downed character must never announce death. Check all seats, reconnect and revival.
+- [ ] **22.02 — Change · Apply unconscious combat rules.** Verify advantage on attacks against unconscious targets, automatic Strength and Dexterity save failures, and automatic criticals on hits from within 5 ft. Cover both a 0-HP downed character and the explicit condition, plus attackers beyond 5 ft and unchanged damage rolls on misses.
+- [ ] **22.03a — Change · Preserve the dead player's default view.** Keep the player's ordinary scene view available after death, with existing fog and hidden-content permissions. Recheck revocation and revival against the original 22.04 and 22.05 cases.
+- [ ] **22.03b — Change · Allow player-selected spectating under DM campaign control.** Put a spectating enable/disable setting in DM campaign settings. When enabled, let the dead player choose a character to watch. Verify allowed viewpoints and loss of access on disable or revival.
+- [ ] **22.03c — Change · Free-roaming spectator mode.** Let a dead player use a spectator visible only to that player and the DM. Allow free movement through walls, doors and objects with the approved visibility restrictions. The mode is read-only and cannot open doors, loot, attack, cast, trigger traps or otherwise affect play. Verify revocation and revival end spectator access.
+
+#### 24 Scrolling journeys
+
+- [ ] **24.01 — Change · Clarify travel map creation.** Rename Route Blueprint to Base Map and Repeat an Existing Map to Custom Map. Show Source Map only when Custom Map is selected. Verify both built-in and custom map creation and preservation of the campaign's chosen formation.
+
+#### 25 Regional map and linked journeys
+
+Paolo marked this entire section untested and requested a walkthrough. Use one reusable disposable regional map fixture and run these in order.
+
+- [ ] **25.01 — Guided test · Build a region.** Walk through creating the regional map, adding and linking three named locations and their roads, and verifying the DM and player views and artwork permissions.
+- [ ] **25.02 — Guided test · Discovery audiences.** Publish one location, reveal another only to A, then revoke while A has a pending visit request. Verify A/B map and road visibility, request invalidation and the DM's player preview.
+- [ ] **25.03 — Guided test · Visit requests.** Request a linked visit, decline it, request again and approve. Verify only that player transfers to a valid arrival, and test a stale or encounter-blocked request.
+- [ ] **25.04 — Guided test · Markers and journal permissions.** Add shared and private map markers, link one to a journal entry and enable one player's private annotation. Compare editing and reading permissions across both players and the DM. Include the journal changes from 02.05.
+- [ ] **25.05 — Guided test · Road journey lifecycle.** Connect two static scenes to a scrolling route, start with only one player at the origin, pause, resume and arrive. Repeat in reverse and return to origin. Verify the descriptive distance, party membership and single-journey control.
+
+#### 27 Grapple and class visuals
+
+- [ ] **F13.01 — Guided test · Grapple attempts and outcomes.** Watch accepted and resisted grapples, failed and successful escapes and release for humanoid and non-humanoid participants. Check held pose and private checks from another seat.
+- [ ] **F13.02 — Guided test · Shoves and paired movement.** Compare open and blocked shoves, a knockdown and valid and blocked dragging with differing sizes and weapon states. Check actual positions and synced recovery.
+- [ ] **F13.03 — Guided test · Manoeuvre cleanup and replay.** Cancel a pending choice, reconnect during a hold, and remove or incapacitate a partner. Compare visibility, reduced motion and absence of replayed events.
+- [ ] **F14.01 — Guided test · Fighter and Barbarian cues.** Compare Second Wind, Action Surge and Rage start/sustain/end, including reconnect and another player's visibility.
+- [ ] **F14.02 — Guided test · Rogue and Bard cues.** Compare a qualifying Sneak Attack, miss and ineligible hit. Observe Bardic Inspiration grant, use and recovery with private reviews, scene isolation and reduced motion.
+
+#### 28 Condition, puzzle and scenery visuals
+
+- [ ] **F16.01 — Guided test · Condition lifecycle.** Apply a condition with two sources, expire one, remove the other, and compare manual conditions, concentration loss and restore. Check visible start/end timing and replay.
+- [ ] **F16.02 — Guided test · Hazard and advancement cues.** Compare hazard outcomes, confirmed versus cancelled level-up, unseen locations and reduced motion. Check that cues match actual outcomes.
+- [ ] **F17.01 — Guided test · Locks, placements and mechanisms.** In the updated workspace, verify distinct cues for unlocking, compartments, offerings, switches and delayed outcomes without disclosing solutions.
+- [ ] **F17.02 — Guided test · Illusions, mirrors and mimics.** Verify committed visual outcomes, blocked reveals, private clues and restored state after reconnect.
+- [ ] **F17.03 — Guided test · Puzzle observer boundaries.** Compare two viewers with different sight or maps, then reconnect and use reduced motion. Verify no extra puzzle activation or unauthorised feedback.
+
+#### 29 Legendary, Ready and reaction visuals
+
+- [ ] **F18.01 — Guided test · Legendary declaration cues.** Reuse 21.05 to compare committed legendary, Resistance and lair declarations, invalid timing and another player without sight. Verify cues avoid leaking private ability details.
+- [ ] **F18.02 — Guided test · Legendary replay.** Reconnect after a declaration, then repeat on a different model and with reduced motion. Check fallback and replay behaviour.
+- [ ] **F19.01 — Guided test · Ready lifecycle cues.** Ready, release, cancel and expire attacks, spells and DM-adjudicated actions. Check concentration loss, visibility and private trigger details.
+- [ ] **F19.02 — Guided test · Ready observer limits.** Reconnect during anticipation, separate observers by sight and scene, and release with reduced motion. Verify persistent pose and one authorised release cue.
+- [ ] **F20.01 — Guided test · Counterspell interruption visuals.** Compare successful interruption, surviving cast, pass and blocked sight. Check the cue against committed resolution and permitted visibility.
+- [ ] **F20.02 — Guided test · Hellish Rebuke and Feather Fall visuals.** Trigger the supported reactions, then pass, reload and compare another map and reduced motion. Check distinct cues and no replay or hidden information.
 
 ### Phase 2 — Deferred until owner sign-off
 
@@ -390,6 +605,6 @@ Each PR must include:
 - Migration/compatibility notes, security/privacy checks and accessibility/performance considerations.
 - Only the agent's completed checkbox in this file, provisional until owner merge; preserve all existing completed checkboxes when refreshing from main.
 
-**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** There are 96 tracked tickets: 36 ChatGPT and 60 Codex. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
+**Progress is measured from merged main only. During owner-approved independent development mode, actual prerequisites and owner merge gates apply instead of paired-round waiting.** The original A–J backlog contains 96 feature tickets, 36 ChatGPT and 60 Codex. Playtest follow-ups have their own case-based IDs in section 2. Ticket counts are not effort estimates. If a ticket is too broad for one safe PR, split it into numbered subtickets in a branch/PR (without implementing unrelated features); preserve parent scope and only tick the parent once all subtickets are merged.
 
 The backlog is a development plan, not a live deployment, and no feature in it may be considered approved for merging until Paolo has personally tested it.
