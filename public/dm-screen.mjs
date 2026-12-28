@@ -1,3 +1,4 @@
+import { helpControl, installContextHelp } from './context-help.mjs';
 import { spellObscurement } from './spell-area.mjs';
 import { customSpellFor } from './custom-spells.mjs';
 import { privateNotes, RULES } from './dm-screen-reference.mjs';
@@ -53,6 +54,7 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       }
       child.document.body.style.margin = '0';
       child.document.body.append(root);
+      installContextHelp(child.document);
       root.classList.add('dm-screen-popped'); popButton.textContent = 'Dock';
       child.addEventListener('pagehide', () => { if (popup === child) dock(false); });
       child.focus();
@@ -248,7 +250,7 @@ export function createDmScreen(root, opener, { run, openJournalEntry, panels: co
       notesRoot = el('div',null,'dm-screen-list'); body.append(notesRoot); renderNotes(true);
       return;
     }
-    body.append(el('p','Pause or resume gameplay for the table. Chat remains available.','empty'));
+    body.append(helpControl('pausing gameplay', 'Pause or resume gameplay for the table. Chat remains available.'));
     body.append(button(view?.gamePaused?'Resume gameplay':'Pause gameplay',async()=>{ if(await run('setGamePause',{paused:!view?.gamePaused}))render(); }));
     spellAreaList = el('section', null, 'dm-screen-list');
     spellAreaSignature = '';

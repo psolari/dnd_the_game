@@ -1,3 +1,4 @@
+import { helpControl } from './context-help.mjs';
 // Uses only the current permitted view, never a raw campaign snapshot.
 export function createGrapplePanel(root,{run,confirmAction}) {
   root.innerHTML='<details data-grapple-details><summary>Unarmed manoeuvres</summary><div data-grapple-body class="class-feature-list"></div></details>';
@@ -29,7 +30,7 @@ export function createGrapplePanel(root,{run,confirmAction}) {
         finally{busy=false;signature=null;render(...latest);}
       });body.append(n);return n;
     }
-    body.append(el('p','Choose a nearby creature. Grapple and shove replace one attack, not an opposed roll. The defender chooses Strength or Dexterity.','empty'));
+    body.append(helpControl('unarmed manoeuvres', 'Choose a nearby creature. Grapple and shove each replace one attack. The defender chooses a Strength or Dexterity save.'));
     const select=el('select');select.setAttribute('aria-label','Unarmed manoeuvre target');
     const placeholder=el('option','Choose target');placeholder.value='';select.append(placeholder);
     for(const target of targets){const opt=el('option',target.name);opt.value=target.id;select.append(opt);}

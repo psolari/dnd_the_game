@@ -1,3 +1,4 @@
+import { helpIcon, installContextHelp } from './context-help.mjs';
 import { projectedVisualChanges } from './table-visuals.mjs';
 import { createOverworldPanel } from './overworld.mjs';
 import { bodyWeight, OBJECT_DAMAGE_TYPES, SCENERY_DIRECTIONS } from './object-interactions.mjs';
@@ -74,6 +75,8 @@ const readyPanel = createReadyPanel($('#ready-panel'), { run, confirmAction, cat
 const parking = $('#control-parking');
 const controlNodes = Object.fromEntries([...parking.children].map(node => [node.id,node]));
 const prepOptions = {run,confirmAction,transfer:transferCampaign};
+installContextHelp(document);
+
 const preparationPanel = createPreparationPanel(controlNodes['dm-preparation-panel'], {...prepOptions, heading:'Campaign management',tabs:[['checkpoints','Checkpoints / undo'],['portable','Campaign import / export']]});
 const damagePanel = createPreparationPanel(controlNodes['damage-preparation'], {...prepOptions,heading:'Apply damage',tabs:[['hazards','Apply damage']]});
 const legendaryPanel = createPreparationPanel(controlNodes['legendary-actions'], {...prepOptions,heading:'Legendary actions',tabs:[['legendary-actions','Legendary actions']]});
@@ -846,8 +849,8 @@ function renderGhostPermission(actor, actors) {
   return `<form data-form="ghost-spectator" class="form-stack">
     ${field('Ghost spectator', `<select name="witnessId">${option('', 'Off', actor.ghostSpectator?.witnessId ?? '')}
       ${witnesses.map(candidate => option(candidate.id, candidate.name, actor.ghostSpectator?.witnessId)).join('')}</select>`)}
-    <p class="empty">The player can orbit and zoom using this character’s line of sight.</p>
-    <button class="button compact" type="submit">Save spectator access</button>${feedback()}
+
+    <button class="button compact" type="submit">Save spectator access</button>${helpIcon('ghost spectator', 'The player can orbit and zoom using this character’s line of sight.')}${feedback()}
   </form>`;
 }
 
@@ -865,8 +868,7 @@ function renderChecks(actor) {
     <div class="form-grid">
       ${field('DC (optional)', '<input name="dc" type="number" min="1" max="40" placeholder="—">')}
     </div>
-    ${isDM() ? '<p class="empty">The Secret rolls switch below the Dice panel also applies to sheet checks.</p>' : '<p class="empty">Roll visibility in the Dice panel also applies to sheet checks.</p>'}
-    <button type="submit" class="button ghost compact">${icon('die')} Roll check</button>
+    <div class="button-row"><button type="submit" class="button ghost compact">${icon('die')} Roll check</button>${helpIcon('sheet rolls', isDM() ? 'Secret rolls also applies to checks made from the sheet.' : 'Roll visibility in the Dice panel also applies to sheet checks.')}</div>
     ${feedback()}
   </form>`;
 }
@@ -947,8 +949,8 @@ function renderSpells(actor) {
   </div></div>`;
   const dispelTargets = selectedSpell?.id === 'dispel-magic' ? view.actors.filter(target => target.mapId === actor.mapId) : [];
   return `<section class="sheet-section">
-    <h3>Spell slots</h3>
-    ${slots.length || pact ? `<p class="empty">Casting spends slots automatically. Adjust the counts here for spells resolved at the table.</p>${slots.map(([level, max]) => slotCounter(level, `Level ${escape(level)}`, actor.slots?.[level] ?? 0, max)).join('')}
+    <h3>Spell slots ${slots.length || pact ? helpIcon('spell slots', 'Casting spends slots automatically. Adjust the counts here for spells resolved at the table.') : ''}</h3>
+    ${slots.length || pact ? `${slots.map(([level, max]) => slotCounter(level, `Level ${escape(level)}`, actor.slots?.[level] ?? 0, max)).join('')}
       ${pact ? slotCounter('pact', `Pact Magic · Level ${escape(pact.level)}`, pact.current, pact.max) : ''}` : '<p class="empty">No spell slots available.</p>'}
     ${actor.spellAttack != null || actor.spellSaveDc != null ? `<p class="empty">${actor.spellAttack != null ? `Spell attack ${signed(actor.spellAttack)}` : ''}${actor.spellSaveDc != null ? ` · Save DC ${escape(actor.spellSaveDc)}` : ''}</p>` : ''}
   </section>
@@ -1058,7 +1060,7 @@ function renderSheet(actor) {
       </form>` : '<p class="empty">A living party member must be visible on this floor.</p>'}
       ${view.companionIds?.length && !viewedMap()?.travel ? `<form data-form="move-companion" class="form-stack">
         ${field('Companion', `<select name="actorId">${view.actors.filter(entry=>view.companionIds.includes(entry.id)).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
-        <p class="empty">Move your assigned creature to visible map coordinates (starting at 1). Your own character stays selected.</p>
+        ${helpIcon('assigned creature movement', 'Move your assigned creature to visible map coordinates starting at 1. Your character stays selected.')}
         <div class="form-grid">${field('Column', '<input name="x" type="number" min="1" required>')}${field('Row','<input name="y" type="number" min="1" required>')}</div>
         <button type="submit" class="button compact">Move companion</button>${feedback()}
       </form>` : ''}

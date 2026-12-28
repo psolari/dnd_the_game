@@ -1,3 +1,4 @@
+import { helpIcon } from './context-help.mjs';
 const kinds = { town: ['Town', '⌂'], forest: ['Forest', '▲'], mountain: ['Mountain', '◆'], dungeon: ['Dungeon', '▣'] };
 
 async function mapArt(file) {
@@ -58,7 +59,7 @@ export function createOverworldPanel(dialog, opener, { escape, run, confirmActio
               <text x="${location.x > 800 ? -21 : 21}" text-anchor="${location.x > 800 ? 'end' : 'start'}" y="6" class="regional-label">${escape(location.name)}</text>
             </g>`).join('')}
           </svg>
-          ${dm() ? '<p class="empty">Click the map to set the selected location’s coordinates, then save.</p>' : ''}
+          ${dm() ? helpIcon('location coordinates', 'Click the map to set the selected location’s coordinates, then save.') : ''}
         </div>
         <aside class="regional-sidebar">
           ${dm() ? button('New location', 'new') : ''}

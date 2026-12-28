@@ -70,8 +70,7 @@
         <section id="dice-panel" class="panel-section dice-section" hidden>
           <div class="section-heading"><span data-icon="die" aria-hidden="true"></span><h2>Dice</h2></div>
           <div id="player-roll-controls" hidden>
-            <label class="roll-request-checkbox"><input type="checkbox" id="player-roll-mode" autocomplete="off"> Private rolls (you and the DM)</label>
-            <p class="empty">Unchecked: public dice and sheet checks. Requested rolls use the DM’s settings.</p>
+            <div class="context-help-row"><label class="roll-request-checkbox"><input type="checkbox" id="player-roll-mode" autocomplete="off"> Private rolls (you and the DM)</label><button type="button" class="context-help" data-context-help="Unchecked: public dice and sheet checks. Requested rolls use the DM’s settings." aria-label="About private rolls" aria-expanded="false"><span aria-hidden="true">i</span></button></div>
           </div>
           <label class="field"><span>Roll mode</span><select id="quick-roll-mode"><option value="normal">Normal</option><option value="advantage">Advantage</option><option value="disadvantage">Disadvantage</option></select></label>
           <label class="dice-quantity"><span>Quantity</span><input id="dice-quantity" type="number" min="1" max="100" value="1" inputmode="numeric"></label>
@@ -81,8 +80,7 @@
         </section>
         <section id="secret-roll-controls" class="panel-section" aria-label="Secret rolls" hidden>
           <div class="section-heading"><h2>Secret rolls</h2></div>
-          <label class="roll-request-checkbox"><input type="checkbox" id="secret-roll-mode" autocomplete="off"> DM-only dice and sheet checks</label>
-          <p class="empty">Turn off to roll publicly. Reveal recorded rolls from the recent history.</p>
+          <div class="context-help-row"><label class="roll-request-checkbox"><input type="checkbox" id="secret-roll-mode" autocomplete="off"> DM-only dice and sheet checks</label><button type="button" class="context-help" data-context-help="Turn off to roll publicly. Reveal recorded rolls from the recent history." aria-label="About secret rolls" aria-expanded="false"><span aria-hidden="true">i</span></button></div>
           <details data-secret-history>
             <summary>Secret roll history <span class="section-count" data-secret-count></span></summary>
             <div data-secret-list class="roll-request-list"></div>
@@ -128,7 +126,7 @@
           </section>
           <section id="combat-movement-panel" class="area-targeting movement-plan" aria-label="Movement plan" hidden>
             <div class="area-target-heading"><strong>Movement plan</strong><button class="button ghost compact" type="button" data-motion="cancel">Cancel plan</button></div>
-            <p class="movement-plan-hint">Click or right-click tiles to pin them in order.</p>
+            <button type="button" class="context-help" data-context-help="Click or right-click tiles to pin them in order." aria-label="About movement waypoints" aria-expanded="false"><span aria-hidden="true">i</span></button>
             <ol aria-label="Pinned waypoints"></ol>
             <form aria-label="Add waypoint by coordinates">
               <label>Column <input name="column" type="number" min="1" required></label>

@@ -1,3 +1,4 @@
+import { helpControl } from './context-help.mjs';
 import { appendReviewControls } from './roll-review-controls.mjs';
 // All healing and resource recovery happen on the server, after player confirmation.
 export function createShortRestPanel(root, { run, confirmAction }) {
@@ -128,14 +129,14 @@ export function createShortRestPanel(root, { run, confirmAction }) {
         if (row.pact) card.append(el('p', 'Pact Magic: ' + row.pact.current + '/' + row.pact.max + ' (refills on finish)', 'empty'));
         for (const resource of row.resources) card.append(el('p', resource.name + ': ' + resource.current + '/' + resource.max
           + ' (' + (resource.shortRestRecovery === 'one' ? 'recover one' : 'refill') + ' on finish)', 'empty'));
-        if (!isDM) card.append(el('p', 'Spend dice one at a time if needed, then finish to recover eligible resources. You can finish without spending dice.', 'empty'));
+        if (!isDM) card.append(helpControl('spending Hit Dice', 'Spend dice one at a time if needed, then finish to recover eligible resources. You can finish without spending dice.'));
         controls(card, row, isDM);
       } else if (rest?.status === 'completed') {
         card.append(el('p', 'Short rest completed · ' + rest.healed + ' HP recovered', 'empty'));
       } else if (rest?.status === 'cancelled') {
         card.append(el('p', 'Short rest cancelled.', 'empty'));
       } else {
-        card.append(el('p', 'Complete a short rest in the story, then start here.', 'empty'));
+        card.append(helpControl('starting a short rest', 'Complete a short rest in the story, then start here.'));
       }
       if (!isDM && rest?.status !== 'pending') {
         const start = el('button', 'Start short rest', 'button compact');
