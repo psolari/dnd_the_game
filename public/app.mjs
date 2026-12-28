@@ -80,7 +80,6 @@ installContextHelp(document);
 const preparationPanel = createPreparationPanel(controlNodes['dm-preparation-panel'], {...prepOptions, heading:'Campaign management',tabs:[['checkpoints','Checkpoints / undo'],['portable','Campaign import / export']]});
 const damagePanel = createPreparationPanel(controlNodes['damage-preparation'], {...prepOptions,heading:'Apply damage',tabs:[['hazards','Apply damage']]});
 const legendaryPanel = createPreparationPanel(controlNodes['legendary-actions'], {...prepOptions,heading:'Legendary actions',tabs:[['legendary-actions','Legendary actions']]});
-const mapPreparation = createPreparationPanel(controlNodes['map-preparation'], {...prepOptions,heading:'Map tools',tabs:[['copy','Duplicate scene']]});
 const npcPreparation = createPreparationPanel(controlNodes['npc-preparation'], {...prepOptions,heading:'NPC generator',tabs:[['npc','NPC generator']]});
 const objectPreparation = createPreparationPanel(controlNodes['object-preparation'], {...prepOptions,heading:'Locks, discoveries and puzzles',tabs:[['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic']],getObjectId:()=>selectedObjectId});
 const legendaryConfiguration = createPreparationPanel(controlNodes['legendary-configuration'], {...prepOptions,heading:'Legendary configuration',tabs:[['legendary','Legendary configuration']],getActorId:()=>selectedActor()?.id});
@@ -109,7 +108,6 @@ function mountContextControls() {
   mount('turn-notifications',player ? prompts : null);
   mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
   if (!fullDM) mount('roll-request-panel',player ? prompts : null);
-  mount('map-preparation',fullDM && inMapEditor() && panel==='maps' ? detail.querySelector('.detail-content') : null);
   mount('object-preparation',fullDM && inMapEditor() && panel==='objects' && selectedObject() ? detail.querySelector('.detail-content') : null);
   mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' && !selectedActor() ? detail.querySelector('.detail-content') : null);
   mount('group-relocation', fullDM ? detail.querySelector('[data-group-relocation]') : null);
@@ -1611,7 +1609,7 @@ function render(combatAnimations = []) {
   $('#game-pause').textContent = view?.gamePaused ? 'Resume game' : 'Pause game';
   $('#game-paused-banner').hidden = !view?.gamePaused;
   turnNotification.update(view,notice);
-  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation,objectPreparation,legendaryConfiguration]) prep.update(view,map);
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,npcPreparation,objectPreparation,legendaryConfiguration]) prep.update(view,map);
   tavernPanel.update(view,map,currentActor(),combat);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
@@ -1837,7 +1835,7 @@ function leave() {
   classFeaturePanel.update(null);
   grapplePanel.update(null);
   readyPanel.update(null);
-  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation,objectPreparation,legendaryConfiguration]) prep.reset();
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,npcPreparation,objectPreparation,legendaryConfiguration]) prep.reset();
   $('#quick-roll-mode').value = 'normal';
   turnNotification.reset();
   tavernPanel.update(null);
@@ -2981,6 +2979,26 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'party-roofs' && isDM()) {
     if (await run('setPlayerRoofs', { visible: fields.has('visible') }, form)) clearDraft(formName);
+    return;
+  }
+  if (formName === 'duplicate-map' && inMapEditor()) {
+    const map = viewedMap();
+    if (!map || map.id !== form.dataset.mapId || map.travel) return;
+    const name = get('name').trim();
+    if (!name) {
+      form.querySelector('[data-form-feedback]').textContent = 'Enter a name for the copied map.';
+      form.elements.name.focus();
+      return;
+    }
+    if (!await confirmAction(`Duplicate ${map.name}?`, 'Duplicate map', 'Copy this map’s terrain, objects and linked floors.')) return;
+    if (!inMapEditor() || viewedMap()?.id !== map.id) return;
+    if (await run('duplicateScene', { mapId: map.id, name }, form)) {
+      if (viewedMap()?.id === map.id) {
+        clearDraft(formName);
+        detail.querySelector('[data-form="duplicate-map"]')?.reset();
+      }
+      notice(`${name} created.`);
+    }
     return;
   }
   if (formName === 'resize-map' && inMapEditor()) {

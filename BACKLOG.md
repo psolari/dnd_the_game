@@ -166,6 +166,8 @@ Use this queue for the annotated Phase 1 playtest. General notes come first, fol
 
 A recorded pass with an empty Notes field counts as tested. Recheck it in the relevant PR if a later change affects it. The untested end-of-document visuals are owner acceptance of the implementation already on main.
 
+When reporting newly opened Phase 1 PRs, list the next three tasks after the work already in review.
+
 #### General notes
 
 - [x] **00.01 — Change · Contextual help tooltips.** Move explanatory copy across player and DM screens into nearby information icons. Hover or focus shows the help. Activating the icon pins it until dismissal by clicking away or pressing Escape. Check keyboard and touch access. Keep validation, actual status, permission warnings and required confirmations visible.
@@ -175,7 +177,7 @@ A recorded pass with an empty Notes field counts as tested. Recheck it in the re
 - [ ] **00.05 — Change · Bring rest controls together.** Place Short Rest and Long Rest side by side under Adjust HP and Customise Miniatures on the main sheet. Make the Short Rest entry as simple as Long Rest, with required Hit Die selection and review in context. Check both kinds of rest from their new entry points.
 - [ ] **00.06 — Change · Move and rename Follow Companions.** Move Party and Companions to the player left rail below Dice and label it Follow Companions. Check current party-follow and assigned-companion workflows from the new location.
 - [ ] **00.07 — Change · Move manual Heroic Inspiration tracking.** Place the manual Heroic Inspiration control beside the main sheet's HP and rest actions. Use it for recording the table’s decision. See 03.01a and 14.04 for removing automatic behaviour.
-- [ ] **00.08 — Change · Style Duplicate This Map.** Replace the standalone Map Tools heading/control when it contains only Duplicate Scene with Duplicate This Map, matching Rename, Resize and Delete in size and styling. Verify scene duplication still works.
+- [x] **00.08 — Change · Style Duplicate This Map.** Replace the standalone Map Tools heading/control when it contains only Duplicate Scene with Duplicate This Map, matching Rename, Resize and Delete in size and styling. Verify scene duplication still works.
 - [ ] **00.09 — Change · Keep the controlled creature's sheet selected.** While the DM controls a creature, its sheet stays selected through board clicks. An explicit selection from Characters & Creatures can choose a different sheet. Verify the DM can interact with the board without losing the intended sheet.
 - [ ] **00.10 — Change · Align Actions controls.** Size the Unarmed Manoeuvres and Class Abilities dropdowns in the Actions tab consistently with the other controls, using the original Party and Companions width as the reference. Check DM and player layouts at desktop and narrow widths.
 - [ ] **00.11 — Change · DM map coordinate guides.** Show square numbers along one horizontal and one vertical map edge. Subtly highlight the row and column for the hovered tile or selected object's square. Verify the guides track the correct tile while orbiting, panning and zooming.

@@ -56,6 +56,11 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
         <label class="field check-field"><input type="checkbox" name="confirmCrop"> Allow terrain outside the new bounds to be cropped</label>
         <button class="button ghost compact" type="submit">Resize map</button>${feedback()}
       </form>`}</details>
+    <details><summary>Duplicate This Map</summary>${map.travel ? '<p class="empty">Create a separate route to copy a travel map.</p>' : `
+      <form data-form="duplicate-map" data-map-id="${escape(map.id)}" class="form-stack">
+        ${field('New map name', `<input name="name" maxlength="64" value="${escape(map.name.slice(0, 57) + ' — Copy')}" required>`)}
+        <button class="button ghost compact" type="submit">Duplicate map</button>${feedback()}
+      </form>`}</details>
     <details><summary>Delete this map</summary><div class="form-stack">
       <p class="empty">${reason || 'Creatures on this map are removed. Player characters and journal entries are kept.'}</p>
       ${action('Delete map', 'delete-map', { variant: 'danger', disabled: Boolean(deleteBlocked) })}
