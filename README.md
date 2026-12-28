@@ -90,6 +90,8 @@ For a player who is missing a session, open **Characters & Creatures**, select t
 
 When they return, open the scene you want them in. Under **Characters & Creatures → Out of play**, choose **Bring back here**. A character returning to their previous scene uses their old tile when it is available. If the scene has an encounter underway, the character rolls initiative and the current turn continues.
 
+While piloting a creature as DM, board clicks leave your current sheet selection in place. Use **Characters & Creatures** to inspect a different actor while keeping control of the creature.
+
 ## Running a session
 
 | DM workflow | What to do |
