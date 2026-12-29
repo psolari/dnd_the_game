@@ -74,7 +74,11 @@ Uploaded music lives in a sibling folder named after the save file, with `.audio
 
 Enter your **Player name** and the shared **Player invite code**. A new player name offers to request an account. Confirm to send the request to the Dungeon Master, then retry sign-in once approved. Only an approved account opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
 
+In **Player account → Your characters**, you can permanently delete a character from your own roster after confirming. Deleting the character you are playing also removes it from the board and any encounter. You can then choose another character or create one. Use a character you can discard when testing deletion.
+
 Click your player name in the header to open **Your characters**. Use **Create character** to add another character, then choose **Play** beside the character you want on the map. Your account plays one character at a time. Finish the encounter and pause travel before switching active characters.
+
+If a new or edited character sheet has an invalid field, the workbench returns you to that stage and focuses the field with an inline message. Correct it and save again. For a new character, submit from **Review**.
 
 Existing player seats keep their characters and journal entries. If older seats used the same player name, the extra accounts get numbered names such as `Rowan (2)`. The DM can see each character’s player name in **Characters & Creatures**. Players signed in on their original browser can see the name in their account menu.
 
@@ -299,7 +303,7 @@ Use **DM screen** in the top toolbar to open the operational workspace. Drag its
 
 The Chronicle starts open. **Campaign settings** opens from the header. **Characters & Creatures** opens the scene roster; select a creature and use Back to return. DM notes are collapsed by default. The NPC generator is in the creature roster; legendary configuration is in creature details. Duplicate scene belongs in map management; locks, discoveries and puzzles appear in object editing. Route preparation is in Map editor and live journey controls are in Scene.
 
-Players can start and finish their own rests in Sheet, manage Heroic Inspiration there, and access class abilities, Ready, grapple/shove/escape under Actions. The left rail shows party, initiative and quick dice controls, including roll visibility and advantage/disadvantage. Eligible characters seated at the same table can use Offer a contest; both participants consent and play their turns. The DM can accept an NPC challenge without piloting it. Ordinary settings save on change/blur; creation, destructive operations and linked trigger/durability configurations still require deliberate confirmation or commit.
+Players can start and finish their own rests in Sheet, manage Heroic Inspiration there, and access class abilities, Ready, grapple/shove/escape under Actions. The left rail shows party, initiative and quick dice controls, including roll visibility and advantage/disadvantage. Eligible characters seated at the same table can use Offer a contest; both participants consent and play their turns. The DM can accept an NPC challenge without piloting it. Ordinary settings save when you change a selection or leave an edited field. If a save fails, the form shows an error and offers a retry. Creation, destructive operations and linked trigger/durability configurations still require confirmation or a separate save.
 
 ### Class abilities
 

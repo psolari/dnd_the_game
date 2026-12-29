@@ -454,7 +454,10 @@ function acceptView(next) {
   if (selectedObjectId && (!selectedObject() || !visibleInRoom(selectedObject()))) selectedObjectId = null;
   render(combatAnimations);
   if (reading) openReading(reading.reading, reading.journalEntryId);
-  if (needsFirstCharacter) workbench.show();
+  if (needsFirstCharacter) {
+    if (next.characters?.length) openSession();
+    else workbench.show();
+  }
 }
 
 function openReading(reading, entryId) {
@@ -520,7 +523,7 @@ async function transferCampaign(mode,file,expectedRevision){
 
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
-  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter'].includes(type)) return false;
+  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter', 'deleteCharacter'].includes(type)) return false;
   if (view?.role==='player' && view.gamePaused && !['chat', 'cancelPartyFollow'].includes(type)) { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
@@ -685,7 +688,7 @@ function renderScene() {
     ${map ? `<details><summary>Weather</summary><form class="form-stack" data-form="scene-weather">
       ${field('Weather effect', `<select name="weather">${WEATHER_OPTIONS.map(([id, label]) => option(id, label, weather.type)).join('')}</select>`)}
       ${field('Intensity', `<select name="intensity">${WEATHER_INTENSITIES.map(([id, label]) => option(id, label, weather.intensity)).join('')}</select>`)}
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form></details>` : ''}
     ${renderVision(map)}
     ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
@@ -712,11 +715,11 @@ function renderVision(map) {
       ${field('Default light level', `<select name="ambient">${[['bright', 'Bright light'], ['dim', 'Dim light'], ['darkness', 'Darkness']].map(([id, label]) => option(id, label, ambient)).join('')}</select>`)}
       <label class="field check-field"><input type="checkbox" name="enabled"${settings.enabled ? ' checked' : ''}> Limit vision to the character’s sight</label>
       <label class="field check-field"><input type="checkbox" name="remember"${settings.remember !== false ? ' checked' : ''}> Remember explored terrain</label>
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form>
     <form class="form-stack" data-form="party-roofs">
       <label class="field check-field"><input type="checkbox" name="visible"${view.playerRoofs !== false ? ' checked' : ''}> Show roofs for all players</label>
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form>
     ${characters.length ? `<form class="form-stack" data-form="vision-preview">
       ${field('View through a character’s eyes', `<select name="actorId">${characters.map(actor => option(actor.id, actor.name)).join('')}</select>`)}
@@ -804,7 +807,7 @@ function renderActors() {
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
       ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
-      <p class="empty">Changes save automatically.</p>${feedback()}</form>` : ''}
+      ${feedback()}</form>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
       ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
@@ -821,10 +824,9 @@ function renderActors() {
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
       </details>
       <details class="dm-notes-drawer"><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
-      <div class="button-row">
-        <p class="empty">Changes save automatically.</p>
-        ${actor.kind !== 'player' ? action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' }) : ''}
-      </div>
+      ${actor.kind !== 'player' ? `<div class="button-row">
+        ${action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' })}
+      </div>` : ''}
       ${feedback()}
     </form>
     <details${actor.bodyMovable ? ' open' : ''}><summary>Drag when downed</summary>
@@ -1719,7 +1721,7 @@ function autosaveField(event) {
   };
   const send=()=>{autosaveQueue=autosaveQueue.catch(()=>{}).then(async()=>{
     if(token!==sessionToken||!isDM()||isVisionPreview())return;
-    status('Saving…');
+    status('');
     const ok=await run(type,build());
     if(!contextMatches())return;
     if(ok){
@@ -1729,7 +1731,6 @@ function autosaveField(event) {
         const actual=candidate.type==='checkbox'?candidate.checked:candidate.type==='number'?Number(candidate.value):candidate.value;
         if(actual===value)delete candidate.dataset.dirty;
       }
-      status('Saved');
     }else status('Not saved. Check the value and try again.',send);
   });};
   send();
@@ -1763,7 +1764,10 @@ function renderAccountCharacters() {
           aria-label="Play ${escape(character.name)}"${view.characterOutOfPlay ? ' disabled' : ''}>Play</button>`;
     return `<li>${actorIcon(character)}
       <div><strong>${escape(character.name)}</strong><small>Level ${escape(character.level)} · ${escape(lookupName('classes', character.classId))}</small></div>
-      ${control}</li>`;
+      <div class="account-character-actions">${control}
+        <button type="button" class="button ghost compact" data-action="delete-character"
+          data-value="${escape(character.id)}" aria-label="Delete ${escape(character.name)}">Delete</button>
+      </div></li>`;
   }).join('');
   return `<section class="account-characters" aria-labelledby="account-characters-title">
     <h3 id="account-characters-title">Your characters</h3>
@@ -2697,6 +2701,23 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
+  if (command === 'delete-character' && !isDM()) {
+    const character = view.characters?.find(entry => entry.id === value);
+    if (!character) return;
+    button.disabled = true;
+    try {
+      const confirmed = await confirmAction(`Delete ${character.name}?`, 'Delete character',
+        'This permanently removes the character from your roster and the campaign board.');
+      if (!confirmed) return;
+      if (await run('deleteCharacter', { characterId: value, confirm: true }, $('#session-dialog-body'))) {
+        openSession();
+        $('.account-characters button', dialog)?.focus();
+      }
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
   if(command==='level-up'){
     const actor=actorBy(value);if(actor?.kind==='player'&&actor.level<20&&!viewedCombat()&&(isDM()||actor.id===view.characterId))workbench.show(actor,'origins',{levelUp:true,revision:view.revision});
   }
@@ -3158,7 +3179,7 @@ async function start() {
   const catalogRequest = request('/api/catalog').then((data) => {
     Object.assign(catalog, data);
     render();
-    if (view?.role === 'player' && !view.characterId && !dialog.open) workbench.show();
+    if (view?.role === 'player' && !view.characterId && !view.characters?.length && !dialog.open) workbench.show();
     if (!token) connection('Ready to join', 'live');
   }).catch((error) => { if (!token) { connection('Server unavailable'); notice(error.message, true); } });
   if (token) {
