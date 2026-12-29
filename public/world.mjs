@@ -876,7 +876,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       && nextMap.travel?.startedAt == null), serverClockOffset);
     tavernTimeline.update(state.tavernGames, nextMap.id, state.serverTime ?? Date.now());
     selectedObjectId = state.selectedObjectId;
-    showCoordinates = Boolean(state.showCoordinates);
+    showCoordinates = director && Boolean(state.showCoordinates);
     sceneryDestinations = state.sceneryDestinations ?? [];
     environmentCells = state.environmentCells ?? [];
     sceneryTargeting = Boolean(state.sceneryTargeting);

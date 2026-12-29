@@ -229,12 +229,9 @@ const escape = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAl
 const safeColor = (value) => /^#[0-9a-f]{3,8}$/i.test(value || '') ? value : '#ba9a64';
 const icon = (name) => `<span data-icon="${name}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${icons[name] || ''}</svg></span>`;
 const isDM = () => view?.role === 'dm';
-const coordinatePreference = () => 'tablebound.map-coordinates.' + (isDM() && !isVisionPreview() ? 'dm' : 'player');
-function mapCoordinatesEnabled() {
-  try { return localStorage.getItem(coordinatePreference()) === 'on'; }
-  catch { return false; }
-}
-let coordinateOverride;
+const mapCoordinatesKey = 'tablebound.map-coordinates.dm';
+let dmCoordinates = false;
+try { dmCoordinates = localStorage.getItem(mapCoordinatesKey) === 'on'; } catch {}
 const isVisionPreview = () => Boolean(view?.previewActorId);
 const inMapEditor = () => mapEditing && isDM() && !isVisionPreview();
 const list = (key) => Array.isArray(catalog[key]) ? catalog[key] : [];
@@ -1592,9 +1589,9 @@ function renderMapControls(combatAnimations = []) {
   const drunkEndsAt = drunkEnd();
   renderDrunkStatus(drunkEndsAt);
   const coordinates = $('#map-coordinates-toggle');
-  coordinates.hidden = !view || !map || travelling || Boolean(spectator);
-  const showCoordinates = !coordinates.hidden && (coordinateOverride?.key === coordinatePreference()
-    ? coordinateOverride.enabled : mapCoordinatesEnabled());
+  const canShowCoordinates = director && Boolean(map) && !travelling;
+  coordinates.hidden = !canShowCoordinates;
+  const showCoordinates = canShowCoordinates && dmCoordinates;
   coordinates.setAttribute('aria-pressed', String(showCoordinates));
   const canSeeInside = director && !dmRoofs && (editing || !actor || playerCamera !== 'follow' || tool !== 'select');
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
@@ -2524,10 +2521,8 @@ $('#rotate-left').addEventListener('click', () => world?.rotate?.(-Math.PI / 4))
 $('#rotate-right').addEventListener('click', () => world?.rotate?.(Math.PI / 4));
 $('#map-coordinates-toggle').addEventListener('click', event => {
   if (event.currentTarget.hidden) return;
-  const key = coordinatePreference();
-  const enabled = event.currentTarget.getAttribute('aria-pressed') !== 'true';
-  coordinateOverride = { key, enabled };
-  try { localStorage.setItem(key, enabled ? 'on' : 'off'); } catch {}
+  dmCoordinates = !dmCoordinates;
+  try { localStorage.setItem(mapCoordinatesKey, dmCoordinates ? 'on' : 'off'); } catch {}
   renderMapControls();
 });
 $('#camera-switch').addEventListener('click', () => {
