@@ -75,6 +75,9 @@ test('zero-dice rest recovers Pact Magic and configured counters, not ordinary s
   const saved = JSON.parse(JSON.stringify(state));
   const reconnect = register(saved, 'player', 'One').session;
   assert.equal(viewFor(saved, reconnect).shortRests[0].rest.status, 'completed');
+  const completion = 'One completes a short rest · 0 HP recovered.';
+  assert.ok(viewFor(saved, reconnect).log.some(entry => entry.text === completion));
+  assert.ok(!viewFor(state, players[1]).log.some(entry => entry.text === completion));
 });
 
 test('grant is atomic, combat interrupts pending rests, cancellation and reconnect are safe', () => {
@@ -92,6 +95,9 @@ test('grant is atomic, combat interrupts pending rests, cancellation and reconne
   assert.throws(() => action(players[1], other, 'finishShortRest'), { status: 409 });
   perform(state, dm, { type: 'startCombat', mapId: actor.mapId, actorIds: actors.map(entry => entry.id) });
   assert.equal(actor.shortRest.status, 'cancelled');
+  const interruption = 'One ends the short rest without further recovery.';
+  assert.ok(viewFor(state, players[0]).log.some(entry => entry.text === interruption));
+  assert.ok(!viewFor(state, players[1]).log.some(entry => entry.text === interruption));
   assert.throws(() => grant([actor]), { status: 409 });
   assert.throws(() => action(players[0], actor, 'finishShortRest'), { status: 409 });
 });

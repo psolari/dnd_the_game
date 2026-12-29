@@ -78,6 +78,32 @@
             <button class="die-button" type="button" data-roll="d4">d4</button><button class="die-button" type="button" data-roll="d6">d6</button><button class="die-button" type="button" data-roll="d8">d8</button><button class="die-button" type="button" data-roll="d10">d10</button><button class="die-button" type="button" data-roll="d12">d12</button><button class="die-button" type="button" data-roll="d20">d20</button>
           </div>
         </section>
+        <section id="follow-companions" class="panel-section follow-companions-section" aria-label="Follow Companions" hidden>
+          <details>
+            <summary>Follow Companions</summary>
+            <div class="follow-companions-controls">
+              <p class="empty" data-follow-empty>No visible party members or assigned companions available here.</p>
+              <form data-form="approach-party-member" class="form-stack" hidden>
+                <label class="field"><span>Party member</span><select name="targetId" required></select></label>
+                <div class="button-row">
+                  <button type="submit" class="button compact" value="follow">Follow party member</button>
+                  <button type="submit" class="button ghost compact" value="approach">Move near party member</button>
+                </div>
+                <p class="form-feedback" data-form-feedback role="status"></p>
+              </form>
+              <form data-form="move-companion" class="form-stack" hidden>
+                <label class="field"><span>Companion</span><select name="actorId" required></select></label>
+                <button type="button" class="context-help" data-context-help="Move your assigned creature to visible map coordinates starting at 1. Your character stays selected." aria-label="About assigned creature movement" aria-expanded="false"><span aria-hidden="true">i</span></button>
+                <div class="form-grid">
+                  <label class="field"><span>Column</span><input name="x" type="number" min="1" required></label>
+                  <label class="field"><span>Row</span><input name="y" type="number" min="1" required></label>
+                </div>
+                <button type="submit" class="button compact">Move companion</button>
+                <p class="form-feedback" data-form-feedback role="status"></p>
+              </form>
+            </div>
+          </details>
+        </section>
         <section id="secret-roll-controls" class="panel-section" aria-label="Secret rolls" hidden>
           <div class="section-heading"><h2>Secret rolls</h2></div>
           <div class="context-help-row"><label class="roll-request-checkbox"><input type="checkbox" id="secret-roll-mode" autocomplete="off"> DM-only dice and sheet checks</label><button type="button" class="context-help" data-context-help="Turn off to roll publicly. Reveal recorded rolls from the recent history." aria-label="About secret rolls" aria-expanded="false"><span aria-hidden="true">i</span></button></div>
@@ -197,7 +223,7 @@
   </main>
   <div id="control-parking" hidden>
         <section id="roll-request-panel" class="panel-section" aria-label="Roll requests" hidden></section>
-        <section id="short-rest-panel" class="panel-section" aria-label="Short rests" hidden></section>
+        <section id="short-rest-panel" aria-label="Rests" hidden></section>
         <section id="turn-notifications" class="panel-section" hidden><p data-turn-label></p><label class="recap-choice"><input type="checkbox" data-turn-pref> Turn notification messages</label></section>
         <section id="tavern-panel" class="panel-section" aria-label="Tavern activities" hidden></section>
         <section id="dm-preparation-panel" class="panel-section" aria-label="DM preparation" hidden></section>
@@ -206,7 +232,6 @@
         <section id="class-feature-panel" class="panel-section" aria-label="Class abilities" hidden></section>
         <section id="inspiration-panel" class="panel-section" aria-label="Heroic Inspiration" hidden></section>
         <section id="encounter-calculator" class="panel-section" aria-label="Encounter difficulty calculator" hidden></section>
-    <section id="map-preparation" class="panel-section" hidden></section>
     <section id="npc-preparation" class="panel-section" hidden></section>
     <section id="group-relocation" class="panel-section" hidden></section>
     <section id="object-preparation" class="panel-section" hidden></section>
@@ -228,7 +253,6 @@
       <form method="dialog"><button type="submit" class="icon-button" aria-label="Close campaign settings"><span data-icon="x" aria-hidden="true"></span></button></form></div>
     <form data-form="campaign-name" class="form-stack">
       <label class="field"><span>Campaign name</span><input name="name" maxlength="50" required></label>
-      <p class="empty">Changes save automatically.</p>
       <p class="form-feedback" data-form-feedback role="status"></p>
     </form>
   </dialog>
