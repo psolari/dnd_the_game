@@ -1459,9 +1459,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (customSpellDraft) {
       return ['magic', '[data-custom-spell="name"]', 'Apply or cancel the open spell edit before saving the character.'];
     }
-    // The wizard mounts only one stage at a time. Reuse its input bounds
-    // for off-screen stages before submitting a newly built sheet.
-    if (!isEdit()) {
+    // Creation and sheet editing mount only one stage at a time. Check
+    // the same input bounds on other stages before saving either draft.
+    if (!levelUpMode) {
       const template = document.createElement('template');
       for (const stage of ['origins', 'abilities', 'training', 'features', 'equipment', 'magic', 'record']) {
         template.innerHTML = panels[stage]();
