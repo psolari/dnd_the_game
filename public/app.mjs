@@ -1184,7 +1184,7 @@ function renderDetail() {
   const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.spectator?.witnessId, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
-    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
+    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, selectedId, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
     isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId,entry.conditions?.includes('unconscious')]) : null,
