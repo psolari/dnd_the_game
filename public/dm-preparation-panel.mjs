@@ -37,15 +37,6 @@ export function createPreparationPanel(root,{run,confirmAction,transfer,tabs=[['
       }
       return;
     }
-    if(tab==='copy'){
-      body.append(el('p','Duplicate the viewed static scene and all of its floors. Copies objects and terrain with new IDs. External destination links, actors, combat, journal, exploration and active audio are excluded.','empty'));
-      if(!map||map.travel){body.append(el('p','Choose a static map.','empty'));return;}
-      let name=(map.name+' — Copy').slice(0,64);
-      field(body,'New scene name',name,v=>name=v,{max:64});
-      button(body,'Duplicate viewed scene',async()=>{const source=map.id;if(!await confirmAction('Duplicate scene?','Duplicate','The active party and original map are unchanged.'))return;if(!active||map?.id!==source)return;await act('duplicateScene',{mapId:source,name});});
-      return;
-    }
-
   }
   return {reset:clear,update(next,scene){
     if(next?.role!=='dm'||next.previewActorId){if(active)clear();else root.hidden=true;return;}
