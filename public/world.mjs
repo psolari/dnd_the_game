@@ -1,3 +1,4 @@
+import { createMapCoordinateGuides } from './map-coordinate-guides.mjs';
 import { createTableVisuals, drawTableCue } from './table-visuals.mjs';
 import { ropeSpan } from './prop-mechanics.mjs';
 import { objectDamageStage } from './object-interactions.mjs';
@@ -512,6 +513,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   labels.append(objectLabel, criticalLabel);
   element.replaceChildren(canvas, labels);
   const movementPreview = createMovementPreview(element, onMovementPreview, schedule);
+  const coordinateGuides = createMapCoordinateGuides(labels);
+  let showCoordinates = false;
   const pingMarkers = createMapPingMarkers(labels, mapPingStatus);
   const tavernTimeline = createTavernTimeline();
 
@@ -873,6 +876,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       && nextMap.travel?.startedAt == null), serverClockOffset);
     tavernTimeline.update(state.tavernGames, nextMap.id, state.serverTime ?? Date.now());
     selectedObjectId = state.selectedObjectId;
+    showCoordinates = director && Boolean(state.showCoordinates);
     sceneryDestinations = state.sceneryDestinations ?? [];
     environmentCells = state.environmentCells ?? [];
     sceneryTargeting = Boolean(state.sceneryTargeting);
@@ -1261,6 +1265,37 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       highlight(member.to, blocked ? [.99, .43, .32, .94] : [.65, .87, .56, .94]);
     }
     return [...marks.values()];
+  }
+
+  function paintCoordinates(effects) {
+    if (!showCoordinates || traveling) {
+      coordinateGuides.hide();
+      return [];
+    }
+    const current = hoverPointer && !pointer ? hitAt(hoverPointer.x, hoverPointer.y) : null;
+    const objects = map.objects ?? [];
+    const hoveredObject = current?.object && objects.find(object => object.id === current.object);
+    const selectedObject = selectedObjectId && objects.find(object => object.id === selectedObjectId);
+    const visible = (x, y) => visibilityAt(x, y) >= 2 && !indoorsBlocked(x, y)
+      && !['void', 'unseen'].includes(map.tiles[y]?.[x]);
+    const focus = [hoveredObject, current?.tile, selectedObject].find(point => point && visible(point.x, point.y));
+    coordinateGuides.draw({ map, focus, camera, width, height,
+      floorAt: (x, y) => visible(x, y) ? elevationAt(map, x, y) + .03 : 0 });
+    if (!focus) return [];
+    const marks = [];
+    const tint = [.92, .80, .53, .22];
+    const mark = (x, y) => {
+      if (!visible(x, y)) return;
+      if (!graphics) {
+        marks.push({ tile: { x, y }, tint });
+        return;
+      }
+      const floor = elevationAt(map, x, y) + .052;
+      effects.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], tint);
+    };
+    for (let x = 0; x < map.width; x++) mark(x, focus.y);
+    for (let y = 0; y < map.height; y++) if (y !== focus.y) mark(focus.x, y);
+    return marks;
   }
 
   function paintFlatArea(context, marks) {
@@ -1717,6 +1752,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.wrapper.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
     hitBoxes = seen;
+    const coordinateMarks = paintCoordinates(effects);
     const marks = groupRelocation ? groupHighlights() : areaHighlights();
     for (const tile of environmentCells) marks.push({ tile, tint: [.99, .63, .30, .76] });
     if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
@@ -1835,7 +1871,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
-      paintFlatArea(context2d, [...spellMarks, ...marks]);
+      paintFlatArea(context2d, [...coordinateMarks, ...spellMarks, ...marks]);
       if (range.length) {
         context2d.save();
         context2d.strokeStyle = '#69dfd4';
@@ -2049,7 +2085,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const changed = next.actor !== hover?.actor || next.object !== hover?.object || next.tile?.x !== hover?.tile?.x || next.tile?.y !== hover?.tile?.y;
     hover = next;
     canvas.style.cursor = !areaTargeting && (next.actor || next.object) && (!editor || editor.tool === 'select') ? 'pointer' : next.tile ? 'crosshair' : 'grab';
-    if (changed || movementPreview.enabled) schedule();
+    if (changed || movementPreview.enabled || showCoordinates) schedule();
   }
 
   canvas.addEventListener('pointerdown', event => {

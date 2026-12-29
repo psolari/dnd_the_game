@@ -258,6 +258,23 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .camera-tools { display: flex; flex-wrap: nowrap; gap: 3px; }
 .camera-tools > button { padding: 6px; min-height: 0; }
 .camera-tools > button:hover { background: #3c412a; }
+#map-coordinates-toggle[aria-pressed="true"] { color: #fae0a5; border-color: #bd9c59; background: #3e3422; }
+.map-coordinate-guides { position: absolute; inset: 0; pointer-events: none; }
+.map-coordinate-guides [hidden] { display: none; }
+.map-coordinate-tick, .map-coordinate-readout {
+  position: absolute;
+  color: #f7ebd3;
+  background: #20251cec;
+  border: 1px solid #847353;
+  border-radius: 4px;
+  padding: 1px 3px;
+  font: 600 10px/1.2 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.map-coordinate-tick { transform: translate(-50%, -50%); }
+.map-coordinate-tick.current { background: #dfbe78; border-color: #ffe7a9; color: #261f15; }
+.map-coordinate-readout { top: 43px; left: 10px; padding: 4px 6px; }
 #movement-preview-toggle { gap: 5px; padding-inline: 7px; font-size: 10px; font-weight: 700; white-space: nowrap; }
 #movement-preview-toggle[aria-pressed="true"] { color: #c4e9d9; border-color: #78a18d; background: #25392f; }
 .movement-tooltip {
