@@ -857,3 +857,17 @@ fieldset.preset-member .button-row > button { flex: 0 1 auto; }
 .follow-companions-controls { display: grid; gap: 12px; margin-top: 10px; }
 .follow-companions-section [hidden] { display: none; }
 .follow-companions-section .form-feedback:empty { display: none; }
+
+[data-sheet-actions] > .panel-section {
+  min-width: 0;
+  padding: 0;
+}
+[data-sheet-actions] > .panel-section + .panel-section { border-top: 0; }
+[data-sheet-actions] > .panel-section > details > summary {
+  font-size: 11px;
+  padding: 7px;
+}
+[data-sheet-actions] > .panel-section > details > .class-feature-list {
+  min-width: 0;
+  padding: 0 7px 7px;
+}
