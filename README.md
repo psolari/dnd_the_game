@@ -74,6 +74,8 @@ Uploaded music lives in a sibling folder named after the save file, with `.audio
 
 Enter your **Player name** and the shared **Player invite code**. A new player name offers to request an account. Confirm to send the request to the Dungeon Master, then retry sign-in once approved. Only an approved account opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
 
+In **Player account → Your characters**, you can permanently delete a character from your own roster after confirming. Deleting the character you are playing also removes it from the board and any encounter. You can then choose another character or create one. Use a character you can discard when testing deletion.
+
 Click your player name in the header to open **Your characters**. Use **Create character** to add another character, then choose **Play** beside the character you want on the map. Your account plays one character at a time. Finish the encounter and pause travel before switching active characters.
 
 If a new or edited character sheet has an invalid field, the workbench returns you to that stage and focuses the field with an inline message. Correct it and save again. For a new character, submit from **Review**.

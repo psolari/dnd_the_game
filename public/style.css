@@ -446,6 +446,7 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 .account-roster li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 7px; border: 1px solid var(--edge); border-radius: 7px; background: var(--input); }
 .account-roster strong { display: block; overflow-wrap: anywhere; }
 .account-roster small { color: var(--muted); }
+.account-character-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .account-playing { color: var(--green); font-size: 11px; }
 .account-away { color: var(--muted); font-size: 11px; }
 .travel-walkers { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
