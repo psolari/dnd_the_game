@@ -378,6 +378,30 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 
 .sheet-header { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sheet-header h2 { font: 600 21px/1.15 var(--serif); overflow-wrap: anywhere; }
+.sheet-identity { min-width: 0; }
+.sheet-name { display: flex; align-items: center; gap: 6px; }
+.sheet-inspiration-control { position: relative; flex: 0 0 auto; }
+.sheet-inspiration-star { color: var(--muted); }
+.sheet-inspiration-star svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; }
+.sheet-inspiration-star[aria-pressed="true"] { color: var(--gold-light); }
+.sheet-inspiration-star[aria-pressed="true"] svg { fill: currentColor; }
+.sheet-inspiration-tooltip {
+  display: none;
+  position: absolute;
+  right: -4px;
+  top: calc(100% + 4px);
+  z-index: 2;
+  pointer-events: none;
+  padding: 4px 6px;
+  border: 1px solid var(--edge-bright);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.sheet-inspiration-control:hover .sheet-inspiration-tooltip,
+.sheet-inspiration-star:focus-visible + .sheet-inspiration-tooltip { display: block; }
 .sheet-header p { margin-top: 3px; color: var(--muted); font-size: 10px; text-transform: capitalize; line-height: 1.4; }
 .sheet-summary, .ability-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
 .sheet-summary > div, .ability-score { padding: 6px 3px; border: 1px solid var(--edge); background: var(--input); color: var(--text); border-radius: 6px; text-align: center; min-width: 0; }
