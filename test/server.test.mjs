@@ -590,6 +590,59 @@ test('player name sign-in restores a private roster and the last active characte
   assert.equal(actorIn(backToHazel, hazel).hp, 5);
 });
 
+test('players can delete only their own characters and active deletion clears the encounter', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-delete-character-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const anon = api(server.base);
+  const guide = await anon.join('dm', 'Guide', dmCode);
+  const dm = api(server.base, guide.token);
+  const owner = api(server.base, (await anon.join('player', 'Rowan', playerCode)).token);
+  const observer = api(server.base, (await anon.join('player', 'Rowan', playerCode)).token);
+  const stranger = api(server.base, (await anon.join('player', 'Guest', playerCode)).token);
+  const { characterId: activeId } = await owner.action('createCharacter', { name: 'Active', classId: 'fighter' });
+  const roster = await owner.action('createCharacter', { name: 'Inactive', classId: 'fighter' });
+  const inactiveId = roster.characters.find(character => character.name === 'Inactive').id;
+  const kept = await owner.action('createCharacter', { name: 'Kept', classId: 'cleric' });
+  const keptId = kept.characters.find(character => character.name === 'Kept').id;
+
+  const remove = characterId => ({ characterId, confirm: true });
+  await owner.action('deleteCharacter', { characterId: inactiveId }, [409]);
+  await stranger.action('deleteCharacter', remove(inactiveId), [404]);
+  await stranger.action('deleteCharacter', remove(activeId), [404]);
+  await dm.action('deleteCharacter', remove(activeId), [403]);
+  await owner.action('deleteCharacter', remove(inactiveId));
+  await owner.action('deleteCharacter', remove(inactiveId), [404]);
+  assert.equal((await observer.state()).characterId, activeId);
+  assert.ok(!(await observer.state()).characters.some(character => character.id === inactiveId));
+
+  const foe = guide.view.actors.find(actor => actor.mapId === guide.view.mapId && actor.kind === 'enemy');
+  await dm.action('requestRoll', { actorIds: [activeId], kind: 'ability', ability: 'str' });
+  await dm.action('startCombat', { actorIds: [activeId, foe.id] });
+  await owner.action('deleteCharacter', remove(activeId));
+  const after = await dm.state();
+  assert.ok(!after.actors.some(actor => actor.id === activeId));
+  assert.equal(after.combat, null);
+  assert.equal(after.rollRequests.find(request => request.actorId === activeId).status, 'cancelled');
+  const otherView = await observer.state();
+  assert.equal(otherView.characterId, null);
+  assert.deepEqual(otherView.characters.map(character => character.id), [keptId]);
+  await owner.action('selectCharacter', { characterId: keptId });
+  await dm.action('setCharacterPresence', { actorId: keptId, present: false });
+  await observer.action('deleteCharacter', remove(keptId));
+  assert.ok(!(await dm.state()).outOfPlay.some(character => character.id === keptId));
+
+  await server.stop();
+  server = await startServer(save);
+  const resumed = await api(server.base).join('player', 'Rowan', playerCode);
+  assert.equal(resumed.view.characterId, null);
+  assert.deepEqual(resumed.view.characters, []);
+});
+
 test('the DM can take characters out of play and bring them back with their sheets', { timeout: 15000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'tablebound-presence-'));
   const save = join(directory, 'campaign.json');

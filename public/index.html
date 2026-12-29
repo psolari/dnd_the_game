@@ -222,7 +222,7 @@
   </main>
   <div id="control-parking" hidden>
         <section id="roll-request-panel" class="panel-section" aria-label="Roll requests" hidden></section>
-        <section id="short-rest-panel" class="panel-section" aria-label="Short rests" hidden></section>
+        <section id="short-rest-panel" aria-label="Rests" hidden></section>
         <section id="turn-notifications" class="panel-section" hidden><p data-turn-label></p><label class="recap-choice"><input type="checkbox" data-turn-pref> Turn notification messages</label></section>
         <section id="tavern-panel" class="panel-section" aria-label="Tavern activities" hidden></section>
         <section id="dm-preparation-panel" class="panel-section" aria-label="DM preparation" hidden></section>
@@ -253,7 +253,6 @@
       <form method="dialog"><button type="submit" class="icon-button" aria-label="Close campaign settings"><span data-icon="x" aria-hidden="true"></span></button></form></div>
     <form data-form="campaign-name" class="form-stack">
       <label class="field"><span>Campaign name</span><input name="name" maxlength="50" required></label>
-      <p class="empty">Changes save automatically.</p>
       <p class="form-feedback" data-form-feedback role="status"></p>
     </form>
   </dialog>
