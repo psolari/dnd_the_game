@@ -97,11 +97,6 @@ export function createShortRestPanel(root, { run, confirmAction }) {
       }
       if (blocked) root.append(element('p', blocked, 'empty'));
       if (pending) root.append(pendingCard(row, blocked));
-      else if (row.rest?.status === 'completed') {
-        root.append(element('p', 'Short rest completed · ' + row.rest.healed + ' HP recovered', 'empty'));
-      } else if (row.rest?.status === 'cancelled') {
-        root.append(element('p', 'Short rest cancelled.', 'empty'));
-      }
     },
   };
 }

@@ -3571,6 +3571,13 @@ function canRoleplayDrink(state,actor){
 }
 const regionalActions = overworldActions({ requireGame, transferCharacters, controlled, tell });
 
+function logInterruptedShortRest(state, actor) {
+  const owner = playerAccountForCharacter(state, actor.id);
+  if (interruptShortRest(actor) && owner) {
+    tell(state, actor.name + ' ends the short rest without further recovery.', 'system', owner.id);
+  }
+}
+
 const sharedActions = {
   requestOverworldVisit: regionalActions.requestOverworldVisit,
   editOverworldMarker: regionalActions.editOverworldMarker,
@@ -3580,7 +3587,7 @@ const sharedActions = {
     requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
     requireGame(findMap(state,actor.mapId).travel?.startedAt == null, 'Pause travel before taking a long rest.',409);
     requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
-    interruptShortRest(actor);
+    logInterruptedShortRest(state, actor);
     clearInspirationRoll(state, actor.id);
     const hadInspiration = actor.heroicInspiration === true;
     expireEffects(state,{actorId:actor.id,rest:true});
@@ -5957,7 +5964,7 @@ const dmActions = {
     }
     setEncounter(state, map.id, combat);
     for (const actor of state.actors.filter(actor => actor.mapId === map.id)) {
-      interruptShortRest(actor);
+      logInterruptedShortRest(state, actor);
       clearInspirationRoll(state, actor.id);
     }
     const publicRolls = rolls.filter(({ actor }) => !actor.hidden);

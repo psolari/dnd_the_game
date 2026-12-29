@@ -1085,15 +1085,28 @@ function renderSheet(actor) {
     ['Flaws', actor.flaws], ['Backstory', actor.backstory], ['Notes', actor.characterNotes],
   ];
   return `<div class="detail-content">
-    <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
+    <div class="sheet-header">
+      ${actorIcon(actor, 'large')}
+      <div class="sheet-identity">
+        <div class="sheet-name">
+          <h2>${escape(actor.name)}</h2>
+          ${player && sheetTab === 'sheet' && (isDM() || actor.id === view.characterId) ? `
+            <span class="sheet-inspiration-control">
+              <button type="button" class="icon-button sheet-inspiration-star" data-action="set-inspiration" data-value="${escape(actor.id)}"
+                aria-label="Heroic inspiration" aria-pressed="${Boolean(actor.heroicInspiration)}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4Z"/></svg>
+              </button>
+              <span class="sheet-inspiration-tooltip" aria-hidden="true">Heroic inspiration</span>
+            </span>` : ''}
+        </div>
+        <p>${escape(description)}</p>
+      </div>
+    </div>
     ${player ? `<div class="button-row sheet-editor-actions">
       ${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}
       ${actor.level < 20 ? action('Level up', 'level-up', { value: actor.id, disabled: Boolean(viewedCombat()), icon: 'plus' }) : ''}
       ${action('Adjust HP', 'edit-health', { value: actor.id })}
       ${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}
-      ${sheetTab === 'sheet' && (isDM() || actor.id === view.characterId)
-        ? action(actor.heroicInspiration ? 'Remove Heroic Inspiration' : 'Add Heroic Inspiration', 'set-inspiration',
-          { value: actor.id, active: actor.heroicInspiration }) : ''}
     </div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? '<div data-rest-actions></div>' : ''}
@@ -1101,7 +1114,6 @@ function renderSheet(actor) {
     ${(view?.spellConditions ?? []).filter(effect => effect.targetId === actor.id).map(effect => `<p class="condition-text">${escape(title(effect.condition))} · ${effect.remaining == null
       ? 'While in spell area' : `${effect.remaining} round${effect.remaining === 1 ? '' : 's'} remaining`}</p>`).join('')}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
-    ${player && actor.heroicInspiration ? '<p class="condition-text">★ Heroic Inspiration available</p>' : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
@@ -1123,7 +1135,6 @@ function renderSheet(actor) {
       ${player && (isDM() || actor.id === view.characterId) ? `<details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ' ('+actor.conditions.length+') · '+escape(actor.conditions.map(title).join(', ')) : ' · None'}</summary><div class="sheet-condition-pills">${conditionIds.map(id=>`<button type="button" class="button compact ghost" data-action="toggle-sheet-condition" data-value="${escape(actor.id+':'+id)}" aria-pressed="${Boolean(actor.conditions?.includes(id))}">${escape(title(id))}</button>`).join('')}</div></details>` : actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map(title).join(', '))}</p>` : ''}
       ${player ? sheetFacts([['Subclass', levelList.map(entry => entry.subclassName).filter(Boolean)],
         ['Lineage', data('ancestries', actor.ancestryId)?.subspecies?.find(entry => entry.id === actor.lineageId)?.name],
-        ['Heroic inspiration', actor.heroicInspiration ? 'Available' : ''],
         ['Senses', actor.senses], ['Movement', actor.movement]]) : renderCreatureDetails(actor, objectUI)}
     </div>${renderChecks(actor)}${player ? renderProficiencies(actor) : ''}
     ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}</details>` : ''}
@@ -2865,7 +2876,21 @@ document.addEventListener('click', async (event) => {
     if (conditions.has(condition)) conditions.delete(condition); else conditions.add(condition);
     return run('editCharacter',{actorId:actor.id,sheet:{conditions:[...conditions]}});
   }
-  if (command === 'set-inspiration') { const actor=actorBy(value); if (actor?.kind==='player' && (isDM()||actor.id===view.characterId)) return run('setHeroicInspiration',{actorId:actor.id,available:!actor.heroicInspiration}); }
+  if (command === 'set-inspiration') {
+    const actor = actorBy(value);
+    if (actor?.kind !== 'player' || (!isDM() && actor.id !== view.characterId)) return;
+    const focused = document.activeElement === button;
+    button.disabled = true;
+    try {
+      await run('setHeroicInspiration', { actorId: actor.id, available: !actor.heroicInspiration });
+    } finally {
+      button.disabled = false;
+      if (focused && !button.isConnected && document.activeElement === document.body) {
+        detail.querySelector(`[data-action="set-inspiration"][data-value="${CSS.escape(actor.id)}"]`)?.focus({ preventScroll: true });
+      }
+    }
+    return;
+  }
   if (command === 'show-nearby') {
     if (isDM()) notice('Click an object on the map while piloting.');
     else {
