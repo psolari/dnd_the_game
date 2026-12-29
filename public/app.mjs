@@ -311,6 +311,7 @@ function revealAttack(id) {
   world?.revealCombat(id);
   if (!pendingAttacks.delete(id)) return;
   renderRoster();
+  renderFollowCompanions(map, combat);
   renderDetail();
   renderMapControls();
   renderChronicle();
@@ -639,6 +640,42 @@ function renderRoster() {
     if (!actor) return '';
     return `<li class="turn-item${combat.activeId === entry.id ? ' current' : ''}"${combat.activeId === entry.id ? ' aria-current="true"' : ''}>${actorIcon(actor)} <strong>${escape(actor.name)}</strong><span class="turn-score">${escape(entry.initiative)}</span></li>`;
   }).join('')}</ol>` : '<p class="empty">Turn order appears when the Dungeon Master starts an encounter.</p>';
+}
+
+function renderFollowCompanions(map, combat) {
+  const section = $('#follow-companions');
+  const actor = view?.role === 'player' && !view.spectator && actorBy(view.characterId);
+  section.hidden = !actor || actor.hp <= 0 || Boolean(combat) || map?.travel?.startedAt != null;
+  if (section.hidden) return;
+  const party = view.actors.filter(entry => entry.kind === 'player' && entry.id !== actor.id && entry.hp > 0);
+  const companions = map?.travel ? [] : view.actors.filter(entry => view.companionIds?.includes(entry.id));
+  const partyForm = section.querySelector('[data-form="approach-party-member"]');
+  const companionForm = section.querySelector('[data-form="move-companion"]');
+  partyForm.hidden = !party.length;
+  companionForm.hidden = !companions.length;
+  partyForm.querySelector('[value="approach"]').hidden = Boolean(map?.travel);
+  section.querySelector('[data-follow-empty]').hidden = Boolean(party.length || companions.length);
+
+  const context = JSON.stringify([actor.id, map?.id]);
+  if (section.dataset.context !== context) {
+    section.dataset.context = context;
+    for (const form of [partyForm, companionForm]) {
+      form.reset();
+      form.querySelector('[data-form-feedback]').textContent = '';
+    }
+  }
+  updateFollowOptions(partyForm.elements.targetId, party, actor.partyFollow?.leaderId);
+  updateFollowOptions(companionForm.elements.actorId, companions);
+}
+
+function updateFollowOptions(select, actors, leaderId) {
+  const options = JSON.stringify(actors.map(({ id, name }) => [id, name]));
+  const leader = leaderId ?? '';
+  if (select.dataset.options === options && select.dataset.leader === leader) return;
+  const selected = leader && select.dataset.leader !== leader ? leader : select.value;
+  select.innerHTML = actors.map(actor => option(actor.id, actor.name, selected)).join('');
+  select.dataset.options = options;
+  select.dataset.leader = leader;
 }
 
 function renderChronicle() {
@@ -1043,9 +1080,6 @@ function renderSheet(actor) {
   const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind), player && actor.size].filter(Boolean).join(' · ');
   const features = [...(actor.featureOverrides ?? actor.featureNames ?? []), ...(actor.customFeatures ?? [])];
   const feats = [...new Set([actor.originFeatName, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
-  const canFollow = !isDM() && player && actor.id === view.characterId && !viewedCombat()
-    && viewedMap()?.travel?.startedAt == null && actor.hp > 0;
-  const party = canFollow ? view.actors.filter(entry => entry.kind === 'player' && entry.id !== actor.id && entry.hp > 0) : [];
   const journal = [
     ['Appearance', actor.appearance], ['Personality', actor.personality], ['Ideals', actor.ideals], ['Bonds', actor.bonds],
     ['Flaws', actor.flaws], ['Backstory', actor.backstory], ['Notes', actor.characterNotes],
@@ -1056,21 +1090,6 @@ function renderSheet(actor) {
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? '<div data-rest-actions></div>' : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
-    ${canFollow ? `<details><summary>Party and companions</summary>
-      ${party.length ? `<form data-form="approach-party-member" class="form-stack">
-        ${field('Party member', `<select name="targetId">${party.map(entry=>option(entry.id, entry.name, actor.partyFollow?.leaderId)).join('')}</select>`)}
-        <div class="button-row">
-          <button type="submit" class="button compact" value="follow">Follow party member</button>
-          ${!viewedMap()?.travel ? '<button type="submit" class="button ghost compact" value="approach">Move near party member</button>' : ''}
-        </div>${feedback()}
-      </form>` : '<p class="empty">A living party member must be visible on this floor.</p>'}
-      ${view.companionIds?.length && !viewedMap()?.travel ? `<form data-form="move-companion" class="form-stack">
-        ${field('Companion', `<select name="actorId">${view.actors.filter(entry=>view.companionIds.includes(entry.id)).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
-        ${helpIcon('assigned creature movement', 'Move your assigned creature to visible map coordinates starting at 1. Your character stays selected.')}
-        <div class="form-grid">${field('Column', '<input name="x" type="number" min="1" required>')}${field('Row','<input name="y" type="number" min="1" required>')}</div>
-        <button type="submit" class="button compact">Move companion</button>${feedback()}
-      </form>` : ''}
-    </details>` : ''}
     ${(view?.spellConditions ?? []).filter(effect => effect.targetId === actor.id).map(effect => `<p class="condition-text">${escape(title(effect.condition))} · ${effect.remaining == null
       ? 'While in spell area' : `${effect.remaining} round${effect.remaining === 1 ? '' : 's'} remaining`}</p>`).join('')}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
@@ -1664,6 +1683,7 @@ function render(combatAnimations = []) {
   $('#camera-tools').hidden = false;
   $('#camera-switch').hidden = !currentActor() || editing || Boolean(view?.spectator);
   renderRoster();
+  renderFollowCompanions(map, combat);
   renderDetail();
   mountContextControls();
   renderMapControls(combatAnimations);
@@ -2990,11 +3010,11 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'approach-party-member' && !isDM()) {
     const type = event.submitter?.value === 'approach' ? 'approachPartyMember' : 'setPartyFollow';
-    if (await run(type, { actorId: view.characterId, targetId: get('targetId') }, form)) clearDraft(formName);
+    await run(type, { actorId: view.characterId, targetId: get('targetId') }, form);
     return;
   }
   if (formName === 'move-companion' && !isDM()) {
-    if (await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form)) clearDraft(formName);
+    await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form);
     return;
   }
   if (formName === 'scene-vision' && isDM()) {

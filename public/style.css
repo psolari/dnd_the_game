@@ -488,7 +488,7 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
   .detail-rail { order: -1; }
   .roster { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); align-items: stretch; }
   .roster .panel-section + .panel-section { border-top: 0; border-left: 1px solid var(--edge); }
-  .roster .panel-section.dice-section { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--edge); }
+  .roster .panel-section:is(.dice-section, .follow-companions-section) { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--edge); }
   .dice-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .mast-actions { gap: 7px; }
   .connection { font-size: 10px; }
@@ -828,3 +828,8 @@ fieldset.preset-member .button-row > button { flex: 0 1 auto; }
 @media (pointer: coarse) {
   .context-help { width: 2rem; height: 2rem; }
 }
+
+.follow-companions-section summary { cursor: pointer; font-weight: 650; color: var(--gold-light); }
+.follow-companions-controls { display: grid; gap: 12px; margin-top: 10px; }
+.follow-companions-section [hidden] { display: none; }
+.follow-companions-section .form-feedback:empty { display: none; }
