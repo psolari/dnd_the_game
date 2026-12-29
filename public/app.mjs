@@ -243,6 +243,7 @@ const objectBy = id => viewedMap()?.objects?.find(object => object.id === id);
 const selectedObject = () => objectBy(selectedObjectId);
 const currentActor = () => view?.spectator ? undefined : actorBy(view?.previewActorId ?? (isDM() ? pilotId : companionPilotId ?? view?.characterId));
 const displayActor = () => heldHealth(isDM() ? selectedActor() || currentActor() : currentActor());
+const preserveBoardSelection = () => isDM() && !inMapEditor() && Boolean(currentActor());
 const spellForActor = (actor, id) => data('spells', id) ?? customSpellFor(actor, id);
 const targetingSpell = () => spellForActor(actorBy(areaCasterId) ?? currentActor(), preparedSpell);
 const signed = (value) => value >= 0 ? `+${value}` : `${value}`;
@@ -1183,7 +1184,7 @@ function renderDetail() {
   const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.spectator?.witnessId, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
-    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
+    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, selectedId, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
     isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId,entry.conditions?.includes('unconscious')]) : null,
@@ -2069,16 +2070,18 @@ function setTool(next) {
   render();
 }
 
-function selectObject(id) {
+function selectObject(id, { fromBoard = false } = {}) {
   const object = objectBy(id);
   if (!object || !visibleInRoom(object)) return;
   selectedObjectId = id;
   selectedBodyId = undefined;
   sceneryMove = undefined;
-  selectedId = null;
-  if (isDM()) {
-    panel = inMapEditor() ? 'objects' : 'scene';
-    tool = 'select';
+  if (!fromBoard || !preserveBoardSelection()) {
+    selectedId = null;
+    if (isDM()) {
+      panel = inMapEditor() ? 'objects' : 'scene';
+      tool = 'select';
+    }
   }
   render();
 }
@@ -2271,7 +2274,7 @@ async function clickObject(id) {
     const object = objectBy(id);
     return clickTile(object.x, object.y);
   }
-  selectObject(id);
+  selectObject(id, { fromBoard: true });
 }
 
 function addressMapPing(point) {
@@ -2424,20 +2427,20 @@ async function clickActor(id) {
       return;
     }
     if (target.kind !== 'player') {
-      if (isDM()) chooseActor(id);
+      if (isDM() && !preserveBoardSelection()) chooseActor(id);
       return;
     }
   }
   if (!inMapEditor() && !combat?.reaction && actor && actor.id !== id) {
     const confirmNonHostile = !isDM() && needsAttackConfirmation(actor, target);
     if (confirmNonHostile && !await confirmAction(`Attack ${target.name}?`, 'Attack', 'This target is friendly or neutral.')) return;
-    selectedId = id;
+    if (!preserveBoardSelection()) selectedId = id;
     renderMapControls();
     const attackId = actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined;
     run('attack', { actorId: actor.id, targetId: id, attackId, confirmNonHostile, advantage: quickRollMode() });
     return;
   }
-  chooseActor(id);
+  if (!preserveBoardSelection()) chooseActor(id);
 }
 
 async function step(dx, dy) {
