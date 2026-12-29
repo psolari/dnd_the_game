@@ -1716,7 +1716,7 @@ function autosaveField(event) {
   };
   const send=()=>{autosaveQueue=autosaveQueue.catch(()=>{}).then(async()=>{
     if(token!==sessionToken||!isDM()||isVisionPreview())return;
-    status('Saving…');
+    status('');
     const ok=await run(type,build());
     if(!contextMatches())return;
     if(ok){
@@ -1726,7 +1726,6 @@ function autosaveField(event) {
         const actual=candidate.type==='checkbox'?candidate.checked:candidate.type==='number'?Number(candidate.value):candidate.value;
         if(actual===value)delete candidate.dataset.dirty;
       }
-      status('Saved');
     }else status('Not saved. Check the value and try again.',send);
   });};
   send();
