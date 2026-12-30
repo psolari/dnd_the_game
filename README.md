@@ -72,6 +72,8 @@ Uploaded music lives in a sibling folder named after the save file, with `.audio
 
 ### Sign in and switch characters
 
+To sign in as DM, choose **Dungeon Master** and enter the configured DM code. Each browser profile can stay signed in independently. Use **Sign out** in the Table session menu to end the session in that browser.
+
 Enter your **Player name** and the shared **Player invite code**. A new player name offers to request an account. Confirm to send the request to the Dungeon Master, then retry sign-in once approved. Only an approved account opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
 
 In **Player account → Your characters**, you can permanently delete a character from your own roster after confirming. Deleting the character you are playing also removes it from the board and any encounter. You can then choose another character or create one. Use a character you can discard when testing deletion.

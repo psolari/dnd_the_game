@@ -1323,3 +1323,38 @@ test('new names require explicit request and DM approval; removed accounts can b
   assert.equal(returning.view.characterId, null);
   assert.notEqual((await dm.request(path)).accounts[0].id, account.id);
 });
+
+test('DM code signs in independently in multiple browsers and sign-out revokes only its own session', { timeout: 15000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-dm-sign-in-'));
+  const save = join(directory, 'campaign.json');
+  let server = await startServer(save);
+  t.after(async () => {
+    await server.stop();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const visitor = api(server.base);
+  await visitor.request('/api/join', { role: 'dm', code: 'wrong-code' }, [401]);
+  const first = await visitor.request('/api/join', { role: 'dm', code: dmCode });
+  const second = await visitor.request('/api/join', { role: 'dm', code: dmCode });
+  assert.equal(first.view.name, 'Dungeon Master');
+  assert.equal(second.view.role, 'dm');
+  assert.notEqual(first.token, second.token);
+
+  const left = api(server.base, first.token);
+  const right = api(server.base, second.token);
+  await left.action('setCampaignName', { name: 'DM table' });
+  assert.equal((await right.state()).campaignName, 'DM table');
+  const events = await openEvents(server.base, first.token);
+  t.after(() => events.close());
+  await events.next();
+  await visitor.request('/api/logout', {}, [401]);
+  await left.request('/api/logout', {});
+  await assert.rejects(events.next(), /event stream closed/);
+  await left.request('/api/state', undefined, [401]);
+  assert.equal((await right.state()).role, 'dm');
+
+  await server.stop();
+  server = await startServer(save);
+  await api(server.base, first.token).request('/api/state', undefined, [401]);
+  assert.equal((await api(server.base, second.token).state()).campaignName, 'DM table');
+});

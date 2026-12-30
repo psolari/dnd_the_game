@@ -204,7 +204,7 @@ export function requestPlayerAccess(state, name, confirm = false) {
 
 export function register(state, role, name) {
   requireGame(role === 'dm' || role === 'player', 'Choose Dungeon Master or player.');
-  const displayName = role === 'player' ? playerName(name) : text(name, 40, 'a display name');
+  const displayName = role === 'player' ? playerName(name) : text(name ?? 'Dungeon Master', 40, 'a display name');
   const account = role === 'player' ? playerAccountNamed(state, displayName) : undefined;
   requireGame(!account?.removed, 'The Dungeon Master removed this player account.', 403);
   const session = account ?? newSeat(state, role, displayName);
