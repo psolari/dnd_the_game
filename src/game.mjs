@@ -596,7 +596,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       inspiration: inspirationView(state, session, full),
       gameplayReview: gameplayReviewView(state, session, full),
     } : {}),
-    journal: journalView(state, { full, sessionId: viewerSessionId, readOnly: Boolean(preview || witness) }),
+    journal: journalView(state, { full, sessionId: viewerSessionId, privateAccountId: session.role === 'player' ? session.id : undefined, readOnly: Boolean(preview || witness) }),
   };
 }
 

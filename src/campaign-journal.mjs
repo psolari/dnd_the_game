@@ -2,7 +2,12 @@ import { randomUUID } from 'node:crypto';
 
 const categories = new Set(['note', 'clue', 'handout', 'location', 'npc', 'quest']);
 
-function visible(entry, { full, sessionId }) {
+export function isPrivatePlayerEntry(entry) {
+  return entry.kind === 'entry' && entry.authorRole === 'player' && entry.shared === false;
+}
+
+function visible(entry, { full, sessionId, privateAccountId }) {
+  if (isPrivatePlayerEntry(entry)) return Boolean(privateAccountId && entry.authorId === privateAccountId);
   return full || entry.shared || (entry.kind === 'reading' && entry.readerIds.includes(sessionId));
 }
 
@@ -14,7 +19,8 @@ function canShareReading(entry, { full, sessionId }) {
   return entry.kind === 'reading' && (full || entry.readerIds.includes(sessionId));
 }
 
-function canSetVisibility(entry, full) {
+function canSetVisibility(entry, { full, privateAccountId }) {
+  if (isPrivatePlayerEntry(entry)) return Boolean(privateAccountId && entry.authorId === privateAccountId);
   return full && (entry.kind === 'entry' ? entry.authorRole === 'dm' : entry.shared);
 }
 
@@ -54,7 +60,7 @@ function entryLocation(state, session, location, requireGame) {
 
 function findEntry(state, session, id, requireGame) {
   const entry = (state.journal ?? []).find(candidate => candidate.id === id);
-  requireGame(entry && visible(entry, { full: session.role === 'dm', sessionId: session.id }), 'That journal entry is unavailable.', 404);
+  requireGame(entry && visible(entry, { full: session.role === 'dm', sessionId: session.id, privateAccountId: session.role === 'player' ? session.id : undefined }), 'That journal entry is unavailable.', 404);
   return entry;
 }
 
@@ -76,17 +82,18 @@ export function captureJournalReading(state, session, map, object, reading) {
   return { id: entry.id, title, body, shared: entry.shared };
 }
 
-export function journalView(state, { full, sessionId, readOnly = false }) {
-  const access = { full, sessionId };
+export function journalView(state, { full, sessionId, privateAccountId, readOnly = false }) {
+  const access = { full, sessionId, privateAccountId };
   return (state.journal ?? []).filter(entry => visible(entry, access)).map(entry => {
     const { id, kind, category, title, body, shared, authorName, version, location } = entry;
     const map = location && state.maps.find(candidate => candidate.id === location.mapId);
     return {
       id, kind, category, title, body, shared, authorName, version,
+      ...(isPrivatePlayerEntry(entry) ? { privateNote: true } : {}),
       ...(map ? { location: { ...location, mapName: map.name } } : {}),
       canEdit: !readOnly && canEdit(entry, access),
       canShare: !readOnly && !shared && canShareReading(entry, access),
-      canSetVisibility: !readOnly && canSetVisibility(entry, full),
+      canSetVisibility: !readOnly && canSetVisibility(entry, access),
     };
   }).reverse();
 }
@@ -114,16 +121,21 @@ export function journalActions({ requireGame }) {
         Object.assign(entry, fields, { version: entry.version + 1 });
         return;
       }
-      (state.journal ??= []).push({ ...fields, id: randomUUID(), kind: 'entry', shared: !full, version: 1,
+      const { visibility = 'shared' } = data;
+      requireGame(full || ['private', 'shared'].includes(visibility), 'Choose who can see this entry.');
+      (state.journal ??= []).push({ ...fields, id: randomUUID(), kind: 'entry', shared: !full && visibility === 'shared', version: 1,
         authorId: session.id, authorRole: session.role, authorName: session.name });
     },
 
     setJournalVisibility(state, session, data) {
-      requireGame(session.role === 'dm', 'Only the Dungeon Master can change journal visibility.', 403);
+      const full = session.role === 'dm';
+      const ownPrivate = !full && (state.journal ?? []).some(entry => entry.id === data.entryId
+        && isPrivatePlayerEntry(entry) && entry.authorId === session.id);
+      requireGame(full || (ownPrivate && data.shared === true), 'Only the author can publish a private note.', 403);
       const entry = findEntry(state, session, data.entryId, requireGame);
       requireGame(typeof data.shared === 'boolean', 'Choose whether to show this entry to the party.');
       if (entry.kind === 'reading') requireGame(!data.shared, 'Use Share with party to publish a reading.', 403);
-      else requireGame(entry.authorRole === 'dm', 'Party members control the notes they write.', 403);
+      else requireGame(ownPrivate || entry.authorRole === 'dm', 'Party members control the notes they write.', 403);
       if (entry.shared === data.shared) return false;
       entry.shared = data.shared;
     },

@@ -13,7 +13,8 @@ function locationLabel(location) {
 
 function entryStatus(entry) {
   if (entry.shared) return 'Shared with party';
-  return entry.kind === 'reading' ? 'Unshared reading' : 'DM draft';
+  if (entry.kind === 'reading') return 'Unshared reading';
+  return entry.privateNote ? 'Only you' : 'DM draft';
 }
 
 export function createJournalPanel(dialog, { run, onLocate, ui }) {
@@ -83,7 +84,7 @@ export function createJournalPanel(dialog, { run, onLocate, ui }) {
       ${entry.canEdit || entry.canShare || entry.canSetVisibility ? `<div class="journal-actions">
         ${entry.canEdit ? button('Edit entry', 'edit') : ''}
         ${entry.canShare ? button('Share with party', 'share', { glyph: 'send', variant: 'primary' }) : ''}
-        ${entry.canSetVisibility ? button(entry.shared ? 'Stop sharing' : 'Reveal to party', 'visibility', { variant: entry.shared ? 'ghost' : 'primary' }) : ''}
+        ${entry.canSetVisibility ? button(entry.shared ? 'Stop sharing' : entry.privateNote ? 'Publish to party' : 'Reveal to party', 'visibility', { variant: entry.shared ? 'ghost' : 'primary' }) : ''}
         ${entry.canEdit && !confirmDelete ? button('Delete', 'confirm-delete') : ''}
       </div>` : ''}
       ${confirmDelete ? `<div class="journal-actions journal-confirm"><span>Delete this journal entry?</span>${button('Delete entry', 'delete', { variant: 'danger' })}${button('Cancel', 'cancel-delete')}</div>` : ''}
@@ -148,7 +149,9 @@ export function createJournalPanel(dialog, { run, onLocate, ui }) {
       ${field('Category', `<select name="category">${categories.map(([id, label]) => option(id, label, entry?.category ?? (filter.value || 'note'))).join('')}</select>`)}
       ${field('Entry text', `<textarea name="body" maxlength="4000" rows="7">${escape(entry?.body)}</textarea>`)}
       ${locationEditor(entry)}
-      <p class="journal-meta">${dm() ? entry?.shared ? 'Changes are visible to the party.' : 'Only the Dungeon Master can see this draft.' : 'This entry is shared with the party.'}</p>
+      ${!dm() && !entry
+        ? field('Visibility', `<select name="visibility">${option('shared', 'Shared with party')}${option('private', 'Only you')}</select>`)
+        : `<p class="journal-meta">${entry ? entryStatus(entry) : 'DM draft'}</p>`}
       <div class="journal-actions"><button type="submit" class="button compact">Save entry</button>${button('Cancel', 'cancel')}</div>
       ${feedback()}
     </form>`;
@@ -278,7 +281,7 @@ export function createJournalPanel(dialog, { run, onLocate, ui }) {
     const category = fields.get('category');
     const body = fields.get('body').trim();
     const location = locationFromFields(fields, entry?.location);
-    if (await send('saveJournalEntry', { entryId: entry?.id, version: entry?.version, title, body, category, location }, form) && draft === savedDraft) {
+    if (await send('saveJournalEntry', { entryId: entry?.id, version: entry?.version, title, body, category, location, visibility: fields.get('visibility') ?? undefined }, form) && draft === savedDraft) {
       draft = null;
       const created = entry ?? entries().find(candidate => !before.has(candidate.id) && candidate.canEdit
         && candidate.title === title && candidate.category === category && candidate.body === body);
