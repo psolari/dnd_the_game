@@ -85,7 +85,7 @@ export function createJournalPanel(dialog, { run, onLocate, ui }) {
         ${entry.canEdit ? button('Edit entry', 'edit') : ''}
         ${entry.canShare ? button('Share with party', 'share', { glyph: 'send', variant: 'primary' }) : ''}
         ${entry.canSetVisibility ? button(entry.shared ? 'Stop sharing' : entry.privateNote ? 'Publish to party' : 'Reveal to party', 'visibility', { variant: entry.shared ? 'ghost' : 'primary' }) : ''}
-        ${entry.canEdit && !confirmDelete ? button('Delete', 'confirm-delete') : ''}
+        ${entry.canDelete && !confirmDelete ? button('Delete', 'confirm-delete') : ''}
       </div>` : ''}
       ${confirmDelete ? `<div class="journal-actions journal-confirm"><span>Delete this journal entry?</span>${button('Delete entry', 'delete', { variant: 'danger' })}${button('Cancel', 'cancel-delete')}</div>` : ''}
     </article>`;
@@ -98,7 +98,7 @@ export function createJournalPanel(dialog, { run, onLocate, ui }) {
       selectedId = visible[0]?.id ?? null;
       confirmDelete = false;
     }
-    if (!selected()?.canEdit) confirmDelete = false;
+    if (!selected()?.canDelete) confirmDelete = false;
     add.hidden = !writable();
     add.disabled = Boolean(draft) || busy;
     filter.disabled = Boolean(draft) || busy;
@@ -243,7 +243,7 @@ export function createJournalPanel(dialog, { run, onLocate, ui }) {
       render();
       content.querySelector(`[data-journal-action="${confirmDelete ? 'cancel-delete' : 'confirm-delete'}"]`)?.focus();
     }
-    if (command === 'delete' && entry?.canEdit && await send('deleteJournalEntry', { entryId: entry.id, version: entry.version })) {
+    if (command === 'delete' && entry?.canDelete && await send('deleteJournalEntry', { entryId: entry.id, version: entry.version })) {
       confirmDelete = false;
       setStatus('Entry deleted.');
       render();

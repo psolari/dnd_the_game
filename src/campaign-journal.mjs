@@ -11,8 +11,12 @@ function visible(entry, { full, sessionId, privateAccountId }) {
   return full || entry.shared || (entry.kind === 'reading' && entry.readerIds.includes(sessionId));
 }
 
-function canEdit(entry, { full, sessionId }) {
+function canDelete(entry, { full, sessionId }) {
   return entry.kind === 'entry' && (entry.authorId === sessionId || (full && entry.authorRole === 'dm'));
+}
+
+function canEdit(entry, access) {
+  return canDelete(entry, access) || (access.full && entry.shared === true);
 }
 
 function canShareReading(entry, { full, sessionId }) {
@@ -71,8 +75,11 @@ export function captureJournalReading(state, session, map, object, reading) {
   const { title, body } = reading;
   const location = tileReference(map, object);
   const journal = state.journal ??= [];
-  let entry = journal.find(candidate => candidate.kind === 'reading' && candidate.sourceId === object.id
-    && candidate.title === title && candidate.body === body && sameLocation(candidate.location, location));
+  let entry = journal.find(candidate => {
+    if (candidate.kind !== 'reading' || candidate.sourceId !== object.id) return false;
+    const source = candidate.sourceReading ?? candidate;
+    return source.title === title && source.body === body && sameLocation(source.location, location);
+  });
   if (!entry) {
     entry = { id: randomUUID(), kind: 'reading', category: 'handout', sourceId: object.id,
       title, body, location, shared: false, readerIds: [] };
@@ -88,10 +95,11 @@ export function journalView(state, { full, sessionId, privateAccountId, readOnly
     const { id, kind, category, title, body, shared, authorName, version, location } = entry;
     const map = location && state.maps.find(candidate => candidate.id === location.mapId);
     return {
-      id, kind, category, title, body, shared, authorName, version,
+      id, kind, category, title, body, shared, authorName, version: version ?? 0,
       ...(isPrivatePlayerEntry(entry) ? { privateNote: true } : {}),
       ...(map ? { location: { ...location, mapName: map.name } } : {}),
       canEdit: !readOnly && canEdit(entry, access),
+      canDelete: !readOnly && canDelete(entry, access),
       canShare: !readOnly && !shared && canShareReading(entry, access),
       canSetVisibility: !readOnly && canSetVisibility(entry, access),
     };
@@ -104,8 +112,8 @@ export function journalActions({ requireGame }) {
       const full = session.role === 'dm';
       const entry = data.entryId === undefined ? null : findEntry(state, session, data.entryId, requireGame);
       if (entry) {
-        requireGame(canEdit(entry, { full, sessionId: session.id }), 'Only the author can edit this entry.', 403);
-        requireGame(data.version === undefined || data.version === entry.version, 'This entry has changed. Reopen it to edit the latest version.', 409);
+        requireGame(canEdit(entry, { full, sessionId: session.id }), 'Only the author or the DM of a shared entry can edit this entry.', 403);
+        requireGame(data.version === undefined || data.version === (entry.version ?? 0), 'This entry has changed. Reopen it to edit the latest version.', 409);
       }
 
       const title = typeof data.title === 'string' ? data.title.trim() : '';
@@ -118,7 +126,10 @@ export function journalActions({ requireGame }) {
       const fields = { category, title, body: body.trim(), location };
       if (entry) {
         if (entry.category === category && entry.title === title && entry.body === fields.body && sameLocation(entry.location, location)) return false;
-        Object.assign(entry, fields, { version: entry.version + 1 });
+        if (entry.kind === 'reading') {
+          entry.sourceReading ??= { title: entry.title, body: entry.body, location: entry.location };
+        }
+        Object.assign(entry, fields, { version: (entry.version ?? 0) + 1 });
         return;
       }
       const { visibility = 'shared' } = data;
@@ -150,7 +161,7 @@ export function journalActions({ requireGame }) {
 
     deleteJournalEntry(state, session, data) {
       const entry = findEntry(state, session, data.entryId, requireGame);
-      requireGame(canEdit(entry, { full: session.role === 'dm', sessionId: session.id }), 'Only the author can remove this entry.', 403);
+      requireGame(canDelete(entry, { full: session.role === 'dm', sessionId: session.id }), 'Only the author can remove this entry.', 403);
       requireGame(data.version === undefined || data.version === entry.version, 'This entry has changed. Reopen it before removing it.', 409);
       state.journal.splice(state.journal.indexOf(entry), 1);
     },
