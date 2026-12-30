@@ -305,6 +305,15 @@ const server = createServer(async (request, response) => {
       sendJson(response, 200, { token, view: clientView(session) });
       return;
     }
+    if (request.method === 'POST' && pathname === '/api/logout') {
+      const token = bearer(request);
+      sessionFor(token);
+      const next = structuredClone(campaign);
+      delete next.sessions[tokenDigest(token)];
+      publish(next);
+      sendJson(response, 200, { signedOut: true });
+      return;
+    }
     if (request.method === 'GET' && pathname === '/api/events') {
       const token = url.searchParams.get('token') ?? bearer(request);
       sessionFor(token);

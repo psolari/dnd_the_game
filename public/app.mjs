@@ -572,24 +572,17 @@ async function uploadMusic(file) {
 function renderJoin() {
   const dm = roleChoice === 'dm';
   return `<div class="detail-content">
-    <div class="detail-hero"><h2>Join the table</h2><p data-join-hint>${dm ? 'Enter the code for your DM seat.' : 'Use the same player name to return to your characters.'}</p></div>
+    <div class="detail-hero"><h2>Join the table</h2><p data-join-hint>${dm ? 'Enter the configured DM code.' : 'Use the same player name to return to your characters.'}</p></div>
     <div class="role-options" role="group" aria-label="Role">
       <button type="button" data-action="join-role" data-value="player" class="${roleChoice === 'player' ? 'active' : ''}" aria-pressed="${roleChoice === 'player'}">Adventurer</button>
       <button type="button" data-action="join-role" data-value="dm" class="${roleChoice === 'dm' ? 'active' : ''}" aria-pressed="${roleChoice === 'dm'}">Dungeon Master</button>
     </div>
     <form data-form="join" class="form-stack">
-      <label class="field"><span data-join-name-label>${dm ? 'Display name' : 'Player name'}</span><input name="name" required maxlength="40" autocomplete="username" placeholder="Your name"></label>
+      <label class="field" data-join-name${dm ? ' hidden' : ''}><span>Player name</span><input name="name"${dm ? ' disabled' : ' required'} maxlength="40" autocomplete="username" placeholder="Your name"></label>
       <label class="field"><span data-join-code-label>${dm ? 'DM code' : 'Player invite code'}</span><input name="code" type="password" required maxlength="200" autocomplete="current-password" placeholder="Table code"></label>
       <button type="submit" class="button">${icon('arrow')} Enter campaign</button>
       ${feedback()}
     </form>
-    <details data-dm-recovery${dm ? '' : ' hidden'}><summary>Recover a DM seat</summary>
-      <form data-form="recover" class="form-stack">
-        ${field('Seat recovery key', '<input name="key" type="password" maxlength="200" required autocomplete="off" spellcheck="false">')}
-        <button type="submit" class="button ghost compact">Recover seat</button>
-        ${feedback()}
-      </form>
-    </details>
   </div>`;
 }
 
@@ -1849,12 +1842,16 @@ function setJoinRole(role) {
     button.setAttribute('aria-pressed', String(chosen));
   }
   const dm = role === 'dm';
-  for (const label of document.querySelectorAll('[data-join-name-label]')) label.textContent = dm ? 'Display name' : 'Player name';
+  for (const field of document.querySelectorAll('[data-join-name]')) {
+    field.hidden = dm;
+    const input = $('input', field);
+    input.disabled = dm;
+    input.required = !dm;
+  }
   for (const label of document.querySelectorAll('[data-join-code-label]')) label.textContent = dm ? 'DM code' : 'Player invite code';
   for (const hint of document.querySelectorAll('[data-join-hint]')) {
-    hint.textContent = dm ? 'Enter the code for your DM seat.' : 'Use the same player name to return to your characters.';
+    hint.textContent = dm ? 'Enter the configured DM code.' : 'Use the same player name to return to your characters.';
   }
-  for (const details of document.querySelectorAll('[data-dm-recovery]')) details.hidden = !dm;
 }
 
 function renderAccountCharacters() {
@@ -1889,11 +1886,6 @@ function renderSession() {
     ${isDM() ? '' : renderAccountCharacters()}
     ${field('Campaign address', `<input id="invite-url" readonly value="${escape(location.origin + location.pathname)}">`)}
     <div class="button-row">${action('Copy address', 'copy-invite')}${action('Sign out', 'leave', { variant: 'danger' })}</div>
-    ${isDM() ? `<details><summary>DM seat recovery key</summary><div class="form-stack">
-      <p>Save this private key to resume your seat from another browser or after leaving the table.</p>
-      ${field('Private key', `<input id="recovery-key" type="password" readonly value="${escape(token)}">`)}
-      ${action('Copy recovery key', 'copy-key')}
-    </div></details>` : ''}
     <p class="form-feedback" id="copy-feedback" role="status"></p>
   </div>` : renderJoin();
 }
@@ -1967,7 +1959,7 @@ async function join(form, fields) {
   submit.disabled = true;
   message.textContent = '';
   try {
-    const credentials = { role: roleChoice, name: fields.get('name'), code: fields.get('code') };
+    const credentials = { role: roleChoice, code: fields.get('code'), ...(roleChoice === 'player' ? { name: fields.get('name') } : {}) };
     const send = extra => request('/api/join', { method: 'POST', body: JSON.stringify({ ...credentials, ...extra }) });
     let result = await send({});
     if (result.status === 'account-required') {
@@ -1989,34 +1981,6 @@ async function join(form, fields) {
   } finally {
     submit.disabled = false;
     joining = false;
-  }
-}
-
-async function recover(form, fields) {
-  if (joining) return;
-  const key = String(fields.get('key') || '').trim();
-  const feedbackNode = $('[data-form-feedback]', form);
-  const submit = $('button[type="submit"]', form);
-  if (!/^[a-zA-Z0-9_-]{43}$/.test(key)) {
-    feedbackNode.textContent = 'Enter a valid seat recovery key.';
-    return;
-  }
-  joining = true;
-  submit.disabled = true;
-  feedbackNode.textContent = '';
-  try {
-    const result = await request('/api/state', { headers: { Authorization: `Bearer ${key}` } });
-    if (result.role !== 'dm') throw new Error('Use your player name and invite code to sign in.');
-    saveToken(key);
-    dialog.close();
-    lastRevision = -1;
-    acceptView(result);
-    connectEvents();
-  } catch (error) {
-    feedbackNode.textContent = error.message;
-  } finally {
-    joining = false;
-    submit.disabled = false;
   }
 }
 
@@ -2720,18 +2684,29 @@ document.addEventListener('click', async (event) => {
   const command = button.dataset.action;
   const value = button.dataset.value;
   if (command === 'join-role') setJoinRole(value);
-  if (command === 'leave') leave();
-  if (command === 'copy-invite' || command === 'copy-key') {
-    const copyingKey = command === 'copy-key';
-    const input = $(copyingKey ? '#recovery-key' : '#invite-url');
+  if (command === 'leave') {
+    const signingOut = token;
+    button.disabled = true;
+    try {
+      await request('/api/logout', { method: 'POST' });
+      if (token === signingOut) leave();
+    } catch (error) {
+      if (token === signingOut) {
+        if (error.status === 401) leave();
+        else notice(error.message, true);
+      }
+    } finally { button.disabled = false; }
+    return;
+  }
+  if (command === 'copy-invite') {
+    const input = $('#invite-url');
     input.select();
     try {
       await navigator.clipboard.writeText(input.value);
-      $('#copy-feedback').textContent = copyingKey ? 'Recovery key copied.' : 'Campaign address copied.';
+      $('#copy-feedback').textContent = 'Campaign address copied.';
     } catch {
-      input.type = 'text';
       input.select();
-      $('#copy-feedback').textContent = copyingKey ? 'Copy the selected private key.' : 'Copy the selected campaign address.';
+      $('#copy-feedback').textContent = 'Copy the selected campaign address.';
     }
   }
   if (!view) return;
@@ -3089,7 +3064,6 @@ document.addEventListener('submit', async (event) => {
   const number = (name) => get(name) !== null && get(name) !== '' ? Number(get(name)) : undefined;
   const formName = form.dataset.form;
   if (formName === 'join') return join(form, fields);
-  if (formName === 'recover') return recover(form, fields);
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
   if (formName === 'jump') return jumpAt(number('column') - 1, number('row') - 1);
