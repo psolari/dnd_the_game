@@ -1,4 +1,5 @@
 import { validateOverworld } from './overworld.mjs';
+import { isPrivatePlayerEntry } from './campaign-journal.mjs';
 import { canRotateMechanism, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack } from './environmental-attacks.mjs';
 import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propTiles } from '../public/prop-catalog.mjs';
@@ -11,6 +12,13 @@ export function portableState(state){
   const keys=['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary','overworld'];
   const s=JSON.parse(JSON.stringify(Object.fromEntries(keys.filter(k=>Object.hasOwn(state,k)).map(k=>[k,state[k]]))));
   s.playerAccounts=Object.fromEntries(Object.entries(s.playerAccounts??{}).map(([id,a])=>[id,{id:a.id,role:a.role,name:a.name,characterId:a.characterId??null,inactiveCharacters:a.inactiveCharacters??[],...(a.removed?{removed:true}:{})}]));
+  const privateEntries = new Set((s.journal ?? []).filter(isPrivatePlayerEntry).map(entry => entry.id));
+  if (privateEntries.size) {
+    s.journal = s.journal.filter(entry => !privateEntries.has(entry.id));
+    for (const marker of s.overworld?.markers ?? []) {
+      if (privateEntries.has(marker.journalId)) marker.journalId = null;
+    }
+  }
   return s;
 }
 

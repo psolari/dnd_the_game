@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
 
+import { portableState } from '../src/portable-campaign.mjs';
+
 function table() {
   const state = newCampaign();
   const dm = register(state, 'dm', 'Dungeon Master').session;
@@ -136,4 +138,41 @@ test('inspecting an ordinary prop leaves the campaign journal empty', () => {
   assert.ok(event.reading.body);
   assert.equal(event.journalEntryId, undefined);
   assert.deepEqual(view.journal, []);
+});
+
+test('private player notes belong to the account and stay out of DM views and exports until publication', () => {
+  const { state, dm, alice, bob, act } = table();
+  const title = 'Private acceptance note';
+  act(alice, 'saveJournalEntry', { title, body: 'Only Alice can see this.', category: 'note', visibility: 'private', location: 'current' });
+  const [note] = viewFor(state, alice).journal;
+  assert.equal(note.privateNote, true);
+  assert.equal(note.canEdit && note.canSetVisibility, true);
+  act(dm, 'editOverworld', { operation: 'settings', name: 'Acceptance world', playerMarkers: true });
+  act(alice, 'editOverworldMarker', { name: 'Private trail', body: '', kind: 'note', x: 30, y: 30, journalId: note.id });
+  assert.equal(viewFor(state, alice).overworld.markers[0].journalId, note.id);
+  assert.equal(viewFor(state, dm).overworld.markers[0].journalId, null);
+  const checkHidden = viewer => {
+    const payload = JSON.stringify(viewFor(state, viewer));
+    assert.ok(!payload.includes(title) && !payload.includes(note.id) && !payload.includes(note.body));
+  };
+  checkHidden(dm);
+  checkHidden(bob);
+  act(dm, 'setVisionPreview', { actorId: alice.characterId });
+  checkHidden(dm);
+  act(dm, 'setVisionPreview', { actorId: null });
+  const exported = JSON.stringify(portableState(state));
+  assert.ok(!exported.includes(title) && !exported.includes(note.id));
+  for (const viewer of [dm, bob]) {
+    assert.throws(() => act(viewer, 'saveJournalEntry', { entryId: note.id, title: 'Override', category: 'note' }), { status: 404 });
+    assert.throws(() => act(viewer, 'deleteJournalEntry', { entryId: note.id }), { status: 404 });
+    assert.throws(() => act(viewer, 'setJournalVisibility', { entryId: note.id, shared: true }), { status: viewer === dm ? 404 : 403 });
+  }
+  act(alice, 'createCharacter', { name: 'Second character' });
+  const restored = JSON.parse(JSON.stringify(state));
+  const reconnected = register(restored, 'player', 'Alice').session;
+  assert.equal(viewFor(restored, reconnected).journal[0].id, note.id);
+  perform(restored, reconnected, { type: 'setJournalVisibility', entryId: note.id, shared: true });
+  assert.equal(viewFor(restored, bob).journal[0].title, title);
+  assert.equal(viewFor(restored, dm).journal[0].shared, true);
+  assert.equal(portableState(restored).journal[0].id, note.id);
 });

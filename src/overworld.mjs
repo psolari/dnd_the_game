@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { journalView } from './campaign-journal.mjs';
+import { isPrivatePlayerEntry, journalView } from './campaign-journal.mjs';
 import { setTravelMotion } from './travel.mjs';
 import { encounterAt } from './encounters.mjs';
 
@@ -13,7 +13,8 @@ const validArt = art => art == null || typeof art === 'string' && art.length <= 
 const canSee = (item, actorId) => Boolean(item && (item.shared || item.discovered?.includes(actorId)));
 const roadKey = (a, b) => JSON.stringify([a, b].sort());
 const markKinds = ['note', 'quest', 'poi'];
-const journalIds = (state, full, sessionId) => new Set(journalView(state, { full, sessionId }).map(entry => entry.id));
+const journalIds = (state, full, sessionId, privateAccountId) =>
+  new Set(journalView(state, { full, sessionId, privateAccountId }).map(entry => entry.id));
 const validIds = (ids, limit) => Array.isArray(ids) && ids.length <= limit && new Set(ids).size === ids.length
   && ids.every(id => typeof id === 'string' && id.length <= 100);
 
@@ -86,12 +87,18 @@ export function cleanOverworld(state) {
 export function overworldView(state, session, full, viewerSessionId = session.id) {
   const world = state.overworld ?? empty();
   const trip = world.journey;
-  if (full) return { ...world, journey: trip && { ...trip, moving: state.maps.find(map => map.id === trip.mapId)?.travel?.startedAt != null }, requests: world.requests.map(row => ({
-    ...row, actorName: state.actors.find(actor => actor.id === row.actorId)?.name,
-  })) };
+  if (full) {
+    const privateEntries = new Set((state.journal ?? []).filter(isPrivatePlayerEntry).map(entry => entry.id));
+    return {
+      ...world,
+      markers: (world.markers ?? []).map(mark => privateEntries.has(mark.journalId) ? { ...mark, journalId: null } : mark),
+      journey: trip && { ...trip, moving: state.maps.find(map => map.id === trip.mapId)?.travel?.startedAt != null },
+      requests: world.requests.map(row => ({ ...row, actorName: state.actors.find(actor => actor.id === row.actorId)?.name })),
+    };
+  }
   const viewer = session.previewActorId ?? session.characterId;
   const locations = world.locations.filter(item => canSee(item, viewer));
-  const entries = journalIds(state, false, viewerSessionId);
+  const entries = journalIds(state, false, viewerSessionId, session.role === 'player' ? session.id : undefined);
   const ids = new Set(locations.map(item => item.id));
   return {
     name: world.name,
@@ -175,7 +182,7 @@ export function overworldActions({ requireGame, transferCharacters, controlled, 
       } else {
         requireGame(full || (session.characterId && world.playerMarkers === true), 'The DM has not enabled player markers.', 403);
         requireGame(full || data.shared !== true, 'Only the DM can publish markers.', 403);
-        requireGame(!data.journalId || journalIds(state, full, session.id).has(data.journalId), 'That journal entry is unavailable.', 404);
+        requireGame(!data.journalId || journalIds(state, full, session.id, full ? undefined : session.id).has(data.journalId), 'That journal entry is unavailable.', 404);
         const mark = { id: old?.id ?? randomUUID(), authorId: old?.authorId ?? session.id, shared: data.shared === true,
           name: tidy(data.name, 60), body: tidy(data.body ?? '', 600), kind: data.kind, x: data.x, y: data.y, journalId: data.journalId || null };
         if (index < 0) markers.push(mark);

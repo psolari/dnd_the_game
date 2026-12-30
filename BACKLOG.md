@@ -192,7 +192,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 02 Accounts and characters in play
 
-- [ ] **02.05a — Change · Player-only journal entries.** Let players create notes visible only to their own account, including when the DM opens the journal. Check two player accounts, DM view, reconnect and explicit publication if offered.
+- [x] **02.05a — Change · Player-only journal entries.** Let players create notes visible only to their own account, including when the DM opens the journal. Check two player accounts, DM view, reconnect and explicit publication if offered.
 - [ ] **02.05b — Change · DM editing of shared journal entries.** Let the DM edit any public entry, including a player's shared note. Verify other players see updates and private notes remain protected. Depends on 02.05a.
 - [ ] **02.06 — Guided test · Permanent account deletion.** With a disposable account and a shared journal entry, walk through temporary removal, cancelled permanent deletion, confirmed deletion and reuse of the old name. Verify the saved roster is removed and shared journal history is preserved.
 
