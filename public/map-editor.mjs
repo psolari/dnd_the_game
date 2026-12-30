@@ -43,7 +43,7 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
     </form></details>
     ${map ? `<details><summary>Rename this map</summary><form data-form="rename-map" data-map-id="${escape(map.id)}" class="form-stack">
       ${field('Map name', `<input name="name" maxlength="64" value="${escape(map.name)}" required>`)}
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form></details>
     <details><summary>Resize this map</summary>${map.travel?.startedAt != null ? '<p class="empty">Pause the journey to resize this map.</p>' : `
       <form data-form="resize-map" data-map-id="${escape(map.id)}" class="form-stack">
@@ -55,6 +55,11 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
         ${field(linkedFloors ? 'Fill new ground-floor tiles' : 'Fill new tiles', `<select name="fill">${mapLayouts['Blank maps'].map(([key, name]) => option(key, name)).join('')}</select>`)}
         <label class="field check-field"><input type="checkbox" name="confirmCrop"> Allow terrain outside the new bounds to be cropped</label>
         <button class="button ghost compact" type="submit">Resize map</button>${feedback()}
+      </form>`}</details>
+    <details><summary>Duplicate This Map</summary>${map.travel ? '<p class="empty">Create a separate route to copy a travel map.</p>' : `
+      <form data-form="duplicate-map" data-map-id="${escape(map.id)}" class="form-stack">
+        ${field('New map name', `<input name="name" maxlength="64" value="${escape(map.name.slice(0, 57) + ' — Copy')}" required>`)}
+        <button class="button ghost compact" type="submit">Duplicate map</button>${feedback()}
       </form>`}</details>
     <details><summary>Delete this map</summary><div class="form-stack">
       <p class="empty">${reason || 'Creatures on this map are removed. Player characters and journal entries are kept.'}</p>

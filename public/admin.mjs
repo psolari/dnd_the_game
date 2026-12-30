@@ -112,7 +112,7 @@ async function loadAccounts(action, message = '') {
   busy = refresh.disabled = submit.disabled = true;
   refresh.hidden = false;
   feedback.classList.remove('error');
-  feedback.textContent = action ? 'Saving…' : 'Loading player accounts…';
+  feedback.textContent = action ? '' : 'Loading player accounts…';
   try {
     const result = await requestCampaign('/api/admin/accounts', token, action ? { method: 'POST', body: JSON.stringify(action) } : {});
     showRoster(result);

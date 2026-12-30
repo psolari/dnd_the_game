@@ -80,7 +80,6 @@ installContextHelp(document);
 const preparationPanel = createPreparationPanel(controlNodes['dm-preparation-panel'], {...prepOptions, heading:'Campaign management',tabs:[['checkpoints','Checkpoints / undo'],['portable','Campaign import / export']]});
 const damagePanel = createPreparationPanel(controlNodes['damage-preparation'], {...prepOptions,heading:'Apply damage',tabs:[['hazards','Apply damage']]});
 const legendaryPanel = createPreparationPanel(controlNodes['legendary-actions'], {...prepOptions,heading:'Legendary actions',tabs:[['legendary-actions','Legendary actions']]});
-const mapPreparation = createPreparationPanel(controlNodes['map-preparation'], {...prepOptions,heading:'Map tools',tabs:[['copy','Duplicate scene']]});
 const npcPreparation = createPreparationPanel(controlNodes['npc-preparation'], {...prepOptions,heading:'NPC generator',tabs:[['npc','NPC generator']]});
 const objectPreparation = createPreparationPanel(controlNodes['object-preparation'], {...prepOptions,heading:'Locks, discoveries and puzzles',tabs:[['locks','Keys and combinations'],['discoveries','Hidden discoveries'],['puzzles','Puzzle logic']],getObjectId:()=>selectedObjectId});
 const legendaryConfiguration = createPreparationPanel(controlNodes['legendary-configuration'], {...prepOptions,heading:'Legendary configuration',tabs:[['legendary','Legendary configuration']],getActorId:()=>selectedActor()?.id});
@@ -104,12 +103,14 @@ function mountContextControls() {
   const actions = detail.querySelector('[data-sheet-actions]');
   const rest = detail.querySelector('[data-sheet-rest]');
   for (const id of ['grapple-panel','ready-panel','class-feature-panel']) mount(id,actions);
-  mount('short-rest-panel',player && view.shortRests?.some(row=>row.rest?.status==='pending') ? (rest || prompts) : rest);
+  const restActions = detail.querySelector('[data-rest-actions]');
+  const pendingRest = player && view.shortRests?.some(row => row.rest?.status === 'pending');
+  mount('short-rest-panel', restActions || (pendingRest ? prompts : null));
+  shortRestPanel.update(view, Boolean(restActions));
   mount('inspiration-panel',player && view.inspiration?.some(row=>row.roll||row.awardId) ? prompts : rest);
   mount('turn-notifications',player ? prompts : null);
   mount('tavern-panel',view && !isVisionPreview() ? prompts : null);
   if (!fullDM) mount('roll-request-panel',player ? prompts : null);
-  mount('map-preparation',fullDM && inMapEditor() && panel==='maps' ? detail.querySelector('.detail-content') : null);
   mount('object-preparation',fullDM && inMapEditor() && panel==='objects' && selectedObject() ? detail.querySelector('.detail-content') : null);
   mount('npc-preparation',fullDM && !inMapEditor() && panel==='actors' && !selectedActor() ? detail.querySelector('.detail-content') : null);
   mount('group-relocation', fullDM ? detail.querySelector('[data-group-relocation]') : null);
@@ -230,6 +231,9 @@ const escape = (value) => String(value ?? '').replaceAll('&', '&amp;').replaceAl
 const safeColor = (value) => /^#[0-9a-f]{3,8}$/i.test(value || '') ? value : '#ba9a64';
 const icon = (name) => `<span data-icon="${name}" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false">${icons[name] || ''}</svg></span>`;
 const isDM = () => view?.role === 'dm';
+const mapCoordinatesKey = 'tablebound.map-coordinates.dm';
+let dmCoordinates = false;
+try { dmCoordinates = localStorage.getItem(mapCoordinatesKey) === 'on'; } catch {}
 const isVisionPreview = () => Boolean(view?.previewActorId);
 const inMapEditor = () => mapEditing && isDM() && !isVisionPreview();
 const list = (key) => Array.isArray(catalog[key]) ? catalog[key] : [];
@@ -244,6 +248,7 @@ const objectBy = id => viewedMap()?.objects?.find(object => object.id === id);
 const selectedObject = () => objectBy(selectedObjectId);
 const currentActor = () => view?.spectator ? undefined : actorBy(view?.previewActorId ?? (isDM() ? pilotId : companionPilotId ?? view?.characterId));
 const displayActor = () => heldHealth(isDM() ? selectedActor() || currentActor() : currentActor());
+const preserveBoardSelection = () => isDM() && !inMapEditor() && Boolean(currentActor());
 const spellForActor = (actor, id) => data('spells', id) ?? customSpellFor(actor, id);
 const targetingSpell = () => spellForActor(actorBy(areaCasterId) ?? currentActor(), preparedSpell);
 const signed = (value) => value >= 0 ? `+${value}` : `${value}`;
@@ -310,6 +315,7 @@ function revealAttack(id) {
   world?.revealCombat(id);
   if (!pendingAttacks.delete(id)) return;
   renderRoster();
+  renderFollowCompanions(map, combat);
   renderDetail();
   renderMapControls();
   renderChronicle();
@@ -453,7 +459,10 @@ function acceptView(next) {
   if (selectedObjectId && (!selectedObject() || !visibleInRoom(selectedObject()))) selectedObjectId = null;
   render(combatAnimations);
   if (reading) openReading(reading.reading, reading.journalEntryId);
-  if (needsFirstCharacter) workbench.show();
+  if (needsFirstCharacter) {
+    if (next.characters?.length) openSession();
+    else workbench.show();
+  }
 }
 
 function openReading(reading, entryId) {
@@ -519,7 +528,7 @@ async function transferCampaign(mode,file,expectedRevision){
 
 async function run(type, payload = {}, form) {
   if (!token || (isVisionPreview() && type !== 'setVisionPreview')) return false;
-  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter'].includes(type)) return false;
+  if (view?.spectator && !['chat', 'selectCharacter', 'createCharacter', 'deleteCharacter'].includes(type)) return false;
   if (view?.role==='player' && view.gamePaused && !['chat', 'cancelPartyFollow'].includes(type)) { notice('Gameplay is paused. Chat remains available.',true); return false; }
   const feedbackNode = form && $('[data-form-feedback]', form);
   if (feedbackNode) feedbackNode.textContent = '';
@@ -637,6 +646,42 @@ function renderRoster() {
   }).join('')}</ol>` : '<p class="empty">Turn order appears when the Dungeon Master starts an encounter.</p>';
 }
 
+function renderFollowCompanions(map, combat) {
+  const section = $('#follow-companions');
+  const actor = view?.role === 'player' && !view.spectator && actorBy(view.characterId);
+  section.hidden = !actor || actor.hp <= 0 || Boolean(combat) || map?.travel?.startedAt != null;
+  if (section.hidden) return;
+  const party = view.actors.filter(entry => entry.kind === 'player' && entry.id !== actor.id && entry.hp > 0);
+  const companions = map?.travel ? [] : view.actors.filter(entry => view.companionIds?.includes(entry.id));
+  const partyForm = section.querySelector('[data-form="approach-party-member"]');
+  const companionForm = section.querySelector('[data-form="move-companion"]');
+  partyForm.hidden = !party.length;
+  companionForm.hidden = !companions.length;
+  partyForm.querySelector('[value="approach"]').hidden = Boolean(map?.travel);
+  section.querySelector('[data-follow-empty]').hidden = Boolean(party.length || companions.length);
+
+  const context = JSON.stringify([actor.id, map?.id]);
+  if (section.dataset.context !== context) {
+    section.dataset.context = context;
+    for (const form of [partyForm, companionForm]) {
+      form.reset();
+      form.querySelector('[data-form-feedback]').textContent = '';
+    }
+  }
+  updateFollowOptions(partyForm.elements.targetId, party, actor.partyFollow?.leaderId);
+  updateFollowOptions(companionForm.elements.actorId, companions);
+}
+
+function updateFollowOptions(select, actors, leaderId) {
+  const options = JSON.stringify(actors.map(({ id, name }) => [id, name]));
+  const leader = leaderId ?? '';
+  if (select.dataset.options === options && select.dataset.leader === leader) return;
+  const selected = leader && select.dataset.leader !== leader ? leader : select.value;
+  select.innerHTML = actors.map(actor => option(actor.id, actor.name, selected)).join('');
+  select.dataset.options = options;
+  select.dataset.leader = leader;
+}
+
 function renderChronicle() {
   const log = view?.log || [];
   const unread = $('#chat-unread');
@@ -684,7 +729,7 @@ function renderScene() {
     ${map ? `<details><summary>Weather</summary><form class="form-stack" data-form="scene-weather">
       ${field('Weather effect', `<select name="weather">${WEATHER_OPTIONS.map(([id, label]) => option(id, label, weather.type)).join('')}</select>`)}
       ${field('Intensity', `<select name="intensity">${WEATHER_INTENSITIES.map(([id, label]) => option(id, label, weather.intensity)).join('')}</select>`)}
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form></details>` : ''}
     ${renderVision(map)}
     ${selectedObject() ? `<div class="sheet-item"><div><strong>${escape(selectedObject().name)}</strong><small>${escape(propType(selectedObject().type)?.name)}</small></div>${action('Edit object', 'open-map-editor', { value: 'objects' })}</div>` : ''}
@@ -711,11 +756,11 @@ function renderVision(map) {
       ${field('Default light level', `<select name="ambient">${[['bright', 'Bright light'], ['dim', 'Dim light'], ['darkness', 'Darkness']].map(([id, label]) => option(id, label, ambient)).join('')}</select>`)}
       <label class="field check-field"><input type="checkbox" name="enabled"${settings.enabled ? ' checked' : ''}> Limit vision to the character’s sight</label>
       <label class="field check-field"><input type="checkbox" name="remember"${settings.remember !== false ? ' checked' : ''}> Remember explored terrain</label>
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form>
     <form class="form-stack" data-form="party-roofs">
       <label class="field check-field"><input type="checkbox" name="visible"${view.playerRoofs !== false ? ' checked' : ''}> Show roofs for all players</label>
-      <p class="empty">Changes save automatically.</p>${feedback()}
+      ${feedback()}
     </form>
     ${characters.length ? `<form class="form-stack" data-form="vision-preview">
       ${field('View through a character’s eyes', `<select name="actorId">${characters.map(actor => option(actor.id, actor.name)).join('')}</select>`)}
@@ -803,7 +848,7 @@ function renderActors() {
     ${selected ? `${actor.playerName ? `<p class="empty">Player account · ${escape(actor.playerName)}</p>` : ''}
     ${actor.kind !== 'player' ? `<form data-form="assign-companion" class="form-stack" data-actor-id="${escape(actor.id)}">
       ${field('Companion owner', `<select name="ownerId">${option('', 'Not assigned', actor.companionOwnerId || '')}${actors.filter(entry=>entry.kind==='player').map(entry=>option(entry.id,entry.name,actor.companionOwnerId)).join('')}</select>`)}
-      <p class="empty">Changes save automatically.</p>${feedback()}</form>` : ''}
+      ${feedback()}</form>` : ''}
     ${actorLoad(actor)}${actor.kind === 'player' ? `<div class="button-row">
       ${action('Take out of play', 'take-character-out-of-play', { value: actor.id })}
       ${action('Adjust exhaustion', 'edit-health', { value: actor.id })}
@@ -820,10 +865,9 @@ function renderActors() {
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
       </details>
       <details class="dm-notes-drawer"><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
-      <div class="button-row">
-        <p class="empty">Changes save automatically.</p>
-        ${actor.kind !== 'player' ? action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' }) : ''}
-      </div>
+      ${actor.kind !== 'player' ? `<div class="button-row">
+        ${action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' })}
+      </div>` : ''}
       ${feedback()}
     </form>
     <details${actor.bodyMovable ? ' open' : ''}><summary>Drag when downed</summary>
@@ -1040,39 +1084,40 @@ function renderSheet(actor) {
   const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind), player && actor.size].filter(Boolean).join(' · ');
   const features = [...(actor.featureOverrides ?? actor.featureNames ?? []), ...(actor.customFeatures ?? [])];
   const feats = [...new Set([actor.originFeatName, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
-  const canFollow = !isDM() && player && actor.id === view.characterId && !viewedCombat()
-    && viewedMap()?.travel?.startedAt == null && actor.hp > 0;
-  const party = canFollow ? view.actors.filter(entry => entry.kind === 'player' && entry.id !== actor.id && entry.hp > 0) : [];
   const journal = [
     ['Appearance', actor.appearance], ['Personality', actor.personality], ['Ideals', actor.ideals], ['Bonds', actor.bonds],
     ['Flaws', actor.flaws], ['Backstory', actor.backstory], ['Notes', actor.characterNotes],
   ];
   return `<div class="detail-content">
-    <div class="sheet-header">${actorIcon(actor, 'large')}<div><h2>${escape(actor.name)}</h2><p>${escape(description)}</p></div></div>
-    ${player ? `<div class="button-row sheet-editor-actions">${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}${actor.level<20?action('Level up','level-up',{value:actor.id,disabled:Boolean(viewedCombat()),icon:'plus'}):''}${action('Adjust HP', 'edit-health', { value: actor.id })}${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}</div>`
+    <div class="sheet-header">
+      ${actorIcon(actor, 'large')}
+      <div class="sheet-identity">
+        <div class="sheet-name">
+          <h2>${escape(actor.name)}</h2>
+          ${player && sheetTab === 'sheet' && (isDM() || actor.id === view.characterId) ? `
+            <span class="sheet-inspiration-control">
+              <button type="button" class="icon-button sheet-inspiration-star" data-action="set-inspiration" data-value="${escape(actor.id)}"
+                aria-label="Heroic inspiration" aria-pressed="${Boolean(actor.heroicInspiration)}">
+                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2.5 14.9 8.4 21.4 9.3 16.7 13.9 17.8 20.4 12 17.3 6.2 20.4 7.3 13.9 2.6 9.3 9.1 8.4Z"/></svg>
+              </button>
+              <span class="sheet-inspiration-tooltip" aria-hidden="true">Heroic inspiration</span>
+            </span>` : ''}
+        </div>
+        <p>${escape(description)}</p>
+      </div>
+    </div>
+    ${player ? `<div class="button-row sheet-editor-actions">
+      ${action('Edit sheet', 'edit-sheet', { value: actor.id, icon: 'book' })}
+      ${actor.level < 20 ? action('Level up', 'level-up', { value: actor.id, disabled: Boolean(viewedCombat()), icon: 'plus' }) : ''}
+      ${action('Adjust HP', 'edit-health', { value: actor.id })}
+      ${action('Customize miniature', 'edit-appearance', { value: actor.id, icon: 'eye' })}
+    </div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
+    ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? '<div data-rest-actions></div>' : ''}
     <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
-    ${canFollow ? `<details><summary>Party and companions</summary>
-      ${party.length ? `<form data-form="approach-party-member" class="form-stack">
-        ${field('Party member', `<select name="targetId">${party.map(entry=>option(entry.id, entry.name, actor.partyFollow?.leaderId)).join('')}</select>`)}
-        <div class="button-row">
-          <button type="submit" class="button compact" value="follow">Follow party member</button>
-          ${!viewedMap()?.travel ? '<button type="submit" class="button ghost compact" value="approach">Move near party member</button>' : ''}
-        </div>${feedback()}
-      </form>` : '<p class="empty">A living party member must be visible on this floor.</p>'}
-      ${view.companionIds?.length && !viewedMap()?.travel ? `<form data-form="move-companion" class="form-stack">
-        ${field('Companion', `<select name="actorId">${view.actors.filter(entry=>view.companionIds.includes(entry.id)).map(entry=>option(entry.id,entry.name)).join('')}</select>`)}
-        ${helpIcon('assigned creature movement', 'Move your assigned creature to visible map coordinates starting at 1. Your character stays selected.')}
-        <div class="form-grid">${field('Column', '<input name="x" type="number" min="1" required>')}${field('Row','<input name="y" type="number" min="1" required>')}</div>
-        <button type="submit" class="button compact">Move companion</button>${feedback()}
-      </form>` : ''}
-    </details>` : ''}
     ${(view?.spellConditions ?? []).filter(effect => effect.targetId === actor.id).map(effect => `<p class="condition-text">${escape(title(effect.condition))} · ${effect.remaining == null
       ? 'While in spell area' : `${effect.remaining} round${effect.remaining === 1 ? '' : 's'} remaining`}</p>`).join('')}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
-    ${player && actor.heroicInspiration ? '<p class="condition-text">★ Heroic Inspiration available</p>' : ''}
-    ${player && sheetTab === 'sheet' ? action(actor.heroicInspiration ? 'Remove Heroic Inspiration' : 'Add Heroic Inspiration', 'set-inspiration', { value: actor.id }) : ''}
-    ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? action('Long rest', 'rest', { value: actor.id, icon: 'shield', disabled: Boolean(viewedCombat() || viewedMap()?.travel?.startedAt || actor.hp <= 0) }) : ''}
     ${actorLoad(actor)}
     ${actor.keys?.length ? `<p class="empty">Keys · ${escape(actor.keys.map(k=>k.label).join(', '))}</p>` : ''}
     ${actor.temporaryHp > 0 ? `<p class="empty">${escape(actor.temporaryHp)} temporary HP</p>` : ''}
@@ -1094,7 +1139,6 @@ function renderSheet(actor) {
       ${player && (isDM() || actor.id === view.characterId) ? `<details class="conditions-drawer"><summary>Conditions${actor.conditions?.length ? ' ('+actor.conditions.length+') · '+escape(actor.conditions.map(title).join(', ')) : ' · None'}</summary><div class="sheet-condition-pills">${conditionIds.map(id=>`<button type="button" class="button compact ghost" data-action="toggle-sheet-condition" data-value="${escape(actor.id+':'+id)}" aria-pressed="${Boolean(actor.conditions?.includes(id))}">${escape(title(id))}</button>`).join('')}</div></details>` : actor.conditions?.length ? `<p class="empty">Conditions · ${escape(actor.conditions.map(title).join(', '))}</p>` : ''}
       ${player ? sheetFacts([['Subclass', levelList.map(entry => entry.subclassName).filter(Boolean)],
         ['Lineage', data('ancestries', actor.ancestryId)?.subspecies?.find(entry => entry.id === actor.lineageId)?.name],
-        ['Heroic inspiration', actor.heroicInspiration ? 'Available' : ''],
         ['Senses', actor.senses], ['Movement', actor.movement]]) : renderCreatureDetails(actor, objectUI)}
     </div>${renderChecks(actor)}${player ? renderProficiencies(actor) : ''}
     ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}</details>` : ''}
@@ -1145,7 +1189,7 @@ function renderDetail() {
   const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
   const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.spectator?.witnessId, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
-    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
+    inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, selectedId, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
     map?.width, map?.height, view?.companionIds,
     isDM() && panel === 'actors' ? view.actors.filter(entry=>entry.mapId===map?.id).map(entry=>[entry.id,entry.x,entry.y,entry.altitude,entry.companionOwnerId,entry.conditions?.includes('unconscious')]) : null,
@@ -1546,11 +1590,16 @@ function renderMapControls(combatAnimations = []) {
   previewToggle.setAttribute('aria-pressed', String(showMovementPreview));
   const drunkEndsAt = drunkEnd();
   renderDrunkStatus(drunkEndsAt);
+  const coordinates = $('#map-coordinates-toggle');
+  const canShowCoordinates = director && Boolean(map) && !travelling;
+  coordinates.hidden = !canShowCoordinates;
+  const showCoordinates = canShowCoordinates && dmCoordinates;
+  coordinates.setAttribute('aria-pressed', String(showCoordinates));
   const canSeeInside = director && !dmRoofs && (editing || !actor || playerCamera !== 'follow' || tool !== 'select');
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
   world?.update({
-    map, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
+    map, showCoordinates, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
     drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
     serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
@@ -1645,7 +1694,7 @@ function render(combatAnimations = []) {
   $('#game-pause').textContent = view?.gamePaused ? 'Resume game' : 'Pause game';
   $('#game-paused-banner').hidden = !view?.gamePaused;
   turnNotification.update(view,notice);
-  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation,objectPreparation,legendaryConfiguration]) prep.update(view,map);
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,npcPreparation,objectPreparation,legendaryConfiguration]) prep.update(view,map);
   tavernPanel.update(view,map,currentActor(),combat);
   $('#mode-switch').hidden = !isDM() || !map || preview || travelling || editing;
   $('#mode-switch').disabled = Boolean(combat?.reaction);
@@ -1681,7 +1730,6 @@ function render(combatAnimations = []) {
   $('#dice-panel').hidden = !view || preview || Boolean(view.spectator);
   rollRequestPanel.update(view);
   secretRollPanel.update(view);
-  shortRestPanel.update(view);
   inspirationPanel.update(view);
   gameplayReviewPanel.update(view);
   encounterCalculator.update(view, map);
@@ -1694,6 +1742,7 @@ function render(combatAnimations = []) {
   $('#camera-tools').hidden = false;
   $('#camera-switch').hidden = !currentActor() || editing || Boolean(view?.spectator);
   renderRoster();
+  renderFollowCompanions(map, combat);
   renderDetail();
   mountContextControls();
   renderMapControls(combatAnimations);
@@ -1751,7 +1800,7 @@ function autosaveField(event) {
   };
   const send=()=>{autosaveQueue=autosaveQueue.catch(()=>{}).then(async()=>{
     if(token!==sessionToken||!isDM()||isVisionPreview())return;
-    status('Saving…');
+    status('');
     const ok=await run(type,build());
     if(!contextMatches())return;
     if(ok){
@@ -1761,7 +1810,6 @@ function autosaveField(event) {
         const actual=candidate.type==='checkbox'?candidate.checked:candidate.type==='number'?Number(candidate.value):candidate.value;
         if(actual===value)delete candidate.dataset.dirty;
       }
-      status('Saved');
     }else status('Not saved. Check the value and try again.',send);
   });};
   send();
@@ -1795,7 +1843,10 @@ function renderAccountCharacters() {
           aria-label="Play ${escape(character.name)}"${view.characterOutOfPlay ? ' disabled' : ''}>Play</button>`;
     return `<li>${actorIcon(character)}
       <div><strong>${escape(character.name)}</strong><small>Level ${escape(character.level)} · ${escape(lookupName('classes', character.classId))}</small></div>
-      ${control}</li>`;
+      <div class="account-character-actions">${control}
+        <button type="button" class="button ghost compact" data-action="delete-character"
+          data-value="${escape(character.id)}" aria-label="Delete ${escape(character.name)}">Delete</button>
+      </div></li>`;
   }).join('');
   return `<section class="account-characters" aria-labelledby="account-characters-title">
     <h3 id="account-characters-title">Your characters</h3>
@@ -1873,7 +1924,7 @@ function leave() {
   classFeaturePanel.update(null);
   grapplePanel.update(null);
   readyPanel.update(null);
-  for (const prep of [preparationPanel,damagePanel,legendaryPanel,mapPreparation,npcPreparation,objectPreparation,legendaryConfiguration]) prep.reset();
+  for (const prep of [preparationPanel,damagePanel,legendaryPanel,npcPreparation,objectPreparation,legendaryConfiguration]) prep.reset();
   $('#quick-roll-mode').value = 'normal';
   turnNotification.reset();
   tavernPanel.update(null);
@@ -2063,16 +2114,18 @@ function setTool(next) {
   render();
 }
 
-function selectObject(id) {
+function selectObject(id, { fromBoard = false } = {}) {
   const object = objectBy(id);
   if (!object || !visibleInRoom(object)) return;
   selectedObjectId = id;
   selectedBodyId = undefined;
   sceneryMove = undefined;
-  selectedId = null;
-  if (isDM()) {
-    panel = inMapEditor() ? 'objects' : 'scene';
-    tool = 'select';
+  if (!fromBoard || !preserveBoardSelection()) {
+    selectedId = null;
+    if (isDM()) {
+      panel = inMapEditor() ? 'objects' : 'scene';
+      tool = 'select';
+    }
   }
   render();
 }
@@ -2265,7 +2318,7 @@ async function clickObject(id) {
     const object = objectBy(id);
     return clickTile(object.x, object.y);
   }
-  selectObject(id);
+  selectObject(id, { fromBoard: true });
 }
 
 function addressMapPing(point) {
@@ -2418,20 +2471,20 @@ async function clickActor(id) {
       return;
     }
     if (target.kind !== 'player') {
-      if (isDM()) chooseActor(id);
+      if (isDM() && !preserveBoardSelection()) chooseActor(id);
       return;
     }
   }
   if (!inMapEditor() && !combat?.reaction && actor && actor.id !== id) {
     const confirmNonHostile = !isDM() && needsAttackConfirmation(actor, target);
     if (confirmNonHostile && !await confirmAction(`Attack ${target.name}?`, 'Attack', 'This target is friendly or neutral.')) return;
-    selectedId = id;
+    if (!preserveBoardSelection()) selectedId = id;
     renderMapControls();
     const attackId = actor.attacks?.some(attack => attack.id === selectedAttack) ? selectedAttack : undefined;
     run('attack', { actorId: actor.id, targetId: id, attackId, confirmNonHostile, advantage: quickRollMode() });
     return;
   }
-  chooseActor(id);
+  if (!preserveBoardSelection()) chooseActor(id);
 }
 
 async function step(dx, dy) {
@@ -2502,6 +2555,12 @@ $('#dice-quantity').addEventListener('input', () => {
 });
 $('#rotate-left').addEventListener('click', () => world?.rotate?.(-Math.PI / 4));
 $('#rotate-right').addEventListener('click', () => world?.rotate?.(Math.PI / 4));
+$('#map-coordinates-toggle').addEventListener('click', event => {
+  if (event.currentTarget.hidden) return;
+  dmCoordinates = !dmCoordinates;
+  try { localStorage.setItem(mapCoordinatesKey, dmCoordinates ? 'on' : 'off'); } catch {}
+  renderMapControls();
+});
 $('#camera-switch').addEventListener('click', () => {
   playerCamera = playerCamera === 'follow' ? 'overhead' : 'follow';
   renderMapControls();
@@ -2731,6 +2790,23 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
+  if (command === 'delete-character' && !isDM()) {
+    const character = view.characters?.find(entry => entry.id === value);
+    if (!character) return;
+    button.disabled = true;
+    try {
+      const confirmed = await confirmAction(`Delete ${character.name}?`, 'Delete character',
+        'This permanently removes the character from your roster and the campaign board.');
+      if (!confirmed) return;
+      if (await run('deleteCharacter', { characterId: value, confirm: true }, $('#session-dialog-body'))) {
+        openSession();
+        $('.account-characters button', dialog)?.focus();
+      }
+    } finally {
+      button.disabled = false;
+    }
+    return;
+  }
   if(command==='level-up'){
     const actor=actorBy(value);if(actor?.kind==='player'&&actor.level<20&&!viewedCombat()&&(isDM()||actor.id===view.characterId))workbench.show(actor,'origins',{levelUp:true,revision:view.revision});
   }
@@ -2851,7 +2927,21 @@ document.addEventListener('click', async (event) => {
     if (conditions.has(condition)) conditions.delete(condition); else conditions.add(condition);
     return run('editCharacter',{actorId:actor.id,sheet:{conditions:[...conditions]}});
   }
-  if (command === 'set-inspiration') { const actor=actorBy(value); if (actor?.kind==='player' && (isDM()||actor.id===view.characterId)) return run('setHeroicInspiration',{actorId:actor.id,available:!actor.heroicInspiration}); }
+  if (command === 'set-inspiration') {
+    const actor = actorBy(value);
+    if (actor?.kind !== 'player' || (!isDM() && actor.id !== view.characterId)) return;
+    const focused = document.activeElement === button;
+    button.disabled = true;
+    try {
+      await run('setHeroicInspiration', { actorId: actor.id, available: !actor.heroicInspiration });
+    } finally {
+      button.disabled = false;
+      if (focused && !button.isConnected && document.activeElement === document.body) {
+        detail.querySelector(`[data-action="set-inspiration"][data-value="${CSS.escape(actor.id)}"]`)?.focus({ preventScroll: true });
+      }
+    }
+    return;
+  }
   if (command === 'show-nearby') {
     if (isDM()) notice('Click an object on the map while piloting.');
     else {
@@ -2898,7 +2988,6 @@ document.addEventListener('click', async (event) => {
       button.disabled = false;
     }
   }
-  if (command === 'rest' && !isDM() && value === view.characterId && await confirmAction('Complete a long rest?', 'Long rest', 'Restore your character’s rest resources. Only proceed when the table has agreed a long rest has elapsed.')) return run('rest', { actorId: value });
   if (command === 'end-turn') run('endTurn', { actorId: value, mapId: viewedMap()?.id });
   if (command === 'end-concentration') return run('endConcentration', { actorId: value });
   if (command === 'escape-web') {
@@ -2994,11 +3083,11 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'approach-party-member' && !isDM()) {
     const type = event.submitter?.value === 'approach' ? 'approachPartyMember' : 'setPartyFollow';
-    if (await run(type, { actorId: view.characterId, targetId: get('targetId') }, form)) clearDraft(formName);
+    await run(type, { actorId: view.characterId, targetId: get('targetId') }, form);
     return;
   }
   if (formName === 'move-companion' && !isDM()) {
-    if (await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form)) clearDraft(formName);
+    await run('moveCompanion', { actorId: get('actorId'), x: number('x') - 1, y: number('y') - 1 }, form);
     return;
   }
   if (formName === 'scene-vision' && isDM()) {
@@ -3007,6 +3096,26 @@ document.addEventListener('submit', async (event) => {
   }
   if (formName === 'party-roofs' && isDM()) {
     if (await run('setPlayerRoofs', { visible: fields.has('visible') }, form)) clearDraft(formName);
+    return;
+  }
+  if (formName === 'duplicate-map' && inMapEditor()) {
+    const map = viewedMap();
+    if (!map || map.id !== form.dataset.mapId || map.travel) return;
+    const name = get('name').trim();
+    if (!name) {
+      form.querySelector('[data-form-feedback]').textContent = 'Enter a name for the copied map.';
+      form.elements.name.focus();
+      return;
+    }
+    if (!await confirmAction(`Duplicate ${map.name}?`, 'Duplicate map', 'Copy this map’s terrain, objects and linked floors.')) return;
+    if (!inMapEditor() || viewedMap()?.id !== map.id) return;
+    if (await run('duplicateScene', { mapId: map.id, name }, form)) {
+      if (viewedMap()?.id === map.id) {
+        clearDraft(formName);
+        detail.querySelector('[data-form="duplicate-map"]')?.reset();
+      }
+      notice(`${name} created.`);
+    }
     return;
   }
   if (formName === 'resize-map' && inMapEditor()) {
@@ -3183,7 +3292,7 @@ async function start() {
   const catalogRequest = request('/api/catalog').then((data) => {
     Object.assign(catalog, data);
     render();
-    if (view?.role === 'player' && !view.characterId && !dialog.open) workbench.show();
+    if (view?.role === 'player' && !view.characterId && !view.characters?.length && !dialog.open) workbench.show();
     if (!token) connection('Ready to join', 'live');
   }).catch((error) => { if (!token) { connection('Server unavailable'); notice(error.message, true); } });
   if (token) {
