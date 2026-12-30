@@ -371,6 +371,10 @@ Paolo marked this entire section untested and requested a walkthrough. Use one r
 - [ ] **F20.01 — Guided test · Counterspell interruption visuals.** Compare successful interruption, surviving cast, pass and blocked sight. Check the cue against committed resolution and permitted visibility.
 - [ ] **F20.02 — Guided test · Hellish Rebuke and Feather Fall visuals.** Trigger the supported reactions, then pass, reload and compare another map and reduced motion. Check distinct cues and no replay or hidden information.
 
+#### 30 Final Phase 1 follow-up
+
+- [ ] **30.01 — Reminder · Reorder the control centre bar.** Review the order of the controls, especially during encounters. When this task comes up, ask Paolo for the exact layout and ordering before implementing it.
+
 ### Phase 2 — Deferred until owner sign-off
 
 **Codex order after the Phase 2 gate opens:** J01 → I05 → H02 → H03 → H04 → H05 → H06 → F10 → H01 → F05 → F06 → F07 → F08 → F09 → F11 → F12 → G04 → G05 → G06 → G07.
