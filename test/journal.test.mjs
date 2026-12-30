@@ -176,3 +176,50 @@ test('private player notes belong to the account and stay out of DM views and ex
   assert.equal(viewFor(restored, dm).journal[0].shared, true);
   assert.equal(portableState(restored).journal[0].id, note.id);
 });
+
+test('the DM edits a shared player note while preserving authorship, permissions, and version checks', () => {
+  const { state, dm, alice, bob, act } = table();
+  act(alice, 'saveJournalEntry', { title: 'Old route', category: 'note', location: 'current' });
+  act(alice, 'saveJournalEntry', { title: 'Secret route', category: 'note', visibility: 'private' });
+  const [note] = viewFor(state, dm).journal;
+  assert.equal(note.title, 'Old route');
+  assert.equal(note.canEdit, true);
+  assert.equal(note.canDelete, false);
+  const edit = { entryId: note.id, version: note.version, title: 'Safe route', body: 'Take the western road.', category: 'location' };
+  assert.throws(() => act(bob, 'saveJournalEntry', edit), { status: 403 });
+  assert.throws(() => act(dm, 'deleteJournalEntry', { entryId: note.id }), { status: 403 });
+  act(dm, 'saveJournalEntry', edit);
+  assert.throws(() => act(alice, 'saveJournalEntry', edit), { status: 409 });
+  for (const player of [alice, bob]) {
+    const changed = viewFor(state, player).journal.find(entry => entry.id === note.id);
+    assert.equal(changed.title, edit.title);
+    assert.equal(changed.body, edit.body);
+    assert.equal(changed.authorName, alice.name);
+    assert.equal(changed.canEdit, player === alice);
+    assert.deepEqual(changed.location, note.location);
+  }
+  assert.deepEqual(viewFor(state, dm).journal.map(entry => entry.title), [edit.title]);
+});
+
+test('the DM edits a published reading without changing its source or creating another copy on reread', () => {
+  const { state, dm, alice, bob, archive, act } = table();
+  act(dm, 'placeObject', { mapId: archive.id, objectType: 'scroll', x: 4, y: 3 });
+  const object = archive.objects.at(-1);
+  act(dm, 'updateObject', { mapId: archive.id, objectId: object.id, name: 'Crossing rules', text: 'Pay two silver.' });
+  const read = () => act(alice, 'interactObject', { objectId: object.id, action: 'use' });
+  read();
+  const [reading] = viewFor(state, alice).journal;
+  const edit = { entryId: reading.id, version: reading.version, title: 'Annotated crossing rules', category: 'handout', body: 'The guard waived the toll.' };
+  assert.throws(() => act(dm, 'saveJournalEntry', edit), { status: 403 });
+  act(alice, 'shareJournalReading', { entryId: reading.id });
+  act(dm, 'saveJournalEntry', edit);
+  assert.throws(() => act(dm, 'saveJournalEntry', edit), { status: 409 });
+  read();
+  const [updated] = viewFor(state, alice).journal;
+  assert.equal(updated.id, reading.id);
+  assert.equal(updated.title, edit.title);
+  assert.equal(updated.version, 1);
+  assert.equal(viewFor(state, alice).journal.length, 1);
+  assert.equal(viewFor(state, bob).journal[0].body, edit.body);
+  assert.equal(viewFor(state, alice).log.findLast(event => event.reading).reading.body, 'Pay two silver.');
+});
