@@ -102,7 +102,7 @@ While piloting a creature as DM, board clicks leave your current sheet selection
 | --- | --- |
 | Prepare a scene | Open **Map editor** to create and furnish maps, place buildings, or add floors. Use **Back to table** to return to session controls. You can prepare a map while the party plays elsewhere. |
 | Stage a surprise | In **Characters & Creatures**, create a creature and mark it **Hidden from players**. Reveal it when the party discovers it. Add private encounter notes from the scene’s actor list. |
-| Play an NPC | Select it, choose **Pilot actor**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop piloting** to return to the overhead view. Drag to orbit the overhead map, use WASD to pan, and scroll to zoom. |
+| Play an NPC | Select it and choose **Control creature** below the map or in its quick actions, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop controlling creature** to return to the overhead view. Drag to orbit the overhead map, use WASD to pan, and scroll to zoom. |
 | Move the party | Choose **Bring party here** to regroup near a map’s spawn or **Split the party** to send selected characters. |
 | Run a fight | Reveal the participants and start combat on the map you are viewing. Visible players and enemies on that map enter initiative by default. |
 | Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, or award XP. Players complete long rests from their own sheet. |

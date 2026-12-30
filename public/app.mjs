@@ -610,7 +610,7 @@ function partyCard(actor, member = false) {
   const current = actor.id === selectedId || member && actor.id === view?.characterId;
   return `<button class="party-card${current ? ' selected' : ''}" type="button" data-action="select-actor" data-value="${escape(actor.id)}" aria-pressed="${current}">${actorIcon(actor)}
     <span class="party-content"><span class="party-name">${escape(actor.name)}</span>
-    ${member && ratio !== null ? `<span class="party-health"><span class="health-track"><i style="width: ${ratio}%"></i></span><span>${isDM() || actor.id === view.characterId ? `${escape(actor.hp)}/${escape(actor.maxHp)} HP` : actor.deathSaves?.dead ? 'Dead' : ['Down', 'Critical', 'Hurt', 'Wounded', 'Healthy'][Number(actor.hp)] || 'HP'}</span></span>` : `<span class="party-health">${actor.hidden ? 'Hidden · ' : ''}${escape(title(actor.kind))}${pilotId === actor.id ? ' · Piloting' : ''}</span>`}
+    ${member && ratio !== null ? `<span class="party-health"><span class="health-track"><i style="width: ${ratio}%"></i></span><span>${isDM() || actor.id === view.characterId ? `${escape(actor.hp)}/${escape(actor.maxHp)} HP` : actor.deathSaves?.dead ? 'Dead' : ['Down', 'Critical', 'Hurt', 'Wounded', 'Healthy'][Number(actor.hp)] || 'HP'}</span></span>` : `<span class="party-health">${actor.hidden ? 'Hidden · ' : ''}${escape(title(actor.kind))}${pilotId === actor.id ? ' · Controlled' : ''}</span>`}
     ${actor.exhaustion ? `<small class="condition-text">Exhaustion ${escape(actor.exhaustion)}</small>` : ''}${actor.load?.overloaded ? '<small class="condition-text">Overloaded</small>' : ''}
     </span></button>`;
 }
@@ -819,6 +819,14 @@ function renderOutOfPlayCharacters() {
   </section>`;
 }
 
+function creatureControlButton(actor) {
+  if (!actor || actor.kind === 'player') return '';
+  const controlling = pilotId === actor.id;
+  return action(controlling ? 'Stop controlling creature' : 'Control creature', 'pilot-actor', {
+    value: actor.id, icon: 'eye', variant: controlling ? 'ghost' : 'primary',
+  });
+}
+
 function renderActors() {
   const map = viewedMap();
   const actors = view.actors.filter((actor) => actor.mapId === map?.id);
@@ -828,7 +836,7 @@ function renderActors() {
   const items = [...new Map(fullItems.map((entry) => [entry.id, entry])).values()].sort((a, b) => a.name.localeCompare(b.name));
   return `<div class="detail-content">
     ${panelHeader(selected ? actor.name : 'Characters & Creatures', 'users')}
-    ${selected ? action('Back to characters & creatures', 'actor-list-back') : `
+    ${selected ? `<div class="button-row">${action('Back to characters & creatures', 'actor-list-back')}${creatureControlButton(actor)}</div>` : `
     <div class="button-row">
       ${action('Create creature', 'creature-new', { icon: 'plus', disabled: !catalog.monsters || map?.travel?.startedAt != null })}
       ${tool === 'place' ? action('Stop placing', 'map-tool', { value: 'place' })
@@ -865,9 +873,6 @@ function renderActors() {
         <div class="form-grid condition-list">${conditionIds.map((id) => `<label class="field check-field"><input type="checkbox" name="conditions" value="${id}"${actor.conditions?.includes(id) ? ' checked' : ''}> ${title(id)}</label>`).join('')}</div>
       </details>
       <details class="dm-notes-drawer"><summary>DM notes</summary>${field('Private notes', `<textarea name="notes" maxlength="500">${escape(actor.notes)}</textarea>`)}</details>
-      ${actor.kind !== 'player' ? `<div class="button-row">
-        ${action(pilotId === actor.id ? 'Stop piloting' : 'Pilot actor', 'pilot-actor', { value: actor.id, icon: 'eye' })}
-      </div>` : ''}
       ${feedback()}
     </form>
     <details${actor.bodyMovable ? ' open' : ''}><summary>Drag when downed</summary>
@@ -1516,7 +1521,7 @@ function renderMapControls(combatAnimations = []) {
   else if (combat && ownTurn) hud.innerHTML = `${actorIcon(actor)}<span><strong>Your turn</strong> · ${escape(combat.movement ?? 0)} ft · ${combat.action ? 'Action ready' : combat.attacksRemaining > 0 ? `${combat.attacksRemaining} attacks left` : 'Action used'}</span>`;
   else if (combat && active) hud.innerHTML = `${actorIcon(active)}<span><strong>${escape(active.name)}</strong> · Turn ${escape(combat.round === undefined ? 'in progress' : `in round ${combat.round}`)}</span>`;
   else if (combat) hud.innerHTML = `${icon('swords')}<span><strong>Encounter</strong> · Waiting for your turn</span>`;
-  else if (actor) hud.innerHTML = `${actorIcon(actor)}<span><strong>${escape(actor.name)}</strong> · ${isDM() ? 'Piloting' : 'Free roam'}</span>`;
+  else if (actor) hud.innerHTML = `${actorIcon(actor)}<span><strong>${escape(actor.name)}</strong> · ${isDM() ? 'Controlling creature' : 'Free roam'}</span>`;
   else hud.innerHTML = `${icon('compass')}<span>${isDM() ? 'Dungeon Master' : 'Campaign table'}</span>`;
   if (actor && !preview && !travelling && swimmingAt(map, actor)) {
     hud.insertAdjacentHTML('beforeend', '<span class="stealth-status">Swimming</span>');
@@ -1530,6 +1535,10 @@ function renderMapControls(combatAnimations = []) {
   if (canJump) buttons.push(action('Jump', 'plan-jump', { active: Boolean(jumpActorId), icon: 'arrow' }));
   if (canPing) {
     buttons.push(action(tool === 'ping' ? 'Cancel ping' : 'Ping map', 'ping-map', { icon: 'compass' }));
+    const selected = selectedActor();
+    const creature = selected?.kind !== 'player' && selected?.mapId === map.id ? selected : actor;
+    if (creature) buttons.push(creatureControlButton(creature));
+    if (actor && actor.id !== creature?.id) buttons.push(creatureControlButton(actor));
     if (tool === 'ping') buttons.push(action('Enter coordinates', 'ping-coordinates'));
   }
   if (ownTurn && actor.hp > 0) for (const combatAction of ['dash', 'disengage', 'dodge']) buttons.push(action(title(combatAction), 'combat-action', { value: combatAction, disabled: !combat.action }));
@@ -1562,7 +1571,6 @@ function renderMapControls(combatAnimations = []) {
   if (actor?.spellIds?.length) buttons.push(action('Spells', 'open-spells', { icon: 'wand' }));
   if (combat && !combat.reaction && (ownTurn || isDM())) buttons.push(action('End turn', 'end-turn', { value: combat.activeId, icon: 'arrow', variant: 'primary' }));
   if (companionPilotId && !isDM()) buttons.push(action('Return to character', 'control-companion', { value: '' }));
-  if (isDM() && pilotId) buttons.push(action('Stop piloting', 'pilot-actor', { value: pilotId, icon: 'eye' }));
   const walkingControl = actor?.kind === 'player' && map?.travel && !isDM() ? travelWalkButton(actor, escape) : '';
   if (walkingControl && !combat) buttons.push(walkingControl);
   const markup = preview ? action('Exit preview', 'exit-player-preview') : spectator ? '' : travelling
@@ -2977,7 +2985,9 @@ document.addEventListener('click', async (event) => {
   if (command === 'actor-list-back' && isDM()) { selectedId = null; tool = 'select'; render(); return; }
   if (command === 'dm-tab') { if (value === 'actors' && panel !== 'actors') selectedId = null; changePanel(value); }
   if (command === 'sheet-tab') { sheetTab = value; renderDetail(); }
-  if (command === 'pilot-actor' && isDM()) {
+  if (command === 'pilot-actor' && isDM() && !isVisionPreview() && !inMapEditor()) {
+    const creature = actorBy(value);
+    if (!creature || creature.kind === 'player' || creature.mapId !== viewedMap()?.id || viewedMap()?.travel?.startedAt != null) return;
     setCreatureControl(pilotId === value ? null : value);
     render();
   }
