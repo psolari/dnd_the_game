@@ -404,7 +404,7 @@ Magical mirrors use an original framed model, existing private handouts and link
 
 ### Ping a location
 
-As DM, choose **Ping map** below the board and click a tile, or choose **Enter coordinates** to specify its column and row. Send to **Everyone in this scene** or choose specific players. Recipients get a marker and a coordinate callout for about six seconds. Pings respect each character’s current visibility and stay in the chosen scene and floor. To deliberately point into fog, check **Share the tile even if it is unseen**. This shares the tile location while keeping unseen terrain, creatures, and objects concealed.
+As DM, choose **Ping map** below the board and click a tile to send an immediate ping to players on that scene and floor who can see the tile. Recipients get a marker and a coordinate callout for about six seconds. For specific recipients or a tile hidden by fog, choose **Enter coordinates** while Ping map is active. Select the recipients and check **Share the tile even if it is unseen** to deliberately share a location through fog. Unseen terrain, creatures, and objects stay concealed.
 
 Pings are available in free roam and encounters, including while the game is paused. Pause a scrolling journey before placing a ping. A ping does not move anyone’s camera or spend any turn resources.
 

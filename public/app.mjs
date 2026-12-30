@@ -2349,11 +2349,12 @@ async function clickObject(id) {
   selectObject(id, { fromBoard: true });
 }
 
-function addressMapPing(point) {
+function pingMap(point) {
   const map = viewedMap();
   if (!isDM() || isVisionPreview() || inMapEditor() || !map || map.travel?.startedAt != null || tool !== 'ping') return;
   setTool('select');
-  mapPingDialog.open(map, point, view.actors.filter(actor => actor.kind === 'player' && actor.mapId === map.id && actor.playerName));
+  if (point) return run('pingMap', { mapId: map.id, ...point });
+  mapPingDialog.open(map, view.actors.filter(actor => actor.kind === 'player' && actor.mapId === map.id && actor.playerName));
 }
 
 async function jumpAt(x, y) {
@@ -2370,6 +2371,7 @@ async function jumpAt(x, y) {
 }
 
 async function clickTile(x, y) {
+  if (tool === 'ping') return pingMap({ x, y });
   if (sceneryMove) return chooseSceneryDestination({ x, y });
   if (triggerEditor.picking) return notice('Click an eligible target on the board.', true);
   if (!view || isVisionPreview() || viewedMap()?.travel?.startedAt || joining || moving) return;
@@ -2377,7 +2379,6 @@ async function clickTile(x, y) {
   if (readySpellTargets) return;
   if (combatMovement.active) return combatMovement.add({ x, y });
   if (tool === 'group-relocate') return groupRelocation.pick({ x, y });
-  if (tool === 'ping') return addressMapPing({ x, y });
   if (preparedSpell) {
     if (isAreaSpell(targetingSpell())) return spellAreaPanel.pick({ x, y });
     notice('Click a creature to target this spell.');
@@ -2848,7 +2849,7 @@ document.addEventListener('click', async (event) => {
     setTool('ping');
     $('[data-action="ping-map"]')?.focus();
   }
-  if (command === 'ping-coordinates') addressMapPing();
+  if (command === 'ping-coordinates') pingMap();
   if (command === 'terrain') {
     tileType = value;
     tool = 'paint';
