@@ -1353,15 +1353,26 @@ test('new names require explicit request and DM approval; removed accounts can b
   await player.request(path, { type: 'approvePlayerRequest', requestId: pending[0].id }, [403]);
   await player.action('deletePlayerAccount', { accountId: account.id, confirm: true }, [403]);
   await dm.request(path, { type: 'deletePlayerAccount', accountId: account.id, confirm: true }, [409]);
-  const active = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
-  await player.action('createCharacter', { name: 'Ash', classId: 'wizard' });
+  const first = await player.action('createCharacter', { name: 'Hazel', classId: 'fighter' });
+  const active = await player.action('createCharacter', { name: 'Ash', classId: 'wizard' });
+  const journalTitle = 'Account deletion keeps this note';
+  const journalBody = 'A historical entry written by the original Alex.';
+  const { journal: [note] } = await player.action('saveJournalEntry', { title: journalTitle, body: journalBody, category: 'note' });
   const second = await joinRaw('alex');
-  await dm.request(path, { type: 'removePlayerAccount', accountId: account.id });
+  const removed = await dm.request(path, { type: 'removePlayerAccount', accountId: account.id });
+  assert.equal(removed.accounts[0].removed, true);
+  assert.deepEqual(removed.accounts[0].characters.map(character => character.name).sort(), ['Ash', 'Hazel']);
   await joinRaw('Alex', true, playerCode, [403]);
   await dm.request(path, { type: 'deletePlayerAccount', accountId: account.id }, [409]);
+  assert.deepEqual(await dm.request(path), removed);
+  assert.equal((await dm.state()).journal.find(entry => entry.id === note.id)?.body, journalBody);
   const deleted = await dm.request(path, { type: 'deletePlayerAccount', accountId: account.id, confirm: true });
   assert.deepEqual(deleted.accounts, []);
-  assert.ok(!(await dm.state()).outOfPlay.some(actor => actor.id === active.characterId));
+  const stateAfterDeletion = await dm.state();
+  for (const actorId of [first.characterId, active.characterId]) {
+    assert.ok(!stateAfterDeletion.outOfPlay.some(actor => actor.id === actorId));
+    assert.equal(actorIn(stateAfterDeletion, actorId), undefined);
+  }
   await api(server.base, second.token).request('/api/state', undefined, [401]);
   await player.request('/api/state', undefined, [401]);
   assert.deepEqual(await joinRaw('Alex'), { status: 'account-required' });
@@ -1374,7 +1385,13 @@ test('new names require explicit request and DM approval; removed accounts can b
   await dm.request(path, { type: 'approvePlayerRequest', requestId: fresh.id });
   const returning = await joinRaw('Alex');
   assert.equal(returning.view.characterId, null);
+  assert.deepEqual(returning.view.characters, []);
   assert.notEqual((await dm.request(path)).accounts[0].id, account.id);
+  const retained = returning.view.journal.find(entry => entry.id === note.id);
+  assert.equal(retained?.title, journalTitle);
+  assert.equal(retained.body, journalBody);
+  assert.equal(retained.authorName, 'Alex');
+  assert.equal(retained.canEdit, false);
 });
 
 test('DM code signs in independently in multiple browsers and sign-out revokes only its own session', { timeout: 15000 }, async t => {
