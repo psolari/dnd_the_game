@@ -3571,6 +3571,13 @@ function canRoleplayDrink(state,actor){
 }
 const regionalActions = overworldActions({ requireGame, transferCharacters, controlled, tell });
 
+function logInterruptedShortRest(state, actor) {
+  const owner = playerAccountForCharacter(state, actor.id);
+  if (interruptShortRest(actor) && owner) {
+    tell(state, actor.name + ' ends the short rest without further recovery.', 'system', owner.id);
+  }
+}
+
 const sharedActions = {
   requestOverworldVisit: regionalActions.requestOverworldVisit,
   editOverworldMarker: regionalActions.editOverworldMarker,
@@ -3580,7 +3587,7 @@ const sharedActions = {
     requireGame(!encounterAt(state, actor.mapId), 'End combat before taking a long rest.', 409);
     requireGame(findMap(state,actor.mapId).travel?.startedAt == null, 'Pause travel before taking a long rest.',409);
     requireGame(actor.hp > 0, 'A creature must have at least 1 HP to start a long rest.', 409);
-    interruptShortRest(actor);
+    logInterruptedShortRest(state, actor);
     clearInspirationRoll(state, actor.id);
     const hadInspiration = actor.heroicInspiration === true;
     expireEffects(state,{actorId:actor.id,rest:true});
@@ -3789,6 +3796,45 @@ const sharedActions = {
     state.actors.push(actor);
     session.characterId = actor.id;
     tell(state, `${actor.name} joins the party.`).mapId = map.id;
+  },
+
+  deleteCharacter(state, session, data) {
+    requireGame(session.role === 'player', 'Only players can delete characters from their own roster.', 403);
+    requireGame(data.confirm === true, 'Confirm permanent character deletion.', 409);
+    const id = data.characterId;
+    requireGame(typeof id === 'string' && id.length > 0, 'Choose a character.');
+    const current = session.characterId === id;
+    const active = current && state.actors.find(actor => actor.id === id && actor.kind === 'player');
+    const away = current && outOfPlayCharacter(state, id);
+    const inactive = session.inactiveCharacters.findIndex(actor => actor.id === id);
+    requireGame(active || away || inactive !== -1, 'That character is unavailable.', 404);
+
+    if (active) {
+      removeFromEncounter(state, active.mapId, id);
+      endConcentration(state, active);
+      state.actors = state.actors.filter(actor => actor.id !== id);
+    }
+    if (away) state.outOfPlay = state.outOfPlay.filter(actor => actor.id !== id);
+    if (inactive !== -1) session.inactiveCharacters.splice(inactive, 1);
+    if (current) session.characterId = null;
+    clearCharacterPreviews(state, id);
+    clearInspirationRoll(state, id);
+    if (state.exploration) delete state.exploration[id];
+
+    for (const actor of state.actors.filter(actor => actor.companionOwnerId === id)) {
+      if (actor.companionExpiresAt) removeSummon(state, actor);
+      else {
+        delete actor.companionOwnerId;
+        delete actor.companionFollow;
+      }
+    }
+    for (const map of state.maps) clearTargetLinks(map, id);
+    for (const request of state.rollRequests ?? []) {
+      if (request.actorId !== id || request.status !== 'pending') continue;
+      request.status = 'cancelled';
+      delete request.review;
+      request.completedAt = Date.now();
+    }
   },
 
   selectCharacter(state, session, data) {
@@ -5918,7 +5964,7 @@ const dmActions = {
     }
     setEncounter(state, map.id, combat);
     for (const actor of state.actors.filter(actor => actor.mapId === map.id)) {
-      interruptShortRest(actor);
+      logInterruptedShortRest(state, actor);
       clearInspirationRoll(state, actor.id);
     }
     const publicRolls = rolls.filter(({ actor }) => !actor.hidden);
@@ -5965,7 +6011,7 @@ const dmActions = {
 
 export function perform(state, session, data) {
   if (session.role === 'player' && ghostWitness(state, characterForSeat(state, session))) {
-    requireGame(['chat', 'selectCharacter', 'createCharacter'].includes(data?.type), 'Ghost spectators can only watch the scene.', 403);
+    requireGame(['chat', 'selectCharacter', 'createCharacter', 'deleteCharacter'].includes(data?.type), 'Ghost spectators can only watch the scene.', 403);
   }
   if (data?.type === 'cancelPartyFollow') {
     requireGame(session.role === 'player', 'Only players can cancel their own follow setting.', 403);

@@ -45,7 +45,9 @@ export function interruptShortRest(actor) {
   if (actor.shortRest?.status === 'pending') {
     actor.shortRest.status = 'cancelled';
     delete actor.shortRest.pendingDie;
+    return true;
   }
+  return false;
 }
 
 function accountFor(state, actor) {
@@ -174,7 +176,7 @@ export function createShortRestActions({ rules, requireGame, encounterAt, tell, 
       else if (resource.shortRestRecovery === 'one') resource.current = Math.min(resource.max, resource.current + 1);
     }
     actor.shortRest.status = 'completed';
-    tell(state, actor.name + ' completes a short rest.', 'system', session.id);
+    tell(state, actor.name + ' completes a short rest · ' + actor.shortRest.healed + ' HP recovered.', 'system', session.id);
   }
 
   function cancelShortRest(state, session, data) {

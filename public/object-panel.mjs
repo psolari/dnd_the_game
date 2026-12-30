@@ -236,7 +236,6 @@ export function renderPropEditor(object, map, maps, items, ui) {
         ${catalogField('Add equipment', 'addItem', items, { blank: 'Choose item', category: equipmentCategory })}
         ${action('Add to container', 'object-add-loot', { icon: 'plus' })}
       </div>` : ''}
-      <p class="empty">Ordinary settings save automatically.</p>
       ${durabilityControls || movementControls ? '<button type="submit" class="button compact">Save object rules</button>' : ''}
       ${feedback()}
     </form>
