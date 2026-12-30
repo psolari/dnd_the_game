@@ -99,6 +99,7 @@ h1, h2, h3, p, dl, dd { margin: 0; }
 .mode-tag.combat { color: var(--red); background: #35251f; border-color: #634133; }
 .table-layout { display: grid; grid-template-columns: minmax(145px, .62fr) minmax(320px, 3.5fr) minmax(221px, 1fr); align-items: start; gap: 13px; }
 .rail, .chronicle, .action-bar, .viewport { background-color: var(--surface); border: 1px solid var(--edge); border-radius: var(--radius); }
+.empty-scene:not([hidden]) { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; }
 .panel-section { padding: 14px 13px; }
 .panel-section + .panel-section { border-top: 1px solid var(--edge); }
 .section-heading { display: flex; align-items: center; gap: 7px; margin: 0 0 11px; color: var(--gold); min-height: 19px; }

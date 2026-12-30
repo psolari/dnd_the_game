@@ -34,7 +34,7 @@ export function validatePortableState(s,tiles,check){
   const allowed=new Set(['version','creatureSpaceVersion','name','mapId','maps','actors','outOfPlay','playerAccounts','encounters','combat','log','journal','rollRequests','rollGroups','exploration','dungeonPieces','enemyGroups','tavernGames','timedConditions','spellAreas','hazards','triggerQueue','gamePaused','playerRoofs','musicLibrary','overworld']);
   check(Object.keys(s).every(k=>allowed.has(k)),'Unrecognised or private campaign field.');
   check(s.version===1&&name(s.name,120)&&[undefined,1].includes(s.creatureSpaceVersion),'Unsupported save version or invalid name.');
-  check(arr(s.maps,24)&&s.maps.length>0,'Invalid scenes.');
+  check(arr(s.maps,24),'Invalid scenes.');
   const maps=new Map();
   for(const m of s.maps){
     check(obj(m)&&id(m.id)&&!maps.has(m.id)&&name(m.name,120),'Invalid or duplicate scene.');
@@ -72,7 +72,7 @@ export function validatePortableState(s,tiles,check){
     check(m.travel?.startedAt==null,'Stop active travel first.');maps.set(m.id,m);
   }
   validateOverworld(s.overworld, s.maps, check);
-  check(maps.has(s.mapId),'Missing active scene.');
+  check(maps.size ? maps.has(s.mapId) : s.mapId === null,'Missing active scene.');
   check(!s.combat&&(!s.encounters||obj(s.encounters)&&!Object.values(s.encounters).some(Boolean)),'End encounters first.');
   check(arr(s.actors,240)&&arr(s.outOfPlay??[],1000)&&obj(s.playerAccounts??{}),'Invalid actors or accounts.');
   const seen=new Set(),active=new Set(),owned=new Set(),names=new Set();

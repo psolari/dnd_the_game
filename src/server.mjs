@@ -36,7 +36,7 @@ function digest(value) {
 }
 
 function load() {
-  if (!existsSync(saveFile)) return newCampaign();
+  if (!existsSync(saveFile)) return newCampaign({ setupPending: true });
   const saved = JSON.parse(readFileSync(saveFile, 'utf8'));
   if (saved.version !== 1 || !Array.isArray(saved.maps) || !Array.isArray(saved.actors) || !saved.sessions) {
     throw new Error(`Unrecognized campaign save at ${saveFile}.`);
