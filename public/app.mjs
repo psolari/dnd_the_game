@@ -1094,7 +1094,9 @@ function renderSheet(actor) {
   const background = actor.backgroundName || lookupName('backgrounds', actor.backgroundId);
   const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind), player && actor.size].filter(Boolean).join(' · ');
   const features = [...(actor.featureOverrides ?? actor.featureNames ?? []), ...(actor.customFeatures ?? [])];
-  const feats = [...new Set([actor.originFeatName, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
+  const originFeat = actor.originFeatName && (actor.originFeatSpellList
+    ? `${actor.originFeatName} (${lookupName('classes', actor.originFeatSpellList)})` : actor.originFeatName);
+  const feats = [...new Set([originFeat, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
   const journal = [
     ['Appearance', actor.appearance], ['Personality', actor.personality], ['Ideals', actor.ideals], ['Bonds', actor.bonds],
     ['Flaws', actor.flaws], ['Backstory', actor.backstory], ['Notes', actor.characterNotes],

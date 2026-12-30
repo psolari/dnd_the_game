@@ -225,6 +225,15 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
     ensure(input.originFeatId === '' || lookups.feats.get(input.originFeatId)?.type === 'origin', 'Choose a valid origin feat.');
     actor.originFeatId = input.originFeatId;
     actor.originFeatName = lookups.feats.get(input.originFeatId)?.name ?? '';
+    if (actor.originFeatId !== 'magic-initiate') delete actor.originFeatSpellList;
+  }
+  if (present(input.originFeatSpellList)) {
+    if (input.originFeatSpellList === '') delete actor.originFeatSpellList;
+    else {
+      ensure(actor.originFeatId === 'magic-initiate' && ['cleric', 'druid', 'wizard'].includes(input.originFeatSpellList),
+        'Choose a valid Magic Initiate spell list.');
+      actor.originFeatSpellList = input.originFeatSpellList;
+    }
   }
   for (const [key, lookup, label, limit] of [
     ['skillIds', lookups.skills, 'skill proficiencies', 18], ['expertiseIds', lookups.skills, 'Expertise skills', 18],

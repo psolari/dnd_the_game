@@ -48,24 +48,68 @@ test('starting HP uses class Hit Dice, first-level maximum, Constitution and a m
   assert.equal(createBuiltCharacter({ ...build, classLevels: advances, maxHp: 40, hp: 24 }).hp, 24);
 });
 
-test('the original backgrounds use valid abilities, origin feats, training and equipment', () => {
-  const originals = catalog.backgrounds.filter(background => background.gear);
-  assert.equal(originals.length, 6);
-  for (const background of originals) {
-    const [first, second] = background.abilityOptions;
-    const actor = createBuiltCharacter({
-      ...build, backgroundId: background.id, abilityBonuses: { [first]: 2, [second]: 1 },
-      inventory: background.gear, toolProficiencies: background.tools.map(id => catalog.items.find(item => item.id === id).name),
-    });
-    assert.equal(actor.abilities[first], scores[first] + 2);
-    assert.equal(actor.originFeatId, background.featId);
+test('the catalog includes all 16 PHB 2024 backgrounds with valid equipment and training', () => {
+  const reference = [
+    ['acolyte', 'int wis cha', 'insight religion', 'magic-initiate', 8],
+    ['artisan', 'str dex int', 'investigation persuasion', 'crafter', 32],
+    ['charlatan', 'dex con cha', 'deception sleight-of-hand', 'skilled', 15],
+    ['criminal', 'dex con int', 'sleight-of-hand stealth', 'alert', 16],
+    ['entertainer', 'str dex cha', 'acrobatics performance', 'musician', 11],
+    ['farmer', 'str con wis', 'animal-handling nature', 'tough', 30],
+    ['guard', 'str int wis', 'athletics perception', 'alert', 12],
+    ['guide', 'dex con wis', 'stealth survival', 'magic-initiate', 3],
+    ['hermit', 'con wis cha', 'medicine religion', 'healer', 16],
+    ['merchant', 'con int cha', 'animal-handling persuasion', 'lucky', 22],
+    ['noble', 'str int cha', 'history persuasion', 'skilled', 29],
+    ['sage', 'con int wis', 'arcana history', 'magic-initiate', 8],
+    ['sailor', 'str dex wis', 'acrobatics perception', 'tavern-brawler', 20],
+    ['scribe', 'dex int wis', 'investigation perception', 'skilled', 23],
+    ['soldier', 'str dex con', 'athletics intimidation', 'savage-attacker', 14],
+    ['wayfarer', 'dex wis cha', 'insight stealth', 'lucky', 16],
+  ];
+  const backgrounds = catalog.backgrounds.filter(background => background.gear);
+  assert.deepEqual(backgrounds.map(({ id, abilityOptions, skills, featId, gold }) =>
+    [id, abilityOptions.join(' '), skills.join(' '), featId, gold]), reference);
+  assert.equal(catalog.backgrounds.length, 17);
+  for (const background of backgrounds) {
+    assert.ok([...background.gear, ...background.tools].every(id => catalog.items.some(item => item.id === id)));
     assert.ok(catalog.feats.some(feat => feat.id === background.featId && feat.type === 'origin'));
-    assert.ok(background.skills.every(id => actor.skillIds.includes(id)));
-    assert.deepEqual(actor.inventory, background.gear);
+    if (background.toolChoice || background.gearChoice) {
+      assert.ok(catalog.items.some(item => item.category === (background.toolChoice ?? background.gearChoice)));
+    }
   }
-  const custom = createBuiltCharacter({ ...build, backgroundId: 'custom', backgroundName: 'Village keeper', abilityBonuses: { int: 2, cha: 1 } });
+  const scribe = backgrounds.find(entry => entry.id === 'scribe');
+  assert.equal(scribe.gear.filter(id => id === 'parchment').length, 12);
+  assert.equal(scribe.gear.filter(id => id === 'oil').length, 3);
+  const criminal = backgrounds.find(entry => entry.id === 'criminal');
+  assert.equal(criminal.gear.filter(id => id === 'dagger').length, 2);
+  const wayfarer = backgrounds.find(entry => entry.id === 'wayfarer');
+  assert.deepEqual(wayfarer.tools, ['thieves-tools']);
+  assert.equal(wayfarer.gearChoice, 'gaming-sets');
+});
+
+test('background proficiencies, feat, inventory and starting coins can be overridden', () => {
+  const acolyte = createBuiltCharacter({
+    ...build, backgroundId: 'acolyte', abilityBonuses: { wis: 2, int: 1 }, skillIds: ['religion'],
+    toolProficiencies: [], inventory: ['robe'], currencies: { gp: 4 }, originFeatSpellList: 'druid',
+  });
+  assert.equal(acolyte.abilities.wis, 12);
+  assert.equal(acolyte.originFeatId, 'magic-initiate');
+  assert.equal(acolyte.originFeatSpellList, 'druid');
+  assert.deepEqual(acolyte.skillIds, ['religion']);
+  assert.deepEqual(acolyte.toolProficiencies, []);
+  assert.deepEqual(acolyte.inventory, ['robe']);
+  assert.equal(acolyte.gold, 4);
+  for (const [backgroundId, expected] of [['acolyte', 'cleric'], ['guide', 'druid'], ['sage', 'wizard']]) {
+    assert.equal(makeCharacter({ backgroundId }).originFeatSpellList, expected);
+  }
+  const custom = createBuiltCharacter({
+    ...build, backgroundId: 'custom', backgroundName: 'Village keeper', abilityBonuses: { int: 2, cha: 1 },
+    originFeatId: '', skillIds: [], inventory: [],
+  });
   assert.equal(custom.backgroundName, 'Village keeper');
   assert.equal(custom.abilities.cha, 9);
+  assert.deepEqual(custom.skillIds, []);
 });
 
 test('Evoker 5 to 6 retains the subclass choice, advances base wizard features and uses base-class hit points', () => {

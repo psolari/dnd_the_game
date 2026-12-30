@@ -112,13 +112,12 @@ const dragonbornOptionNames = {
     beard: 'Throat frill', 'braided-beard': 'Throat spurs',
   },
 };
-const backgroundsText = {
-  acolyte: 'Study and service in a temple or other place of learning.',
-  criminal: 'Survived by taking risks and moving unnoticed.',
-  sage: 'Dedicated to discovering and preserving knowledge.',
-  soldier: 'Trained in drills, discipline, and battlefield survival.',
-  custom: 'Choose background bonuses in Abilities and set the origin feat and training for your table.',
+const backgroundChoices = {
+  'artisans-tools': 'Artisan’s Tools',
+  'musical-instruments': 'Musical Instrument',
+  'gaming-sets': 'Gaming Set',
 };
+const holySymbols = ['emblem', 'amulet', 'reliquary'];
 const languages = ['Common', 'Common Sign Language', 'Draconic', 'Dwarvish', 'Elvish', 'Giant', 'Gnomish', 'Goblin', 'Halfling', 'Orc', 'Abyssal', 'Celestial', 'Deep Speech', 'Druidic', 'Infernal', 'Primordial', 'Sylvan', 'Thieves’ Cant', 'Undercommon'];
 const damages = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
 const armorTraining = ['light-armor', 'medium-armor', 'heavy-armor', 'all-armor', 'shields'];
@@ -144,7 +143,7 @@ const sheetFields = [
   'hp', 'maxHp', 'temporaryHp', 'hitDiceUsed', 'exhaustion', 'heroicInspiration', 'deathSaves', 'overrides',
   'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
   'skillBonuses', 'saveIds', 'saveBonuses', 'trainingIds', 'masteredWeaponIds', 'toolProficiencies',
-  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
+  'otherProficiencies', 'languages', 'originFeatId', 'originFeatSpellList', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
   'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells', 'customSpellDefinitions',
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
   'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'resources',
@@ -177,6 +176,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const form = dialog.querySelector('form');
   let original;
   let startingHpDraft;
+  let backgroundGrant;
+  let classToolGrants;
   let levelUpMode=false, levelUpRevision=null;
   let customSubclassRows = new Set(), levelHpManual = false;
   let initial;
@@ -198,6 +199,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const mainClass = () => entry('classes', draft.classLevels[0].classId);
   const species = () => entry('ancestries', draft.ancestryId);
   const background = () => entry('backgrounds', draft.backgroundId);
+  const backgroundToolCategory = () => background()?.toolChoice ?? background()?.gearChoice;
+  const backgroundToolChoices = () => {
+    const category = backgroundToolCategory();
+    return category ? deck('items').filter(item => item.category === category) : [];
+  };
   const level = () => draft.classLevels.reduce((sum, category) => sum + (Number(category.level) || 0), 0);
   const optionAt = category => entry('classes', category.classId)?.levels?.[(Number(category.level) || 1) - 1];
   const nameOf = (key, id) => entry(key, id)?.name ?? trainingLabel(id || '');
@@ -215,7 +221,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
       color: '#c9a35c', miniature: { ...DEFAULT_MINIATURE }, abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
       expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
-      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customSpellDefinitions: [], customFeats: [],
+      featIds: [], originFeatId: '', originFeatSpellList: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customSpellDefinitions: [], customFeats: [],
       customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
       inventory: [], knownSpellIds: [], spellIds: [], maxSlots: {}, slots: {}, autoSlots: true,
       currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
@@ -273,22 +279,18 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function applyTraining() {
     const klass = mainClass();
     const recommended = klass?.recommended;
-    const origin = background();
     draft.saveIds = [...(klass?.savingThrows ?? [])];
     draft.trainingIds = classTraining(klass);
-    draft.toolProficiencies = [...new Set([...(origin?.tools ?? []).map(id => nameOf('items', id)), ...classTools(klass)])];
-    draft.skillIds = origin?.gear ? [...origin.skills] : [];
-    draft.expertiseIds = [];
+    classToolGrants = replaceDefaults('toolProficiencies', classToolGrants, classTools(klass));
     const qualified = deck('weapons').filter(item => item.mastery &&
       (draft.trainingIds.includes(`${item.group}-weapons`) || draft.trainingIds.includes(item.id)));
     const ordered = [...new Set([recommended?.weaponId, 'dagger', 'quarterstaff', 'shortbow', ...qualified.map(item => item.id)])];
     draft.masteredWeaponIds = ordered.filter(id => qualified.some(item => item.id === id)).slice(0, optionAt(draft.classLevels[0])?.masteriesKnown ?? 0);
-    draft.originFeatId = origin?.featId ?? '';
   }
 
   function applyKit() {
     const kit = mainClass()?.recommended ?? {};
-    draft.inventory = [...(kit.inventory ?? [])];
+    draft.inventory = [...(kit.inventory ?? []), ...backgroundGrant.gear];
     draft.weaponId = kit.weaponId ?? 'unarmed-strike';
     draft.armorId = kit.armorId ?? 'unarmored';
     draft.shieldId = kit.shieldId ?? null;
@@ -296,19 +298,79 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function loadDefaults() {
     if (draft.abilityMethod === 'standard') assignClassScores();
-    assignBackgroundBonuses();
     applyTraining();
     applyKit();
+  }
+
+  function replaceDefaults(field, previous, defaults) {
+    const values = draft[field].filter(value => !previous.includes(value));
+    const additions = [...new Set(defaults)].filter(value => !values.includes(value));
+    draft[field] = [...values, ...additions];
+    return additions;
+  }
+
+  function applyBackgroundTools() {
+    const ids = [...(background()?.tools ?? [])];
+    if (background()?.toolChoice && draft.backgroundTool) ids.push(draft.backgroundTool);
+    backgroundGrant.tools = replaceDefaults('toolProficiencies', backgroundGrant.tools, ids.map(id => nameOf('items', id)));
+  }
+
+  function removeInventoryItem(id) {
+    const index = draft.inventory.lastIndexOf(id);
+    if (index !== -1) draft.inventory.splice(index, 1);
+  }
+
+  function applyBackgroundEquipment() {
+    for (const id of backgroundGrant.gear) removeInventoryItem(id);
+    const gold = Math.max(0, (draft.currencies.gp ?? 0) - backgroundGrant.gold);
+    const origin = background();
+    const gear = origin?.gear && draft.backgroundEquipment === 'gear'
+      ? [...origin.gear, draft.backgroundTool, origin.holySymbol ? draft.backgroundHolySymbol : null].filter(Boolean) : [];
+    backgroundGrant.gear = gear;
+    backgroundGrant.gold = origin?.gear ? draft.backgroundEquipment === 'coins' ? 50 : origin.gold : 0;
+    draft.inventory.push(...gear);
+    draft.currencies.gp = gold + backgroundGrant.gold;
+    if (!draft.inventory.includes(draft.weaponId)) draft.weaponId = 'unarmed-strike';
+    if (!draft.inventory.includes(draft.armorId)) draft.armorId = 'unarmored';
+    if (!draft.inventory.includes(draft.shieldId)) draft.shieldId = null;
+    draft.attunements = draft.attunements.filter(id => draft.inventory.includes(id));
+  }
+
+  function applyBackground() {
+    backgroundGrant.configured = true;
+    draft.backgroundEquipment = 'gear';
+    draft.backgroundTool = backgroundToolChoices()[0]?.id;
+    draft.backgroundHolySymbol = 'emblem';
+    if (!isEdit()) assignBackgroundBonuses();
+    backgroundGrant.skills = replaceDefaults('skillIds', backgroundGrant.skills, background()?.skills ?? []);
+    draft.expertiseIds = draft.expertiseIds.filter(id => draft.skillIds.includes(id));
+    applyBackgroundTools();
+    draft.originFeatId = background()?.featId ?? '';
+    draft.originFeatSpellList = background()?.spellList ?? '';
+    applyBackgroundEquipment();
+  }
+
+  function replaceBackgroundItem(previous, next) {
+    const index = backgroundGrant.gear.indexOf(previous);
+    if (index === -1) return;
+    removeInventoryItem(previous);
+    backgroundGrant.gear[index] = next;
+    draft.inventory.push(next);
   }
 
   function show(actor, section = 'origins', options = {}) {
     if (!deck('classes').length) return;
     original = actor ?? null;
     draft = buildSpecs(original);
+    backgroundGrant = { configured: false, gear: [], gold: 0, skills: [], tools: [] };
+    classToolGrants = [];
     customSubclassRows = new Set(); levelHpManual = false;
     abilityRolls = []; rollAssignments = {};
     startingHpDraft = undefined;
-    if (!actor) loadDefaults();
+    if (!actor) {
+      loadDefaults();
+      applyBackground();
+    }
     initial = original ? payload() : null;
     levelUpMode=Boolean(actor&&options.levelUp);levelUpRevision=options.revision??null;
     if(levelUpMode){draft.classLevels[0].level++;Object.assign(draft,fixedLevelHp(original,entry('classes',draft.classLevels[0].classId)));}
@@ -357,16 +419,21 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Pronouns', text('pronouns', draft.pronouns, 40)),
         field('Species', choice('ancestryId', deck('ancestries'), draft.ancestryId)),
         lineages.length ? field('Lineage or ancestry', choice('lineageId', lineages, draft.lineageId, 'Choose a lineage')) : '',
-        field('Background', choice('backgroundId', deck('backgrounds'), draft.backgroundId)),
-        !isEdit() && background()?.gear ? field('Background equipment', choice('backgroundEquipment', [
-          { id: 'gear', name: background().gear.map(id => nameOf('items', id)).join(', ') },
+        field('Background', choice('backgroundId', background() ? deck('backgrounds')
+          : [...deck('backgrounds'), { id: draft.backgroundId, name: draft.backgroundName || trainingLabel(draft.backgroundId) }], draft.backgroundId)),
+        backgroundGrant.configured && background()?.gear ? field('Background equipment', choice('backgroundEquipment', [
+          { id: 'gear', name: `Equipment package and ${background().gold} gp` },
           { id: 'coins', name: 'Take 50 gp instead' },
-        ], draft.backgroundEquipment), 'Added at creation alongside class equipment.') : '',
+        ], draft.backgroundEquipment), 'Edit or remove the starting items and coins in Equipment.') : '',
+        backgroundGrant.configured && backgroundToolCategory() && (background()?.toolChoice || draft.backgroundEquipment === 'gear')
+          ? field(backgroundChoices[backgroundToolCategory()], choice('backgroundTool', backgroundToolChoices(), draft.backgroundTool)) : '',
+        backgroundGrant.configured && background()?.holySymbol && draft.backgroundEquipment === 'gear'
+          ? field('Holy Symbol', choice('backgroundHolySymbol', holySymbols.map(id => entry('items', id)), draft.backgroundHolySymbol)) : '',
         field('Alignment', choice('alignment', alignments.map(id => ({ id, name: id })), draft.alignment, 'Unspecified')),
         field('Age', text('age', draft.age, 60)),
         field('Size', !isEdit() && sizes.length > 1 ? choice('size', sizes.map(size => ({ id: size, name: size })), selectedSize)
           : `<output>${escape(isEdit() ? draft.size ?? selectedSize : selectedSize)}</output>`),
-      ].join('')), [background()?.description ?? backgroundsText[draft.backgroundId], ...(species()?.traits ?? [])].filter(Boolean).join(' · ')),
+      ].join('')), [draft.backgroundId === 'custom' ? 'Choose the background bonuses, training, origin feat and equipment for your table.' : '', ...(species()?.traits ?? [])].filter(Boolean).join(' · ')),
       group('Class and progression', `${levelUpMode?'<p class="wb-note">Choose exactly one additional level, either in an existing class or a new multiclass entry. Keep existing subclasses; choose a new subclass when eligible. Ask your DM about prerequisites and milestone approval.</p>':''}${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output data-wb-total-level>${level()}</output>`))}`,
         'Class features and spell slots follow your level choices. Subclass rules use table adjudication.'),
       group('Custom names', grid(
@@ -920,7 +987,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const eligible = fightingStyleClasses(draft.classLevels);
     const originFeats = deck('feats').filter(feat => feat.type === 'origin');
     return (eligible.length ? group('Fighting style', '<p class="wb-note">' + escape(eligible.map(c => nameOf('classes', c.classId)).join(', ')) + ' · Select your class fighting style here.</p>' + featTable(styles, 'style')) : '')
-      + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
+      + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + (draft.originFeatId === 'magic-initiate'
+        ? field('Magic Initiate spell list', choice('originFeatSpellList', ['cleric', 'druid', 'wizard'].map(id => entry('classes', id)),
+          draft.originFeatSpellList, 'Choose a class'), 'Choose the feat’s spells in Magic.') : '') + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
       + group('Feats', featTable(deck('feats').filter(feat => feat.type === 'general'), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
       + group('Epic boons', featTable(deck('feats').filter(feat => feat.type === 'epic-boon'), 'general'))
       + group('Class features and other traits', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
@@ -989,15 +1058,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const classSummary = draft.classLevels.map(category =>
       `${nameOf('classes', category.classId)} ${category.level}${category.subclassName ? ` (${category.subclassName})` : ''}`).join(' / ');
     const maximum = draft.maxHp ?? startingHealth()?.total;
-    const kit = backgroundKit();
     const outfit = MINIATURE_OPTIONS.outfit.find(option => option.id === draft.miniature.outfit)?.name;
     return group(draft.name || 'Unnamed character', `<div class="wb-review">
       <div><span>Classes</span><strong>${escape(classSummary)}</strong></div>
       ${levelUpMode?`<div><span>Level</span><strong>${original.level} → ${level()}</strong></div><div><span>Maximum HP</span><strong>${original.maxHp} → ${draft.maxHp}</strong></div><div><span>Current HP</span><strong>${original.hp} → ${draft.hp}</strong></div><div><span>Feats</span><strong>${escape(draft.featIds.map(id=>nameOf('feats',id)).join(', ')||'None')}</strong></div><div><span>Resource counters</span><strong>${escape(draft.resources.map(r=>r.name+' '+r.current+'/'+r.max).join(', ')||'None')}</strong></div>`:''}
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
       ${!isEdit() ? `<div><span>Starting HP</span><strong>${maximum ?? 'Complete HP choices'}${maximum ? ` · ${draft.maxHp != null ? 'Manual maximum' : draft.startingHpMethod === 'rolled' ? 'Rolled' : 'Class average'}` : ''}</strong></div>` : ''}
-      ${kit.length ? `<div><span>Background kit</span><strong>${escape(kit.map(id => nameOf('items', id)).join(', '))}</strong></div>`
-        : backgroundGold() ? '<div><span>Background equipment</span><strong>50 gp</strong></div>' : ''}
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
       <div><span>Proficiency bonus</span><strong>${signed(draft.overrides.proficiency ?? 2+Math.floor((level()-1)/4))}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
@@ -1154,6 +1220,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (control.matches('select,[type="checkbox"],[type="radio"]')) return;
     const numeric = ['number', 'range'].includes(control.type);
     setBinding(key, numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (key === 'currencies.gp') backgroundGrant.gold = Math.min(backgroundGrant.gold, Math.max(0, draft.currencies.gp ?? 0));
     if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
     guidance();
   });
@@ -1243,6 +1310,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }
     if (key === 'customPact' && control.checked) draft.pactMagic ??= autoPact() ?? { level: 1, max: 1, current: 1 };
     const previousDefaults = ['ancestryId', 'lineageId'].includes(key) ? normalizeMiniature(undefined, draft) : null;
+    const priorBackgroundItem = ['backgroundTool', 'backgroundHolySymbol'].includes(key) ? draft[key] : undefined;
     const numeric = ['number', 'range'].includes(control.type) || key.startsWith('abilityBonuses.');
     setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
     if (levelUpMode && key.startsWith('abilities.') && Number.isInteger(draft.abilities[key.split('.')[1]])) {
@@ -1266,21 +1334,22 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       }
       render(true);
     } else if (key === 'originFeatId') {
+      if (draft.originFeatId !== 'magic-initiate') draft.originFeatSpellList = '';
       render(true);
     } else if (key === 'startingHpMethod') {
       render(true);
     } else if (key === 'backgroundId') {
-      if (!isEdit()) {
-        draft.backgroundEquipment = 'gear';
-        assignBackgroundBonuses();
-        applyTraining();
-      }
+      applyBackground();
+      render(true);
+    } else if (key === 'backgroundEquipment') {
+      applyBackgroundEquipment();
+      render(true);
+    } else if (key === 'backgroundTool' || key === 'backgroundHolySymbol') {
+      if (key === 'backgroundTool') applyBackgroundTools();
+      replaceBackgroundItem(priorBackgroundItem, draft[key]);
       render(true);
     } else if (key === 'ancestryId') {
-      if (!isEdit()) {
-        draft.resistances = draft.ancestryId === 'dwarf' ? ['poison'] : [];
-        applyTraining();
-      }
+      if (!isEdit()) draft.resistances = draft.ancestryId === 'dwarf' ? ['poison'] : [];
       render(true);
     } else if (key === 'lineageId' && !isEdit()) {
       const resistance = lineageDamageTypes[draft.lineageId.split('-').at(-1)];
@@ -1396,7 +1465,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (key === 'customSpells') { draft[key].splice(Number(index), 1); render(true); }
     }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
-    if (wb === 'kit-clear') { draft.inventory = []; draft.customItems = []; draft.customItemWeights = {}; inventoryChanged(); }
+    if (wb === 'kit-clear') { backgroundGrant.gear = []; draft.inventory = []; draft.customItems = []; draft.customItemWeights = {}; inventoryChanged(); }
     if (wb === 'item-add-selected') {
       const selected = content.querySelector('[name="equipmentItem"]').value;
       if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
@@ -1404,15 +1473,21 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (wb === 'item-add' && draft.inventory.length < 100) { draft.inventory.push(id); inventoryChanged(); }
     if (wb === 'item-remove') {
       const position = draft.inventory.indexOf(id);
-      if (position !== -1) draft.inventory.splice(position, 1);
+      if (position !== -1) {
+        const grants = backgroundGrant.gear.filter(item => item === id).length;
+        if (grants && draft.inventory.filter(item => item === id).length === grants) {
+          backgroundGrant.gear.splice(backgroundGrant.gear.indexOf(id), 1);
+        }
+        draft.inventory.splice(position, 1);
+      }
       inventoryChanged();
     }
     if (wb === 'roll-starting-hp') {
       const dice = draftHitDice();
       if (dice.length) {
         startingHpDraft = { key: startingHpKey(), rolls: dice.slice(1).map(sides => randomDie(sides)) };
-        render();
-        content.querySelector('[data-wb="roll-starting-hp"]')?.focus({ preventScroll: true });
+        target.textContent = 'Reroll starting HP';
+        guidance();
       }
     }
     if (wb === 'add-class') {
@@ -1437,9 +1512,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       render(true);
     }
   });
-
-  const backgroundKit = () => !isEdit() && draft.backgroundEquipment === 'gear' ? background()?.gear ?? [] : [];
-  const backgroundGold = () => !isEdit() && draft.backgroundEquipment === 'coins' && background()?.gear ? 50 : 0;
 
   function payload() {
     const output = copy(Object.fromEntries(sheetFields.filter(key => draft[key] !== undefined).map(key => [key, draft[key]])));
@@ -1467,8 +1539,6 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!isEdit()) {
       const dice = draftHitDice();
       if (draft.maxHp === null && draft.startingHpMethod === 'rolled') output.startingHpRolls = dice.length === 1 ? [] : validStartingRolls();
-      output.inventory.push(...backgroundKit());
-      output.currencies.gp = (output.currencies.gp ?? 0) + backgroundGold();
     }
     if (draft.autoSpellcasting) for (const field of spellOverrideKeys) output.overrides[field] = null;
     if (output.autoSlots) delete output.maxSlots;
@@ -1529,11 +1599,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (!isEdit() && draft.startingHpMethod === 'rolled' && draft.maxHp === null && !startingHealth()) {
       return ['abilities', '[data-wb="roll-starting-hp"]', 'Roll Hit Dice for the selected class levels, or choose class average.'];
     }
-    if (draft.inventory.length + backgroundKit().length > 100) {
-      return ['origins', binding('backgroundEquipment'), 'Leave room for the background kit in the 100-item inventory limit.'];
-    }
-    if ((draft.currencies.gp ?? 0) + backgroundGold() > 100000000) {
-      return ['equipment', binding('currencies.gp'), 'Reduce gold to leave room for the background purse.'];
+    if (draft.inventory.length > 100) {
+      return ['equipment', '#wb-inventory', 'Remove equipment to stay within the 100-item inventory limit.'];
     }
     const maximum = draft.maxHp ?? (!isEdit() ? startingHealth()?.total : undefined);
     if (draft.hp !== null && maximum != null && draft.hp > maximum && (!initial || initial.hp !== draft.hp)) {
