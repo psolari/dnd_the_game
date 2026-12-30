@@ -104,7 +104,7 @@ While piloting a creature as DM, board clicks leave your current sheet selection
 | --- | --- |
 | Prepare a scene | Open **Map editor** to create and furnish maps, place buildings, or add floors. Use **Back to table** to return to session controls. You can prepare a map while the party plays elsewhere. |
 | Stage a surprise | In **Characters & Creatures**, create a creature and mark it **Hidden from players**. Reveal it when the party discovers it. Add private encounter notes from the scene’s actor list. |
-| Play an NPC | Select it, choose **Pilot actor**, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop piloting** to return to the overhead view. Drag to orbit the overhead map, use WASD to pan, and scroll to zoom. |
+| Play an NPC | Select it and choose **Control creature** below the map or in its quick actions, then move and act from its third-person view. While piloting, chat speaks in that creature’s name. Choose **Stop controlling creature** to return to the overhead view. Drag to orbit the overhead map, use WASD to pan, and scroll to zoom. |
 | Move the party | Choose **Bring party here** to regroup near a map’s spawn or **Split the party** to send selected characters. |
 | Run a fight | Reveal the participants and start combat on the map you are viewing. Visible players and enemies on that map enter initiative by default. |
 | Make a ruling | Use the dice roller and ability checks, adjust HP or conditions, hand out items, or award XP. Players complete long rests from their own sheet. |
@@ -406,7 +406,7 @@ Magical mirrors use an original framed model, existing private handouts and link
 
 ### Ping a location
 
-As DM, choose **Ping map** below the board and click a tile, or choose **Enter coordinates** to specify its column and row. Send to **Everyone in this scene** or choose specific players. Recipients get a marker and a coordinate callout for about six seconds. Pings respect each character’s current visibility and stay in the chosen scene and floor. To deliberately point into fog, check **Share the tile even if it is unseen**. This shares the tile location while keeping unseen terrain, creatures, and objects concealed.
+As DM, choose **Ping map** below the board and click a tile to send an immediate ping to players on that scene and floor who can see the tile. Recipients get a marker and a coordinate callout for about six seconds. For specific recipients or a tile hidden by fog, choose **Enter coordinates** while Ping map is active. Select the recipients and check **Share the tile even if it is unseen** to deliberately share a location through fog. Unseen terrain, creatures, and objects stay concealed.
 
 Pings are available in free roam and encounters, including while the game is paused. Pause a scrolling journey before placing a ping. A ping does not move anyone’s camera or spend any turn resources.
 

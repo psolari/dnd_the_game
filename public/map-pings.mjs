@@ -35,21 +35,19 @@ export function createMapPingDialog(dialog, { send, escape, onClose }) {
   });
 
   return {
-    open(map, point, recipients) {
+    open(map, recipients) {
       if (dialog.open) return;
       scope = { mapId: map.id };
       form.reset();
       form.elements.column.max = map.width;
       form.elements.row.max = map.height;
-      form.elements.column.value = point ? point.x + 1 : '';
-      form.elements.row.value = point ? point.y + 1 : '';
       players.hidden = true;
       list.innerHTML = recipients.map(actor => `<label class="field check-field"><input type="checkbox" name="recipient" value="${escape(actor.id)}">
         ${escape(actor.name)}${actor.playerName && actor.playerName !== actor.name ? ` · ${escape(actor.playerName)}` : ''}</label>`).join('')
         || '<p class="empty">No players are in this scene.</p>';
       form.querySelector('[data-form-feedback]').textContent = '';
       dialog.showModal();
-      form.elements[point ? 'audience' : 'column'].focus();
+      form.elements.column.focus();
     },
     clearUnless(nextMapId) {
       if (scope?.mapId !== nextMapId) close();
