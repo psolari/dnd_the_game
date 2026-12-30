@@ -215,6 +215,7 @@ let detailSnapshot = '';
 let logSnapshot = '';
 let rosterSnapshot = '';
 let actionsSnapshot = '';
+let dmControlsSnapshot = '';
 let accountSnapshot;
 let noticeTimer;
 let moving = false;
@@ -820,10 +821,10 @@ function renderOutOfPlayCharacters() {
 }
 
 function creatureControlButton(actor) {
-  if (!actor || actor.kind === 'player') return '';
-  const controlling = pilotId === actor.id;
+  if (actor?.kind === 'player') return '';
+  const controlling = actor && pilotId === actor.id;
   return action(controlling ? 'Stop controlling creature' : 'Control creature', 'pilot-actor', {
-    value: actor.id, icon: 'eye', variant: controlling ? 'ghost' : 'primary',
+    value: actor?.id, icon: 'eye', variant: controlling || !actor ? 'ghost' : 'primary', disabled: !actor,
   });
 }
 
@@ -1533,11 +1534,17 @@ function renderMapControls(combatAnimations = []) {
 
   const buttons = [];
   if (canJump) buttons.push(action('Jump', 'plan-jump', { active: Boolean(jumpActorId), icon: 'arrow' }));
+  const dmControls = $('#dm-map-controls');
+  dmControls.hidden = !canPing;
   if (canPing) {
-    buttons.push(action(tool === 'ping' ? 'Cancel ping' : 'Ping map', 'ping-map', { icon: 'compass' }));
     const selected = selectedActor();
     const creature = selected?.kind !== 'player' && selected?.mapId === map.id ? selected : actor;
-    if (creature) buttons.push(creatureControlButton(creature));
+    const pinnedControls = creatureControlButton(creature)
+      + action(tool === 'ping' ? 'Cancel ping' : 'Ping map', 'ping-map', { icon: 'compass' });
+    if (pinnedControls !== dmControlsSnapshot) {
+      dmControlsSnapshot = pinnedControls;
+      dmControls.innerHTML = pinnedControls;
+    }
     if (actor && actor.id !== creature?.id) buttons.push(creatureControlButton(actor));
     if (tool === 'ping') buttons.push(action('Enter coordinates', 'ping-coordinates'));
   }

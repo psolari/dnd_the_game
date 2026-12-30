@@ -328,8 +328,11 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .active-actor svg { color: var(--gold); }
 .stealth-status { border: 1px solid #6d5c83; border-radius: 12px; padding: 2px 7px; color: #e4d5f6; white-space: nowrap; }
 .action-buttons { display: flex; justify-content: end; gap: 4px; flex-wrap: wrap; }
-.action-buttons .button.compact { padding: 4px 7px; min-height: 26px; font-size: 10px; }
-.action-buttons .button svg { width: 13px; height: 13px; }
+.action-bar:has(.dm-map-controls:not([hidden])) { align-items: flex-start; flex-wrap: wrap; }
+.dm-map-controls { display: grid; grid-template-columns: 8.75rem 5.25rem; gap: 4px; }
+.dm-map-controls .button { justify-content: center; white-space: nowrap; }
+:is(.action-buttons, .dm-map-controls) .button.compact { padding: 4px 7px; min-height: 26px; font-size: 10px; }
+:is(.action-buttons, .dm-map-controls) .button svg { width: 13px; height: 13px; }
 .flight-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 10px; color: var(--gold-light); }
 
 .detail-rail { min-width: 0; }
