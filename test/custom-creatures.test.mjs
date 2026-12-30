@@ -3,7 +3,7 @@ import test from 'node:test';
 import { creatureStatBlockForActor, creatureTemplate } from '../public/creature-stat-block.mjs';
 import { editCreatureSheet, makeCustomCreature } from '../src/custom-creatures.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
-import { abilityCheck, catalog, getAttackProfile, makeMonster, resolveAttack } from '../src/rules.mjs';
+import { abilityCheck, catalog, getAttackProfile, makeMonster, prepareSpell, resolveAttack } from '../src/rules.mjs';
 import { creatureCategory } from '../public/catalog-picker.mjs';
 
 const melee = { name: 'Coil Lash', mode: 'melee', bonus: 8, range: 10, damage: [{ dice: '2d8+3', type: 'slashing' }] };
@@ -210,4 +210,67 @@ test('editing maximum HP preserves downed creatures and caps current HP', () => 
   assert.deepEqual(editCreatureSheet(actor, { hp: 16 }), { maxHp: 16, hp: 16 });
   assert.deepEqual(editCreatureSheet({ ...actor, hp: 0 }, { hp: 16 }), { maxHp: 16, hp: 0 });
   assert.deepEqual(editCreatureSheet({ ...actor, hp: 8 }, { hp: 4 }), { maxHp: 4, hp: 4 });
+});
+
+test('configured creature spells use persisted slots, DM authority, and encounter action and reaction costs', () => {
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'Guide').session;
+  const act = (type, fields) => perform(state, dm, { type, ...fields });
+  act('createPlayerAccount', { name: 'Observer' });
+  const player = register(state, 'player', 'Observer').session;
+  act('createMap', { name: 'Spell lab', width: 12, height: 10 });
+  const mapId = state.maps.at(-1).id;
+  act('activateMap', { mapId });
+  perform(state, player, { type: 'createCharacter', name: 'Observer', classId: 'fighter' });
+  act('updateActor', { actorId: player.characterId, x: 8, y: 7 });
+
+  act('spawnActor', { mapId, x: 2, y: 2, kind: 'enemy', name: 'Mage', statBlock: {
+    hp: 40, initiative: 60, abilities: { cha: 18 }, spellAbility: 'cha',
+    spellIds: ['magic-missile', 'healing-word', 'light'], maxSlots: { 1: 3, 2: 1 },
+    spellAttackOverride: 9, spellSaveDcOverride: 15,
+  } });
+  const mage = state.actors.at(-1);
+  act('spawnActor', { mapId, x: 4, y: 2, kind: 'npc', name: 'Warden', statBlock: { hp: 100 } });
+  const warden = state.actors.at(-1);
+  act('editCreature', { actorId: warden.id, statBlock: { spellIds: ['shield'], maxSlots: { 1: 1 } } });
+  const missile = { actorId: mage.id, targetId: warden.id, spellId: 'magic-missile' };
+  const stats = prepareSpell(mage, warden, 'magic-missile', { holdOnly: true });
+  assert.equal(stats.castModifier, 4);
+  assert.equal(stats.attackBonus, 9);
+  assert.equal(stats.saveDc, 15);
+  assert.throws(() => perform(state, player, { type: 'cast', ...missile }), /your own character/);
+  assert.throws(() => act('editCreature', { actorId: mage.id, statBlock: { spellIds: ['made-up'] } }), /creature spells/);
+  assert.throws(() => act('editCreature', { actorId: mage.id, statBlock: { maxSlots: { 10: 1 } } }), /slot levels/);
+  act('cast', { ...missile, slotLevel: 2 });
+  assert.ok(warden.hp < warden.maxHp);
+  assert.deepEqual(mage.slots, { 1: 3, 2: 0 });
+  act('editCreature', { actorId: mage.id, statBlock: { speed: 35, maxSlots: { 1: 2, 2: 1 } } });
+  assert.deepEqual(mage.slots, { 1: 2, 2: 0 });
+  assert.equal(viewFor(state, player).actors.find(actor => actor.id === mage.id)?.spellIds, undefined);
+
+  act('startCombat', { mapId, actorIds: [mage.id, warden.id, player.characterId] });
+  const combat = state.encounters[mapId];
+  assert.equal(combat.activeId, mage.id);
+  assert.throws(() => act('cast', { actorId: warden.id, spellId: 'shield' }), /turn/);
+  act('updateActor', { actorId: mage.id, hp: 10 });
+  act('cast', { actorId: mage.id, targetId: mage.id, spellId: 'healing-word' });
+  assert.equal(combat.bonus, false);
+  assert.equal(combat.action, true);
+  assert.equal(mage.slots[1], 1);
+  assert.throws(() => act('cast', missile), /already expended a spell slot/);
+  act('cast', { actorId: mage.id, targetId: mage.id, spellId: 'light' });
+  assert.equal(combat.action, false);
+  for (let turn = 0; turn < combat.order.length; turn++) act('endTurn', { mapId, actorId: combat.activeId });
+  assert.equal(combat.activeId, mage.id);
+
+  const oldHp = warden.hp;
+  act('cast', missile);
+  assert.equal(combat.reaction?.kind, 'shield');
+  act('resolveReaction', { mapId, reactionId: combat.reaction.id, choice: 'use' });
+  assert.equal(warden.hp, oldHp);
+  assert.equal(warden.slots[1], 0);
+  assert.equal(mage.slots[1], 0);
+  assert.equal(combat.action, false);
+  act('endCombat', { mapId });
+  assert.throws(() => act('cast', missile), /no valid spell slot/);
 });

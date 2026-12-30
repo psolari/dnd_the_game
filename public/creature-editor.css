@@ -108,3 +108,10 @@
   .creature-appearance-layout { grid-template-columns: minmax(0, 1fr); }
   .creature-abilities { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+.creature-spell-picks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr));
+  gap: 5px 10px;
+  padding: 4px 8px 8px;
+}

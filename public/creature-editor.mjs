@@ -1,7 +1,7 @@
 import {
   challengeLabel, creatureDefaults, creatureStatBlockForActor, creatureTemplate, creatureTokenColor,
   CREATURE_CHALLENGES, CREATURE_NUMBERS, CREATURE_SIZES, CREATURE_TYPES,
-  DAMAGE_TYPES, MAX_ATTACK_DAMAGE_PARTS, MAX_CREATURE_ATTACKS, newCreatureAttack, readCreatureStatBlock,
+  DAMAGE_TYPES, SPELL_SLOT_LEVELS, MAX_ATTACK_DAMAGE_PARTS, MAX_CREATURE_ATTACKS, newCreatureAttack, readCreatureStatBlock,
 } from './creature-stat-block.mjs';
 import { CREATURE_MODELS, CREATURE_SCALES, normalizeCreatureAppearance, resolveCreatureVisual } from './creature-appearance.mjs';
 import { flightSpeed } from './flight.mjs';
@@ -137,6 +137,34 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
     </details>`;
   }
 
+  function renderSpellcasting(stats) {
+    const spellGroups = [0, ...SPELL_SLOT_LEVELS].map(level => {
+      const spells = (catalog.spells ?? []).filter(spell => spell.level === level)
+        .sort((left, right) => left.name.localeCompare(right.name));
+      if (!spells.length) return '';
+      return `<details class="creature-spell-group"><summary>${level ? 'Level ' + level + ' spells' : 'Cantrips'}</summary>
+        <div class="creature-spell-picks">${spells.map(spell => `<label class="field check-field">
+          <input type="checkbox" name="creatureSpell" value="${escape(spell.id)}"${stats.spellIds.includes(spell.id) ? ' checked' : ''}>
+          ${escape(spell.name)}
+        </label>`).join('')}</div>
+      </details>`;
+    });
+    return `<details class="creature-section creature-extra">
+      <summary>Spellcasting (${stats.spellIds.length} configured)</summary>
+      <div class="creature-details-body">
+        <div class="creature-fields creature-basics">
+          ${field('Spellcasting ability', `<select name="spellAbility">${catalog.abilities.map(({ id, name }) => option(id, name, stats.spellAbility)).join('')}</select>`)}
+          ${numberField('Spell attack override', 'spellAttackOverride', stats.spellAttackOverride, CREATURE_NUMBERS.modifier, false)}
+          ${numberField('Spell save DC override', 'spellSaveDcOverride', stats.spellSaveDcOverride, [0, 60], false)}
+        </div>
+        <fieldset class="creature-fields creature-basics"><legend>Spell slot maximums</legend>
+          ${SPELL_SLOT_LEVELS.map(level => numberField('Level ' + level + ' slots', 'maxSlot-' + level, stats.maxSlots[level] ?? 0, [0, 30])).join('')}
+        </fieldset>
+        ${spellGroups.join('')}
+      </div>
+    </details>`;
+  }
+
   function renderFields({ monsterId, name, kind, hidden, statBlock, creatureAppearance } = {}, showAppearance = false) {
     selectedTemplate = creatureTemplate(catalog, monsterId);
     const stats = statBlock ?? creatureDefaults(selectedTemplate);
@@ -182,6 +210,7 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
       <p class="empty" data-creature-no-attacks>Uses its equipped weapon or an unarmed strike.</p>
       <div class="creature-attack-list">${stats.attacks.map(attackRow).join('')}</div>
     </section>
+    ${renderSpellcasting(stats)}
     <details class="creature-section creature-extra">
       <summary>Roll modifiers</summary>
       <div class="creature-details-body">
@@ -291,6 +320,12 @@ export function createCreatureEditor({ catalog, ui, onReady, onSave }) {
       ...Object.fromEntries(['hp', 'ac', 'speed', 'flySpeed', 'swimSpeed', 'proficiency', 'attacksPerAction', 'challenge', 'xpReward'].map(key => [key, Number(fields.get(key))])),
       ...Object.fromEntries(['creatureType', 'size', 'senses'].map(key => [key, fields.get(key)])),
       ...Object.fromEntries(['resistances', 'immunities', 'vulnerabilities', 'conditionImmunities'].map(key => [key, splitChoices(fields.get(key))])),
+      spellAbility: fields.get('spellAbility'),
+      spellIds: fields.getAll('creatureSpell'),
+      maxSlots: Object.fromEntries(SPELL_SLOT_LEVELS.map(level => [level, Number(fields.get('maxSlot-' + level))])
+        .filter(([, value]) => value !== 0)),
+      spellAttackOverride: fields.get('spellAttackOverride') === '' ? null : Number(fields.get('spellAttackOverride')),
+      spellSaveDcOverride: fields.get('spellSaveDcOverride') === '' ? null : Number(fields.get('spellSaveDcOverride')),
       initiative: fields.get('initiative') ? Number(fields.get('initiative')) : null,
       hitDice: fields.get('hitDice').trim(),
       abilities: Object.fromEntries(catalog.abilities.map(({ id }) => [id, Number(fields.get(`ability-${id}`))])),

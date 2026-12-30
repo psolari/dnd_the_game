@@ -275,6 +275,13 @@ For an ability or skill check with a DC, enable **Calculate group ability check*
 
 The DM can set success or failure, restore the automatic result, or share the collective outcome with the original participants. Results are private by default; sharing does not expose individual dice, other players' requests or private DCs. A blind result remains blind even if the group outcome is shared. If the DM revises an outcome, the new result is not shared until explicitly confirmed again. Active batches are kept intact; completed groups expire together under the existing bounded request history. Existing ungrouped requests remain unchanged.
 
+
+### Creature spellcasting
+
+As DM, open **Spellcasting** when creating a creature or editing its sheet. Choose catalog spells by level, set a casting ability and regular slot maximums, and enter optional attack or save DC overrides from the creature’s stat block. Blank overrides use its ability modifier and proficiency. New creatures start with full slots. Editing unrelated stats preserves spent slots, and you can adjust remaining slots from **Spells**.
+
+Pilot the creature and open **Spells** below the map. Select a spell and use the normal map targeting controls. Available slots, cover, turns, actions and bonus actions use the existing casting rules. In combat use the reaction prompt for spells such as Shield and Counterspell. The existing slot picker also applies to creature casts. Individual at-will leveled spells and separate per-day uses can be adjudicated manually.
+
 ### Short rests
 
 On your own **Sheet**, find **Short Rest** and **Long Rest** beneath **Adjust HP** and **Customize miniature**. After resting in the story, confirm **Short Rest**. Select an available Hit Die to roll that die, resolve any offered Inspiration decision, then **Finish short rest**. You can finish without spending dice. The rest controls stay available with your other pending prompts when you leave the main Sheet tab. Rest completion and cancellation appear in the Chronicle. The server applies the Constitution modifier, heals at least 1 HP up to maximum HP, and deducts the selected die from the correct multiclass pool. Cancelling keeps dice already spent and healing already received. Combat interrupts a pending short rest, and rests are unavailable during combat, moving travel, or at 0 HP. Pending short rests survive reload. **Long Rest** completes recovery after a separate confirmation.

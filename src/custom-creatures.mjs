@@ -21,14 +21,17 @@ export function readCreatureAppearance(input, previous) {
 export function makeCustomCreature(statBlock, { templateId, name } = {}) {
   const { monsterId, ...base } = makeMonster(templateId ?? 'commoner', name ?? (templateId == null ? 'Custom Creature' : undefined));
   const template = templateId == null ? undefined : creatureTemplate(catalog, monsterId);
-  const { initiative, traits, ...stats } = readCreatureStatBlock(statBlock, { template, catalog });
+  const { initiative, traits, spellAttackOverride, spellSaveDcOverride, ...stats } = readCreatureStatBlock(statBlock, { template, catalog });
+  const sheetOverrides = Object.fromEntries(Object.entries({ initiative, spellAttack: spellAttackOverride, spellSaveDc: spellSaveDcOverride })
+    .filter(([, value]) => value !== null));
 
   return {
     ...base,
     ...stats,
     size: sizeCategory(stats.size) ?? 'Medium',
     ...(template ? { monsterId } : {}),
-    ...(initiative === null ? {} : { sheetOverrides: { initiative } }),
+    ...(Object.keys(sheetOverrides).length ? { sheetOverrides } : {}),
+    slots: { ...stats.maxSlots },
     maxHp: stats.hp,
     xp: stats.xpReward,
     attackId: stats.attacks[0]?.id ?? null,
@@ -44,7 +47,7 @@ export function editCreatureSheet(actor, statBlock = {}, { creatureAppearance } 
 
   const template = creatureTemplate(catalog, actor.monsterId);
   const previous = creatureStatBlockForActor(actor, template);
-  const { hp, initiative, traits, specialActions, ...stats } = readCreatureStatBlock(statBlock, { template, catalog, previous });
+  const { hp, initiative, traits, specialActions, spellAttackOverride, spellSaveDcOverride, ...stats } = readCreatureStatBlock(statBlock, { template, catalog, previous });
   const has = key => Object.hasOwn(statBlock, key);
   if (has('flySpeed') && stats.flySpeed < FLIGHT_STEP_FEET && isAirborne(actor)) {
     throw new Error(`Land the creature before reducing its flying speed below ${FLIGHT_STEP_FEET} feet.`);
@@ -56,10 +59,21 @@ export function editCreatureSheet(actor, statBlock = {}, { creatureAppearance } 
     patch.maxHp = hp;
     patch.hp = actor.hp === actor.maxHp ? hp : Math.min(actor.hp, hp);
   }
-  if (has('initiative')) {
-    patch.sheetOverrides = { ...actor.sheetOverrides };
-    if (initiative === null) delete patch.sheetOverrides.initiative;
-    else patch.sheetOverrides.initiative = initiative;
+  for (const [field, key, value] of [
+    ['initiative', 'initiative', initiative],
+    ['spellAttackOverride', 'spellAttack', spellAttackOverride],
+    ['spellSaveDcOverride', 'spellSaveDc', spellSaveDcOverride],
+  ]) {
+    if (!has(field)) continue;
+    patch.sheetOverrides ??= { ...actor.sheetOverrides };
+    if (value === null) delete patch.sheetOverrides[key];
+    else patch.sheetOverrides[key] = value;
+  }
+  if (has('maxSlots')) {
+    patch.slots = Object.fromEntries(Object.entries(stats.maxSlots).map(([level, max]) => {
+      const spent = (previous.maxSlots[level] ?? 0) - (actor.slots?.[level] ?? 0);
+      return [level, Math.max(0, Math.min(max, max - spent))];
+    }));
   }
   if (has('traits') || has('specialActions')) {
     patch.featureNames = traits;
