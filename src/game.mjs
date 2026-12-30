@@ -140,16 +140,17 @@ export function migrateCreatureSizes(state) {
   state.creatureSpaceVersion = 1;
 }
 
-export function newCampaign() {
-  const starter = createStarterCampaign();
+export function newCampaign({ setupPending = false } = {}) {
+  const starter = setupPending ? null : createStarterCampaign();
   return {
     version: 1,
     creatureSpaceVersion: 1,
     revision: 0,
-    name: starter.name,
-    mapId: starter.mapId,
-    maps: starter.maps,
-    actors: starter.placements.map(makePlacement),
+    name: starter?.name ?? 'New campaign',
+    mapId: starter?.mapId ?? null,
+    maps: starter?.maps ?? [],
+    actors: starter?.placements.map(makePlacement) ?? [],
+    ...(setupPending ? { setupPending: true } : {}),
     outOfPlay: [],
     playerAccounts: {},
     sessions: {},
@@ -532,6 +533,7 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     ...(witness ? { spectator: { witnessId: witness.id } } : {}),
     gamePaused: state.gamePaused === true,
     tavernGames: witness ? [] : tavernView(state,session,full,actorIds),
+    ...(full && state.setupPending ? { setupPending: true } : {}),
     campaignName: state.name, mode: combat ? 'combat' : 'free', maps, mapId,
     spellAreas: projectSpellAreas(state, full ? state.maps : scene ? [scene] : [], {
       full, canSee: positionKnown, canSeeVeil: (point, id) => field?.canSeeVeil(point, id),
@@ -3780,6 +3782,7 @@ const sharedActions = {
 
   createCharacter(state, session, data) {
     requireGame(session.role === 'player', 'Join as a player to create a character.', 403);
+    requireGame(state.mapId, 'Wait for the Dungeon Master to prepare the first map.', 409);
     const map = findMap(state);
     const definition = { ...data, name: text(data.name, 60, 'a character name') };
     const sheet = data.buildSheet ? createBuiltCharacter(definition) : rules.makeCharacter(definition);
@@ -5464,7 +5467,9 @@ const dmActions = {
   ...mapEditActions({ requireGame, findMap, integer }),
 
   createTravelMap(state, _session, data) {
-    return createTravelMap(state, data);
+    requireGame(!state.setupPending, 'Finish campaign setup before creating a map.', 409);
+    createTravelMap(state, data);
+    state.mapId ??= state.maps.at(-1).id;
   },
 
   setTravelMotion(state, _session, data) {
@@ -5530,18 +5535,35 @@ const dmActions = {
     session.previewActorId = data.actorId;
   },
 
+  setupCampaign(state, _session, data) {
+    requireGame(state.setupPending === true, 'Campaign setup is already complete.', 409);
+    requireGame(typeof data.includeStarter === 'boolean', 'Choose whether to include the starter scenes.');
+    const name = text(data.name, 50, 'a campaign name');
+    if (data.includeStarter) {
+      const starter = createStarterCampaign();
+      state.maps = starter.maps;
+      state.mapId = starter.mapId;
+      state.actors = starter.placements.map(makePlacement);
+    }
+    state.name = name;
+    delete state.setupPending;
+  },
+
   setCampaignName(state, _session, data) {
     state.name = text(data.name, 64, 'a campaign name');
   },
 
   createMap(state, _session, data) {
+    requireGame(!state.setupPending, 'Finish campaign setup before creating a map.', 409);
     requireGame(state.maps.length < 24, 'This campaign already has 24 maps.', 409);
     const width = integer(data.width, 6, 48, 'Width');
     const height = integer(data.height, 6, 48, 'Height');
     const name = text(data.name, 64, 'a map name');
     requireGame(!MAP_PRESETS.includes(data.theme) || (width >= 12 && height >= 10),
       'Furnished maps need at least 12 by 10 tiles.');
-    state.maps.push(createMap({ id: randomUUID(), name, width, height, theme: data.theme }));
+    const map = createMap({ id: randomUUID(), name, width, height, theme: data.theme });
+    state.maps.push(map);
+    state.mapId ??= map.id;
   },
 
   renameMap(state, _session, data) {

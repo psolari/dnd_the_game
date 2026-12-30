@@ -12,7 +12,7 @@ cd dnd_the_game
 npm start
 ```
 
-Open <http://localhost:3000> on the host computer. At startup the terminal prints a **Dungeon Master access code** and a **Player invite code**. Give friends the player code and the address they can reach. Use the DM code yourself. The starter campaign is ready to play as soon as the server starts.
+Open <http://localhost:3000> on the host computer. At startup the terminal prints a **Dungeon Master access code** and a **Player invite code**. Give friends the player code and the address they can reach. Use the DM code yourself. On the first DM sign-in to a fresh save, name the campaign and choose whether to include Hollowwatch Crossing and The Lantern Vault. With **Start without maps**, use **Create first map** before players create characters. Existing saves open as usual.
 
 For both roles on the same computer, use two browser profiles or a normal window and a private window. Join one as **Dungeon Master** and the other as **Adventurer**. In the player window, choose **Create character**. The builder suggests a class kit and spell list that you can customize before joining the map.
 

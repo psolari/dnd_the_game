@@ -10,7 +10,14 @@ import { newCampaign, perform, register, tokenDigest } from '../src/game.mjs';
 const dmCode = 'test-hollowwatch-dm';
 const playerCode = 'test-hollowwatch-player';
 
-async function startServer(saveFile) {
+async function startServer(saveFile, { fresh = false } = {}) {
+  if (!fresh) {
+    try {
+      await writeFile(saveFile, JSON.stringify(newCampaign()), { flag: 'wx' });
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+    }
+  }
   const entrypoint = fileURLToPath(new URL('../src/server.mjs', import.meta.url));
   const child = spawn(process.execPath, [entrypoint], {
     env: { ...process.env, HOST: '127.0.0.1', PORT: '0', DM_CODE: dmCode, PLAYER_CODE: playerCode, SAVE_FILE: saveFile },
@@ -125,6 +132,52 @@ async function openEvents(base, token) {
 
 const actorIn = (view, id) => view.actors.find(actor => actor.id === id);
 const mapIn = (view, id) => view.maps.find(map => map.id === id);
+
+test('first DM setup persists blank and starter campaigns without replacing an existing save', { timeout: 20000 }, async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'tablebound-first-setup-'));
+  const blankFile = join(directory, 'blank.json');
+  let blank = await startServer(blankFile, { fresh: true });
+  const starter = await startServer(join(directory, 'starter.json'), { fresh: true });
+  t.after(async () => {
+    await Promise.all([blank.stop(), starter.stop()]);
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  const first = await api(blank.base).join('dm', 'Guide', dmCode);
+  assert.equal(first.view.setupPending, true);
+  assert.deepEqual(first.view.maps, []);
+  const director = api(blank.base, first.token);
+  const playerSeat = await api(blank.base).join('player', 'Guest', playerCode);
+  const player = api(blank.base, playerSeat.token);
+  assert.equal(playerSeat.view.setupPending, undefined);
+  await player.action('setupCampaign', { name: 'Unauthorized', includeStarter: true }, [403]);
+  await player.action('createCharacter', { name: 'Waiting', classId: 'fighter' }, [409]);
+  await director.action('createMap', { name: 'Too early', width: 12, height: 10 }, [409]);
+  await director.action('setupCampaign', { name: ' ', includeStarter: false }, [400]);
+  const configured = await director.action('setupCampaign', { name: 'Blank campaign', includeStarter: false });
+  assert.equal(configured.setupPending, undefined);
+  assert.equal(configured.campaignName, 'Blank campaign');
+  assert.equal(configured.mapId, null);
+  assert.deepEqual(configured.maps, []);
+  assert.deepEqual(configured.actors, []);
+
+  await blank.stop();
+  blank = await startServer(blankFile, { fresh: true });
+  const resumed = api(blank.base, first.token);
+  assert.equal((await resumed.state()).campaignName, 'Blank campaign');
+  await resumed.action('setupCampaign', { name: 'Replacement', includeStarter: true }, [409]);
+  const withMap = await resumed.action('createMap', { name: 'First scene', width: 12, height: 10 });
+  assert.equal(withMap.mapId, withMap.maps[0].id);
+  assert.equal((await api(blank.base, playerSeat.token).state()).mapId, withMap.mapId);
+  await api(blank.base, playerSeat.token).action('createCharacter', { name: 'Waiting', classId: 'fighter' });
+
+  const starterSeat = await api(starter.base).join('dm', 'Guide', dmCode);
+  const seeded = await api(starter.base, starterSeat.token).action('setupCampaign', { name: 'Our table', includeStarter: true });
+  assert.equal(seeded.campaignName, 'Our table');
+  assert.deepEqual(seeded.maps.map(map => map.name), ['Hollowwatch Crossing', 'The Lantern Vault']);
+  assert.ok(seeded.actors.length);
+  assert.equal(seeded.mapId, seeded.maps[0].id);
+});
 
 test('the DM publishes a map ping to the selected live seat without changing campaign state', { timeout: 10000 }, async t => {
   const temp = await mkdtemp(join(tmpdir(), 'tablebound-ping-'));
