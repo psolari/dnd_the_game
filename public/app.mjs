@@ -820,10 +820,17 @@ function renderOutOfPlayCharacters() {
   </section>`;
 }
 
+const stopControllingCreatureLabel = 'Stop controlling creature';
+const cancelPingLabel = 'Cancel ping';
+
+function pinnedMapControl(button, longestLabel, iconName) {
+  return `<div class="dm-map-control-slot">${button}<span class="button compact dm-map-control-size" aria-hidden="true">${icon(iconName)}${escape(longestLabel)}</span></div>`;
+}
+
 function creatureControlButton(actor) {
   if (actor?.kind === 'player') return '';
   const controlling = actor && pilotId === actor.id;
-  return action(controlling ? 'Stop controlling creature' : 'Control creature', 'pilot-actor', {
+  return action(controlling ? stopControllingCreatureLabel : 'Control creature', 'pilot-actor', {
     value: actor?.id, icon: 'eye', variant: controlling || !actor ? 'ghost' : 'primary', disabled: !actor,
   });
 }
@@ -1539,8 +1546,9 @@ function renderMapControls(combatAnimations = []) {
   if (canPing) {
     const selected = selectedActor();
     const creature = selected?.kind !== 'player' && selected?.mapId === map.id ? selected : actor;
-    const pinnedControls = creatureControlButton(creature)
-      + action(tool === 'ping' ? 'Cancel ping' : 'Ping map', 'ping-map', { icon: 'compass' });
+    const pingButton = action(tool === 'ping' ? cancelPingLabel : 'Ping map', 'ping-map', { icon: 'compass' });
+    const pinnedControls = pinnedMapControl(creatureControlButton(creature), stopControllingCreatureLabel, 'eye')
+      + pinnedMapControl(pingButton, cancelPingLabel, 'compass');
     if (pinnedControls !== dmControlsSnapshot) {
       dmControlsSnapshot = pinnedControls;
       dmControls.innerHTML = pinnedControls;
