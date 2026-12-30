@@ -673,9 +673,12 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 .wb-training-row small, .wb-item small, .wb-spell small { color: var(--muted); font-size: 10px; }
 .wb-training-row .wb-field { grid-template-columns: minmax(0, 1fr); }
 .wb-training-row .wb-field span { font-size: 10px; color: var(--muted); }
-.wb-save-row { display: flex; align-items: end; gap: 5px; }
-.wb-save-row .wb-field { max-width: 105px; }
-.wb-save-row .wb-pill { flex: 1; }
+.wb-save-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.wb-save-table th, .wb-save-table td { padding: 5px 4px; border-bottom: 1px solid var(--edge); }
+.wb-save-table th { text-align: start; }
+.wb-save-table th:nth-child(2), .wb-save-table td:nth-child(2) { text-align: center; }
+.wb-save-table th:last-child, .wb-save-table td:last-child { width: 6rem; }
+.wb-save-table input[type="checkbox"] { width: auto; min-height: 0; margin: 0; accent-color: #d1ac71; }
 .wb-review { display: grid; gap: 6px; }
 .wb-review div { display: grid; grid-template-columns: minmax(80px, .36fr) minmax(0, 1fr); gap: 9px; padding: 7px 0; border-top: 1px solid var(--edge); }
 .wb-review span { color: var(--muted); }

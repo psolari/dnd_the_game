@@ -1,3 +1,4 @@
+import { tableboundBackgrounds } from './backgrounds.mjs';
 import { spellObscurement } from '../public/spell-area.mjs';
 import spellReference from './spell-reference.json' with { type: 'json' };
 import { consumeSpellMaterials, prepareSpellMaterials } from './spell-materials.mjs';
@@ -34,7 +35,9 @@ const kits = {
   wizard: { priority: 'int dex con wis cha str', weapon: 'quarterstaff', skills: 'arcana investigation', gear: 'spellbook component-pouch' },
 };
 
-const backgrounds = [...srd.backgrounds, {
+const feats = featCatalog(srd.feats);
+const backgrounds = [...srd.backgrounds,
+  ...tableboundBackgrounds.map(entry => ({ ...entry, feat: feats.find(feat => feat.id === entry.featId)?.name ?? '' })), {
   id: 'custom', name: 'Custom background', abilityOptions: srd.abilities.map(ability => ability.id),
   skills: [], tools: [], feat: '', featId: '',
 }];
@@ -138,7 +141,7 @@ export const catalog = {
   backgrounds,
   masteries: srd.masteries,
   conditions: srd.conditions,
-  feats: featCatalog(srd.feats),
+  feats,
   weapons,
   armor,
   items: items.sort((left, right) => left.name.localeCompare(right.name)),
@@ -444,7 +447,7 @@ export function makeCharacter(input = {}) {
     classId: classData.id, ancestryId: ancestry.id, backgroundId: background.id,
     size: speciesSizes(ancestry.size).includes(input.size) ? input.size : speciesSizes(ancestry.size).at(-1),
     abilities: scores, abilityBonuses: bonuses, hp, maxHp: hp, hitDie: classData.hitDie,
-    originFeatId: background.featId, originFeatName: background.feat, heroicInspiration: ancestry.id === 'human',
+    originFeatId: background.featId, originFeatName: background.feat, heroicInspiration: false,
     resistances: ancestry.id === 'dwarf' ? ['poison'] : [],
     ac: 10, speed: ancestry.speed, level: 1, xp: 0, proficiency: 2,
     inventory, weaponId: weapon, armorId: kit.armor ?? 'unarmored', shieldId: kit.shield ?? null,
