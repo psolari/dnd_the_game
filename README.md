@@ -436,7 +436,7 @@ The prompt stays below the map until the eligible player chooses or the DM resol
 
 Open **Journal** in the header to add notes, clues, handouts, locations, NPCs, or quests. A DM entry starts as a private draft. Select **Reveal to party** when the players discover it. Players can write shared entries or choose **Only you** for a private note. Only the author’s account can open that note, even in a different browser or while playing another character. Choose **Publish to party** to make it shared. Private player notes stay in the local campaign save and are omitted from DM portable exports. Players can pin their current tile. **Show on map** centers a pin on a scene the player is currently exploring.
 
-Written objects you read are saved privately in your journal. Choose **Share with party** in the reading window or journal to publish a copy to the other players. The journal is saved with the campaign.
+Written objects you read are saved privately in your journal. Choose **Share with party** in the reading window or journal to publish a copy to the other players. The DM can edit shared journal entries, including player notes and published readings. The original author is retained. Editing a published reading updates its journal copy. The journal is saved with the campaign.
 
 ### Set the weather
 
