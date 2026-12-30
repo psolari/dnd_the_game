@@ -36,7 +36,7 @@ function digest(value) {
 }
 
 function load() {
-  if (!existsSync(saveFile)) return newCampaign();
+  if (!existsSync(saveFile)) return newCampaign({ setupPending: true });
   const saved = JSON.parse(readFileSync(saveFile, 'utf8'));
   if (saved.version !== 1 || !Array.isArray(saved.maps) || !Array.isArray(saved.actors) || !saved.sessions) {
     throw new Error(`Unrecognized campaign save at ${saveFile}.`);
@@ -303,6 +303,15 @@ const server = createServer(async (request, response) => {
       const { token, session } = register(next, data.role, data.name);
       publish(next);
       sendJson(response, 200, { token, view: clientView(session) });
+      return;
+    }
+    if (request.method === 'POST' && pathname === '/api/logout') {
+      const token = bearer(request);
+      sessionFor(token);
+      const next = structuredClone(campaign);
+      delete next.sessions[tokenDigest(token)];
+      publish(next);
+      sendJson(response, 200, { signedOut: true });
       return;
     }
     if (request.method === 'GET' && pathname === '/api/events') {

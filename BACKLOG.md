@@ -186,8 +186,8 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 01 Hosting and first connection
 
-- [ ] **01.01 — Change · First DM setup and optional starter scenes.** On the first DM sign-in, ask for the campaign name and whether to include the starter crossing and vault. Choosing a blank campaign leaves the DM with no scenes until they create one. Test both choices and reconnecting to a named campaign.
-- [ ] **01.04 — Change · Simplify DM sign-in.** Use the configured DM code for normal sign-in across browser profiles. Remove the separate recovery-key workflow from the current self-hosted experience. Verify legitimate simultaneous DM sessions, refresh, sign-out and rejected bad codes.
+- [x] **01.01 — Change · First DM setup and optional starter scenes.** On the first DM sign-in, ask for the campaign name and whether to include the starter crossing and vault. Choosing a blank campaign leaves the DM with no scenes until they create one. Test both choices and reconnecting to a named campaign.
+- [x] **01.04 — Change · Simplify DM sign-in.** Use the configured DM code for normal sign-in across browser profiles. Remove the separate recovery-key workflow from the current self-hosted experience. Verify legitimate simultaneous DM sessions, refresh, sign-out and rejected bad codes.
 - [x] **01.05 — Change · Make creature control discoverable.** Rename Pilot Actor and Stop Piloting to Control Creature and Stop Controlling Creature. Add the selected-creature action to the under-board DM bar beside Ping Map, and make it prominent near the top of the selected creature's quick actions. Check state and theme in both views.
 
 #### 02 Accounts and characters in play

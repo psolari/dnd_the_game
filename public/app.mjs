@@ -360,7 +360,7 @@ function acceptView(next) {
   const wasPreview = isVisionPreview();
   const previousEditorMap = editorMapId && view?.maps.find(map => map.id === editorMapId);
   const previousPilotMapId = actorBy(pilotId)?.mapId;
-  const needsFirstCharacter = !view && next.role === 'player' && !next.characterId;
+  const needsFirstCharacter = (!view || !view.mapId) && next.role === 'player' && next.mapId && !next.characterId;
   const changedCharacter = view?.role === 'player'
     && (view.characterId !== next.characterId || view.characterOutOfPlay !== next.characterOutOfPlay);
   const changedPlayerScene = view && !isDM() && (changedCharacter || next.mapId !== view.mapId);
@@ -573,24 +573,17 @@ async function uploadMusic(file) {
 function renderJoin() {
   const dm = roleChoice === 'dm';
   return `<div class="detail-content">
-    <div class="detail-hero"><h2>Join the table</h2><p data-join-hint>${dm ? 'Enter the code for your DM seat.' : 'Use the same player name to return to your characters.'}</p></div>
+    <div class="detail-hero"><h2>Join the table</h2><p data-join-hint>${dm ? 'Enter the configured DM code.' : 'Use the same player name to return to your characters.'}</p></div>
     <div class="role-options" role="group" aria-label="Role">
       <button type="button" data-action="join-role" data-value="player" class="${roleChoice === 'player' ? 'active' : ''}" aria-pressed="${roleChoice === 'player'}">Adventurer</button>
       <button type="button" data-action="join-role" data-value="dm" class="${roleChoice === 'dm' ? 'active' : ''}" aria-pressed="${roleChoice === 'dm'}">Dungeon Master</button>
     </div>
     <form data-form="join" class="form-stack">
-      <label class="field"><span data-join-name-label>${dm ? 'Display name' : 'Player name'}</span><input name="name" required maxlength="40" autocomplete="username" placeholder="Your name"></label>
+      <label class="field" data-join-name${dm ? ' hidden' : ''}><span>Player name</span><input name="name"${dm ? ' disabled' : ' required'} maxlength="40" autocomplete="username" placeholder="Your name"></label>
       <label class="field"><span data-join-code-label>${dm ? 'DM code' : 'Player invite code'}</span><input name="code" type="password" required maxlength="200" autocomplete="current-password" placeholder="Table code"></label>
       <button type="submit" class="button">${icon('arrow')} Enter campaign</button>
       ${feedback()}
     </form>
-    <details data-dm-recovery${dm ? '' : ' hidden'}><summary>Recover a DM seat</summary>
-      <form data-form="recover" class="form-stack">
-        ${field('Seat recovery key', '<input name="key" type="password" maxlength="200" required autocomplete="off" spellcheck="false">')}
-        <button type="submit" class="button ghost compact">Recover seat</button>
-        ${feedback()}
-      </form>
-    </details>
   </div>`;
 }
 
@@ -1167,6 +1160,18 @@ function renderSheet(actor) {
 }
 
 function renderDMDetail(map, actor, encounter) {
+  if (view.setupPending) return `<div class="detail-content">
+    ${panelHeader('Set up your campaign', 'map')}
+    <form data-form="setup-campaign" class="form-stack">
+      ${field('Campaign name', '<input name="name" maxlength="50" required autocomplete="off">')}
+      ${field('Starting maps', '<select name="starter"><option value="starter">Hollowwatch Crossing and The Lantern Vault</option><option value="blank">Start without maps</option></select>')}
+      <button class="button" type="submit">Start campaign</button>${feedback()}
+    </form>
+  </div>`;
+  if (!map && !inMapEditor()) return `<div class="detail-content">
+    ${panelHeader('No maps yet', 'map')}
+    ${action('Create first map', 'open-map-editor', { value: 'maps', variant: 'primary' })}
+  </div>`;
   if (inMapEditor()) {
     const tools = {
       maps: () => renderMapTools({ map, maps: view.maps, encounter }, objectUI),
@@ -1177,7 +1182,7 @@ function renderDMDetail(map, actor, encounter) {
       presets: () => presetPanel.render(objectUI, list('monsters'), tool, 'prefabs'),
       routes: () => renderTravelPanel({ view, map, mode: 'create' }, objectUI),
     };
-    return `${renderEditorMapPicker(view.maps, map, objectUI)}${renderMapHistory(view.mapEditHistory?.[map?.id], objectUI)}
+    return `${map ? renderEditorMapPicker(view.maps, map, objectUI) + renderMapHistory(view.mapEditHistory?.[map.id], objectUI) : ''}
       ${tabBar(editorTabs, panel, 'dm-tab')}${(tools[panel] ?? tools.maps)()}`;
   }
   const tools = {
@@ -1205,7 +1210,7 @@ function renderDetail() {
   const encounter = viewedCombat();
   const webs = view?.webRestraints?.filter(row => row.actorId === actor?.id) ?? [];
   const spellConditions = view?.spellConditions?.filter(row => row.targetId === actor?.id);
-  const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.spectator?.witnessId, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
+  const key = JSON.stringify([view?.role, view?.previewActorId, view?.characterId, view?.characterOutOfPlay, view?.spectator?.witnessId, view?.setupPending, view?.mapId, Boolean(encounter), encounter?.shieldedIds,
     webs, spellConditions, webs.length ? [encounter?.activeId, encounter?.action, Boolean(encounter?.reaction)] : null,
     inMapEditor(), editorMapId, view?.campaignName, mapList, actorDetails, sceneActors, partyAssignments, selectedId, pilotId, tool, tileType, panel, sheetTab, preparedSpell, preparedRitualId,
     brushSize, roofBrush, view?.playerRoofs, map?.lighting, map?.vision, map?.weather, journey, mapAnchor, elevation, elevationLink, dungeonFloor, corridorWidth,
@@ -1262,7 +1267,8 @@ function renderDetail() {
     const name = view.characters.find(character => character.id === view.characterId)?.name;
     detail.innerHTML = `<div class="detail-content">${panelHeader('Character out of play', 'users')}
       <p class="empty">Ask the Dungeon Master to bring ${escape(name ?? 'your character')} back when you’re ready to rejoin.</p></div>`;
-  } else if (!actor) detail.innerHTML = renderCharacterCreation();
+  } else if (!map) detail.innerHTML = `<div class="detail-content">${panelHeader('Waiting for the first map', 'map')}<p class="empty">The Dungeon Master is preparing the campaign.</p></div>`;
+  else if (!actor) detail.innerHTML = renderCharacterCreation();
   else detail.innerHTML = `${tabBar([['sheet', 'Sheet'], ['actions', 'Actions'], ['inventory', 'Items'], ['spells', 'Spells'], ['objects', 'Nearby']], sheetTab, 'sheet-tab')}
     ${sheetTab === 'objects' ? renderNearbyObjects(map?.objects?.filter(object => visibleInRoom(object)), currentActor(), selectedObjectId, objectUI, map) : renderSheet(actor)}`;
   for (const form of detail.querySelectorAll('form')) {
@@ -1488,7 +1494,7 @@ function renderMapControls(combatAnimations = []) {
   if (areaStatus.textContent !== areaLabel) areaStatus.textContent = areaLabel;
   areaStatus.hidden = !areaNames.length;
   if (jumpActorId) help.textContent = 'Choose a landing tile · Esc cancels';
-  else if (!view) help.innerHTML = '';
+  else if (!view || !map) help.textContent = '';
   else if (view.characterOutOfPlay) help.textContent = '';
   else if (spectator) help.textContent = 'Ghost spectator · Drag to orbit · Scroll to zoom';
   else if (view.characterDead) help.textContent = 'Dead · Ask the DM about revival or spectator access';
@@ -1709,11 +1715,15 @@ function render(combatAnimations = []) {
   const preparing = Boolean(isDM() && !combat && map?.id !== view.mapId && !view.actors.some(actor => actor.kind === 'player' && actor.mapId === map?.id));
   const campaignName = view?.campaignName || 'TABLETOP ADVENTURE';
   $('#campaign-name').textContent = campaignName;
-  $('#scene-title').textContent = map?.name || 'Campaign map';
+  $('#scene-title').textContent = map?.name || (view ? 'No active map' : 'Campaign map');
+  $('#empty-scene').hidden = !view || Boolean(map);
+  $('#world').hidden = Boolean(view && !map);
+  $('#map-label').closest('.map-top').hidden = Boolean(view && !map);
+  $('#mode-tag').hidden = Boolean(view && !map);
   $('#map-label').textContent = map?.storey ? `${map.name} · ${storeyLabel(map.storey.level)}` : map?.name || 'CAMPAIGN MAP';
   $('.application').dataset.workspace = editing ? 'map-editor' : 'table';
   $('.detail-rail').setAttribute('aria-label', editing ? 'Map editing tools' : 'Table controls');
-  $('#map-editor-switch').hidden = !isDM() || preview;
+  $('#map-editor-switch').hidden = !isDM() || preview || Boolean(view?.setupPending);
   $('#map-editor-switch').innerHTML = `${icon(editing ? 'arrow' : 'map')}<span>${editing ? 'Back to table' : 'Map editor'}</span>`;
   $('#mode-tag').classList.toggle('combat', Boolean(combat) && !preparing);
   $('#mode-tag').innerHTML = `${icon(preview ? 'eye' : editing || preparing ? 'map' : combat ? 'swords' : 'compass')}<span>${preview ? 'Player preview' : editing ? 'Map editor'
@@ -1767,7 +1777,7 @@ function render(combatAnimations = []) {
   readyPanel.update(view, map, displayActor(), combat);
   $('#player-roll-controls').hidden = view?.role !== 'player';
   if ($('#player-roll-controls').hidden) $('#player-roll-mode').checked = false;
-  $('#camera-tools').hidden = false;
+  $('#camera-tools').hidden = Boolean(view && !map);
   $('#camera-switch').hidden = !currentActor() || editing || Boolean(view?.spectator);
   renderRoster();
   renderFollowCompanions(map, combat);
@@ -1855,12 +1865,16 @@ function setJoinRole(role) {
     button.setAttribute('aria-pressed', String(chosen));
   }
   const dm = role === 'dm';
-  for (const label of document.querySelectorAll('[data-join-name-label]')) label.textContent = dm ? 'Display name' : 'Player name';
+  for (const field of document.querySelectorAll('[data-join-name]')) {
+    field.hidden = dm;
+    const input = $('input', field);
+    input.disabled = dm;
+    input.required = !dm;
+  }
   for (const label of document.querySelectorAll('[data-join-code-label]')) label.textContent = dm ? 'DM code' : 'Player invite code';
   for (const hint of document.querySelectorAll('[data-join-hint]')) {
-    hint.textContent = dm ? 'Enter the code for your DM seat.' : 'Use the same player name to return to your characters.';
+    hint.textContent = dm ? 'Enter the configured DM code.' : 'Use the same player name to return to your characters.';
   }
-  for (const details of document.querySelectorAll('[data-dm-recovery]')) details.hidden = !dm;
 }
 
 function renderAccountCharacters() {
@@ -1879,7 +1893,7 @@ function renderAccountCharacters() {
   return `<section class="account-characters" aria-labelledby="account-characters-title">
     <h3 id="account-characters-title">Your characters</h3>
     ${entries ? `<ul class="account-roster">${entries}</ul>` : '<p>Create a character to join the table.</p>'}
-    ${action('Create character', 'open-character', { icon: 'plus', disabled: !list('classes').length })}
+    ${action('Create character', 'open-character', { icon: 'plus', disabled: !view.mapId || !list('classes').length })}
     ${feedback()}
   </section>`;
 }
@@ -1895,11 +1909,6 @@ function renderSession() {
     ${isDM() ? '' : renderAccountCharacters()}
     ${field('Campaign address', `<input id="invite-url" readonly value="${escape(location.origin + location.pathname)}">`)}
     <div class="button-row">${action('Copy address', 'copy-invite')}${action('Sign out', 'leave', { variant: 'danger' })}</div>
-    ${isDM() ? `<details><summary>DM seat recovery key</summary><div class="form-stack">
-      <p>Save this private key to resume your seat from another browser or after leaving the table.</p>
-      ${field('Private key', `<input id="recovery-key" type="password" readonly value="${escape(token)}">`)}
-      ${action('Copy recovery key', 'copy-key')}
-    </div></details>` : ''}
     <p class="form-feedback" id="copy-feedback" role="status"></p>
   </div>` : renderJoin();
 }
@@ -1973,7 +1982,7 @@ async function join(form, fields) {
   submit.disabled = true;
   message.textContent = '';
   try {
-    const credentials = { role: roleChoice, name: fields.get('name'), code: fields.get('code') };
+    const credentials = { role: roleChoice, code: fields.get('code'), ...(roleChoice === 'player' ? { name: fields.get('name') } : {}) };
     const send = extra => request('/api/join', { method: 'POST', body: JSON.stringify({ ...credentials, ...extra }) });
     let result = await send({});
     if (result.status === 'account-required') {
@@ -1995,34 +2004,6 @@ async function join(form, fields) {
   } finally {
     submit.disabled = false;
     joining = false;
-  }
-}
-
-async function recover(form, fields) {
-  if (joining) return;
-  const key = String(fields.get('key') || '').trim();
-  const feedbackNode = $('[data-form-feedback]', form);
-  const submit = $('button[type="submit"]', form);
-  if (!/^[a-zA-Z0-9_-]{43}$/.test(key)) {
-    feedbackNode.textContent = 'Enter a valid seat recovery key.';
-    return;
-  }
-  joining = true;
-  submit.disabled = true;
-  feedbackNode.textContent = '';
-  try {
-    const result = await request('/api/state', { headers: { Authorization: `Bearer ${key}` } });
-    if (result.role !== 'dm') throw new Error('Use your player name and invite code to sign in.');
-    saveToken(key);
-    dialog.close();
-    lastRevision = -1;
-    acceptView(result);
-    connectEvents();
-  } catch (error) {
-    feedbackNode.textContent = error.message;
-  } finally {
-    joining = false;
-    submit.disabled = false;
   }
 }
 
@@ -2727,18 +2708,29 @@ document.addEventListener('click', async (event) => {
   const command = button.dataset.action;
   const value = button.dataset.value;
   if (command === 'join-role') setJoinRole(value);
-  if (command === 'leave') leave();
-  if (command === 'copy-invite' || command === 'copy-key') {
-    const copyingKey = command === 'copy-key';
-    const input = $(copyingKey ? '#recovery-key' : '#invite-url');
+  if (command === 'leave') {
+    const signingOut = token;
+    button.disabled = true;
+    try {
+      await request('/api/logout', { method: 'POST' });
+      if (token === signingOut) leave();
+    } catch (error) {
+      if (token === signingOut) {
+        if (error.status === 401) leave();
+        else notice(error.message, true);
+      }
+    } finally { button.disabled = false; }
+    return;
+  }
+  if (command === 'copy-invite') {
+    const input = $('#invite-url');
     input.select();
     try {
       await navigator.clipboard.writeText(input.value);
-      $('#copy-feedback').textContent = copyingKey ? 'Recovery key copied.' : 'Campaign address copied.';
+      $('#copy-feedback').textContent = 'Campaign address copied.';
     } catch {
-      input.type = 'text';
       input.select();
-      $('#copy-feedback').textContent = copyingKey ? 'Copy the selected private key.' : 'Copy the selected campaign address.';
+      $('#copy-feedback').textContent = 'Copy the selected campaign address.';
     }
   }
   if (!view) return;
@@ -2807,7 +2799,7 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (command === 'clear-map-anchor') { mapAnchor = null; render(); }
-  if (command === 'open-character' && !isDM()) {
+  if (command === 'open-character' && !isDM() && view.mapId) {
     if (dialog.open) dialog.close();
     workbench.show();
   }
@@ -3098,7 +3090,6 @@ document.addEventListener('submit', async (event) => {
   const number = (name) => get(name) !== null && get(name) !== '' ? Number(get(name)) : undefined;
   const formName = form.dataset.form;
   if (formName === 'join') return join(form, fields);
-  if (formName === 'recover') return recover(form, fields);
   if (!view || isVisionPreview()) return;
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
   if (formName === 'jump') return jumpAt(number('column') - 1, number('row') - 1);
@@ -3187,6 +3178,10 @@ document.addEventListener('submit', async (event) => {
       const created = view.maps.find(map => !existing.has(map.id));
       if (created) reviewMap(created.id);
     }
+    return;
+  }
+  if (formName === 'setup-campaign' && isDM()) {
+    await run('setupCampaign', { name: get('name'), includeStarter: get('starter') === 'starter' }, form);
     return;
   }
   if (formName === 'create-map') {
@@ -3323,7 +3318,7 @@ async function start() {
   const catalogRequest = request('/api/catalog').then((data) => {
     Object.assign(catalog, data);
     render();
-    if (view?.role === 'player' && !view.characterId && !view.characters?.length && !dialog.open) workbench.show();
+    if (view?.role === 'player' && view.mapId && !view.characterId && !view.characters?.length && !dialog.open) workbench.show();
     if (!token) connection('Ready to join', 'live');
   }).catch((error) => { if (!token) { connection('Server unavailable'); notice(error.message, true); } });
   if (token) {

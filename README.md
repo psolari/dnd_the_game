@@ -12,7 +12,7 @@ cd dnd_the_game
 npm start
 ```
 
-Open <http://localhost:3000> on the host computer. At startup the terminal prints a **Dungeon Master access code** and a **Player invite code**. Give friends the player code and the address they can reach. Use the DM code yourself. The starter campaign is ready to play as soon as the server starts.
+Open <http://localhost:3000> on the host computer. At startup the terminal prints a **Dungeon Master access code** and a **Player invite code**. Give friends the player code and the address they can reach. Use the DM code yourself. On the first DM sign-in to a fresh save, name the campaign and choose whether to include Hollowwatch Crossing and The Lantern Vault. With **Start without maps**, use **Create first map** before players create characters. Existing saves open as usual.
 
 For both roles on the same computer, use two browser profiles or a normal window and a private window. Join one as **Dungeon Master** and the other as **Adventurer**. In the player window, choose **Create character**. The builder suggests a class kit and spell list that you can customize before joining the map.
 
@@ -71,6 +71,8 @@ Use one server process per save file. The server saves the campaign automaticall
 Uploaded music lives in a sibling folder named after the save file, with `.audio` appended. For the default save this is `data/campaign.json.audio/`. Back up and restore that folder together with the save file to keep uploaded music playable.
 
 ### Sign in and switch characters
+
+To sign in as DM, choose **Dungeon Master** and enter the configured DM code. Each browser profile can stay signed in independently. Use **Sign out** in the Table session menu to end the session in that browser.
 
 Enter your **Player name** and the shared **Player invite code**. A new player name offers to request an account. Confirm to send the request to the Dungeon Master, then retry sign-in once approved. Only an approved account opens character creation. Use the same name on another browser or device to return to your account and the last character you played. Capitalization and surrounding spaces are ignored. Anyone with the invite code and the account name can sign in to that account.
 
