@@ -1084,8 +1084,25 @@ function renderProficiencies(actor) {
   ])}</section>`;
 }
 
+function renderSheetVitals(actor) {
+  return `<form class="sheet-vitals" data-form="sheet-vitals" data-actor-id="${escape(actor.id)}">
+    <dl class="sheet-summary">
+      <div>
+        <dt><label for="sheet-current-hp">Hit points</label></dt>
+        <dd><input id="sheet-current-hp" name="hp" type="number" min="0" max="${actor.maxHp}" step="1" required value="${actor.hp}" aria-describedby="sheet-hp-maximum"><span id="sheet-hp-maximum">/${actor.maxHp}</span></dd>
+      </div>
+      <div>
+        <dt><label for="sheet-exhaustion">Exhaustion</label></dt>
+        <dd><input id="sheet-exhaustion" name="exhaustion" type="number" min="0" max="6" step="1" required value="${actor.exhaustion ?? 0}"></dd>
+      </div>
+    </dl>
+    ${feedback()}
+  </form>`;
+}
+
 function renderSheet(actor) {
   const player = actor.kind === 'player';
+  const editablePlayerSheet = player && sheetTab === 'sheet' && (isDM() || actor.id === view.characterId);
   const levelList = actor.classLevels ?? [{ classId: actor.classId, level: actor.level, subclassName: actor.subclassName }];
   const klass = actor.className || (levelList.length > 1
     ? levelList.map(entry => `${lookupName('classes', entry.classId)} ${entry.level}`).join(' / ')
@@ -1107,7 +1124,7 @@ function renderSheet(actor) {
       <div class="sheet-identity">
         <div class="sheet-name">
           <h2>${escape(actor.name)}</h2>
-          ${player && sheetTab === 'sheet' && (isDM() || actor.id === view.characterId) ? `
+          ${editablePlayerSheet ? `
             <span class="sheet-inspiration-control">
               <button type="button" class="icon-button sheet-inspiration-star" data-action="set-inspiration" data-value="${escape(actor.id)}"
                 aria-label="Heroic inspiration" aria-pressed="${Boolean(actor.heroicInspiration)}">
@@ -1127,7 +1144,9 @@ function renderSheet(actor) {
     </div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? '<div data-rest-actions></div>' : ''}
-    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
+    ${editablePlayerSheet ? renderSheetVitals(actor) : ''}
+    <dl class="sheet-summary">${editablePlayerSheet ? ''
+      : `<div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div>`}<div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
     ${(view?.spellConditions ?? []).filter(effect => effect.targetId === actor.id).map(effect => `<p class="condition-text">${escape(title(effect.condition))} · ${effect.remaining == null
       ? 'While in spell area' : `${effect.remaining} round${effect.remaining === 1 ? '' : 's'} remaining`}</p>`).join('')}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
@@ -1240,9 +1259,10 @@ function renderDetail() {
         name: entry.name, value: entry.value, checked: entry.checked, type: entry.type,
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
+      const draftKey = formKey === 'sheet-vitals' ? `sheet-vitals:${form.dataset.actorId}` : formKey;
       if (entries.length && (!['update-actor', 'body-settings'].includes(formKey) || detail.dataset.actor === selectedId)
         && (!['object-settings', 'environmental-attack', 'rope-link', 'rotating-mechanism'].includes(formKey) || detail.dataset.object === selectedObjectId)
-        && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
+        && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(draftKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
   }
@@ -1276,7 +1296,8 @@ function renderDetail() {
   for (const form of detail.querySelectorAll('form')) {
     const formKey = form.dataset.form || form.id;
     if (open.has(formKey)) form.closest('details').open = true;
-    const entries = prior.get(formKey) || [];
+    const draftKey = formKey === 'sheet-vitals' ? `sheet-vitals:${form.dataset.actorId}` : formKey;
+    const entries = prior.get(draftKey) || [];
     for (const entry of entries) {
       const candidates = [...form.elements].filter(candidate => candidate.name === entry.name && candidate.type === entry.type);
       const input = entry.type === 'checkbox' ? candidates.find(candidate => candidate.value === entry.value) : candidates[entry.ordinal];
@@ -1861,6 +1882,33 @@ function autosaveField(event) {
   send();
 }
 document.addEventListener('change',autosaveField);
+function autosaveSheetVital(input) {
+  const { form, name, value, valueAsNumber } = input;
+  const actorId = form.dataset.actorId;
+  const sessionToken = token;
+  const canEdit = () => token === sessionToken && !isVisionPreview() && actorBy(actorId)?.kind === 'player'
+    && (isDM() || view?.characterId === actorId);
+  if (!canEdit()) return;
+  const feedbackNode = $('[data-form-feedback]', form);
+  feedbackNode.textContent = input.validationMessage;
+  if (!input.validity.valid) return;
+
+  autosaveQueue = autosaveQueue.catch(() => {}).then(async () => {
+    if (!canEdit()) return;
+    const currentForm = detail.querySelector('form[data-form="sheet-vitals"]');
+    const activeForm = currentForm?.dataset.actorId === actorId ? currentForm : undefined;
+    const saved = (actorBy(actorId)[name] ?? 0) === valueAsNumber
+      || await run('editCharacter', { actorId, sheet: { [name]: valueAsNumber } }, activeForm);
+    if (!saved || token !== sessionToken) return;
+
+    const latest = detail.querySelector('form[data-form="sheet-vitals"]');
+    if (latest?.dataset.actorId === actorId) {
+      const edited = latest.elements.namedItem(name);
+      if (edited.value === value) delete edited.dataset.dirty;
+    }
+  });
+}
+
 function setDirty(event) {
   if (event.target.form && event.target.name) event.target.dataset.dirty = 'true';
 }
@@ -2667,8 +2715,14 @@ detail.addEventListener('input', (event) => {
   spellQuery = event.target.value;
   for (const row of detail.querySelectorAll('[data-spell-search]')) row.hidden = !row.dataset.spellSearch.includes(spellQuery.trim().toLowerCase());
 });
+detail.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.target.form?.dataset.form !== 'sheet-vitals') return;
+  event.preventDefault();
+  event.target.blur();
+});
 detail.addEventListener('change', (event) => {
   setDirty(event);
+  if (event.target.form?.dataset.form === 'sheet-vitals') return autosaveSheetVital(event.target);
   if (event.target.id === 'spell-slot') {
     selectedSpellSlot = event.target.value;
     if (isAreaSpell(targetingSpell())) renderMapControls();
