@@ -54,7 +54,7 @@ import { isAreaSpell } from './spell-area.mjs';
 import { createMapPingDialog } from './map-pings.mjs';
 import { createGroupRelocation } from './group-relocation.mjs';
 import { createEmoteWheel } from './emote-wheel.mjs';
-import { fuelTimeLabel, itemLight, remainingLightMs } from './light-sources.mjs';
+import { fuelTimeLabel, itemLight, remainingLightMs, nextPropRotation, placedPropRotation } from './light-sources.mjs';
 import {
   itemUseLabel, objectUseLabel, propDistance, renderNearbyObjects, renderPropEditor, renderPropFocus, renderPropLibrary,
 } from './object-panel.mjs';
@@ -965,7 +965,7 @@ function renderInventory(actor) {
     const lightButtons = profile && [
       lightButton(lit ? 'Extinguish' : 'Light', lit ? 'extinguish' : 'light'),
       ...(held && profile.hood ? [lightButton(held.hooded ? 'Raise hood' : 'Lower hood', held.hooded ? 'unhood' : 'hood')] : []),
-      ...(held && profile.cone ? [lightButton('Turn', 'turn')] : []),
+      ...(held && profile.cone ? [lightButton('Turn 45°', 'turn')] : []),
       ...(profile.oil && inventory.includes('oil') ? [lightButton('Refuel', 'refuel')] : []),
       ...(profile.oil && fuel > 0 ? [lightButton('Mark oil used', 'oil-used')] : []),
       lightButton('Set down', 'drop'),
@@ -2730,7 +2730,7 @@ document.addEventListener('keydown', (event) => {
     $('#chat-message').focus();
   }
   if (event.key.toLowerCase() === 'r' && isDM() && tool === 'prop') {
-    propRotation = (propRotation + 1) % 4;
+    propRotation = nextPropRotation(propBrush, propRotation);
     render();
   }
   if (event.key.toLowerCase() === 'r' && inMapEditor() && tool === 'building') {
@@ -2983,7 +2983,7 @@ document.addEventListener('click', async (event) => {
   if (command === 'brush-size') { brushSize = Number(value); render(); }
   if (command === 'roof-brush') { roofBrush = value; render(); }
   if (command === 'prop-brush') chooseProp(value);
-  if (command === 'prop-rotate-brush') { propRotation = (propRotation + 1) % 4; render(); }
+  if (command === 'prop-rotate-brush') { propRotation = nextPropRotation(propBrush, propRotation); render(); }
   if (command === 'object-select') selectObject(value);
   if (command === 'object-clear') { selectedObjectId = null; render(); }
   if (command === 'object-delete') {
@@ -2994,12 +2994,12 @@ document.addEventListener('click', async (event) => {
     }
   }
   if (command === 'object-rotate' && selectedObject()) {
-    await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, rotation: (selectedObject().rotation + 1) % 4 });
+    await run('updateObject', { mapId: viewedMap()?.id, objectId: selectedObjectId, rotation: nextPropRotation(selectedObject().type, placedPropRotation(selectedObject())) });
   }
   if (['object-move', 'object-copy'].includes(command) && selectedObject()) {
     const object = selectedObject();
     propBrush = object.type;
-    propRotation = object.rotation;
+    propRotation = placedPropRotation(object);
     propMoveId = command === 'object-move' ? object.id : null;
     propCopyId = command === 'object-copy' ? object.id : null;
     tool = 'prop';

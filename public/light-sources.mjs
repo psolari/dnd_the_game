@@ -50,12 +50,27 @@ export function fuelTimeLabel(milliseconds) {
   return `${Math.floor(minutes / 60)}h ${String(minutes % 60).padStart(2, '0')}m left`;
 }
 
+const coneDirections = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+
 export function inLightCone(source, x, y) {
   if (!source.cone) return true;
   const dx = x - source.x;
   const dy = y - source.y;
-  const [forward, side] = [[-dy, dx], [dx, dy], [dy, dx], [-dx, dy]][(source.rotation ?? 0) % 4];
+  const [fx, fy] = coneDirections[((Math.round((source.rotation ?? 0) * 2) % 8) + 8) % 8];
+  const forward = dx * fx + dy * fy;
+  const side = dx * fy - dy * fx;
   return forward >= 0 && Math.abs(side) <= forward / 2;
+}
+
+// Prop footprints use quarter turns. The lantern carries the extra half-step
+// so rotating a template by a quarter turn also rotates its lantern beam.
+export function placedPropRotation(object) {
+  const turn = object.rotation ?? 0;
+  return object.type === 'bullseye-lantern' && object.lightDiagonal === true ? turn + .5 : turn;
+}
+
+export function nextPropRotation(type, rotation) {
+  return (rotation + (type === 'bullseye-lantern' ? .5 : 1)) % 4;
 }
 
 function sourceFor(profile, state, point, now) {
@@ -74,6 +89,7 @@ export function lightSourcesForScene(map, actors = [], now = Date.now()) {
     if (object.hidden) continue;
     const profile = itemLight(lightItemForProp(object.type)) ?? fixtures[object.type];
     const source = sourceFor(profile, object, { x: object.x, y: object.y, objectId: object.id }, now);
+    if (source?.cone) source.rotation = placedPropRotation(object);
     if (source) sources.push(source);
   }
   for (const actor of actors) {

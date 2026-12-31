@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { inLightCone, itemLight, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
+import { bakeLighting, describeRooms } from '../public/world-lighting.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
 import { expireLights, newLight, nextLightExpiry, setLightBurning } from '../src/scene-objects.mjs';
 
@@ -72,6 +73,47 @@ test('portable lanterns use oil and preserve their state when placed and picked 
   use('light');
   act(player, 'editCharacter', { sheet: { inventory: actor.inventory.filter(item => item !== id) } });
   assert.equal(actor.light, undefined, 'removing the equipment also removes its light');
+});
+
+test('bullseye lanterns turn 45 degrees across carrying, placing, editor rotation and reload', () => {
+  const { state, dm, player, actor, map, act, give } = table();
+  const itemId = 'lantern-bullseye';
+  const use = lightAction => act(player, 'useItem', { itemId, lightAction });
+  const source = () => lightSourcesForScene(map, state.actors)[0];
+  const renderedLight = () => bakeLighting(map, describeRooms(map), map.objects, state.actors);
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'darkness' });
+  for (const item of [itemId, 'tinderbox', 'oil']) give(item);
+  use('light');
+
+  assert.equal(source().rotation, 0);
+  assert(inLightCone(source(), 3, 1));
+  use('turn');
+  assert.equal(source().rotation, .5);
+  assert(inLightCone(source(), 5, 1));
+  assert(!inLightCone(source(), 5, 3));
+  assert.equal(viewFor(state, player).maps[0].visibility[1][5], 4);
+  assert.equal(renderedLight().coverage[map.width + 5], 4);
+
+  use('drop');
+  const object = map.objects.at(-1);
+  assert.equal(object.rotation, 0, 'the map footprint still uses quarter turns');
+  assert.equal(source().rotation, .5);
+  act(player, 'interactObject', { objectId: object.id, action: 'rotate-light' });
+  assert.equal(source().rotation, 1);
+  act(dm, 'updateObject', { mapId: map.id, objectId: object.id, rotation: 1.5 });
+  assert.equal(source().rotation, 1.5);
+  assert.equal(viewFor(state, player).maps[0].objects.find(entry => entry.id === object.id).lightDiagonal, true);
+  assert.equal(lightSourcesForScene(JSON.parse(JSON.stringify(map)))[0].rotation, 1.5);
+
+  act(player, 'interactObject', { objectId: object.id, action: 'take-light' });
+  assert.equal(source().rotation, 1.5);
+  for (let i = 0; i < 5; i++) use('turn');
+  assert.equal(source().rotation, 0);
+  assert.throws(() => act(dm, 'placeObject', { mapId: map.id, objectType: 'bullseye-lantern', x: 4, y: 3, rotation: .25 }),
+    /45-degree steps/);
+  act(dm, 'placeObject', { mapId: map.id, objectType: 'bullseye-lantern', x: 4, y: 3, rotation: 3.5 });
+  assert.equal(lightSourcesForScene(map)[0].rotation, 3.5);
+  assert(!map.objects.at(-1).light, 'placing or turning a normally lit prop does not start an oil clock');
 });
 
 test('gear has real equip actions and carrying more than capacity stops movement', () => {

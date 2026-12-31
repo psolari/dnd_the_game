@@ -760,7 +760,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const key = JSON.stringify(next.map(object => [
       object.id, object.type, object.name, object.x, object.y, object.rotation, object.canActivate,
       object.hidden, object.open, object.locked, object.lit, object.armed, object.on, object.spent,
-      object.items?.length, object.coins, object.light, objectDamageStage(object), object.slideId, object.attackable, object.movable, object.environmentSpent, object.mechanism, object.mechanismSteps, object.mechanismPosition, object.ropeLink, object.visibleRopeEnd, elevationAt(scene, object.x, object.y),
+      object.items?.length, object.coins, object.light, object.lightDiagonal, objectDamageStage(object), object.slideId, object.attackable, object.movable, object.environmentSpent, object.mechanism, object.mechanismSteps, object.mechanismPosition, object.ropeLink, object.visibleRopeEnd, elevationAt(scene, object.x, object.y),
     ]));
     sceneObjects = next;
     if (key === propLayout && !reset) return;
@@ -1251,7 +1251,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     for (const point of editor?.preset?.selection ?? []) markTile(effects, point, [.72, .80, 1, .67]);
     if (!tile || (!editor && visibilityAt(tile.x, tile.y) < 2)) return;
     if (tool === 'prop' && editor.objectType) {
-      const object = { type: editor.objectType, x: tile.x, y: tile.y, rotation: editor.rotation };
+      const object = { type: editor.objectType, x: tile.x, y: tile.y, rotation: Math.floor(editor.rotation),
+        lightDiagonal: editor.rotation % 1 === .5 };
       if (!propType(object.type)) return;
       const cells = propTiles(object);
       const canPlace = cells.every(({ x, y }) => x >= 0 && y >= 0 && x < map.width && y < map.height
