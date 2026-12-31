@@ -1,6 +1,6 @@
 import { helpIcon } from './context-help.mjs';
 import { customReactionTriggers } from './custom-spells.mjs';
-import { classLevelFeatures, featureResources, sculptSpells } from './class-features.mjs';
+import { classLevelFeatures, classProgressionFeatures, featureResources, sculptSpells } from './class-features.mjs';
 import { randomDie, rollAbilityScores, manualAbilityScoreRange, startingAbilityScore, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
@@ -216,8 +216,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const classTraining = entry => (entry?.proficiencies ?? []).map(id => deck('weapons').find(item => `${item.id}s` === id)?.id ?? id)
     .filter(id => armorTraining.includes(id) || ['simple-weapons', 'martial-weapons'].includes(id) || entry?.proficiencies.includes(`${id}s`) || Boolean(deck('weapons').find(item => item.id === id)));
   const classTools = entry => (entry?.proficiencies ?? []).filter(id => id === 'herbalism-kit' || id.startsWith('tool-')).map(id => nameOf('items', id.replace(/^tool-/, '')));
-  const featureList = () => [...new Set(draft.classLevels.flatMap(category =>
-    entry('classes', category.classId)?.levels?.slice(0, category.level).flatMap(data => data.features ?? []) ?? []))];
+  const featureList = () => classProgressionFeatures(draft.classLevels, id => entry('classes', id));
+  const featureSummary = () => (draft.overrideFeatures ? draft.featureOverrides : featureList()).join(' · ')
+    || (draft.overrideFeatures ? 'No class features listed.' : 'Class features come from your selected levels.');
 
   function buildSpecs(actor) {
     const empty = {
@@ -1001,7 +1002,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
           draft.originFeatSpellList, 'Choose a class'), 'Choose the feat’s spells in Magic.') : '') + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
       + group('Feats', featTable(deck('feats').filter(feat => feat.type === 'general'), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
       + group('Epic boons', featTable(deck('feats').filter(feat => feat.type === 'epic-boon'), 'general'))
-      + group('Class features and other traits', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
+      + group('Class features and other traits', `<p class="wb-note" data-wb-feature-summary>${escape(featureSummary())}</p>
         ${toggle('overrideFeatures', draft.overrideFeatures, 'Edit the class feature list')}
         ${draft.overrideFeatures ? field('Class features', area('featureOverrides', draft.featureOverrides.join('\n'), 4000, 'One feature per line')) : ''}
         ${field('Additional features', area('customFeatures', draft.customFeatures.join('\n'), 4000, 'One feature or house rule per line'))}
@@ -1042,13 +1043,17 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const manual = grid(field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000))
       + field('Current HP', number('hp', draft.hp, 0, 2000)));
     const rollButton = method === 'rolled' ? button(levelHpRoll === undefined ? `Roll d${definition.hitDie}` : `Reroll d${definition.hitDie}`, 'roll-level-hp') : '';
-    const breakdown = health ? `<div class="wb-roll-pool"><div class="wb-roll-card"><div class="wb-roll-heading"><span>d${health.sides}</span>
-      <small>${method === 'rolled' ? 'Rolled' : 'Class average'}</small></div><div class="wb-roll-dice">
+    const breakdown = health ? `<div class="wb-level-hp-result">
       <span class="wb-roll-die" aria-label="d${health.sides} result ${health.face}">${health.face}</span>
-      <small>${signed(health.modifier)} CON${health.ancestryBonus ? ' · +1 Dwarf' : ''} · +${health.gain} HP this level</small></div></div></div>
-      ${health.previousAdjustment ? `<p class="wb-note">${signed(health.previousAdjustment)} HP from the Constitution change across previous levels.</p>` : ''}`
-      : '<p class="wb-note">Roll the selected class Hit Die to calculate your new HP.</p>';
-    return field('HP method', choice('levelHpMethod', options, method)) + (method === 'manual' ? manual : rollButton + breakdown);
+      <div class="wb-level-hp-details">
+        <strong>+${health.gain} HP this level</strong>
+        <p class="wb-note">${method === 'rolled' ? 'd' + health.sides + ' roll' : 'd' + health.sides + ' average'} · ${signed(health.modifier)} CON${health.ancestryBonus ? ' · +1 Dwarf' : ''}</p>
+      </div>
+      ${rollButton}
+    </div>
+    ${health.previousAdjustment ? `<p class="wb-note">${signed(health.previousAdjustment)} HP from the Constitution change across previous levels.</p>` : ''}`
+      : rollButton + '<p class="wb-note">Roll the selected class Hit Die to calculate your new HP.</p>';
+    return field('HP method', choice('levelHpMethod', options, method)) + (method === 'manual' ? manual : breakdown);
   }
 
   function levelUpPage() {
@@ -1155,6 +1160,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function guidance() {
+    const classFeatures = content.querySelector('[data-wb-feature-summary]');
+    if (classFeatures) classFeatures.textContent = featureSummary();
     const totalLevel = content.querySelector('[data-wb-total-level]');
     if (totalLevel) totalLevel.textContent = level();
     for (const element of content.querySelectorAll('[data-wb-ability]')) {

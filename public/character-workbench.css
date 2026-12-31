@@ -369,6 +369,21 @@
 .wb-roll-dice { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; }
 .wb-roll-die { display:grid; place-items:center; min-width:0; aspect-ratio:1; max-width:28px; background:#c7a365; color:#211a10; border-radius:4px; font-weight:700; }
 .wb-hp-roll-pool .wb-roll-dice { grid-template-columns: 26px minmax(0, 1fr); align-items: center; }
+.wb-level-hp-result {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  width: fit-content;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 7px;
+  background: var(--input);
+}
+.wb-level-hp-result .wb-roll-die { width: 34px; max-width: none; flex: none; }
+.wb-level-hp-details { flex: 1 1 auto; min-width: 0; }
+.wb-level-hp-details strong { display: block; color: var(--gold-light); }
 .wb-roll-die.dropped { color:var(--muted); background:#39362e; text-decoration:line-through; }
 .wb-roll-card small { color:var(--muted); overflow-wrap:anywhere; }
 @media (max-width:700px) { .wb-roll-pool { grid-template-columns:repeat(3,minmax(0,1fr)); } }

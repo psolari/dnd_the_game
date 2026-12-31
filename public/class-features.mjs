@@ -87,3 +87,11 @@ export function classLevelFeatures(row, classDefinition) {
   if (row.level !== sculptSpells.level || !isEvoker(row)) return features;
   return [...features.filter(name => name !== 'Wizard Subclass'), sculptSpells.name];
 }
+
+export function classProgressionFeatures(classes, classFor) {
+  return [...new Set(classes.flatMap(row => {
+    const definition = classFor(row.classId);
+    return (definition?.levels ?? []).slice(0, row.level).flatMap((_, index) =>
+      classLevelFeatures({ ...row, level: index + 1 }, definition));
+  }))];
+}
