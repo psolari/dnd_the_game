@@ -383,3 +383,9 @@
 .wb-grid > .wb-field-error, .wb-class-row > .wb-field-error {
   grid-column: 1 / -1;
 }
+
+.wb-health-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 175px), 1fr));
+  align-items: end;
+}
+.wb-health-grid > .wb-toggle { justify-self: stretch; min-height: 34px; }

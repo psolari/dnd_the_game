@@ -167,7 +167,7 @@ const button = (label, command, value = '', extra = '') => `<button type="button
 const toggle = (key, value, label) => `<label class="wb-toggle"><input type="checkbox" data-bind="${key}" ${value ? 'checked' : ''}><span>${escape(label)}</span></label>`;
 const pill = (key, id, label, values) => `<label class="wb-pill"><input type="checkbox" data-list="${key}" value="${escape(id)}"${values?.includes(id) ? ' checked' : ''}><span>${escape(label)}</span></label>`;
 const group = (heading, contents, description = '') => `<section class="wb-group"><h3>${escape(heading)} ${description ? helpIcon(heading, description) : ''}</h3>${contents}</section>`;
-const grid = html => `<div class="wb-grid">${html}</div>`;
+const grid = (html, className = '') => `<div class="wb-grid${className ? ` ${className}` : ''}">${html}</div>`;
 
 export function characterWorkbench(dialog, { catalog, onSave }) {
   const content = dialog.querySelector('#workbench-content');
@@ -650,11 +650,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Temporary HP', number('temporaryHp', draft.temporaryHp, 0, 1000)) +
         field('Hit dice spent', number('hitDiceUsed', draft.hitDiceUsed, 0, 20)) +
         field('Exhaustion', number('exhaustion', draft.exhaustion, 0, 6)) +
-        (isEdit() ? toggle('heroicInspiration', draft.heroicInspiration, 'Heroic inspiration') : '')) +
+        (isEdit() ? toggle('heroicInspiration', draft.heroicInspiration, 'Heroic inspiration') : ''), 'wb-health-grid') +
         grid(field('Death save successes', number('deathSaves.successes', draft.deathSaves.successes, 0, 3)) +
           field('Death save failures', number('deathSaves.failures', draft.deathSaves.failures, 0, 3)) +
           toggle('deathSaves.stable', draft.deathSaves.stable, 'Stable at 0 HP') +
-          toggle('deathSaves.dead', draft.deathSaves.dead, 'Dead')))
+          toggle('deathSaves.dead', draft.deathSaves.dead, 'Dead'), 'wb-health-grid'))
       + group('Combat overrides', grid([
         ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['swimSpeed', 'Swimming speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
         ['initiative', 'Initiative modifier', -40, 60], ['attacksPerAction', 'Attacks per action', 1, 12],
