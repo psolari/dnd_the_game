@@ -1763,7 +1763,13 @@ function render(combatAnimations = []) {
     if (badgeLabel.textContent !== status) badgeLabel.textContent = status;
   }
   journalPanel.update(view, map);
-  soundPanel.update(view, map);
+  const playerConditions = view?.role === 'player' ? actorBy(view.characterId)?.conditions ?? [] : [];
+  const activeConditions = view?.role === 'player' ? playerConditions : currentActor()?.conditions ?? [];
+  const conditionStatus = $('#condition-status');
+  const conditionText = activeConditions.length ? `Conditions · ${activeConditions.map(title).join(', ')}` : '';
+  if (conditionStatus.textContent !== conditionText) conditionStatus.textContent = conditionText;
+  $('#world').toggleAttribute('data-blinded', playerConditions.includes('blinded'));
+  soundPanel.update(view, map, { deafened: playerConditions.includes('deafened') });
   if ($('#reading-dialog').open) updateReadingActions();
   $('#chat-form').hidden = !view || preview;
   $('#chronicle').hidden = !view;

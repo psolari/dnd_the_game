@@ -15,6 +15,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
   let heard = new Set();
   let clock;
   let playback;
+  let deafened = false;
   let preferences = { volume: 72, ambience: 78, music: 70, muted: false };
   let thunder = 0;
   let thunderTimer;
@@ -102,7 +103,10 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
 
   function applyVolume() {
     if (!playback) return;
-    fade(playback.master, preferences.muted ? 0 : preferences.volume / 100);
+    const now = playback.context.currentTime;
+    playback.master.gain.cancelScheduledValues(now);
+    if (deafened) playback.master.gain.setValueAtTime(0, now);
+    else fade(playback.master, preferences.muted ? 0 : preferences.volume / 100);
     fade(playback.ambience, preferences.ambience / 100);
     fade(playback.music, preferences.music / 100);
     fade(playback.thunder, thunder / 100);
@@ -223,7 +227,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     thunderTimer = setTimeout(async () => {
       thunderTimer = undefined;
       scheduleThunder();
-      if (playback.context.state !== 'running' || preferences.muted) return;
+      if (playback.context.state !== 'running' || preferences.muted || deafened) return;
       const clip = THUNDER_CLIPS[thunderIndex];
       thunderIndex = (thunderIndex + 1) % THUNDER_CLIPS.length;
       try {
@@ -288,7 +292,7 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
     for (const { id, audioCue } of log) {
       if (audioCue?.kind !== 'bell' || audioCue.mapId !== map?.id || heard.has(id)) continue;
       heard.add(id);
-      if (!changedScene && playback?.context.state === 'running' && serverTime - audioCue.startedAt <= 1500) {
+      if (!changedScene && !deafened && playback?.context.state === 'running' && serverTime - audioCue.startedAt <= 1500) {
         playCue([[784, .18, .52], [1318, .085, .39], [2352, .045, .23]], 65, audioCue);
       }
     }
@@ -333,8 +337,13 @@ export function createSceneAudio({ getToken, onStatus, onError }) {
   return {
     enable, update, listen, needsGesture,
     critical() {
-      if (playback?.context.state !== 'running' || preferences.muted) return;
+      if (playback?.context.state !== 'running' || preferences.muted || deafened) return;
       playCue([[147, .20, .21], [523, .14, .34], [784, .06, .29]], 57);
+    },
+    setDeafened(next) {
+      if (deafened === next) return;
+      deafened = next;
+      applyVolume();
     },
     volume(next) {
       preferences = next;
