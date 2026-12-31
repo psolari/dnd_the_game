@@ -450,6 +450,10 @@ details > .form-stack, details > .empty { padding: 2px 7px 7px; }
 .sheet-inspiration-control:hover .sheet-inspiration-tooltip,
 .sheet-inspiration-star:focus-visible + .sheet-inspiration-tooltip { display: block; }
 .sheet-header p { margin-top: 3px; color: var(--muted); font-size: 10px; text-transform: capitalize; line-height: 1.4; }
+.sheet-vitals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.sheet-vitals > .button { grid-column: 1 / -1; justify-self: start; }
+.sheet-vitals > .form-feedback { grid-column: 1 / -1; }
+.sheet-vitals > .form-feedback:empty { display: none; }
 .sheet-summary, .ability-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 4px; }
 .sheet-summary > div, .ability-score { padding: 6px 3px; border: 1px solid var(--edge); background: var(--input); color: var(--text); border-radius: 6px; text-align: center; min-width: 0; }
 .sheet-summary dt, .ability-score span { display: block; color: var(--muted); font-size: 9px; letter-spacing: .05em; text-transform: uppercase; }

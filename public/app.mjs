@@ -1084,8 +1084,18 @@ function renderProficiencies(actor) {
   ])}</section>`;
 }
 
+function renderSheetVitals(actor) {
+  return `<form class="sheet-vitals" data-form="sheet-vitals" data-actor-id="${escape(actor.id)}">
+    ${field(`Current HP · max ${actor.maxHp}`, `<input name="hp" type="number" min="0" max="${actor.maxHp}" step="1" required value="${actor.hp}">`)}
+    ${field('Exhaustion', `<input name="exhaustion" type="number" min="0" max="6" step="1" required value="${actor.exhaustion ?? 0}">`)}
+    <button class="button ghost compact" type="submit">Apply HP and exhaustion</button>
+    ${feedback()}
+  </form>`;
+}
+
 function renderSheet(actor) {
   const player = actor.kind === 'player';
+  const editablePlayerSheet = player && sheetTab === 'sheet' && (isDM() || actor.id === view.characterId);
   const levelList = actor.classLevels ?? [{ classId: actor.classId, level: actor.level, subclassName: actor.subclassName }];
   const klass = actor.className || (levelList.length > 1
     ? levelList.map(entry => `${lookupName('classes', entry.classId)} ${entry.level}`).join(' / ')
@@ -1107,7 +1117,7 @@ function renderSheet(actor) {
       <div class="sheet-identity">
         <div class="sheet-name">
           <h2>${escape(actor.name)}</h2>
-          ${player && sheetTab === 'sheet' && (isDM() || actor.id === view.characterId) ? `
+          ${editablePlayerSheet ? `
             <span class="sheet-inspiration-control">
               <button type="button" class="icon-button sheet-inspiration-star" data-action="set-inspiration" data-value="${escape(actor.id)}"
                 aria-label="Heroic inspiration" aria-pressed="${Boolean(actor.heroicInspiration)}">
@@ -1127,7 +1137,9 @@ function renderSheet(actor) {
     </div>`
       : isDM() ? action('Edit creature sheet', 'edit-creature-sheet', { value: actor.id, icon: 'book' }) : ''}
     ${!isDM() && player && actor.id === view.characterId && sheetTab === 'sheet' ? '<div data-rest-actions></div>' : ''}
-    <dl class="sheet-summary"><div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div><div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
+    ${editablePlayerSheet ? renderSheetVitals(actor) : ''}
+    <dl class="sheet-summary">${editablePlayerSheet ? ''
+      : `<div><dt>Hit points</dt><dd>${escape(actor.hp)}/${escape(actor.maxHp)}</dd></div>`}<div><dt>Armor class</dt><dd>${escape(actor.ac)}</dd></div><div><dt>Speed</dt><dd>${escape(actor.load?.overloaded ? 0 : actor.speed)} ft</dd></div>${player ? `<div><dt>Proficiency bonus</dt><dd>${signed(actor.proficiency ?? 2)}</dd></div>` : ''} </dl>
     ${(view?.spellConditions ?? []).filter(effect => effect.targetId === actor.id).map(effect => `<p class="condition-text">${escape(title(effect.condition))} · ${effect.remaining == null
       ? 'While in spell area' : `${effect.remaining} round${effect.remaining === 1 ? '' : 's'} remaining`}</p>`).join('')}
     ${viewedCombat()?.shieldedIds?.includes(actor.id) ? '<p class="condition-text">Shield · +5 AC until your next turn</p>' : ''}
@@ -1240,9 +1252,10 @@ function renderDetail() {
         name: entry.name, value: entry.value, checked: entry.checked, type: entry.type,
         ordinal: fields.slice(0, index).filter(field => field.name === entry.name && field.type === entry.type).length,
       }] : []);
+      const draftKey = formKey === 'sheet-vitals' ? `sheet-vitals:${form.dataset.actorId}` : formKey;
       if (entries.length && (!['update-actor', 'body-settings'].includes(formKey) || detail.dataset.actor === selectedId)
         && (!['object-settings', 'environmental-attack', 'rope-link', 'rotating-mechanism'].includes(formKey) || detail.dataset.object === selectedObjectId)
-        && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(formKey, entries);
+        && (formKey !== 'assign-companion' || detail.dataset.actor === selectedId)) prior.set(draftKey, entries);
       if (form.closest('details')?.open) open.add(formKey);
     }
   }
@@ -1276,7 +1289,8 @@ function renderDetail() {
   for (const form of detail.querySelectorAll('form')) {
     const formKey = form.dataset.form || form.id;
     if (open.has(formKey)) form.closest('details').open = true;
-    const entries = prior.get(formKey) || [];
+    const draftKey = formKey === 'sheet-vitals' ? `sheet-vitals:${form.dataset.actorId}` : formKey;
+    const entries = prior.get(draftKey) || [];
     for (const entry of entries) {
       const candidates = [...form.elements].filter(candidate => candidate.name === entry.name && candidate.type === entry.type);
       const input = entry.type === 'checkbox' ? candidates.find(candidate => candidate.value === entry.value) : candidates[entry.ordinal];
@@ -3093,6 +3107,25 @@ document.addEventListener('submit', async (event) => {
   const formName = form.dataset.form;
   if (formName === 'join') return join(form, fields);
   if (!view || isVisionPreview()) return;
+  if (formName === 'sheet-vitals') {
+    const actor = actorBy(form.dataset.actorId);
+    if (actor?.kind !== 'player' || (!isDM() && actor.id !== view.characterId)) return;
+    const sheet = {};
+    for (const name of ['hp', 'exhaustion']) {
+      const input = form.elements.namedItem(name);
+      if (input.value !== input.defaultValue) sheet[name] = number(name);
+    }
+    if (!Object.keys(sheet).length) return;
+    if (await run('editCharacter', { actorId: actor.id, sheet }, form)) {
+      const latest = detail.querySelector('form[data-form="sheet-vitals"]');
+      if (latest?.dataset.actorId === actor.id) {
+        for (const name of Object.keys(sheet)) delete latest.elements.namedItem(name).dataset.dirty;
+        detailSnapshot = '';
+        renderDetail();
+      }
+    }
+    return;
+  }
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
   if (formName === 'jump') return jumpAt(number('column') - 1, number('row') - 1);
   if (formName === 'summon-companion' && isDM()) {
