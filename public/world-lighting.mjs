@@ -222,14 +222,14 @@ function exteriorRoofFaces(groups, addFace) {
   }
 }
 
-export function roofView(map, layout, { viewer, showInteriors = false, traveling = false, hideRoofs = false } = {}) {
+export function roofView(map, layout, { viewer, showInteriors = false, traveling = false, hideRoofs = false, playerView = false } = {}) {
   const x = Math.floor(viewer?.x);
   const z = Math.floor(viewer?.z);
   const below = viewer ? layout.roomAt(x, z) : 0;
   const aboveCeiling = viewer?.airborne && viewer.floor >= ROOM_CEILING_HEIGHT
     + (below ? roomRoofBase(map, layout, layout.rooms[below - 1]) : viewer.groundFloor);
   const room = aboveCeiling ? 0 : below;
-  const uncovered = showInteriors || map.visibility || traveling ? 'all' : room;
+  const uncovered = showInteriors || map.visibility || traveling || (playerView && room > 0) ? 'all' : room;
   const drawRoofs = uncovered !== 'all' && !hideRoofs;
   const tileKey = elevationKey(x, z);
   const storeys = showInteriors || traveling ? []

@@ -331,7 +331,7 @@ function createGraphics(canvas) {
     setRoofs(mesh) {
       roofCount = upload(roof, mesh, gl.STATIC_DRAW);
     },
-    paint(camera, objects, flyers, visualEffects, aerialEffects, grid, shift, traveling, travelSight) {
+    paint(camera, objects, flyers, visualEffects, aerialEffects, coveredParty, grid, shift, traveling, travelSight) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.uniformMatrix4fv(matrix, false, camera.matrix);
@@ -381,6 +381,12 @@ function createGraphics(canvas) {
           gl.uniform1f(airbornePass, 0);
         }
         gl.depthMask(true);
+      }
+      if (coveredParty.values.length) {
+        // Keep authorized party miniatures visible over cosmetic cover.
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+        gl.uniform1f(emission, .24);
+        draw(actors, upload(actors, coveredParty, gl.DYNAMIC_DRAW));
       }
     },
     destroy() {
@@ -709,7 +715,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   function syncRoofs() {
     const position = pose.get(controlledId);
     const viewer = position && displayedPose(map, position, { actor: actors.find(actor => actor.id === controlledId) });
-    const view = roofView(map, rooms, { viewer, showInteriors, traveling, hideRoofs });
+    const view = roofView(map, rooms, { viewer, showInteriors, traveling, hideRoofs, playerView: !director });
     if (roofs && roofKey === view.key) return;
     roofKey = view.key;
     uncovered = view.uncovered;
@@ -1574,6 +1580,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const mesh = new Mesh();
     const effects = new Mesh();
     const flyers = new Mesh();
+    const coveredParty = new Mesh();
     const aerialEffects = new Mesh();
     const spellMarks = traveling ? [] : spellAreaHighlights(effects, aerialEffects, now, animations);
     if (traveling) {
@@ -1594,9 +1601,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const anchorOffset = (gridWidth(actor) - 1) / 2;
       const cells = spaceTiles({ ...actor, x: Math.floor(visual.x - anchorOffset), y: Math.floor(visual.z - anchorOffset) });
       const aboveRoom = visual.airborne && visual.floor >= visual.groundFloor + ROOM_CEILING_HEIGHT;
-      const visible = cells.some(({ x, y }) => (aboveRoom || !indoorsBlocked(x, y))
-        && (visual.airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId));
-      return { actor, position, visual, visible };
+      const party = !director && actor.kind === 'player' && actor.id !== controlledId;
+      const allowedCells = cells.filter(({ x, y }) => visual.airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId);
+      const behindRoof = !aboveRoom && allowedCells.length > 0 && allowedCells.every(({ x, y }) => indoorsBlocked(x, y));
+      return { actor, position, visual, visible: allowedCells.length > 0 && (party || !behindRoof),
+        overRoof: party && behindRoof && !hideRoofs };
     });
     const visualCues = tableVisuals.frame(now);
     const emerging = new Map(visualCues.filter(cue => cue.cue === 'mimic').map(cue => [cue.targetId, cue]));
@@ -1627,7 +1636,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         animations.active ||= scene.active;
       }
     }
-    for (const { actor, position, visual, visible } of displayed) {
+    for (const { actor, position, visual, visible, overRoof } of displayed) {
       const { airborne } = visual;
       if (airborne && actor.hp !== 0 && !reducedMotion.matches) animations.active = true;
       if (!visible) {
@@ -1708,7 +1717,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       const modelPose = defeat.amount > .95 ? { ...visual, gait: 0, moving: false, airborne: false, now: 0 } : visual;
       const prone = Math.max(defeat.amount, manoeuvre?.prone ?? 0);
-      const model = graphics ? actorMesh(airborne ? flyers : mesh, actor, modelPose, {
+      const model = graphics ? actorMesh(overRoof ? coveredParty : airborne ? flyers : mesh, actor, modelPose, {
         selected: selectedId === actor.id, hovering: highlighted,
         active: combat?.activeId === actor.id, controlled: !spectator && controlledId === actor.id, defeat, reveal,
         reducedMotion: reducedMotion.matches, action: attack, drink, meal: activity ? null : meal, reaction,
@@ -1734,6 +1743,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (!onScreen) continue;
       const emote = poseForEmote && emoteById(event.id);
       label.wrapper.dataset.defeat = status ?? '';
+      label.wrapper.toggleAttribute('data-over-roof', overRoof);
       const conditions = (actor.conditions ?? []).filter(value => !['invisible', 'prone', 'grappled', 'unconscious'].includes(value));
       const ongoing = [actor.rage || actor.raging ? 'Raging' : '', ...conditions].filter(Boolean).join(' · ');
       const gesture = status === 'dead' ? 'Dead' : status === 'downed' ? 'Unconscious' : manoeuvrePose?.label || activity?.label || ongoing || (meal ? 'Eating' : sleepSurface && sleep?.blend >= .9 ? 'Sleeping' : emote ? `${emote.icon} ${emote.label}` : '');
@@ -1756,7 +1766,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       label.fill.style.background = actor.kind === 'enemy' || health < 0.35 ? '#d48364' : '#98b886';
       const horizontal = Math.max(11, Math.abs(center.x - edge.x));
       seen.push({
-        id: actor.id, actor, center, feet, modelTop, label, airborne, gait: visual.gait, phase: visual.phase,
+        id: actor.id, actor, center, feet, modelTop, label, airborne, overRoof, gait: visual.gait, phase: visual.phase,
         drink, meal, sleep, prone, weaponCarry: status ? 0 : carry.blend, visual,
         left: Math.min(modelTop.x, feet.x) - horizontal,
         right: Math.max(modelTop.x, feet.x) + horizontal,
@@ -1906,7 +1916,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
     }
     if (graphics) {
-      graphics.paint(camera, mesh, flyers, effects, aerialEffects, mode === 'overhead' && !traveling, routeShift, traveling, travelSight);
+      graphics.paint(camera, mesh, flyers, effects, aerialEffects, coveredParty, mode === 'overhead' && !traveling, routeShift, traveling, travelSight);
     } else if (context2d) {
       context2d.setTransform(ratio, 0, 0, ratio, 0, 0);
       context2d.clearRect(0, 0, width, height);
@@ -1976,8 +1986,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         context2d.strokeRect(point.x - 5, point.y - 5, 10, 10);
       }
       context2d.globalAlpha = 1;
-      for (const entry of [...seen].reverse()) {
-        if (!entry.airborne && !spaceTiles(entry.actor).some(({ x, y }) => visibilityAt(x, y) >= 2)) continue;
+      const drawActor = entry => {
         const { x, y } = entry.feet;
         const gait = traveling || entry.visual.swimming ? entry.gait : 0;
         const step = Math.sin(entry.phase) * gait * 2.5;
@@ -2020,7 +2029,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
             context2d.lineTo(mix(x, head.x, blend), mix(crest, head.y, blend));
             context2d.stroke();
             context2d.restore();
-            continue;
+            return;
           }
         }
         if (gait > 0) {
@@ -2084,7 +2093,9 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.strokeRect(left, top, 7 * portion, 5);
         }
         context2d.restore();
-      }
+      };
+      const backToFront = [...seen].reverse();
+      for (const entry of backToFront) if (!entry.overRoof) drawActor(entry);
       const projectedRoofs = roofs.faces.filter(({ points }) => !map.visibility || visibilityAt(
         Math.floor(points.reduce((sum, point) => sum + point[0], 0) / points.length),
         Math.floor(points.reduce((sum, point) => sum + point[2], 0) / points.length)) >= 2).map(({ points, tint }) => ({
@@ -2099,6 +2110,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         context2d.fillStyle = `rgb(${tint.map(value => Math.round(value * 255)).join(',')})`;
         context2d.fill();
       }
+      for (const entry of backToFront) if (entry.overRoof) drawActor(entry);
     }
     if (animations.active || keyState.size) schedule();
   }
