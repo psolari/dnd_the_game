@@ -250,7 +250,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 #### 08 Free roam and companions
 
 - [x] **08.02 — Change · Smooth party following.** Reduce lag and oversized spacing when a player follows a leader walking or using a multi-tile destination. Verify blocked paths, intentional stopping distance, reconnect and encounter interruption.
-- [ ] **08.03 — Change · Let companions keep up over a whole route.** Fix companions moving only 5 ft in response to a long click-to-move route. Watch from both player seats and verify catch-up, obstacles, follow ownership and scene transfers.
+- [x] **08.03 — Change · Let companions keep up over a whole route.** Fix companions moving only 5 ft in response to a long click-to-move route. Watch from both player seats and verify catch-up, obstacles, follow ownership and scene transfers.
 
 #### 09 Vision, lighting and roofs
 

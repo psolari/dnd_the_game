@@ -176,3 +176,25 @@ test('an opportunity attack pauses a jump before takeoff and passing resumes the
   assert(who(player).lastMove.jump);
   assert.equal(view(player).combat.movement, 20);
 });
+
+test('companions catch up over an entire route and both seats receive their walkable path', () => {
+  const { map, annex, dm, player, other, act, view, spawn } = table();
+  const pet = spawn('wolf', 1, 4);
+  act(dm, 'assignCompanion', { actorId: pet.id, ownerId: player.characterId });
+  assert.throws(() => act(other, 'setCompanionFollow', { actorId: pet.id, follow: true }), { status: 403 });
+  act(player, 'setCompanionFollow', { actorId: pet.id, follow: true });
+  act(dm, 'setTile', { mapId: map.id, tile: 'wall', x: 5, y: 4 });
+  act(player, 'move', { x: 15, y: 4 });
+
+  assert(pet.lastMove.path.length > 8, 'the pet travels farther than one round of speed');
+  assert(pet.lastMove.path.every(({ x, y }) => map.tiles[y][x] !== 'wall'));
+  assert.equal(Math.max(Math.abs(15 - pet.x), Math.abs(4 - pet.y)), 1);
+  for (const seat of [player, other]) {
+    const projected = view(seat).actors.find(actor => actor.id === pet.id);
+    assert.deepEqual(projected.lastMove.path, pet.lastMove.path);
+  }
+
+  act(dm, 'sendCharacters', { mapId: annex.id, actorIds: [player.characterId] });
+  assert.equal(pet.mapId, annex.id);
+  assert.equal(pet.lastMove, undefined);
+});
