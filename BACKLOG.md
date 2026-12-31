@@ -212,7 +212,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 04 Sheets and advancement
 
-- [ ] **04.01 — Change · Make conditions perceptible.** Show a clear active-condition indication. Deafened silences in-game audio for that player's browser. Blinded blacks out the game viewport while the HUD remains usable. Check application, removal, reconnect, multiple conditions and two independent player views.
+- [x] **04.01 — Change · Make conditions perceptible.** Show a clear active-condition indication. Deafened silences in-game audio for that player's browser. Blinded blacks out the game viewport while the HUD remains usable. Check application, removal, reconnect, multiple conditions and two independent player views.
 - [ ] **04.02 — Change · Animate drinking from a waterskin.** Add a Drink action for waterskins that plays a drinking animation only. Verify it changes no stats, conditions, resources or inventory and that authorised observers see the animation. Recheck armour and equipment behaviour from the original case.
 - [ ] **04.03 — Change · Make HP and exhaustion editable on the sheet.** Show exhaustion near HP on the main sheet and make both values directly editable there. Verify persistence, ownership, bounds and immediately updated condition/load indicators and effects.
 - [ ] **04.04a — Change · Level-up HP and completion.** Offer a class-average or visible HP roll at level-up, consistent with 03.01c. Make save/completion discoverable and validation actionable. Walk Paolo through levelling an existing character and verify the chosen level and HP persist. Consider the suggested Beta label if known gaps remain.
