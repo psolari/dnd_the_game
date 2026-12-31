@@ -345,13 +345,16 @@
   .wb-inventory-item > .button:last-child { grid-column:2 / -1; }
 }
 
-/* Compact per-spell disclosure; descriptions stay out of the list until requested. */
-.wb-spell-entry { border-bottom:1px solid var(--edge); }
-.wb-spell-entry > .wb-spell { border-bottom:0; }
-.wb-spell-info { padding:0 7px 6px; font-size:12px; }
-.wb-spell-info > summary { width:max-content; max-width:100%; cursor:pointer; color:var(--gold-light); font-size:11px; }
+/* A single divider between entries keeps the spell and its details together. */
+#wb-spell-results .spell-level-drawer, .wb-spell-info { border: 0; }
+#wb-spell-results .spell-level-drawer + .spell-level-drawer,
+.wb-spell-entry + .wb-spell-entry { border-top: 1px solid var(--edge); }
+#wb-spell-results .spell-level-drawer > summary { font-size: 12px; }
+.wb-spell-entry > .wb-spell { border-bottom: 0; }
+.wb-spell-info { padding: 0 7px 6px; font-size: 12px; }
+.wb-spell-info > summary { width: max-content; max-width: 100%; padding: 4px 0; }
 .wb-spell-info[open] > summary { margin-bottom:8px; }
-.wb-spell-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px 12px; margin:6px 0 10px; }
+.wb-spell-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr)); gap:8px 12px; margin:6px 0 10px; }
 .wb-spell-facts > div { min-width:0; }
 .wb-spell-facts dt { color:var(--muted); font-size:11px; }
 .wb-spell-facts dd { margin:2px 0 0; overflow-wrap:anywhere; }
