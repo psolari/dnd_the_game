@@ -1050,7 +1050,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Find a spell','<input id="wb-spell-query" type="search" value="'+escape(spellQuery)+'" placeholder="Find a spell">')+
         grid(field('List','<select id="wb-spell-filter">'+select([{id:'class',name:'Class and level'},{id:'known',name:'Known'},{id:'all',name:'All spells'}],spellGroup)+'</select>')+field('Spell level','<select id="wb-level-filter">'+select(Array.from({length:10},(_,i)=>({id:i,name:i?'Level '+i:'Cantrip'})),spellLevel,'All levels')+'</select>'))+
         '<div id="wb-spell-results" class="wb-list wb-search">'+spellOptions()+'</div><p id="wb-magic-count" class="wb-note"></p>','Existing spells are retained. Select additional spells yourself; the game does not automatically learn them.') : '')+
-      group('Review', '<p class="wb-note">Confirm the advancement to save these changes.</p>', 'Equipment, biography, miniature and unrelated sheet settings remain unchanged.');
+      group('Review', '<p class="wb-note">Choose <strong>Confirm level up</strong> in the footer to save these changes.</p>', 'Equipment, biography, miniature and unrelated sheet settings remain unchanged.');
   }
 
   function review() {
