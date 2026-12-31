@@ -1,9 +1,9 @@
-import { isDifficultTerrain } from './map-geometry.mjs';
 import { isEvoker, sculptSpells } from './class-features.mjs';
 import { helpIcon, installContextHelp } from './context-help.mjs';
 import { projectedVisualChanges } from './table-visuals.mjs';
 import { createOverworldPanel } from './overworld.mjs';
 import { bodyWeight, OBJECT_DAMAGE_TYPES, SCENERY_DIRECTIONS } from './object-interactions.mjs';
+import { isDifficultTerrain } from './map-geometry.mjs';
 import { swimmingAt } from './swimming.mjs';
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
 import { customReactionTriggers, customSpellFor, hasSelectedTargets, spellMaterialLabel } from './custom-spells.mjs';
