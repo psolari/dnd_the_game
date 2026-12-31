@@ -239,12 +239,12 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 07 Creatures and formations
 
-- [ ] **07.01a — Change · Redesign the Cloaker miniature.** Make the Cloaker recognisable in the game's visual style. Check appearance preview, tabletop scale and comparison with other creatures.
-- [ ] **07.01b — Change · Add requested bestiary entries.** Add Donkey and Mind Flayer entries using material available under the project's licensing rules or clearly labelled original equivalents where required. Verify search, category, spawn, size and editable stat block.
-- [ ] **07.03a — Change · Enlarge/Reduce hostile targeting.** Correct the ally-only restriction so valid hostile creatures can be targeted with the applicable rules. Verify friendly and hostile targets, confirmation, saves, size and footprint.
-- [ ] **07.03b — Audit · Spell targeting.** Review all added spells against permitted rules and explicit table overrides. Check self, ally, hostile, creature, object and area eligibility, range, sight, cover, and target counts. Keep this audit separate from the Enlarge/Reduce fix in 07.03a. Record reproductions and queue focused corrections.
-- [ ] **07.03c — Audit · Spell casting and costs.** Check casting time, action/bonus/reaction and ritual eligibility, components, spell slots, Pact Magic, scaling and interruption. Record each discrepancy with a reproducible fixture for a separate PR.
-- [ ] **07.03d — Audit · Spell resolution and lifecycle.** Check attacks and saves, damage, healing and conditions, duration and concentration, dismissal and cleanup, plus multiplayer visibility and reconnection. Record supported rules, documented manual effects and explicit house rules separately.
+- [x] **07.01a — Change · Redesign the Cloaker miniature.** Make the Cloaker recognisable in the game's visual style. Check appearance preview, tabletop scale and comparison with other creatures.
+- [x] **07.01b — Change · Add requested bestiary entries.** Add Donkey and Mind Flayer entries using material available under the project's licensing rules or clearly labelled original equivalents where required. Verify search, category, spawn, size and editable stat block.
+- [x] **07.03a — Change · Enlarge/Reduce hostile targeting.** Correct the ally-only restriction so valid hostile creatures can be targeted with the applicable rules. Verify friendly and hostile targets, confirmation, saves, size and footprint.
+- [x] **07.03b — Audit · Spell targeting.** Review all added spells against permitted rules and explicit table overrides. Check self, ally, hostile, creature, object and area eligibility, range, sight, cover, and target counts. Keep this audit separate from the Enlarge/Reduce fix in 07.03a. Record reproductions and queue focused corrections.
+- [x] **07.03c — Audit · Spell casting and costs.** Check casting time, action/bonus/reaction and ritual eligibility, components, spell slots, Pact Magic, scaling and interruption. Record each discrepancy with a reproducible fixture for a separate PR.
+- [x] **07.03d — Audit · Spell resolution and lifecycle.** Check attacks and saves, damage, healing and conditions, duration and concentration, dismissal and cleanup, plus multiplayer visibility and reconnection. Record supported rules, documented manual effects and explicit house rules separately.
 - [x] **07.05 — Change · Align NPC Generator width.** Match the NPC Generator panel to adjacent sections and verify that its inputs and actions remain usable on narrower windows.
 
 #### 08 Free roam and companions
@@ -311,6 +311,14 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 - [ ] **18.01 — Change · Ask which slot to spend.** Show an explicit spell-slot choice for each slot-bearing cast, preselecting the lowest eligible available slot. Require confirmation even when only a higher slot remains and make upcast changes clear. Cover regular/Pact Magic slots, cancellation, no slots, cantrips and DM-controlled casting.
 - [ ] **18.03 — Change · Require ending concentration before another concentration cast.** Apply the requested table rule to block a new concentration cast until the current one is ended. Verify rejected attempts leave the existing effect and resources intact, and a deliberate end allows the next cast.
 
+- [ ] **18.04 — Change · Fix beneficial spell eligibility.** Allow Cure Wounds and Healing Word on eligible hostile creatures. Check touch, sight and living targets against the Phase 1 spell audit.
+- [ ] **18.05 — Change · Target objects with eligible spells.** Route Fire Bolt, Eldritch Blast, Starry Wisp and the eligible object options of Identify and Enlarge/Reduce to their appropriate object workflows. Check carried or worn limits and cover.
+- [ ] **18.06 — Change · Use each spell’s perception requirements.** Test audible targets for Vicious Mockery, sight-only spells, total cover, and range boundaries.
+- [ ] **18.07 — Change · Assign spell strikes independently.** Allow Magic Missile darts and Eldritch Blast beams to split between targets, check scaling, and review Bless and other multi-recipient spells separately.
+- [ ] **18.08 — Change · Enforce spell triggers.** Verify normal action and reaction timing and enforce conditional casting such as Divine Smite after a qualifying hit.
+- [ ] **18.09 — Change · Support built-in rituals and longer casting.** Verify duration, an initial target where applicable, interruption, ritual eligibility, and slot costs on Identify and Detect Magic.
+- [ ] **18.10 — Change · Enforce built-in spell components.** Check eligible hands, speech and material substitutes. Regulate priced and consumed components such as Revivify’s diamonds.
+
 #### 19 Persistent magic and visibility
 
 - [ ] **19.01 — Change · DM Current Conditions tab.** Provide a scene-wide list of characters, current conditions and concentration effects. Let the DM apply conditions and end concentration in context. Verify status stays synced with the sheet, and ending concentration clears only dependent effects.
@@ -318,6 +326,9 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 - [ ] **19.04a — Change · Redesign Wall of Fire.** Improve the look and readability of both wall shapes and damaging-side cues. Check area boundaries, visibility and reduced motion using the current spell geometry and costs.
 - [ ] **19.04b — Change · Verify Spirit Guardians movement.** Halve the speed of affected creatures in the area as requested. Verify entry, exit, caster movement, visible previews, and protection for designated creatures.
 - [ ] **19.04c — Change · Move Spirit Guardians turn damage to turn start.** Use the requested start-of-turn timing in place of the current end-of-turn check. Test other eligible triggers, saved areas and protection, with no duplicate damage for the same turn.
+
+- [ ] **19.05 — Change · Resolve missing instant spell riders.** Apply and test the affected attack/save consequences identified in the Phase 1 audit, including Ray of Frost, Shocking Grasp, Chill Touch, Blight, Ray of Sickness and Harm.
+- [ ] **19.06 — Change · Track remaining spell effects and their visibility.** Exercise target-specific durations, dismissal, concentration and reconnect. Test tracked conditions and the public and private Chronicle paths with two seats.
 
 #### 21 Ready, reactions and legendary rules
 

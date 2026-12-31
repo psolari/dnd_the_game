@@ -31,7 +31,7 @@ export function catalogField(label, name, entries, { category, value, blank, fie
   return `<catalog-picker class="${fieldClass}"><span>${escape(label)}</span><select name="${escape(name)}" aria-label="${escape(label)}">
     ${blank ? option('', blank) : ''}${[...groups].sort(([a], [b]) => a.localeCompare(b)).map(([group, items]) =>
       `<optgroup label="${escape(group)}">${items.sort((a, b) => a.name.localeCompare(b.name)).map(entry =>
-        option(entry.id, entry.name, entry.homebrew ? 'Homebrew' : entry.note)).join('')}</optgroup>`).join('')}
+        option(entry.id, entry.name, [entry.homebrew ? 'Homebrew' : '', entry.note].filter(Boolean).join(' · '))).join('')}</optgroup>`).join('')}
     </select></catalog-picker>`;
 }
 

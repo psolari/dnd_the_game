@@ -71,7 +71,7 @@ import { resolveCreatureVisual } from '../public/creature-appearance.mjs';
 import { carryWeaponId } from '../public/weapon-carry.mjs';
 import { creatureTemplate, creatureTokenColor } from '../public/creature-stat-block.mjs';
 import { actorLevel, actorPosition, isAirborne } from '../public/flight.mjs';
-import { gridWidth, sizeCategory, spaceGap, spaceTiles, spacesOverlap } from '../public/creature-size.mjs';
+import { SIZE_CATEGORIES, gridWidth, sizeCategory, spaceGap, spaceTiles, spacesOverlap } from '../public/creature-size.mjs';
 import { canFlyStep, difficultFlightTile, findFlightPath, flightDestination, flightMovementCost, flightSpeed, reachableFlight, sameLevelOccupied } from './flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { groundObstructed, groundSpaceOpen, nearestGroundSpace, occupied, standsOn } from './creature-space.mjs';
@@ -2486,9 +2486,46 @@ function validateSizeChange(state, map, actor, size) {
   requireGame(fits, `There is no room for ${actor.name} to be ${size} here. Relocate them to clear space first.`, 409);
 }
 
+function prepareResize(state, map, session, actor, target, spell, data) {
+  if (spell.type !== 'resize') return undefined;
+  const mode = data.resizeMode ?? 'enlarge';
+  requireGame(['enlarge', 'reduce'].includes(mode), 'Choose Enlarge or Reduce.');
+  requireGame(data.resizeWillingness === undefined || ['auto', 'willing', 'unwilling'].includes(data.resizeWillingness),
+    'Choose whether the creature is willing.');
+  requireGame(canBeAffected(target), 'Choose a creature in play.', 409);
+  requireGame(!target.sizeSpell && !target.pendingSpellSize, 'End the existing size effect before changing this creature’s size again.', 409);
+  requireGame(canTrackSpellCondition(state), 'Too many tracked spell effects.', 409);
+  if (mode === 'reduce') confirmAttack(session, actor, target, data);
+  const current = sizeCategory(target.size) ?? rules.canonicalSize(target);
+  const index = SIZE_CATEGORIES.indexOf(current) + (mode === 'enlarge' ? 1 : -1);
+  const size = SIZE_CATEGORIES[Math.min(SIZE_CATEGORIES.length - 1, Math.max(0, index))];
+  validateSizeChange(state, map, target, size);
+  const unwilling = data.resizeWillingness === 'unwilling'
+    || data.resizeWillingness !== 'willing' && !isAlly(actor, target);
+  requireGame(session.role === 'dm' || isAlly(actor, target) || data.resizeWillingness !== 'willing',
+    'Ask the DM to resolve a willing hostile target.', 409);
+  return { mode, size, original: current, unwilling };
+}
+
+function finishResize(state, actor, target, spell, prepared, resize, result) {
+  if (result.save?.passed) {
+    endConcentration(state, actor);
+    return;
+  }
+  if (actor.hp <= 0 || incapacitated(actor)) return;
+  beginConcentration(state, actor, spell.name);
+  const row = addEffect(state, {
+    sourceId: actor.id, targetId: target.id, condition: resize.mode === 'enlarge' ? 'enlarged' : 'reduced',
+    duration: 'spell', count: 10, concentration: true,
+  }, { requireGame, conditions: CONDITIONS, encounterAt, spell: true, sizeChange: resize });
+  row.spellEffect = { id: spell.id, name: spell.name, slot: prepared.slot };
+  applySizeChange(target, resize.size);
+}
+
 function applySizeChange(actor, size) {
   if (actor.size === size) return;
   actor.size = size;
+  delete actor.pendingSpellSize;
   delete actor.lastMove;
   if (gridWidth(actor) > 1) clearSeat(actor);
 }
@@ -2597,14 +2634,14 @@ function dispelSpellConditions(state, actor, target, prepared) {
 }
 
 function finishSpell(state, combat, strike, selectedCast = false) {
-  const { prepared, privateTo } = strike;
+  const { prepared, privateTo, resize } = strike;
   const actor = findActor(state, strike.actorId);
   const target = findActor(state, strike.targetId);
   const spell = rules.spellFor(actor, strike.spellId);
   const targets = strike.targetIds?.map(id => findActor(state, id));
   const dispelled = strike.dispelTarget ? dispelSpellConditions(state, actor, target, prepared) : undefined;
   const result = dispelled ?? rules.resolveSpell(actor, defenseFor(target, combat, strike.cover), spell.id, {
-      prepared, targets, saveCover: strike.saveCover, absorbMissiles: combat?.shields?.includes(target.id),
+      prepared, targets, saveCover: strike.saveCover, resizeMode: resize?.mode, unwilling: resize?.unwilling, absorbMissiles: combat?.shields?.includes(target.id),
     });
   const total = result.save?.total ?? result.damage ?? result.healing ?? result.temporaryHp;
   let summary = result.summary;
@@ -2612,7 +2649,7 @@ function finishSpell(state, combat, strike, selectedCast = false) {
     const passed = result.targetResults.filter(save => save.save >= save.dc).length;
     summary = `${passed} passed · ${result.targetResults.length - passed} failed`;
   } else if (result.save) {
-    summary = `${target.name} ${result.save.passed ? 'passed' : 'failed'} · DC ${result.save.dc} · ${result.damage} damage${coverCaption(result.save.cover, 'DEX save')}`;
+    summary = `${target.name} ${result.save.passed ? 'passed' : 'failed'} · DC ${result.save.dc}${result.damage === undefined ? '' : ` · ${result.damage} damage`}${coverCaption(result.save.cover, 'DEX save')}`;
   } else if (result.temporaryHp != null) {
     summary = 'Temporary HP';
   } else if (result.healing != null) {
@@ -2671,7 +2708,8 @@ function finishSpell(state, combat, strike, selectedCast = false) {
   if (result.healing) heal(state, target, result.healing);
   if (result.temporaryHp) target.temporaryHp = Math.max(target.temporaryHp ?? 0, result.temporaryHp);
   if (!selectedCast) {
-    finishSpellConditions(state, actor, spell, prepared, [{ target, result }]);
+    if (resize) finishResize(state, actor, target, spell, prepared, resize, result);
+    else finishSpellConditions(state, actor, spell, prepared, [{ target, result }]);
     offerRebuke(state, combat, actor, affected ?? [{ creature: target, damage: result.damage }]);
   }
   return result;
@@ -4355,6 +4393,7 @@ const sharedActions = {
     requireGame(!combat || !combat.spellSlotSpent || spell.level === 0, 'You already expended a spell slot this turn.', 409);
     if (spell.type === 'heal' || spell.type === 'healing') requireGame(!target.deathSaves?.dead, 'That creature has died.', 409);
     const map = findMap(state, actor.mapId);
+    const resize = prepareResize(state, map, session, actor, target, spell, data);
 
     requireGame(!combat || !['shield','counterspell','hellish-rebuke','feather-fall'].includes(spell.id), 'Cast this spell from its reaction prompt during an encounter.', 409);
     const prepared = rules.prepareSpell(actor, defenseFor(target, combat), spell.id, {
@@ -4365,7 +4404,7 @@ const sharedActions = {
     spend(combat, resource);
     if (combat && spell.level > 0) combat.spellSlotSpent = true;
     revealVerbalSpell(actor, spell);
-    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, saveCover, advantage:data.advantage,
+    const strike = { actorId: actor.id, targetId: target.id, spellId: spell.id, prepared, cover, saveCover, resize, advantage:data.advantage,
       dispelTarget: spell.id === 'dispel-magic' && data.targetId !== undefined,
       privateTo: actor.hidden || target.hidden ? session.id : null };
     if(offerCounterspell(state,combat,spell,strike))return;
@@ -4508,10 +4547,11 @@ const sharedActions = {
         const { cover, saveCover } = targetedSpellCover(state, actor, target, spell);
         if(spell.type==='heal'||spell.type==='healing')requireGame(!target.deathSaves?.dead,'That creature has died.',409);
         const map=findMap(state,actor.mapId);
+        const resize = prepareResize(state, map, session, actor, target, spell, data);
         const prepared=rules.releaseHeldSpell(actor,defenseFor(target,combat,cover),spell.id,r.prepared,{distance:distance(map,actor,target),context:attackAdvantage(state,actor,target,undefined,spell.attackMode!=='ranged')});
         if (prepared.attackRolls?.length) endHiding(actor);
         release();
-        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,saveCover,privateTo:actor.hidden||target.hidden?session.id:null};
+        const strike={actorId:actor.id,targetId:target.id,spellId:spell.id,prepared,cover,saveCover,resize,privateTo:actor.hidden||target.hidden?session.id:null};
         const hit=prepared.attackRolls?.findLast(x=>x.hit);
         if((hit||spell.id==='magic-missile'&&!combat.shields?.includes(target.id))&&offerShield(combat,target,strike,hit?.total))return;
         finishSpell(state,combat,strike);return;

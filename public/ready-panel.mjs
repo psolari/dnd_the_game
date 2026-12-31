@@ -27,7 +27,7 @@ export function createReadyPanel(root,{run,confirmAction,catalog,targetSpell}){
     }
     if(r){
       body.append(el('p',r.description+' · Trigger: '+r.trigger,'empty'));
-      const heldSpell = r.kind === 'spell' && actor.customSpellDefinitions?.find(spell => spell.id === r.spellId);
+      const heldSpell = r.kind === 'spell' && spells.find(spell => spell.id === r.spellId);
       if (hasSelectedTargets(heldSpell)) {
         const open = el('button', 'Select targets for held spell', 'button compact ghost');
         open.type = 'button';
@@ -38,7 +38,12 @@ export function createReadyPanel(root,{run,confirmAction,catalog,targetSpell}){
         return;
       }
       const target=pick('Target at release',[['','Default / none'],...targets.map(a=>[a.id,a.name])]);
-      button('Resolve when trigger occurs','resolveReady',()=>({readyId:r.id,choice:'use',targetId:target.value||undefined,confirmTrigger:true,confirmNonHostile:true}),waiting||!alive||!r.available,['Resolve readied action?','Use reaction','Confirm the declared trigger occurred and spend your reaction. Review the selected target; area and other manual effects are adjudicated by the DM.']);
+      const resize = heldSpell?.type === 'resize';
+      const mode = resize ? pick('Size effect', [['enlarge', 'Enlarge'], ['reduce', 'Reduce']]) : null;
+      const willingness = resize ? pick('Willingness', [['auto', 'Use creature allegiance'],
+        ...(view.role === 'dm' ? [['willing', 'Willing']] : []), ['unwilling', 'Unwilling (Constitution save)']]) : null;
+      button('Resolve when trigger occurs','resolveReady',()=>({readyId:r.id,choice:'use',targetId:target.value||undefined,confirmTrigger:true,confirmNonHostile:true,
+        ...(resize ? { resizeMode: mode.value, resizeWillingness: willingness.value } : {})}),waiting||!alive||!r.available,['Resolve readied action?','Use reaction','Confirm the declared trigger occurred and spend your reaction. Review the selected target; area and other manual effects are adjudicated by the DM.']);
       button('Cancel held action','resolveReady',()=>({readyId:r.id,choice:'cancel'}),waiting,['Cancel readied action?','Cancel','Any spell slot already spent is not refunded.']);return;
     }
     body.append(el('p','Spend your action now, declare a perceptible trigger and resolve using your reaction before your next turn. Spell slots are spent immediately and holding the spell requires concentration.','empty'));
