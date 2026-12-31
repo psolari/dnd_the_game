@@ -3,6 +3,8 @@ import { cleanOverworld, overworldActions, overworldView } from './overworld.mjs
 import { canRotateMechanism, isPuzzleSwitch, ropeSpan, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
 import { elevationLinkAt } from '../public/map-geometry.mjs';
+import { planElevationRoute } from '../public/elevation-route.mjs';
+import { mapOccupants } from './map-resize.mjs';
 import { jumpPlan } from './jumping.mjs';
 import { swimmingAt } from '../public/swimming.mjs';
 import { guardianCells, guardianTouches, isDamagingArea, planFireWall, wallHeatTiles, wallTouches } from './damaging-spell-areas.mjs';
@@ -5552,9 +5554,22 @@ const dmActions = {
 
   setElevationLink(state, _session, data) {
     const map = findMap(state, data.mapId);
-    const edited = { ...map, elevationLinks: { ...map.elevationLinks } };
-    if (!setElevationLink(edited, coordinates(map, data.from?.x, data.from?.y), coordinates(map, data.to?.x, data.to?.y), data.connection)) return false;
+    const from = coordinates(map, data.from?.x, data.from?.y);
+    const to = coordinates(map, data.to?.x, data.to?.y);
+    const edited = { ...map, elevations: { ...map.elevations }, elevationLinks: { ...map.elevationLinks } };
+    let changed = false;
+    if (data.connection == null || data.connection === 'remove') {
+      changed = setElevationLink(edited, from, to, data.connection);
+    } else {
+      const plan = planElevationRoute(map, from, to, data.connection, mapOccupants(state, map.id));
+      requireGame(!plan.error, plan.error, 409);
+      for (const tile of plan.changes) changed = paintElevation(edited, [tile], tile.height) || changed;
+      for (const link of plan.links) changed = setElevationLink(edited, link.from, link.to, data.connection) || changed;
+    }
+    if (!changed) return false;
+    requireClearAirspace(state, map, edited);
     requireSupportedFootprints(state, map, edited);
+    map.elevations = edited.elevations;
     map.elevationLinks = edited.elevationLinks;
     return true;
   },
