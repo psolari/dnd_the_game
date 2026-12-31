@@ -519,7 +519,7 @@ const creatureShapes = {
   'earth-elemental': elementalShape, 'fire-elemental': elementalShape, 'water-elemental': elementalShape,
 };
 const specialCreatureShapes = Object.fromEntries(
-  ['centaur', 'skeleton', 'specter', 'ooze', 'plant', 'fungus', 'swarm', 'animated-object', 'orb', 'mimic'].map(model => [model, specialCreatureShape]),
+  ['centaur', 'skeleton', 'specter', 'ooze', 'plant', 'fungus', 'swarm', 'animated-object', 'orb', 'mimic', 'cloaker', 'echo-weaver'].map(model => [model, specialCreatureShape]),
 );
 
 function wearWeapon(mesh, id, pose, transform, shades) {
