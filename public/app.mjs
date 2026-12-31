@@ -302,7 +302,7 @@ const triggerEditor = createTriggerEditor($('#trigger-editor'), $('#trigger-pick
   simulate: payload => request('/api/trigger-dry-run', { method: 'POST', body: JSON.stringify(payload) }),
   run, notice, escape,
 });
-const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Prefabs'], ['routes', 'Routes']];
+const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Templates'], ['routes', 'Routes']];
 const tableTabs = [['scene', 'Scene'], ['actors', 'Characters &amp; Creatures'], ['sheet', 'Sheet'], ['groups', 'Groups']];
 
 function heldHealth(actor) {
@@ -1220,7 +1220,7 @@ function renderDMDetail(map, actor, encounter) {
       objects: renderObjectTools,
       buildings: () => renderBuildings({ map, category: buildingCategory, buildingId, rotation: buildingRotation, tool }, objectUI),
       floors: () => renderFloors({ maps: view.maps, map, targetId: storeyTargetId, tool }, objectUI),
-      presets: () => presetPanel.render(objectUI, list('monsters'), tool, 'prefabs'),
+      presets: () => presetPanel.render(objectUI, list('monsters'), tool, 'templates'),
       routes: () => renderTravelPanel({ view, map, mode: 'create' }, objectUI),
     };
     return `${map ? renderEditorMapPicker(view.maps, map, objectUI) + renderMapHistory(view.mapEditHistory?.[map.id], objectUI) : ''}
