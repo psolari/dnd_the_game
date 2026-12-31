@@ -3362,20 +3362,31 @@ function followCompanions(state, owner) {
   const map = findMap(state, owner.mapId);
   if (owner.hp <= 0 || encounterAt(state, map.id) || map.travel?.startedAt != null || isAirborne(owner)) return;
   const field = visionActive(state, map) ? visibleTo(state, map, owner) : null;
+  const ownerSpeed = Math.max(5, currentSpeed(owner, null, false, nativeSwimAt(map, owner)));
+  const move = owner.lastMove;
+  const feet = move.jump || move.rope ? 5 : routeMovement(map, { ...owner, ...move.from }, move.path,
+    difficultSpellTiles(state, map, null, owner.altitude)).cost;
+  const trail = [move.from, ...move.path.slice(0, -1)];
+  const trailOrder = new Map(trail.map(({ x, y }, index) => [`${x},${y}`, trail.length - index]));
   for (const creature of state.actors) {
     if (!companionOf(owner, creature) || !creature.companionFollow || creature.seatedAt || isAirborne(creature)
-      || creature.stealth || creature.grapple || heldCreature(state, creature) || incapacitated(creature)
-      || currentSpeed(creature, null) === 0 || distance(map, creature, owner) <= 10
-      || !actorVisible(state, map, owner, creature, field)) continue;
+      || creature.stealth || creature.grapple || heldCreature(state, creature) || incapacitated(creature)) continue;
+    const speed = currentSpeed(creature, null, false, nativeSwimAt(map, creature));
+    const gap = distance(map, creature, owner);
+    if (!speed || gap <= 5 || !actorVisible(state, map, owner, creature, field)) continue;
+
+    // Match the allowance to the whole owner route. A one-tile walk still
+    // leaves up to one round of movement to catch up from farther behind.
+    const budget = Math.max(speed, Math.floor(feet * speed / ownerSpeed));
     const known = knownMovement(state, map, creature, owner);
-    const budget = Math.min(currentSpeed(creature, null), Math.max(5, distance(map, creature, owner) - 5));
-    const candidates = movementTraversal(known.state, known.map, creature, known.difficult).reachable(budget)
-      .filter(point => point.cost > 0 && known.canSee(point) && distance(map, { ...creature, ...point }, owner) > 0);
-    const goal = candidates.sort((a, b) => distance(map, { ...creature, ...a }, owner) - distance(map, { ...creature, ...b }, owner)
-      || a.cost - b.cost)[0];
-    if (goal && distance(map, { ...creature, ...goal }, owner) < distance(map, creature, owner)) {
-      const path = movementTraversal(known.state, known.map, creature, known.difficult).path(creature, goal);
-      walkPath(state, null, map, creature, path);
+    const traversal = movementTraversal(known.state, known.map, creature, known.difficult);
+    const choices = traversal.reachable(budget).filter(point => point.cost > 0 && known.canSee(point))
+      .map(point => ({ point, gap: distance(map, { ...creature, ...point }, owner),
+        trail: trailOrder.get(`${point.x},${point.y}`) ?? trail.length + 1 }))
+      .filter(choice => choice.gap >= 5 && choice.gap < gap)
+      .sort((a, b) => a.gap - b.gap || a.trail - b.trail || a.point.cost - b.point.cost);
+    if (choices.length && walkPath(state, null, map, creature, traversal.path(creature, choices[0].point), { stopAtHazard: true })) {
+      resetVisibilityCache(state);
     }
   }
 }
@@ -6243,8 +6254,11 @@ function performAction(state, session, data) {
   }
   cleanPartyFollows(state);
   if (movedPlayers.length) {
-    followCompanions(state, leader);
     movedPlayers.push(...followParty(state, leader));
+    for (const ownerId of movedPlayers) {
+      const owner = state.actors.find(actor => actor.id === ownerId);
+      if (owner) followCompanions(state, owner);
+    }
     cleanPartyFollows(state);
   }
   recordMapEdit(state, data, beforeEdit);
