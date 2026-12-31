@@ -223,6 +223,8 @@ In **Map editor → Buildings**, choose among 11 furnished taverns, inns, shops,
 
 Use **Floors** to switch between aligned levels, or add a new floor above or below the one you are editing. A new floor begins with a walkable spawn tile surrounded by open air. Paint and furnish the rooms, then choose a stair destination and **Place linked stairs**. Click one tile with walkable ground on both floors. Each player who uses those stairs arrives on the corresponding tile and sees their own floor. Other players can keep exploring elsewhere. From outside, above-ground floors show stacked exterior walls and rooflines that follow their footprints.
 
+To check that a stair pair works, place it away from the spawn on both floors. Have one player climb and return while a second stays on the ground floor. The first player should arrive at the corresponding stairs in each direction when the landing is free. To compare, place a separate **Stairs** object and pick a **Destination** and **Who travels** in its object settings. A manually linked passage without a paired landing uses the destination map’s spawn, or a nearby eligible tile if the spawn is occupied.
+
 ### Save prefabs and enemy groups
 
 Open **Map editor → Prefabs → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Prefabs include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
