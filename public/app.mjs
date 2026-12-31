@@ -1,3 +1,4 @@
+import { isEvoker, sculptSpells } from './class-features.mjs';
 import { helpIcon, installContextHelp } from './context-help.mjs';
 import { projectedVisualChanges } from './table-visuals.mjs';
 import { createOverworldPanel } from './overworld.mjs';
@@ -550,7 +551,7 @@ async function run(type, payload = {}, form) {
 }
 
 async function saveCharacter(actor, sheet, form, options={}) {
-  if (actor) return run(options.levelUp?'levelUpCharacter':'editCharacter', { actorId: actor.id, sheet,...(options.levelUp?{expectedRevision:options.revision,confirm:true}:{}) }, form);
+  if (actor) return run(options.levelUp?'levelUpCharacter':'editCharacter', { actorId: actor.id, sheet,...(options.levelUp?{expectedRevision:options.revision,confirm:true,hpChoice:options.hpChoice}:{}) }, form);
   const alreadyPlaying = Boolean(view?.characterId);
   const saved = await run('createCharacter', { ...sheet, buildSheet: true }, form);
   if (saved && alreadyPlaying && workbenchDialog.open) {
@@ -1110,7 +1111,9 @@ function renderSheet(actor) {
   const species = actor.speciesName || lookupName('ancestries', actor.ancestryId);
   const background = actor.backgroundName || lookupName('backgrounds', actor.backgroundId);
   const description = [actor.level ? `Level ${actor.level}` : '', species, klass || title(actor.kind), player && actor.size].filter(Boolean).join(' · ');
+  const unlockedSculptSpells = player && levelList.some(row => isEvoker(row) && row.level >= sculptSpells.level);
   const features = [...(actor.featureOverrides ?? actor.featureNames ?? []), ...(actor.customFeatures ?? [])];
+  if (unlockedSculptSpells && !actor.featureOverrides && !features.includes(sculptSpells.name)) features.push(sculptSpells.name);
   const originFeat = actor.originFeatName && (actor.originFeatSpellList
     ? `${actor.originFeatName} (${lookupName('classes', actor.originFeatSpellList)})` : actor.originFeatName);
   const feats = [...new Set([originFeat, ...(actor.featIds ?? []).map(id => lookupName('feats', id)), ...(actor.customFeats ?? [])].filter(Boolean))];
@@ -1173,7 +1176,7 @@ function renderSheet(actor) {
         ['Lineage', data('ancestries', actor.ancestryId)?.subspecies?.find(entry => entry.id === actor.lineageId)?.name],
         ['Senses', actor.senses], ['Movement', actor.movement]]) : renderCreatureDetails(actor, objectUI)}
     </div>${renderChecks(actor)}${player ? renderProficiencies(actor) : ''}
-    ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}</details>` : ''}
+    ${features.length || feats.length ? `<details><summary>Features and feats</summary>${sheetFacts([['Features', features], ['Feats', feats]])}${unlockedSculptSpells && features.includes(sculptSpells.name) ? `<p class="multiline">${escape(sculptSpells.guidance)}</p>` : ''}</details>` : ''}
     ${actor.resources?.length ? `<section class="sheet-section"><h3>Resources</h3>${sheetFacts(actor.resources.map(resource => [resource.name, `${resource.current}/${resource.max}`]))}</section>` : ''}
     ${journal.some(([, value]) => value) ? `<details><summary>Journal</summary>${sheetFacts(journal)}</details>` : ''}
     ${actor.specialActions?.length ? `<details><summary>Monster actions for the DM</summary><p class="empty">${escape(actor.specialActions.join(' · '))}</p></details>` : ''}${!isDM() && player ? '<div data-sheet-rest></div>' : ''}` : sheetTab === 'inventory' ? renderInventory(actor) : renderSpells(actor)}

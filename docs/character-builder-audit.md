@@ -19,9 +19,9 @@ Compared the 12 supported classes and their subclass milestones against the clas
 | Warlock | Fiend Patron | 3, 6, 10, 14 |
 | Wizard | Evoker | 3, 6, 10, 14 |
 
-The class tables and picker use class level. The builder and sheet show generic subclass milestones, while the chosen subclass name persists on its class row through creation and guided level-up. Named subclass features are missing from the automatic features list. Level-up preserves a selected name, including a custom subclass. An empty subclass slot is allowed for campaigns that defer the choice.
+The class tables and picker use class level. The builder and sheet show generic subclass milestones, while the chosen subclass name persists on its class row through creation and guided level-up. The automatic features list uses generic milestones for subclasses except where a named feature is explicitly supported. Level-up preserves a selected name, including a custom subclass. An empty subclass slot is allowed for campaigns that defer the choice.
 
-**Evoker fixture.** Wizard 5 retains Evoker when advancing to Wizard 6. The level-5 base feature list includes Memorize Spell and the third-level slot maximum goes from two to three. At level 6 the SRD unlock is Sculpt Spells. The app currently presents a generic Wizard Subclass milestone. Evocation Savant and Potent Cantrip are level-3 SRD features and are also missing as named entries. Use **Additional features** to record table-adjudicated subclass features. Phase 1 task **04.04b** covers the Evoker correction. **SC01** covers the broader catalog and display gaps.
+**Evoker fixture.** Wizard 5 retains Evoker when advancing to Wizard 6. The level-5 base feature list includes Memorize Spell and the third-level slot maximum goes from two to three. At level 6 the SRD unlock is Sculpt Spells. The level-up preview and sheet now name Sculpt Spells and describe the DM-adjudicated target and save exceptions. Evocation Savant and Potent Cantrip are level-3 SRD features still missing as named entries. **SC01** covers the broader catalog and display gaps. **SC03** covers automation of the casting exceptions.
 
 ## 03.01h · Subclass mechanics coverage
 
@@ -57,7 +57,21 @@ Reviewed the progression and multiclassing rules in SRD 5.2.1, pp. 23–25, and 
 | Fixed Fighter 2 / Wizard 2 with CON 14 and Dwarf species | 36 HP |
 | Evoker 5 / CON 14 to Evoker 6 using the existing fixed level-up | 32 HP to 38 HP |
 
-Changing Constitution updates the derived total while keeping the same faces. Changing classes or levels requires a new matching set. Only the selected method is submitted. The server checks the number and range of faces, calculates maximum HP, and saves the selected result. The roll is a local draft aid, like ability generation. Saved characters retain their existing maximum and current HP when edited or reconnected. For creation, the currently supported automatic ancestry bonus is Dwarf Toughness. Draconic Resilience and the Tough feat require a manual HP override, recorded under **SC04**. Per-level choices in the existing level-up flow are tracked separately by **04.04a**.
+Changing Constitution updates the derived total while keeping the same faces. Changing classes or levels requires a new matching set. Only the selected method is submitted. The server checks the number and range of faces, calculates maximum HP, and saves the selected result. The roll is a local draft aid, like ability generation. Saved characters retain their existing maximum and current HP when edited or reconnected. For creation, the currently supported automatic ancestry bonus is Dwarf Toughness. Draconic Resilience and the Tough feat require a manual HP override, recorded under **SC04**. Guided advancement uses the separate calculation below.
+
+## 04.04c · Advancement HP
+
+Guided advancement adds the average or shown roll for the class gaining the level. The new Constitution modifier applies to that level, with a minimum gain of 1 before the Dwarf bonus. A changed Constitution modifier also adjusts maximum HP for levels already taken. The calculation starts from the saved maximum so past rolls and manual bonuses stay in the total. It preserves the character’s missing HP where possible and keeps a downed character at 0 HP.
+
+| Fixture | Expected |
+| --- | --- |
+| Human Wizard 5, CON 14, 32 maximum HP, Wizard 6 average | 38 maximum HP |
+| Same Wizard, rolled d6 face of 3 | 37 maximum HP |
+| Dwarf Fighter 3, CON 14, 33/40 HP, adds Wizard 1 at average | 40/47 HP, using d6 average 4 |
+| Same Fighter levels Fighter with a rolled d10 face of 3 and changes CON to 16 | 43/50 HP, including +3 for prior levels |
+| Wizard with CON 6 rolls 1 while at 0 HP | +1 maximum HP, current HP stays 0 |
+
+The server validates the chosen die and recalculates automatic totals. Manual override saves the entered totals for table rulings, including Tough and Draconic Resilience adjustments pending **SC04**. Tests cover rejected rolls, persisted current and maximum HP, and keeping both totals after reconnect.
 
 ## 03.01f · Background data sources
 

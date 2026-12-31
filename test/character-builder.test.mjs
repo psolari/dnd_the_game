@@ -4,7 +4,7 @@ import { catalog, initiativeRoll, makeCharacter } from '../src/rules.mjs';
 import { createBuiltCharacter } from '../src/character-sheet.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
 import { startingHitDice, startingHp } from '../public/starting-hp.mjs';
-import { fixedLevelHp } from '../public/level-up.mjs';
+import { levelHp } from '../public/level-up.mjs';
 
 const classes = new Map(catalog.classes.map(entry => [entry.id, entry]));
 const classFor = id => classes.get(id);
@@ -112,7 +112,7 @@ test('background proficiencies, feat, inventory and starting coins can be overri
   assert.deepEqual(custom.skillIds, []);
 });
 
-test('Evoker 5 to 6 retains the subclass choice, advances base wizard features and uses base-class hit points', () => {
+test('Evoker 5 to 6 receives Sculpt Spells and keeps wizard HP and slot progression', () => {
   const state = newCampaign();
   const player = register(state, 'player', 'Builder').session;
   const spec = { classId: 'wizard', subclassName: 'Evoker', level: 5 };
@@ -122,16 +122,56 @@ test('Evoker 5 to 6 retains the subclass choice, advances base wizard features a
   assert.equal(actor.maxSlots[3], 2);
   assert.ok(actor.featureNames.includes('Memorize Spell'));
   assert.ok(!actor.featureNames.includes('Sculpt Spells'));
-  const hp = fixedLevelHp(actor, classFor('wizard'));
   perform(state, player, { type: 'levelUpCharacter', actorId: actor.id, expectedRevision: state.revision, confirm: true,
-    sheet: { classLevels: [{ ...spec, level: 6 }], ...hp } });
+    hpChoice: { method: 'fixed' }, sheet: { classLevels: [{ ...spec, level: 6 }] } });
   const saved = JSON.parse(JSON.stringify(state));
   const browser = register(saved, 'player', 'Builder').session;
   const next = viewFor(saved, browser).actors.find(entry => entry.id === actor.id);
   assert.deepEqual(next.classLevels, [{ ...spec, level: 6 }]);
   assert.equal(next.maxHp, 38);
   assert.equal(next.maxSlots[3], 3);
-  assert.ok(!next.featureNames.includes('Sculpt Spells'));
+  assert.equal(next.featureNames.filter(name => name === 'Sculpt Spells').length, 1);
+  const other = createBuiltCharacter({ ...build, classLevels: [{ ...spec, subclassName: 'Illusionist', level: 6 }] });
+  assert.ok(!other.featureNames.includes('Sculpt Spells'));
+  const multiclass = createBuiltCharacter({ ...build, classLevels: [{ classId: 'fighter', level: 2 }, { ...spec, level: 4 }] });
+  assert.ok(!multiclass.featureNames.includes('Sculpt Spells'));
+});
+
+test('advancement HP uses the gained class and survives reconnect with wounds and prior Constitution changes', () => {
+  const scenarios = [
+    { gained: 'fighter', con: 16, choice: { method: 'rolled', roll: 3 }, expected: [50, 43] },
+    { gained: 'wizard', con: 14, choice: { method: 'fixed' }, expected: [47, 40] },
+    { gained: 'wizard', con: 14, choice: { method: 'rolled', roll: 2 }, expected: [45, 38] },
+    { gained: 'wizard', con: 14, manual: { maxHp: 49, hp: 31 }, expected: [49, 31] },
+  ];
+  for (const { gained, con, choice, manual, expected } of scenarios) {
+    const state = newCampaign();
+    const player = register(state, 'player', 'Advancement tester').session;
+    perform(state, player, { ...build, type: 'createCharacter', buildSheet: true, ancestryId: 'dwarf',
+      classLevels: [{ classId: 'fighter', level: 3 }], maxHp: 40, hp: 33 });
+    const actorId = player.characterId;
+    const classLevels = gained === 'fighter' ? [{ classId: 'fighter', level: 4 }]
+      : [{ classId: 'fighter', level: 3 }, { classId: 'wizard', level: 1 }];
+    const command = { type: 'levelUpCharacter', actorId, expectedRevision: state.revision, confirm: true,
+      sheet: { classLevels, abilities: { con }, ...manual } };
+    assert.throws(() => perform(state, player, { ...command, hpChoice: { method: 'rolled', roll: classFor(gained).hitDie + 1 } }),
+      /Hit Die roll/);
+    assert.throws(() => perform(state, player, { ...command, hpChoice: { method: 'rolled' } }), /roll the selected/);
+    assert.equal(state.actors.find(actor => actor.id === actorId).level, 3);
+    perform(state, player, { ...command, hpChoice: choice });
+    const saved = JSON.parse(JSON.stringify(state));
+    const seat = register(saved, 'player', 'Advancement tester').session;
+    const updated = viewFor(saved, seat).actors.find(actor => actor.id === actorId);
+    assert.equal(updated.level, 4);
+    assert.deepEqual([updated.maxHp, updated.hp], expected);
+    assert.equal(updated.abilities.con, con);
+  }
+
+  const downed = { level: 1, maxHp: 8, hp: 0, abilities: { con: 6 } };
+  const health = levelHp(downed, classFor('wizard'), 6, 1);
+  assert.deepEqual([health.gain, health.maxHp, health.hp], [1, 9, 0]);
+  const lowered = levelHp({ level: 3, hp: 4, maxHp: 20, abilities: { con: 14 } }, classFor('wizard'), 10, 1);
+  assert.deepEqual([lowered.previousAdjustment, lowered.maxHp, lowered.hp], [-6, 15, 1]);
 });
 
 test('manual creation, editing and advancement preserve ability boundary scores', () => {

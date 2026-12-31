@@ -5,7 +5,7 @@ import { addEffect,removeEffect,expireEffects,cleanEffects,validateHazard } from
 import { configureLock,grantKey,keyMatches,trySpecialLock,lockView,renewLock } from '../src/special-locks.mjs';
 import { triggerReady,executeTrigger,advanceTriggers,advanceSequence } from '../src/advanced-triggers.mjs';
 import { configureTrigger } from '../src/scene-objects.mjs';
-import { levelGain,fixedLevelHp } from '../public/level-up.mjs';
+import { levelGain,levelHp } from '../public/level-up.mjs';
 import { propType,propBlocks,propOccludes } from '../public/prop-catalog.mjs';
 const requireGame=(ok,message,status=400)=>{if(!ok)throw Object.assign(new Error(message),{status});};
 test('checkpoint and undo preserve credentials, reject conflicting state',()=>{
@@ -50,5 +50,5 @@ test('ordered delays and sequence reset',()=>{
 });
 test('level up and geometry',()=>{
  const a={level:4,classId:'fighter',classLevels:[{classId:'fighter',level:4,subclassName:'Champion'}],abilities:{con:14},hp:25,maxHp:30};
- assert.equal(levelGain(a,[{classId:'fighter',level:5,subclassName:'Champion'}]),'fighter');assert.equal(levelGain(a,[...a.classLevels,{classId:'rogue',level:1,subclassName:''}]),'rogue');assert.equal(levelGain(a,[{classId:'fighter',level:6,subclassName:'Champion'}]),null);assert.equal(levelGain(a,[{classId:'fighter',level:5,subclassName:'Other'}]),null);assert.deepEqual(fixedLevelHp(a,{hitDie:10}),{maxHp:38,hp:33});assert.equal(propType('magical-mirror').interaction,'read');assert(!propBlocks({type:'stone-door',open:true}));assert(!propOccludes({type:'stone-door',open:true}));
+ assert.equal(levelGain(a,[{classId:'fighter',level:5,subclassName:'Champion'}]),'fighter');assert.equal(levelGain(a,[...a.classLevels,{classId:'rogue',level:1,subclassName:''}]),'rogue');assert.equal(levelGain(a,[{classId:'fighter',level:6,subclassName:'Champion'}]),null);assert.equal(levelGain(a,[{classId:'fighter',level:5,subclassName:'Other'}]),null);const { maxHp, hp } = levelHp(a, { hitDie: 10 }); assert.deepEqual({ maxHp, hp }, { maxHp: 38, hp: 33 });assert.equal(propType('magical-mirror').interaction,'read');assert(!propBlocks({type:'stone-door',open:true}));assert(!propOccludes({type:'stone-door',open:true}));
 });
