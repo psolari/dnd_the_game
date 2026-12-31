@@ -12,7 +12,7 @@ import { bakeLighting, describeRooms, makeRoofs, roofView, ROOM_CEILING_HEIGHT }
 import { customSpellAreaColor, drawCombatEffect } from './world-effects.mjs';
 import { drawEnvironmentalImpact, mechanismAngle, propAnchor, propElevation, propGlow, propMesh } from './world-props.mjs';
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
-import { actorMesh, BLOCKED_TILES, gridMesh, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
+import { actorMesh, BLOCKED_TILES, gridMesh, shallowWaterJoins, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
 import { miniatureHeight } from './miniature.mjs';
 import { storeyOf } from './storeys.mjs';
@@ -459,9 +459,20 @@ function fallbackTerrain(ctx, camera, map, width, height, grid, atlas, shift, bo
       }
     }
     ctx.fillStyle = `rgb(${channels.map(Math.round).join(',')})`;
-    ctx.strokeStyle = grid ? '#21291c' : ctx.fillStyle;
+    ctx.strokeStyle = grid && tile !== 'shallow-water' ? '#21291c' : ctx.fillStyle;
     ctx.fill();
     ctx.stroke();
+    if (grid && tile === 'shallow-water') {
+      ctx.beginPath();
+      for (const [index, [dx, dy]] of [[0, -1], [1, 0], [0, 1], [-1, 0]].entries()) {
+        if (shallowWaterJoins(map, x, y, x + dx, y + dy)) continue;
+        const from = points[index], to = points[(index + 1) % points.length];
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+      }
+      ctx.strokeStyle = '#21291c';
+      ctx.stroke();
+    }
   }
   if (map.travel && board.every(Boolean)) {
     ctx.lineWidth = 2.5;
