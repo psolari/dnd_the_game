@@ -72,3 +72,39 @@ test('custom stairs require matching walkable ground and use the moved landing',
   assert.equal(landing.targetMapId, undefined);
   assert.equal(landing.targetStairId, undefined);
 });
+
+test('paired stairs land away from the spawn in both directions and ordinary passages use the destination spawn', () => {
+  const { state, dm, player, other, map } = prepare();
+  const dmAction = (type, data) => perform(state, dm, { type, ...data });
+  dmAction('addStorey', { mapId: map.id, direction: 1, name: 'Loft' });
+  const loft = state.maps.at(-1);
+  const landing = { x: map.spawn.x + 1, y: map.spawn.y };
+  dmAction('setTile', { mapId: loft.id, ...landing, tile: 'wood' });
+  dmAction('linkStoreys', { mapId: map.id, targetMapId: loft.id, ...landing });
+  const [up, down] = [map, loft].map(floor => floor.objects.find(object => object.type === 'stairs'));
+  assert.equal(up.targetStairId, down.id);
+  assert.equal(down.targetStairId, up.id);
+
+  const follower = state.actors.find(actor => actor.id === other.characterId);
+  const originalPosition = [follower.mapId, follower.x, follower.y];
+  const position = () => {
+    const actor = viewFor(state, player).actors.find(actor => actor.id === player.characterId);
+    return [actor.mapId, actor.x, actor.y];
+  };
+  const use = object => perform(state, player, { type: 'interactObject', objectId: object.id, action: 'use' });
+  dmAction('updateActor', { actorId: player.characterId, ...landing });
+  use(up);
+  assert.deepEqual(position(), [loft.id, landing.x, landing.y]);
+  use(down);
+  assert.deepEqual(position(), [map.id, landing.x, landing.y]);
+
+  const entry = { x: landing.x + 1, y: landing.y };
+  dmAction('placeObject', { mapId: map.id, objectType: 'stairs', ...entry });
+  const ordinary = map.objects.at(-1);
+  dmAction('updateObject', { mapId: map.id, objectId: ordinary.id, targetMapId: loft.id, travelScope: 'actor' });
+  assert.equal(ordinary.targetStairId, undefined);
+  dmAction('updateActor', { actorId: player.characterId, ...entry });
+  use(ordinary);
+  assert.deepEqual(position(), [loft.id, loft.spawn.x, loft.spawn.y]);
+  assert.deepEqual([follower.mapId, follower.x, follower.y], originalPosition);
+});
