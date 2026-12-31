@@ -187,19 +187,30 @@ function wall(mesh, x, z, tint, cell, random, sample) {
   }
 }
 
-function water(mesh, x, z, tint, map, sample) {
-  floor(mesh, x, z, tint, -0.070);
+export function shallowWaterJoins(map, x, z, nextX, nextZ) {
+  return tileType(map, x, z) === 'shallow-water' && tileType(map, nextX, nextZ) === 'shallow-water'
+    && elevationAt(map, x, z) === elevationAt(map, nextX, nextZ);
+}
+
+function water(mesh, x, z, tint, map, sample, shallow) {
+  const surface = shallow ? -.035 : -.070;
+  if (shallow) tint = PALETTE['shallow-water'];
+  floor(mesh, x, z, tint, surface);
   const w = sample(10);
   const ripple = shade(tint, 1.18 + w * 0.23);
   for (let index = 0; index < 3; index++) {
     const px = x + 0.1 + 0.35 * sample(14 + index);
     const pz = z + 0.16 + index * 0.29 + 0.09 * w;
-    mesh.box(px + 0.14, -0.073, pz, 0.18 + 0.25 * w, 0.004 + 0.003 * index, 0.011 + 0.015 * w, ripple);
+    mesh.box(px + 0.14, surface + .003, pz, 0.18 + 0.25 * w, 0.004 + 0.003 * index, 0.011 + 0.015 * w, ripple);
   }
   for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-    if (tileType(map, x + dx, z + dy) === 'water') continue;
-    const bank = shade(tint, 0.78);
-    mesh.box(x + 0.5 + dx * 0.449, -0.071, z + 0.5 + dy * 0.449, dx ? 0.103 : 1, 0.045, dy ? 0.103 : 1, bank);
+    const neighbor = tileType(map, x + dx, z + dy);
+    if (shallow && (shallowWaterJoins(map, x, z, x + dx, z + dy) || neighbor === 'water')) continue;
+    if (!shallow && neighbor === 'water') continue;
+    const inset = shallow ? .474 : .449;
+    const rim = shallow ? .052 : .103;
+    const bank = shade(tint, shallow ? .82 : .78);
+    mesh.box(x + .5 + dx * inset, surface, z + .5 + dy * inset, dx ? rim : 1, shallow ? .014 : .045, dy ? rim : 1, bank);
   }
 }
 
@@ -238,7 +249,7 @@ export function terrainMesh(map, { board = true, scenery = true, travelFloor = f
         } else if (type === 'stone') {
           pavement(mesh, x, z, tint, sample);
         } else if (['water', 'shallow-water'].includes(type)) {
-          water(mesh, x, z, tint, map, sample);
+          water(mesh, x, z, tint, map, sample, type === 'shallow-water');
         } else if (type === 'pit') {
           floor(mesh, x, z, tint, -1.25);
           for (const [dx, dz] of CARDINAL_DIRECTIONS) {
@@ -341,14 +352,14 @@ function addElevationConnection(mesh, map, { low, high, type }) {
 export function gridMesh(map) {
   const mesh = new Mesh();
   const tint = [0.16, 0.17, 0.15, 0.38];
-  if (Object.keys(map.elevations ?? {}).length || map.tiles?.some(row => row.includes('void'))) {
+  if (Object.keys(map.elevations ?? {}).length || map.tiles?.some(row => row.includes('void') || row.includes('shallow-water'))) {
     for (let z = 0; z < map.height; z++) {
       for (let x = 0; x < map.width; x++) {
         if (['pit', 'void', 'unseen'].includes(tileType(map, x, z))) continue;
         const y = elevationAt(map, x, z) + .046;
-        for (const edge of [.009, .991]) {
-          mesh.box(x + .5, y, z + edge, 1, .001, .017, tint);
-          mesh.box(x + edge, y, z + .5, .017, .001, 1, tint);
+        for (const [dx, dz] of CARDINAL_DIRECTIONS) {
+          if (shallowWaterJoins(map, x, z, x + dx, z + dz)) continue;
+          mesh.box(x + .5 + dx * .491, y, z + .5 + dz * .491, dx ? .017 : 1, .001, dz ? .017 : 1, tint);
         }
       }
     }
