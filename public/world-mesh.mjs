@@ -30,11 +30,11 @@ function normal(a, b, c) {
 export class Mesh {
   values = [];
 
-  triangle(a, b, c, tint) {
+  triangle(a, b, c, tint, tintB = tint, tintC = tint) {
     const direction = normal(a, b, c);
-    for (const point of [a, b, c]) {
-      this.values.push(...point, ...direction, tint[0], tint[1], tint[2], tint[3] ?? 1);
-    }
+    this.values.push(...a, ...direction, tint[0], tint[1], tint[2], tint[3] ?? 1,
+      ...b, ...direction, tintB[0], tintB[1], tintB[2], tintB[3] ?? 1,
+      ...c, ...direction, tintC[0], tintC[1], tintC[2], tintC[3] ?? 1);
   }
 
   fadeTriangle(center, a, b, tint) {
@@ -44,9 +44,9 @@ export class Mesh {
       ...a, ...direction, red, green, blue, 0, ...b, ...direction, red, green, blue, 0);
   }
 
-  quad(a, b, c, d, tint) {
-    this.triangle(a, b, c, tint);
-    this.triangle(a, c, d, tint);
+  quad(a, b, c, d, tint, tintB = tint, tintC = tint, tintD = tint) {
+    this.triangle(a, b, c, tint, tintB, tintC);
+    this.triangle(a, c, d, tint, tintC, tintD);
   }
 
   box(x, y, z, width, height, depth, tint, yaw = 0, transform) {

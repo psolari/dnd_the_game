@@ -51,20 +51,50 @@ test('the route preserves painted heights and rejects a slope that is too steep'
   assert.match(planElevationRoute(map, from, { ...to, y: 3 }, 'stairs').error, /row or column/);
 });
 
-test('stair treads have different material colors on grass and stone', () => {
-  const treads = theme => {
-    const map = createMap({ id: theme, name: theme, width: 6, height: 6, theme });
-    map.elevations = { '2,1': 1 };
-    map.elevationLinks = { '1,1:2,1': 'stairs' };
-    const { values } = terrainMesh(map, { board: false });
-    const colors = [];
-    for (let i = 0; i < values.length; i += 10) {
-      if (values[i + 1] === .4 && values[i + 4] > .9 && values[i] >= 1 && values[i] <= 2 && values[i + 2] >= 1 && values[i + 2] <= 2) {
-        colors.push(values.slice(i + 6, i + 9));
-      }
-    }
-    assert.ok(colors.length);
-    return colors;
-  };
-  assert.notDeepEqual(treads('grass'), treads('stone'));
+function verticesAt(mesh, x, y, z) {
+  const vertices = [];
+  for (let i = 0; i < mesh.values.length; i += 10) {
+    if (mesh.values[i] !== x || mesh.values[i + 1] !== y || mesh.values[i + 2] !== z) continue;
+    vertices.push({ normal: mesh.values.slice(i + 3, i + 6), tint: mesh.values.slice(i + 6, i + 9) });
+  }
+  return vertices;
+}
+
+function treadTint(mesh, x, y, z) {
+  return verticesAt(mesh, x, y, z).findLast(({ normal }) => normal[1] > .99)?.tint;
+}
+
+test('stair treads blend continuously from the local approach tint to the landing tint', () => {
+  const map = createMap({ id: 'slope', name: 'Slope', width: 6, height: 6, theme: 'grass' });
+  map.elevations = { '2,1': 1 };
+  const ground = terrainMesh(map, { board: false });
+  map.elevationLinks = { '1,1:2,1': 'stairs' };
+  const stairs = terrainMesh(map, { board: false });
+  const approach = treadTint(stairs, 1, .2, 1);
+  assert.ok(verticesAt(ground, 1, 0, 1).some(({ tint }) =>
+    tint.every((channel, index) => channel === approach[index])));
+  assert.deepEqual(treadTint(stairs, 2, 1, 1), treadTint(ground, 2, 1, 1));
+
+  map.tiles[1][2] = 'wood';
+  const mixed = terrainMesh(map, { board: false });
+  const entry = treadTint(mixed, 1, .2, 1);
+  const middle = treadTint(mixed, 1.4, .6, 1);
+  const landing = treadTint(mixed, 2, 1, 1);
+  assert.deepEqual(entry, treadTint(stairs, 1, .2, 1));
+  assert.ok(entry[0] < middle[0] && middle[0] < landing[0]);
+  assert.ok(entry[1] > middle[1] && middle[1] > landing[1]);
+});
+
+test('adjacent stair runs have one continuous tread color at their shared edge', () => {
+  const map = createMap({ id: 'wide', name: 'Wide stairs', width: 6, height: 6, theme: 'grass' });
+  map.elevations = { '2,1': 1, '2,2': 1 };
+  map.elevationLinks = { '1,1:2,1': 'stairs', '1,2:2,2': 'stairs' };
+  map.tiles[1][1] = 'stone';
+  map.tiles[1][2] = 'stone';
+  const mesh = terrainMesh(map, { board: false });
+  const shared = verticesAt(mesh, 1.4, .6, 2);
+  const treads = shared.filter(({ normal }) => normal[1] > .99);
+  assert.ok(treads.length >= 2);
+  assert.ok(treads.every(({ tint }) => tint.every((channel, index) => channel === treads[0].tint[index])));
+  assert.ok(shared.every(({ normal }) => normal[2] === 0), 'no side faces in the middle of the stairs');
 });

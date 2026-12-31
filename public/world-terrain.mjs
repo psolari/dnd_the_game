@@ -1,5 +1,5 @@
 import { color, cross, Mesh, mix, normalize, shade } from './world-mesh.mjs';
-import { CARDINAL_DIRECTIONS, elevationAt, getElevationConnections } from './map-geometry.mjs';
+import { CARDINAL_DIRECTIONS, elevationAt, elevationLinkAt, getElevationConnections } from './map-geometry.mjs';
 import { armorAppearance, armorDetails, shieldMesh } from './world-equipment.mjs';
 import { miniatureHeight, normalizeMiniature } from './miniature.mjs';
 import { miniatureClothing, miniatureFace, miniatureProportions, speciesDetails } from './world-avatar-style.mjs';
@@ -311,6 +311,62 @@ export function terrainMesh(map, { board = true, scenery = true, travelFloor = f
   return mesh;
 }
 
+function terrainSurfaceTint(map, x, y) {
+  const row = y + (map.travelRowOffset ?? 0);
+  const type = tileType(map, x, y);
+  return type === 'shallow-water' ? PALETTE[type] : tileTint(type, x, row, seeded(x, row));
+}
+
+function blendTint(start, end, progress) {
+  return start.slice(0, 3).map((channel, index) => mix(channel, end[index], progress));
+}
+
+function stairSide(map, low, high, offsetX, offsetY) {
+  const neighborLow = { x: low.x + offsetX, y: low.y + offsetY };
+  const neighborHigh = { x: high.x + offsetX, y: high.y + offsetY };
+  const joined = elevationLinkAt(map, neighborLow, neighborHigh) === 'stairs'
+    && elevationAt(map, neighborLow.x, neighborLow.y) === low.height
+    && elevationAt(map, neighborHigh.x, neighborHigh.y) === high.height
+    && [neighborLow, neighborHigh].every(({ x, y }) => map.tiles[y]?.[x]
+      && !BLOCKED_TILES.has(map.tiles[y][x]) && map.tiles[y][x] !== 'unseen');
+  const edgeTint = (point, neighbor) => {
+    const tint = terrainSurfaceTint(map, point.x, point.y);
+    return joined ? blendTint(tint, terrainSurfaceTint(map, neighbor.x, neighbor.y), .5) : tint;
+  };
+  const bottom = edgeTint(low, neighborLow);
+  const top = edgeTint(high, neighborHigh);
+  return { joined, tint: progress => blendTint(bottom, top, progress) };
+}
+
+function addTerrainStairs(mesh, map, low, high, at, dx, dz) {
+  const lift = high.height - low.height;
+  const steps = lift * 5;
+  const left = stairSide(map, low, high, dz, -dx);
+  const right = stairSide(map, low, high, -dz, dx);
+  for (let index = 0; index < steps; index++) {
+    const start = index / steps, end = (index + 1) / steps;
+    const front = start - .5, back = end - .5;
+    const bottom = low.height + lift * start, top = low.height + lift * end;
+    const frontLeft = at(front, top, -.5), frontRight = at(front, top, .5);
+    const backLeft = at(back, top, -.5), backRight = at(back, top, .5);
+    const leftStart = left.tint(start), leftEnd = left.tint(end);
+    const rightStart = right.tint(start), rightEnd = right.tint(end);
+    mesh.quad(frontLeft, frontRight, backRight, backLeft, leftStart, rightStart, rightEnd, leftEnd);
+    mesh.quad(at(front, bottom, -.5), at(front, bottom, .5), frontRight, frontLeft,
+      leftStart, rightStart, rightStart, leftStart);
+
+    // The exposed cheeks use the same shadow tint as the adjacent height cuts.
+    if (!left.joined) {
+      mesh.quad(at(front, low.height, -.5), frontLeft, backLeft, at(back, low.height, -.5),
+        shade(leftStart, .53), shade(leftStart, .53), shade(leftEnd, .53), shade(leftEnd, .53));
+    }
+    if (!right.joined) {
+      mesh.quad(at(front, low.height, .5), at(back, low.height, .5), backRight, frontRight,
+        shade(rightStart, .53), shade(rightEnd, .53), shade(rightEnd, .53), shade(rightStart, .53));
+    }
+  }
+}
+
 function addElevationConnection(mesh, map, { low, high, type }) {
   const dx = high.x - low.x;
   const dz = high.y - low.y;
@@ -326,16 +382,7 @@ function addElevationConnection(mesh, map, { low, high, type }) {
       mesh.beam(at(reach, low.height + rung, -.29), at(reach, low.height + rung, .29), .030, shade(wood, 1.16), 5);
     }
   } else if (type === 'stairs') {
-    const steps = lift * 5;
-    const lowTint = PALETTE[tileType(map, low.x, low.y)];
-    const highTint = PALETTE[tileType(map, high.x, high.y)];
-    for (let index = 0; index < steps; index++) {
-      const distance = (index + .5) / steps - .5;
-      const [x, y, z] = at(distance, low.height, 0);
-      const size = 1 / steps;
-      const tint = lowTint.map((channel, i) => mix(channel, highTint[i], (index + 1) / steps));
-      mesh.box(x, y, z, dx ? size : 1, lift * (index + 1) / steps, dz ? size : 1, shade(tint, 1.03 + (index % 3) * .055));
-    }
+    addTerrainStairs(mesh, map, low, high, at, dx, dz);
   } else {
     const tint = PALETTE[tileType(map, low.x, low.y)];
     const upper = PALETTE[tileType(map, high.x, high.y)];
