@@ -96,6 +96,7 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
   let scene;
   let snapshot;
   let audible = false;
+  let deafened = false;
   let uploading = false;
 
   const isDirector = () => view?.role === 'dm' && !view.previewActorId;
@@ -111,11 +112,11 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
   audio.volume(preferences);
 
   function syncStatus() {
-    const prompt = audible && audio.needsGesture() && !preferences.muted;
+    const prompt = audible && !deafened && audio.needsGesture() && !preferences.muted;
     const label = prompt ? 'Enable sound' : 'Sound';
     if (opener.textContent !== label) opener.textContent = label;
     opener.classList.toggle('sound-available', prompt);
-    enable.hidden = !audio.needsGesture();
+    enable.hidden = deafened || !audio.needsGesture();
     mute.setAttribute('aria-pressed', String(preferences.muted));
   }
 
@@ -169,7 +170,9 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
     }
   }
 
-  function update(nextView, nextScene) {
+  function update(nextView, nextScene, conditions = {}) {
+    deafened = conditions.deafened === true;
+    audio.setDeafened(deafened);
     view = nextView;
     scene = nextScene;
     opener.hidden = !view;
@@ -196,7 +199,7 @@ export function createSoundPanel(dialog, opener, { ui, run, uploadMusic, getToke
 
   opener.addEventListener('click', () => {
     if (!view) return;
-    if (audible && audio.needsGesture() && !preferences.muted) audio.enable();
+    if (audible && !deafened && audio.needsGesture() && !preferences.muted) audio.enable();
     if (!dialog.open) dialog.showModal();
   });
 

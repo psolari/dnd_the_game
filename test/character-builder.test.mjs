@@ -167,3 +167,30 @@ test('manual creation, editing and advancement preserve ability boundary scores'
   assert.equal(next.level, 4);
   assert.deepEqual(next.abilities, { str: 0, dex: 0, con: 0, int: 30, wis: 30, cha: 0 });
 });
+
+test('sheet vitals use existing ownership, bounds and exhaustion effects', () => {
+  const state = newCampaign();
+  const dm = register(state, 'dm', 'Director').session;
+  const player = register(state, 'player', 'Vitals owner').session;
+  const other = register(state, 'player', 'Other player').session;
+  perform(state, player, { ...build, type: 'createCharacter', buildSheet: true });
+  perform(state, other, { ...build, name: 'Other character', type: 'createCharacter', buildSheet: true });
+  const actorId = player.characterId;
+  const actor = state.actors.find(entry => entry.id === actorId);
+  const baseSpeed = actor.speed;
+  const edit = (session, sheet) => perform(state, session, { type: 'editCharacter', actorId, sheet });
+  assert.throws(() => edit(other, { hp: 1, exhaustion: 2 }), { status: 403 });
+  assert.throws(() => edit(player, { hp: actor.maxHp + 1 }), /Current hit points/);
+  assert.throws(() => edit(player, { exhaustion: 7 }), /exhaustion/);
+  edit(player, { hp: 1, exhaustion: 2 });
+  assert.equal(actor.hp, 1);
+  assert.equal(actor.exhaustion, 2);
+  assert.equal(actor.speed, baseSpeed - 10);
+  edit(dm, { exhaustion: 0 });
+  const saved = JSON.parse(JSON.stringify(state));
+  const reconnect = register(saved, 'player', 'Vitals owner').session;
+  const restored = viewFor(saved, reconnect).actors.find(entry => entry.id === actorId);
+  assert.equal(restored.hp, 1);
+  assert.equal(restored.exhaustion, 0);
+  assert.equal(restored.speed, baseSpeed);
+});
