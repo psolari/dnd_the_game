@@ -1300,6 +1300,25 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     return marks;
   }
 
+  function cropHighlights(effects) {
+    const marks = [];
+    const cropBounds = editor?.cropBounds;
+    if (!cropBounds || traveling) return marks;
+    const tint = [1, .35, .24, .68];
+    for (let y = 0; y < map.height; y++) {
+      const start = y < cropBounds.height ? cropBounds.width : 0;
+      for (let x = start; x < map.width; x++) {
+        if (!graphics) {
+          marks.push({ tile: { x, y }, tint });
+          continue;
+        }
+        const floor = elevationAt(map, x, y) + .08;
+        effects.quad([x, floor, y], [x, floor, y + 1], [x + 1, floor, y + 1], [x + 1, floor, y], [...tint.slice(0, 3), .36]);
+      }
+    }
+    return marks;
+  }
+
   function paintFlatArea(context, marks) {
     for (const { tile, tint } of marks) {
       const height = (tile.elevation ?? elevationAt(map, tile.x, tile.y)) + .06;
@@ -1768,6 +1787,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const marks = groupRelocation ? groupHighlights() : areaHighlights();
     for (const tile of environmentCells) marks.push({ tile, tint: [.99, .63, .30, .76] });
     if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
+    const cropMarks = cropHighlights(effects);
     const range = reachableEdges();
     const rangeMesh = movementRange?.flying ? aerialEffects : effects;
     if (graphics) for (const [from, to] of range) rangeMesh.beam(from, to, .035, [.38, .91, .84, .86], 4);
@@ -1925,6 +1945,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.restore();
         }
       }
+      paintFlatArea(context2d, cropMarks);
       for (const object of sceneObjects) {
         if (indoorsBlocked(object.x, object.y)) continue;
         const anchor = propAnchor(object, elevationAt(scene, object.x, object.y));

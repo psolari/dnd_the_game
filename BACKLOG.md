@@ -224,7 +224,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 - [x] **05.01a — Change · Show party spawn in the map editor.** Display a glowing spawn square that follows spawn edits and remains clear when placed on different terrain and floors.
 - [x] **05.01b — Change · Refine furnished maps.** Review each furnished layout for detail and usability. Correct misplaced or sideways doors, chairs facing away from tables and other conspicuous prop orientations. Test spawning, pathing, roofs and interactions in the revised templates.
 - [ ] **05.02 — Change · Blend shallow-water tiles.** Remove heavy seams between adjoining shallow-water tiles, retaining a readable pool edge and distinction from deep water and land.
-- [ ] **05.04 — Change · Preview and confirm map crops.** Remove the standing permission checkbox. Highlight tiles to be removed when shrinking and require an inline confirmation beneath Resize Map. Test cancellation, safe crop, invalid content boundaries and map expansion.
+- [x] **05.04 — Change · Preview and confirm map crops.** Remove the standing permission checkbox. Highlight tiles to be removed when shrinking and require an inline confirmation beneath Resize Map. Test cancellation, safe crop, invalid content boundaries and map expansion.
 
 #### 06 Buildings, floors and dungeon terrain
 

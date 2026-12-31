@@ -36,7 +36,7 @@ import { createPresetPanel } from './preset-panel.mjs';
 import { renderTravelPanel, travelWalkButton } from './travel-panel.mjs';
 import { createCreatureEditor, renderCreatureDetails } from './creature-editor.mjs';
 import { BUILDING_CATEGORIES, buildingType } from './building-catalog.mjs';
-import { buildingFootprint, renderBuildings, renderEditorMapPicker, renderFloors, renderMapHistory, renderMapTools } from './map-editor.mjs';
+import { buildingFootprint, mapResizeProposal, renderBuildings, renderEditorMapPicker, renderFloors, renderMapHistory, renderMapTools } from './map-editor.mjs';
 import { storeyLabel, storeyOf } from './storeys.mjs';
 import { isOffensiveSpell, needsAttackConfirmation } from './targeting.mjs';
 import { flightHeight, flightSpeed, isAirborne, MAX_FLIGHT_LEVEL } from './flight.mjs';
@@ -167,6 +167,7 @@ let weatherLayer = null;
 let readingId;
 let roleChoice = 'player';
 let panel = 'scene';
+let pendingMapCrop;
 let mapEditing = false;
 let buildingCategory = BUILDING_CATEGORIES[0];
 let buildingId;
@@ -1463,6 +1464,26 @@ function cancelPreparedSpell() {
   render();
 }
 
+function syncMapCrop(map = viewedMap()) {
+  const form = inMapEditor() && !isVisionPreview() && panel === 'maps' ? $('[data-form="resize-map"]', detail) : undefined;
+  const proposal = mapResizeProposal(form, view?.maps ?? [], map);
+  const key = proposal?.removed ? JSON.stringify(proposal) : undefined;
+  if (pendingMapCrop !== key) pendingMapCrop = undefined;
+  if (form) {
+    const status = $('[data-crop-preview]', form);
+    const prompt = $('[data-crop-confirm]', form);
+    status.hidden = !key;
+    prompt.hidden = !key || pendingMapCrop !== key;
+    if (key) {
+      const { removed, floors } = proposal;
+      const message = `${removed} ${removed === 1 ? 'tile' : 'tiles'} to remove across ${floors.length} ${floors.length === 1 ? 'floor' : 'floors'}.`;
+      if (status.textContent !== message) status.textContent = message;
+    }
+  }
+  return key && proposal.floors.some(floor => floor.id === map.id)
+    ? { width: proposal.width, height: proposal.height } : undefined;
+}
+
 function renderMapControls(combatAnimations = []) {
   const map = viewedMap();
   const actor = currentActor();
@@ -1658,6 +1679,7 @@ function renderMapControls(combatAnimations = []) {
   const canSeeInside = director && !dmRoofs && (editing || !actor || playerCamera !== 'follow' || tool !== 'select');
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
+  const cropBounds = syncMapCrop(map);
   world?.update({
     map, showPartySpawn: director && editing && !travelling, showCoordinates, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
     drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
@@ -1675,7 +1697,7 @@ function renderMapControls(combatAnimations = []) {
     movementRange: combatMovement.range,
     planningMovement: combatMovement.active || Boolean(jumpActorId),
     editor: director && !travelling ? { tool: triggerEditor.picking ? 'select' : tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
-      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
+      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset, cropBounds,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
       movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
@@ -2707,8 +2729,15 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key === 'Escape' && (preparedSpell || readySpellTargets)) cancelPreparedSpell();
 });
+detail.addEventListener('toggle', (event) => {
+  if (event.target.matches?.('details') && $('[data-form="resize-map"]', event.target)) renderMapControls();
+}, true);
 detail.addEventListener('input', (event) => {
   setDirty(event);
+  if (event.target.form?.dataset.form === 'resize-map') {
+    $('[data-form-feedback]', event.target.form).textContent = '';
+    renderMapControls();
+  }
   if (event.target.id === 'object-search') {
     propQuery = event.target.value;
     renderDetail();
@@ -2835,6 +2864,16 @@ document.addEventListener('click', async (event) => {
   if (command === 'rotate-building' && inMapEditor()) {
     buildingRotation = (buildingRotation + 1) % 4;
     render();
+  }
+  if (command === 'cancel-map-crop' && inMapEditor()) {
+    const form = button.form;
+    pendingMapCrop = undefined;
+    clearDraft('resize-map');
+    form.reset();
+    $('[data-form-feedback]', form).textContent = '';
+    renderMapControls();
+    $('button[type="submit"]', form).focus();
+    return;
   }
   if (command === 'delete-map' && inMapEditor()) {
     const map = viewedMap();
@@ -3206,10 +3245,32 @@ document.addEventListener('submit', async (event) => {
     return;
   }
   if (formName === 'resize-map' && inMapEditor()) {
-    if (await run('resizeMap', { mapId: form.dataset.mapId, width: number('width'), height: number('height'), fill: get('fill'), confirmCrop: fields.has('confirmCrop') }, form)) {
-      clearDraft(formName);
-      const crop = $('[data-form="resize-map"] [name="confirmCrop"]', detail);
-      if (crop) crop.checked = false;
+    const proposal = mapResizeProposal(form, view.maps, viewedMap());
+    if (!proposal) return;
+    const { mapId, width, height, fill, floors, removed } = proposal;
+    const key = JSON.stringify(proposal);
+    const confirmCrop = event.submitter?.value === 'confirm-crop' && pendingMapCrop === key;
+    if (removed && !confirmCrop) {
+      pendingMapCrop = key;
+      syncMapCrop();
+      $('[value="confirm-crop"]', form).focus();
+      return;
+    }
+    const confirm = $('[value="confirm-crop"]', form);
+    confirm.disabled = true;
+    try {
+      if (await run('resizeMap', { mapId, width, height, fill, confirmCrop,
+        ...(confirmCrop ? { expectedCropFloors: floors } : {}) }, form)) {
+        pendingMapCrop = undefined;
+        if (viewedMap()?.id === mapId) {
+          clearDraft(formName);
+          detailSnapshot = '';
+          renderDetail();
+          renderMapControls();
+        }
+      }
+    } finally {
+      confirm.disabled = false;
     }
     return;
   }
