@@ -374,6 +374,8 @@ Paolo marked this entire section untested and requested a walkthrough. Use one r
 #### 30 Final Phase 1 follow-up
 
 - [ ] **30.01 — Reminder · Reorder the control centre bar.** Review the order of the controls, especially during encounters. When this task comes up, ask Paolo for the exact layout and ordering before implementing it.
+- [ ] **30.02 — Change · Animate potion drinking.** Play a drinking animation with a potion bottle when a character drinks a potion. Verify the drinker and nearby players who can see the character see the animation, and that effects, inventory consumption and encounter action costs still resolve as before.
+- [ ] **30.03 — Change · Allow vertical Chronicle expansion.** Let users expand and shrink the Chronicle vertically while keeping its width fixed. Verify longer entries are easier to read and the Chronicle remains usable on smaller screens.
 
 ### Phase 2 — Deferred until owner sign-off
 
