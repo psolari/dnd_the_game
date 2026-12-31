@@ -125,7 +125,7 @@ While piloting, click a target to attack during free play or on the creature’s
 
 Bestiary creatures start at their listed size. Small and Medium creatures use one square, Large creatures use 2 × 2, Huge creatures use 3 × 3, and Gargantuan creatures use 4 × 4. Tiny creatures show a 2½-foot outline centered in a 5-foot tile. Click the top-left square when placing or relocating a creature. The full footprint must fit, and attack range is measured from the nearest occupied squares.
 
-To change size during play, open **Characters & Creatures**, select any creature or player character, choose **Size**; the change applies automatically. To restore the original size after an effect like Enlarge/Reduce, select it again. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
+To change size during play, open **Characters & Creatures**, select any creature or player character, choose **Size**; the change applies automatically. Enlarge/Reduce handles creature targets automatically. Choose the effect, then target yourself or a visible creature within 30 feet. Unwilling targets roll a Constitution save. An enlarged footprint needs open space, and a creature whose reduction ends in a tight space moves to the nearest open tile if needed. The effect ends with concentration or after ten rounds (the DM can advance it during free roam). The DM adjudicates object targets. If the larger space is blocked, use **Relocate** first. Size changes update the model and occupied space. The DM can adjudicate any other spell effects at the table.
 
 | Player workflow | What to do |
 | --- | --- |
