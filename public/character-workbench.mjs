@@ -1,7 +1,7 @@
 import { helpIcon } from './context-help.mjs';
 import { customReactionTriggers } from './custom-spells.mjs';
 import { featureResources } from './class-features.mjs';
-import { randomDie, rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
+import { randomDie, rollAbilityScores, manualAbilityScoreRange, startingAbilityScore, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
   customSpellAnimations, customSpellAreaIsDirectional, customSpellAreaShapes, customSpellAreaSizeLabel,
@@ -208,6 +208,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const optionAt = category => entry('classes', category.classId)?.levels?.[(Number(category.level) || 1) - 1];
   const nameOf = (key, id) => entry(key, id)?.name ?? trainingLabel(id || '');
   const isEdit = () => Boolean(original);
+  const abilityRange = () => isEdit() || draft.abilityMethod === 'manual' ? manualAbilityScoreRange
+    : draft.abilityMethod === 'point-buy' ? [8, 15] : [3, 18];
   const fightingStyleClasses = classes => (classes ?? []).filter(c => (c.classId === 'fighter' && c.level >= 1) || (['paladin','ranger'].includes(c.classId) && c.level >= 2));
   const toolChoices = () => deck('items').filter(entry => toolCategories.has(entry.category)).map(item => item.name);
   const classTraining = entry => (entry?.proficiencies ?? []).map(id => deck('weapons').find(item => `${item.id}s` === id)?.id ?? id)
@@ -634,7 +636,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${field('Score method', choice('abilityMethod', [['standard', 'Standard array'], ['point-buy', '27-point buy'], ['rolled', 'Rolled'], ['manual', 'Manual']].map(([id, name]) => ({ id, name })), draft.abilityMethod))}
       ${button(draft.abilityMethod === 'rolled' ? (abilityRolls.length ? 'Reroll all six' : 'Roll six scores (4d6)') : draft.abilityMethod === 'point-buy' ? 'Recommended 27 points' : 'Recommended array', 'ability-default')}
       <span id="wb-budget" class="wb-note"></span></div>`;
-    const range = draft.abilityMethod === 'point-buy' && !isEdit() ? [8, 15] : isEdit() ? [1, 30] : [3, 18];
+    const range = abilityRange();
     const abilities = deck('abilities').map(({ id, name }) => `<div class="wb-ability">
       ${rolledScoresActive() ? rolledAbilityField(id,name) : field(name, number(`abilities.${id}`, draft.abilities[id], ...range))}
       <small data-wb-ability="${id}"></small>
@@ -643,7 +645,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       field(nameOf('abilities', id), choice(`abilityBonuses.${id}`, [0, 1, 2].map(value => ({ id: value, name: signed(value) })), draft.abilityBonuses[id] ?? 0))).join('')),
     'Assign +2 and +1 to two scores or +1 to three scores.') : '';
 
-    return group('Ability scores', focus + (rolledScoresActive() ? rollPool() : '') + `<div class="wb-ability-grid">${abilities}</div>`) + bonuses
+    return group('Ability scores', focus + (rolledScoresActive() ? rollPool() : '') + `<div class="wb-ability-grid">${abilities}</div>`,
+      !isEdit() && draft.abilityMethod === 'manual' ? 'Enter scores from 0 to 30. Background bonuses can raise a score up to 30.' : '') + bonuses
       + group('Health and resources', (!isEdit() ? hpChoice() : '') + (levelUpMode?button('Suggest fixed HP for selected class','level-hp')+'<p class="wb-note">Use the suggested fixed increase or enter your DM-approved rolled result. Review spell choices, feats, resources and custom overrides before saving.</p>':'')+grid(
         field('Current HP', number('hp', draft.hp, 0, 2000, isEdit() ? '' : 'Full')) +
         field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000, isEdit() ? '' : 'Calculated HP')) +
@@ -1042,7 +1045,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       group('Hit points',grid(field('Maximum HP',number('maxHp',draft.maxHp,1,2000))+field('Current HP',number('hp',draft.hp,0,2000)))+button('Use fixed HP increase','level-hp'),'The fixed class Hit Die increase, Constitution modifier and Dwarf bonus are applied automatically. Edit HP for a DM-approved roll.')+
       group('New class features','<ul class="wb-level-features">'+featuresText+'</ul>','Listed features follow the class progression. Some require manual adjudication.')+
       (current && current.level>=3 && !old?.subclassName ? group('Choose subclass',subclassField(current,index)) : '')+
-      (featOpportunity ? group('Feat or ability score improvement',featTable(deck('feats').filter(f=>f.type===(current.level>=19?'epic-boon':'general')||(current.level>=19&&f.type==='general')),'general')+grid(abilityKeys.map(id=>field(nameOf('abilities',id),number('abilities.'+id,draft.abilities[id],1,30))).join('')),'Choose your eligible feat or adjust the ability scores according to the chosen feat. Rules and choice budgets remain DM-reviewed.') : '')+
+      (featOpportunity ? group('Feat or ability score improvement',featTable(deck('feats').filter(f=>f.type===(current.level>=19?'epic-boon':'general')||(current.level>=19&&f.type==='general')),'general')+grid(abilityKeys.map(id=>field(nameOf('abilities',id),number('abilities.'+id,draft.abilities[id],...manualAbilityScoreRange))).join('')),'Choose your eligible feat or adjust the ability scores according to the chosen feat. Rules and choice budgets remain DM-reviewed.') : '')+
       (grants.some(name=>/Fighting Style/i.test(name)) ? group('Fighting style',featTable(deck('feats').filter(f=>f.type==='fighting-style'),'style')) : '')+
       ((next.masteriesKnown??0)>(previous.masteriesKnown??0) ? group('Weapon masteries','<div class="wb-pills">'+deck('weapons').filter(w=>w.mastery).map(w=>pill('masteredWeaponIds',w.id,w.name,draft.masteredWeaponIds)).join('')+'</div>','Choose '+next.masteriesKnown+' masteries in total.') : '')+
       (grants.some(name=>/Expertise|Scholar|Deft Explorer/i.test(name)) ? group('Expertise choices','<div class="wb-pills">'+deck('skills').filter(sk=>draft.skillIds.includes(sk.id)).map(sk=>pill('expertiseIds',sk.id,sk.name,draft.expertiseIds)).join('')+'</div>','Select any new eligible expertise with your DM.') : '')+
@@ -1108,7 +1111,8 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function finalScore(id) {
-    return (Number(draft.abilities[id]) || 0) + (isEdit() ? 0 : Number(draft.abilityBonuses[id] ?? 0));
+    const score = draft.abilities[id] ?? 0;
+    return isEdit() ? score : startingAbilityScore(score, draft.abilityBonuses[id] ?? 0, draft.abilityMethod);
   }
 
   function guidance() {
@@ -1575,7 +1579,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       return ['abilities', abilityRolls.length ? `[data-roll-ability="${id}"]` : '[data-wb="ability-default"]',
         'Roll six scores and assign each result to exactly one ability.'];
     }
-    const [min, max] = !isEdit() && draft.abilityMethod === 'point-buy' ? [8, 15] : isEdit() ? [1, 30] : [3, 18];
+    const [min, max] = abilityRange();
     const invalidScore = abilityKeys.find(id => !Number.isInteger(draft.abilities[id]) || draft.abilities[id] < min || draft.abilities[id] > max);
     if (invalidScore) return ['abilities', binding(`abilities.${invalidScore}`), `Enter a whole-number score from ${min} to ${max}.`];
     if (!isEdit()) {

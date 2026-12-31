@@ -31,3 +31,10 @@ export function completeAbilityAssignment(rolls, assignments) {
   return rolls.length===6 && abilityIds.every(id=>Number.isInteger(assignments[id])&&assignments[id]>=0&&assignments[id]<6)
     && new Set(abilityIds.map(id=>assignments[id])).size===6;
 }
+
+export const manualAbilityScoreRange = [0, 30];
+
+export function startingAbilityScore(score, bonus, method) {
+  const total = score + bonus;
+  return method === 'manual' ? Math.min(total, manualAbilityScoreRange[1]) : total;
+}

@@ -1,3 +1,4 @@
+import { manualAbilityScoreRange } from '../public/ability-rolls.mjs';
 import { startingHitDice, startingHp } from '../public/starting-hp.mjs';
 import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 import { parseCustomItem, customItemKey, validItemWeight } from '../public/inventory-weight.mjs';
@@ -218,7 +219,7 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
   if (!creating && present(input.abilities)) {
     ensure(plain(input.abilities), 'Enter ability scores.');
     for (const id of abilities) {
-      if (present(input.abilities[id])) actor.abilities[id] = int(input.abilities[id], 1, 30, id.toUpperCase());
+      if (present(input.abilities[id])) actor.abilities[id] = int(input.abilities[id], ...manualAbilityScoreRange, id.toUpperCase());
     }
   }
   if (present(input.originFeatId)) {
