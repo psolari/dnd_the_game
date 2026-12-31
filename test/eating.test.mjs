@@ -149,3 +149,39 @@ test('the food meshes distinguish a roast, bread, and an emptied platter', () =>
   propMesh(empty, { ...platter, spent: true });
   assert.ok(full.values.length > empty.values.length && empty.values.length > 0);
 });
+
+test('waterskin plays a visible sip without spending an item, action, or resource', () => {
+  const { state, dm, player, other, actor, map, act } = table();
+  assert.throws(() => act(player, 'useItem', { itemId: 'waterskin' }), /not in your inventory/);
+  act(dm, 'giveItem', { actorId: actor.id, itemId: 'waterskin' });
+  assert.throws(() => act(other, 'useItem', { actorId: actor.id, itemId: 'waterskin' }), { status: 403 });
+  act(dm, 'startCombat', { actorIds: [actor.id, other.characterId] });
+  const before = structuredClone(actor);
+  const resources = () => {
+    const { action, bonus, movement, objectInteraction, attacksRemaining, activeId } = state.encounters[map.id];
+    return { action, bonus, movement, objectInteraction, attacksRemaining, activeId };
+  };
+  const turns = resources();
+  act(player, 'useItem', { itemId: 'waterskin' });
+  assert.deepEqual(actor, before);
+  assert.deepEqual(resources(), turns);
+  const { animation, text } = state.log.at(-1);
+  assert.equal(text, '');
+  assert.equal(animation.vessel, 'waterskin');
+  assert.equal(animation.kind, 'drink');
+  for (const seat of [player, other, dm]) {
+    assert.deepEqual(viewFor(state, seat).log.at(-1).animation, animation);
+  }
+  const timeline = createCombatTimeline();
+  timeline.update([{ ...animation, id: 'sip' }], map.id, 0, false, animation.startedAt);
+  timeline.frame(0, new Map());
+  assert.equal(timeline.frame(650, new Map()).drinks.get(actor.id)?.vessel, 'waterskin');
+  const reconnect = createCombatTimeline();
+  reconnect.update([{ ...animation, id: 'sip' }], map.id, 2500, false, animation.startedAt + 2500);
+  assert.equal(reconnect.frame(2500, new Map()).drinks.size, 0);
+  act(dm, 'endCombat');
+  act(dm, 'sendCharacters', { actorIds: [other.characterId], mapId: state.maps.find(scene => scene.id !== map.id).id });
+  act(player, 'useItem', { itemId: 'waterskin' });
+  const secondSipId = state.log.at(-1).id;
+  assert.equal(viewFor(state, other).log.some(entry => entry.id === secondSipId), false);
+});

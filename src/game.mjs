@@ -5133,6 +5133,12 @@ const sharedActions = {
       tell(state, `${actor.name} stabilizes ${target.name} with a healer’s kit.`, 'system', privateTo);
       return;
     }
+    if (item.id === 'waterskin') {
+      tell(state, '', 'system', privateTo, undefined, {
+        ...animationLocation('drink', actor, actor), vessel: 'waterskin', startedAt: gameplayTime(),
+      });
+      return;
+    }
     if (item.id === 'ale') {
       useObjectAction(state, actor);
       actor.inventory.splice(index, 1);

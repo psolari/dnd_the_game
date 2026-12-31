@@ -5,6 +5,8 @@ const BAND = [.56, .53, .40];
 const HANDLE = [.73, .55, .28];
 const GRIP = [.149, .094, 0];
 const LIP = [0, .200, .086];
+const SKIN_GRIP = [.080, .094, 0];
+const SKIN_LIP = [0, .241, .019];
 
 export function tankardMesh({ pillar, line }, filled = true) {
   pillar(0, 0, 0, .085, .102, .188, WOOD, 8);
@@ -17,8 +19,10 @@ export function tankardMesh({ pillar, line }, filled = true) {
   line([.155, .069, 0], [.092, .044, 0], .019, shade(HANDLE, .80));
 }
 
-export function drinkingGrip(rest, mouth, { lift, tilt }) {
-  const [x, y, z] = GRIP.map((value, index) => value - LIP[index]);
+export function drinkingGrip(rest, mouth, { lift, tilt, vessel }) {
+  const handle = vessel === 'waterskin' ? SKIN_GRIP : GRIP;
+  const lip = vessel === 'waterskin' ? SKIN_LIP : LIP;
+  const [x, y, z] = handle.map((value, index) => value - lip[index]);
   const cos = Math.cos(tilt);
   const sin = Math.sin(tilt);
   return [
@@ -28,15 +32,26 @@ export function drinkingGrip(rest, mouth, { lift, tilt }) {
   ];
 }
 
-export function heldTankard(mesh, point, grip, { tilt, filled }) {
+export function heldDrink(mesh, point, grip, { tilt, filled, vessel }) {
+  const skin = vessel === 'waterskin';
+  const handle = skin ? SKIN_GRIP : GRIP;
   const cos = Math.cos(tilt);
   const sin = Math.sin(tilt);
   const transform = (x, y, z) => {
-    const up = y - GRIP[1];
-    return point(grip[0] + x - GRIP[0], grip[1] + up * cos - z * sin, grip[2] + up * sin + z * cos);
+    const up = y - handle[1];
+    const depth = skin ? z * .55 : z;
+    return point(grip[0] + x - handle[0], grip[1] + up * cos - depth * sin, grip[2] + up * sin + depth * cos);
   };
-  tankardMesh({
+  const model = {
     pillar: (x, y, z, low, high, height, tint, sides) => mesh.pillar(x, y, z, low, high, height, tint, sides, 0, 1, transform),
     line: (a, b, width, tint) => mesh.beam(a, b, width, tint, 5, transform),
-  }, filled);
+  };
+  if (!skin) return tankardMesh(model, filled);
+  const leather = [.50, .29, .15];
+  model.pillar(0, .017, 0, .049, .089, .063, shade(leather, .87), 10);
+  model.pillar(0, .080, 0, .089, .088, .069, leather, 10);
+  model.pillar(0, .149, 0, .088, .028, .056, shade(leather, 1.14), 10);
+  model.pillar(0, .205, 0, .028, .031, .036, BAND, 8);
+  model.line([-.048, .033, .023], [-.082, .122, .023], .006, HANDLE);
+  model.line([-.082, .122, .023], [-.023, .193, .023], .006, HANDLE);
 }

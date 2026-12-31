@@ -8,7 +8,7 @@ import { creatureGeometry } from './world-creature-geometry.mjs';
 import { apeShape, beastShape, birdShape, dragonShape, reptileShape } from './world-creature-animals.mjs';
 import { aquaticShape, arthropodShape, elementalShape, serpentShape, tentacledShape } from './world-creature-forms.mjs';
 import { specialCreatureShape, humanoidDetails } from './world-creature-special.mjs';
-import { drinkingGrip, heldTankard } from './world-tankard.mjs';
+import { drinkingGrip, heldDrink } from './world-tankard.mjs';
 import { eatingGrip, heldFood } from './world-food.mjs';
 import { carryWeaponId, drawsWeapon, weaponCarryPose } from './weapon-carry.mjs';
 import { sizeModelScale, spaceWidth } from './creature-size.mjs';
@@ -620,7 +620,7 @@ export function actorMesh(mesh, actor, state, flags) {
       const [mouthX, mouthY, mouthZ] = anchors.tip ?? anchors.head;
       const mouth = [mouthX, mouthY - .04, mouthZ - .035];
       const rest = [mouthX + .22, mouthY - .27, mouthZ - .045];
-      heldTankard(mesh, point, drinkingGrip(rest, mouth, drink), drink);
+      heldDrink(mesh, point, drinkingGrip(rest, mouth, drink), drink);
     }
     if (meal) {
       const head = anchors.head;
@@ -773,7 +773,7 @@ export function actorMesh(mesh, actor, state, flags) {
   const direction = weaponDirection(facing, pitch);
   if (carry) wearWeapon(mesh, carriedId, carry, (local) => point(...local), { steel, brass, leather });
   const spellHand = claspedHand ?? point(...hand);
-  if (drink) heldTankard(mesh, point, hand, drink);
+  if (drink) heldDrink(mesh, point, hand, drink);
   if (meal) heldFood(mesh, point, hand, mouth, meal);
   const weapon = climbing || drink || meal || (emote && !manoeuvre?.displaysWeapon) || recline >= .5 ? { hand: spellHand, tip: spellHand } : action?.clip === 'spell'
     ? { hand: spellHand, tip: [spellHand[0], spellHand[1] + .10, spellHand[2]] }

@@ -171,6 +171,7 @@ export function createCombatTimeline() {
       for (const event of events ?? []) {
         if (!event?.id || seen.has(event.id) || event.mapId !== mapId) continue;
         if (!['attack', 'spell', 'drink', 'eat', 'environment'].includes(event.kind)) continue;
+        if (event.kind === 'drink' && serverNow - event.startedAt >= DRINK_DURATION) continue;
         if (event.kind === 'eat' && serverNow - event.startedAt >= EAT_DURATION) continue;
         seen.add(event.id);
         if (seen.size > 240) seen.delete(seen.values().next().value);
@@ -225,7 +226,7 @@ export function createCombatTimeline() {
           if (kind !== 'environment') occupied.add(item.event.actorId);
         }
         if (item.event.kind === 'drink') {
-          drinks.set(item.event.actorId, drinkPose(reducedMotion ? 870 : elapsed));
+          drinks.set(item.event.actorId, { ...drinkPose(reducedMotion ? 870 : elapsed), vessel: item.event.vessel });
           continue;
         }
         if (kind === 'eat') {
