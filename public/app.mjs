@@ -1086,9 +1086,16 @@ function renderProficiencies(actor) {
 
 function renderSheetVitals(actor) {
   return `<form class="sheet-vitals" data-form="sheet-vitals" data-actor-id="${escape(actor.id)}">
-    ${field(`Current HP · max ${actor.maxHp}`, `<input name="hp" type="number" min="0" max="${actor.maxHp}" step="1" required value="${actor.hp}">`)}
-    ${field('Exhaustion', `<input name="exhaustion" type="number" min="0" max="6" step="1" required value="${actor.exhaustion ?? 0}">`)}
-    <button class="button ghost compact" type="submit">Apply HP and exhaustion</button>
+    <dl class="sheet-summary">
+      <div>
+        <dt><label for="sheet-current-hp">Hit points</label></dt>
+        <dd><input id="sheet-current-hp" name="hp" type="number" min="0" max="${actor.maxHp}" step="1" required value="${actor.hp}" aria-describedby="sheet-hp-maximum"><span id="sheet-hp-maximum">/${actor.maxHp}</span></dd>
+      </div>
+      <div>
+        <dt><label for="sheet-exhaustion">Exhaustion</label></dt>
+        <dd><input id="sheet-exhaustion" name="exhaustion" type="number" min="0" max="6" step="1" required value="${actor.exhaustion ?? 0}"></dd>
+      </div>
+    </dl>
     ${feedback()}
   </form>`;
 }
@@ -1869,6 +1876,33 @@ function autosaveField(event) {
   send();
 }
 document.addEventListener('change',autosaveField);
+function autosaveSheetVital(input) {
+  const { form, name, value, valueAsNumber } = input;
+  const actorId = form.dataset.actorId;
+  const sessionToken = token;
+  const canEdit = () => token === sessionToken && !isVisionPreview() && actorBy(actorId)?.kind === 'player'
+    && (isDM() || view?.characterId === actorId);
+  if (!canEdit()) return;
+  const feedbackNode = $('[data-form-feedback]', form);
+  feedbackNode.textContent = input.validationMessage;
+  if (!input.validity.valid) return;
+
+  autosaveQueue = autosaveQueue.catch(() => {}).then(async () => {
+    if (!canEdit()) return;
+    const currentForm = detail.querySelector('form[data-form="sheet-vitals"]');
+    const activeForm = currentForm?.dataset.actorId === actorId ? currentForm : undefined;
+    const saved = (actorBy(actorId)[name] ?? 0) === valueAsNumber
+      || await run('editCharacter', { actorId, sheet: { [name]: valueAsNumber } }, activeForm);
+    if (!saved || token !== sessionToken) return;
+
+    const latest = detail.querySelector('form[data-form="sheet-vitals"]');
+    if (latest?.dataset.actorId === actorId) {
+      const edited = latest.elements.namedItem(name);
+      if (edited.value === value) delete edited.dataset.dirty;
+    }
+  });
+}
+
 function setDirty(event) {
   if (event.target.form && event.target.name) event.target.dataset.dirty = 'true';
 }
@@ -2675,8 +2709,14 @@ detail.addEventListener('input', (event) => {
   spellQuery = event.target.value;
   for (const row of detail.querySelectorAll('[data-spell-search]')) row.hidden = !row.dataset.spellSearch.includes(spellQuery.trim().toLowerCase());
 });
+detail.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' || event.target.form?.dataset.form !== 'sheet-vitals') return;
+  event.preventDefault();
+  event.target.blur();
+});
 detail.addEventListener('change', (event) => {
   setDirty(event);
+  if (event.target.form?.dataset.form === 'sheet-vitals') return autosaveSheetVital(event.target);
   if (event.target.id === 'spell-slot') {
     selectedSpellSlot = event.target.value;
     if (isAreaSpell(targetingSpell())) renderMapControls();
@@ -3107,25 +3147,6 @@ document.addEventListener('submit', async (event) => {
   const formName = form.dataset.form;
   if (formName === 'join') return join(form, fields);
   if (!view || isVisionPreview()) return;
-  if (formName === 'sheet-vitals') {
-    const actor = actorBy(form.dataset.actorId);
-    if (actor?.kind !== 'player' || (!isDM() && actor.id !== view.characterId)) return;
-    const sheet = {};
-    for (const name of ['hp', 'exhaustion']) {
-      const input = form.elements.namedItem(name);
-      if (input.value !== input.defaultValue) sheet[name] = number(name);
-    }
-    if (!Object.keys(sheet).length) return;
-    if (await run('editCharacter', { actorId: actor.id, sheet }, form)) {
-      const latest = detail.querySelector('form[data-form="sheet-vitals"]');
-      if (latest?.dataset.actorId === actor.id) {
-        for (const name of Object.keys(sheet)) delete latest.elements.namedItem(name).dataset.dirty;
-        detailSnapshot = '';
-        renderDetail();
-      }
-    }
-    return;
-  }
   if (formName.startsWith('preset-') && isDM()) return presetPanel.submit(form, fields);
   if (formName === 'jump') return jumpAt(number('column') - 1, number('row') - 1);
   if (formName === 'summon-companion' && isDM()) {
