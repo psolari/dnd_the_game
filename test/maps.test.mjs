@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { propTiles } from '../public/prop-catalog.mjs';
 import { bakeLighting, describeRooms, makeRoofs } from '../public/world-lighting.mjs';
 import {
   createMap, createStarterCampaign, findPath, hasLineOfSight, isWalkable, movementCost, TILE_TYPES,
@@ -26,6 +27,40 @@ test('a furnished room covers its interior and leaves its approach outside', () 
   assert.equal(revised.roomAt(x, y - 2), 0);
   assert.ok(revised.roomAt(0, 0) > 0);
   assert.equal(revised.rooms.length, 2);
+});
+
+test('furnished templates offer reachable interactions from spawn at compact and standard sizes', () => {
+  const cases = [
+    ['tavern', ['wood-door', 'round-table', 'chair', 'noticeboard']],
+    ['crypt', ['iron-gate', 'altar', 'brazier']],
+    ['dungeon', ['ornate-chest', 'lever', 'rune-trap']],
+    ['forest-camp', ['tent', 'campfire', 'log']],
+    ['market', ['market-stall', 'feast', 'lantern']],
+  ];
+  for (const [theme, props] of cases) {
+    for (const [width, height] of [[6, 6], [48, 6], [6, 48], [14, 12], [20, 16]]) {
+      const map = createMap({ id: theme, name: theme, width, height, theme });
+      assert.ok(isWalkable(map, map.spawn.x, map.spawn.y));
+      for (const type of props) {
+        const object = map.objects.find(entry => entry.type === type);
+        assert.ok(object, `${theme} includes ${type} at ${width} × ${height}`);
+        assert.ok(propTiles(object).some(({ x, y }) => [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]].some(([dx, dy]) =>
+          (x + dx === map.spawn.x && y + dy === map.spawn.y)
+          || findPath(map, map.spawn, { x: x + dx, y: y + dy }).length)),
+        `${theme} has an approach to ${type} at ${width} × ${height}`);
+      }
+      if (['tavern', 'crypt'].includes(theme)) {
+        const entry = map.objects.find(object => object.x === map.spawn.x && object.y === map.spawn.y - 1);
+        assert.equal(entry.rotation % 2, 0, 'entrance frame aligns with the south wall');
+        assert.ok(describeRooms(map).roomAt(map.spawn.x, map.spawn.y - 2));
+      }
+      if (theme === 'tavern') {
+        const table = map.objects.find(object => object.type === 'round-table');
+        const seat = map.objects.find(object => object.type === 'chair' && object.x === table.x && object.y === table.y + 1);
+        assert.equal(seat.rotation, 0, 'chair faces north toward the table');
+      }
+    }
+  }
 });
 
 test('local lights warm adjoining tiles and terrain blocks light across walls', () => {

@@ -54,12 +54,14 @@ export function applyPreset(map, theme) {
     const carve = (from, to, tool = 'room') => {
       for (const { x, y, tile } of planDungeon(map, from, to, tool)) tiles[y][x] = tile;
     };
-    carve({ x: 1, y: division }, { x: width - 2, y: height - 1 });
+    carve({ x: 1, y: division }, { x: width - 2, y: height - 2 });
     carve({ x: 1, y: 1 }, { x: middle - 1, y: division });
     carve({ x: middle + 1, y: 1 }, { x: width - 2, y: division });
     carve({ x: left, y: division - 1 }, { x: left, y: division + 1 }, 'corridor');
     carve({ x: right, y: division - 1 }, { x: right, y: division + 1 }, 'corridor');
-    map.spawn = { x: middle, y: height - 2 };
+    tiles[height - 1][middle] = 'stone';
+    tiles[height - 2][middle] = 'stone';
+    map.spawn = { x: middle, y: height - 1 };
     map.lighting = 'night';
     map.elevations = { [elevationKey(right, 2)]: 1, [elevationKey(right + 1, 2)]: 1 };
     map.elevationLinks = {
@@ -71,8 +73,8 @@ export function applyPreset(map, theme) {
     tiles[2][left] = 'grate';
     tiles[division + 1][right + 1] = 'pit';
     furnish(map, [
-      ['brazier', middle - 1, division + 1], ['lantern', right, division - 1],
-      ['iron-gate', left, division, { name: 'Crypt gate', rotation: 1, open: true }],
+      ['arch', middle, height - 2], ['brazier', middle - 1, division + 1], ['lantern', right, division - 1],
+      ['iron-gate', left, division, { name: 'Crypt gate', open: true }],
       ['pressure-plate', left, division - 1, { hidden: true, discoverable: true }],
       ['rune-trap', right, division, { hidden: true, discoverable: true }],
       ['bones', left, 3], ['sarcophagus', left - 1, 2, { locked: true, coins: 16 }],
@@ -86,23 +88,49 @@ export function applyPreset(map, theme) {
     return;
   }
 
+  if (theme === 'dungeon') {
+    room(map, 'stone', middle);
+    map.lighting = 'night';
+    furnish(map, [
+      ['iron-gate', middle, height - 2, { open: true }],
+      ['lantern', middle, height - 3],
+      ['ornate-chest', 2, 2, { name: 'Vault coffer', items: ['potion-of-healing'] }],
+      ['rune-trap', middle, 2, { hidden: true, discoverable: true }],
+      ['lever', width - 3, height - 3, { name: 'Vault gate lever' }],
+    ]);
+    const gate = map.objects.find(object => object.type === 'iron-gate');
+    const lever = map.objects.find(object => object.type === 'lever');
+    if (gate && lever) lever.linkId = gate.id;
+    return;
+  }
+
   if (theme === 'tavern') {
     room(map, 'wood', middle);
+    if (width < 14 || height < 12) {
+      furnish(map, [
+        ['wood-door', middle, height - 2, { name: 'Inn entrance', open: true }],
+        ['round-table', 2, 2], ['candle', 2, 2], ['mug', 2, 2],
+        ['chair', 2, 3],
+        ...(width >= 8 ? [['bar-counter', width - 4, 2], ['stool', width - 4, 3], ['lantern', width - 3, 2]] : []),
+        ['noticeboard', Math.min(width - 3, middle + 1), height - 3, { text: 'Room and supper: 5 sp.' }],
+      ]);
+      return;
+    }
     furnish(map, [
-      ['wood-door', middle, height - 2, { name: 'Inn entrance', rotation: 1, open: true }],
+      ['wood-door', middle, height - 2, { name: 'Inn entrance', open: true }],
       ['rug', middle - 1, height - 4, { rotation: 0 }],
       ['bar-counter', 2, 3], ['mug', 2, 3], ['feast', 3, 3],
-      ['stool', 2, 4, { rotation: 2 }], ['stool', 3, 4, { rotation: 2 }],
-      ['round-table', width - 4, 4], ['candle', width - 4, 4], ['chair', width - 4, 5, { rotation: 2 }],
-      ['chair', width - 5, 4, { rotation: 3 }], ['lantern', 2, 5], ['chest', width - 3, 2, { name: 'Travelers’ coffer', items: ['potion-of-healing', 'rope'], coins: 12 }],
-      ['barrel', 2, 2], ['crate', 3, 2], ['bookshelf', width - 3, 3, { text: 'The innkeeper keeps journals for travelers heading north.' }],
+      ['stool', 3, 4],
+      ['round-table', width - 4, 4], ['candle', width - 4, 4], ['chair', width - 4, 5],
+      ['chair', width - 5, 4, { rotation: 1 }], ['lantern', 2, 5], ['chest', width - 3, 2, { name: 'Travelers’ coffer', items: ['potion-of-healing', 'rope'], coins: 12 }],
+      ['barrel', 2, height - 4], ['crate', 3, 2], ['bookshelf', width - 3, 3, { text: 'The innkeeper keeps journals for travelers heading north.' }],
       ['noticeboard', width - 3, height - 3, { text: 'Room and supper: 5 sp. Adventurers wanted at the old watchtower.' }],
       ['bed', width - 3, 5], ['bedroll', 2, height - 3], ['sack', 3, height - 4], ['banner', width - 4, 2],
       ['table', middle - 2, 5], ['feast', middle - 2, 5],
-      ['chair', middle - 2, 6, { rotation: 2 }], ['chair', middle - 2, 4],
+      ['chair', middle - 2, 6], ['chair', middle - 2, 4, { rotation: 2 }],
       ['round-table', middle + 2, height - 5], ['lantern', middle + 2, height - 5],
-      ['stool', middle + 2, height - 4, { rotation: 2 }], ['stool', middle + 3, height - 5, { rotation: 1 }],
-      ['banquet-table', middle - 1, 2], ['candle', middle - 1, 2], ['bench', middle - 1, 3, { rotation: 2 }],
+      ['stool', middle + 2, height - 4], ['stool', middle + 3, height - 5, { rotation: 3 }],
+      ['banquet-table', middle - 1, 2], ['candle', middle - 1, 2], ['bench', middle - 1, 3],
       ['brazier', 2, height - 5], ['scroll', width - 5, 2, { text: 'A sketch marks a tunnel below the watchtower.' }],
     ]);
     return;
@@ -110,8 +138,17 @@ export function applyPreset(map, theme) {
 
   if (theme === 'crypt') {
     room(map, 'stone', middle);
+    if (width < 10 || height < 9) {
+      furnish(map, [
+        ['iron-gate', middle, height - 2, { open: true }],
+        ['altar', 2, 2, { text: 'The inscription remembers the keepers of the crypt.' }],
+        ['brazier', 2, height - 3],
+        ['bones', width - 3, 2],
+      ]);
+      return;
+    }
     furnish(map, [
-      ['iron-gate', middle, height - 2, { rotation: 1, open: true }],
+      ['iron-gate', middle, height - 2, { open: true }],
       ['pillar', 3, 4], ['pillar', width - 4, 4],
       ['brazier', 3, height - 3], ['brazier', width - 4, height - 3],
       ['sarcophagus', 2, 3, { items: ['potion-of-healing'], coins: 15, locked: true }],
@@ -119,7 +156,7 @@ export function applyPreset(map, theme) {
       ['spike-trap', middle - 1, height - 4, { hidden: true, discoverable: true }],
       ['lever', width - 3, height - 4, { name: 'Gate lever' }], ['bones', 3, 2], ['bones', width - 4, 3],
       ['magic-crystal', middle + 1, 2], ['urn', middle - 2, 3], ['gravestone', 2, height - 4],
-      ['pressure-plate', middle + 1, 3], ['stairs', width - 3, 2],
+      ['pressure-plate', middle + 1, 3], ['stairs', width - 3, 2, { rotation: 2 }],
     ]);
     const lever = map.objects.find(object => object.type === 'lever');
     const gate = map.objects.find(object => object.type === 'iron-gate');
@@ -130,11 +167,12 @@ export function applyPreset(map, theme) {
   const lane = Math.floor(height / 2);
   for (let x = 0; x < width; x += 1) tiles[lane][x] = 'road';
   map.spawn = { x: middle, y: height - 2 };
+  for (let y = lane + 1; y <= map.spawn.y; y++) tiles[y][middle] = 'road';
 
   if (theme === 'forest-camp') {
     furnish(map, [
-      ['tent', 2, 2], ['tent', width - 4, 2, { rotation: 2 }],
-      ['campfire', middle, lane - 1], ['log', middle + 1, lane + 1, { rotation: 1 }],
+      ['tent', width < 9 ? 0 : 2, Math.max(0, lane - 3), { rotation: 1 }], ['tent', width < 9 ? width - 2 : width - 4, Math.max(0, lane - 3), { rotation: 1 }],
+      ['campfire', middle, lane - 1], ['log', middle + 1, lane - 1, { rotation: 3 }],
       ['bedroll', middle - 1, lane + 1], ['crate', 2, lane + 1, { items: ['rations'], coins: 3 }],
       ['sack', width - 3, lane - 1], ['oak', 1, 2], ['pine', 1, 3], ['pine', width - 2, 2],
       ['pine', width - 2, height - 3], ['boulder', 2, height - 2], ['mushrooms', width - 3, height - 2],
@@ -143,14 +181,15 @@ export function applyPreset(map, theme) {
     return;
   }
 
+  const eastStall = width < 9 ? width - 2 : width - 4;
   furnish(map, [
-    ['market-stall', 2, lane - 2], ['market-stall', width - 5, lane - 2, { rotation: 2 }],
-    ['feast', 2, lane - 2], ['lantern', width - 4, lane - 2],
+    ['market-stall', 2, lane - 1], ['market-stall', eastStall, lane + 1, { rotation: 2 }],
+    ['feast', 2, lane - 1], ['lantern', eastStall, lane + 1],
     ['cart', 2, lane + 1],
     ['well', middle, 2, { text: 'A copper plaque thanks the townsfolk for rebuilding the square.' }],
     ['noticeboard', middle + 2, lane + 1, { text: 'Weekly market, from dawn until the bells.' }],
     ['barrel', width - 3, 3], ['crate', 2, 2], ['oak', 1, 1], ['oak', width - 2, 1],
-    ['fountain', width - 3, lane + 1], ['stool', 3, lane - 1], ['brazier', 2, height - 2],
+    ['fountain', width - 3, lane + 3], ['stool', 3, lane - 1], ['brazier', 2, height - 2],
     ['rug', width - 5, lane + 2], ['signpost', middle + 2, 2],
   ]);
 }

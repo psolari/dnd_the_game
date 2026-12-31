@@ -53,8 +53,16 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
           ${field('Height (tiles)', `<input name="height" type="number" min="6" max="48" value="${map.height}" required>`)}
         </div>
         ${field(linkedFloors ? 'Fill new ground-floor tiles' : 'Fill new tiles', `<select name="fill">${mapLayouts['Blank maps'].map(([key, name]) => option(key, name)).join('')}</select>`)}
-        <label class="field check-field"><input type="checkbox" name="confirmCrop"> Allow terrain outside the new bounds to be cropped</label>
-        <button class="button ghost compact" type="submit">Resize map</button>${feedback()}
+        <p class="empty" data-crop-preview role="status" hidden></p>
+        <button class="button ghost compact" type="submit">Resize map</button>
+        <div class="map-crop-confirm form-stack" data-crop-confirm hidden>
+          <p>Remove the highlighted tiles? Any affected linked floors will be cropped too.</p>
+          <div class="button-row">
+            <button class="button danger compact" type="submit" value="confirm-crop">Confirm crop</button>
+            <button class="button ghost compact" type="button" data-action="cancel-map-crop">Cancel</button>
+          </div>
+        </div>
+        ${feedback()}
       </form>`}</details>
     <details><summary>Duplicate This Map</summary>${map.travel ? '<p class="empty">Create a separate route to copy a travel map.</p>' : `
       <form data-form="duplicate-map" data-map-id="${escape(map.id)}" class="form-stack">
@@ -66,6 +74,18 @@ export function renderMapTools({ map, maps, encounter }, { action, escape, feedb
       ${action('Delete map', 'delete-map', { variant: 'danger', disabled: Boolean(deleteBlocked) })}
     </div></details>` : ''}
   </div>`;
+}
+
+export function mapResizeProposal(form, maps, map) {
+  if (!map || !form?.closest('details')?.open || form.dataset.mapId !== map.id) return null;
+  const { width, height, fill } = form.elements;
+  if (!width.validity.valid || !height.validity.valid) return null;
+  const nextWidth = width.valueAsNumber, nextHeight = height.valueAsNumber;
+  const floors = storeysOf(maps, map).filter(floor => nextWidth < floor.width || nextHeight < floor.height)
+    .map(({ id, width, height }) => ({ id, width, height }));
+  const removed = floors.reduce((total, floor) => total + floor.width * floor.height
+    - Math.min(nextWidth, floor.width) * Math.min(nextHeight, floor.height), 0);
+  return { mapId: map.id, width: nextWidth, height: nextHeight, fill: fill.value, floors, removed };
 }
 
 export function renderBuildings({ map, category, buildingId, rotation, tool }, ui) {

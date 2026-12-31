@@ -72,7 +72,7 @@ function resizedFloor(map, width, height, fill) {
   return next;
 }
 
-export function resizeMap(state, map, { width, height, fill = 'grass', confirmCrop }, { requireGame, integer }) {
+export function resizeMap(state, map, { width, height, fill = 'grass', confirmCrop, expectedCropFloors }, { requireGame, integer }) {
   requireGame(map.travel?.startedAt == null, 'Pause the journey before resizing the map.', 409);
   integer(width, 6, 48, 'Width');
   integer(height, 6, 48, 'Height');
@@ -81,7 +81,14 @@ export function resizeMap(state, map, { width, height, fill = 'grass', confirmCr
   const floors = storeysOf(state.maps, map);
   if (floors.every(floor => floor.width === width && floor.height === height)) return false;
   const removesTiles = floor => width < floor.width || height < floor.height;
-  requireGame(!floors.some(removesTiles) || confirmCrop === true, 'Confirm that you want to crop the map’s right or bottom edge.', 409);
+  const croppedFloors = floors.filter(removesTiles);
+  requireGame(!croppedFloors.length || confirmCrop === true, 'Confirm that you want to crop the map’s right or bottom edge.', 409);
+  if (expectedCropFloors !== undefined) {
+    requireGame(Array.isArray(expectedCropFloors) && expectedCropFloors.length === croppedFloors.length
+      && croppedFloors.every(floor => expectedCropFloors.some(expected =>
+        expected?.id === floor.id && expected.width === floor.width && expected.height === floor.height)),
+    'The map bounds changed. Review the crop again before confirming.', 409);
+  }
   const resized = floors.map(floor => resizedFloor(floor, width, height, storeyOf(floor).level === 0 ? fill : 'void'));
   const byId = new Map(resized.map(floor => [floor.id, floor]));
   const maps = state.maps.map(floor => byId.get(floor.id) ?? floor);
