@@ -782,6 +782,9 @@ function renderTerrain() {
     ${tool === 'elevation-link' ? field('Connection type', `<select id="elevation-link">${[['stairs', 'Stairs'], ['ladder', 'Ladder'], ['slope', 'Slope'], ['remove', 'Remove connection']].map(([id, label]) => option(id, label, elevationLink)).join('')}</select>`) : ''}
     ${dungeon ? field('Dungeon floor', `<select id="dungeon-floor">${['stone', 'wood', 'sand', 'rubble', 'shallow-water', 'ice', 'grate'].map(id => option(id, title(id), dungeonFloor)).join('')}</select>`) : ''}
     ${tool === 'corridor' ? field('Corridor width', `<select id="corridor-width">${[1, 3, 5].map(width => option(width, `${width * 5} ft`, corridorWidth)).join('')}</select>`) : ''}
+    ${tool === 'elevation-link' ? `<p class="empty">${elevationLink === 'remove'
+      ? 'Choose two adjacent tiles to remove their connection.'
+      : 'Choose endpoints on the same row or column. Hover to preview the route and click to connect the height changes.'}</p>` : ''}
     ${dungeon || tool === 'elevation-link' ? `<p class="empty">${mapAnchor ? `First tile selected at ${mapAnchor.x + 1}, ${mapAnchor.y + 1}. Choose the second tile.` : 'Click two tiles to set the bounds or endpoints.'}</p>${mapAnchor ? action('Clear first tile', 'clear-map-anchor') : ''}` : '<p class="empty">Click or drag across the map. Right-drag pans and the wheel zooms.</p>'}
   </div>`;
 }
@@ -1697,7 +1700,7 @@ function renderMapControls(combatAnimations = []) {
     movementRange: combatMovement.range,
     planningMovement: combatMovement.active || Boolean(jumpActorId),
     editor: director && !travelling ? { tool: triggerEditor.picking ? 'select' : tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
-      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset, cropBounds,
+      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset, cropBounds, elevationLink,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
       movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),

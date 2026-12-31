@@ -315,7 +315,6 @@ function addElevationConnection(mesh, map, { low, high, type }) {
   const dx = high.x - low.x;
   const dz = high.y - low.y;
   const lift = high.height - low.height;
-  const stone = [.48, .47, .41];
   const wood = [.54, .34, .20];
   const at = (distance, y, across) => [low.x + .5 + dx * distance - dz * across, y, low.y + .5 + dz * distance + dx * across];
   if (type === 'ladder') {
@@ -328,11 +327,14 @@ function addElevationConnection(mesh, map, { low, high, type }) {
     }
   } else if (type === 'stairs') {
     const steps = lift * 5;
+    const lowTint = PALETTE[tileType(map, low.x, low.y)];
+    const highTint = PALETTE[tileType(map, high.x, high.y)];
     for (let index = 0; index < steps; index++) {
       const distance = (index + .5) / steps - .5;
       const [x, y, z] = at(distance, low.height, 0);
       const size = 1 / steps;
-      mesh.box(x, y, z, dx ? size : 1, lift * (index + 1) / steps, dz ? size : 1, shade(stone, .92 + (index % 3) * .08));
+      const tint = lowTint.map((channel, i) => mix(channel, highTint[i], (index + 1) / steps));
+      mesh.box(x, y, z, dx ? size : 1, lift * (index + 1) / steps, dz ? size : 1, shade(tint, 1.03 + (index % 3) * .055));
     }
   } else {
     const tint = PALETTE[tileType(map, low.x, low.y)];

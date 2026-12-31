@@ -1,3 +1,4 @@
+import { planElevationRoute } from './elevation-route.mjs';
 import { createMapCoordinateGuides } from './map-coordinate-guides.mjs';
 import { createTableVisuals, drawTableCue } from './table-visuals.mjs';
 import { ropeSpan } from './prop-mechanics.mjs';
@@ -1189,6 +1190,17 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
   }
 
+  function elevationRouteMarks() {
+    const tile = hover?.tile;
+    const anchor = editor?.anchor;
+    if (editor?.tool !== 'elevation-link' || !anchor || !tile) return [];
+    const plan = editor.elevationLink === 'remove' ? {
+      tiles: [anchor, tile], error: Math.abs(tile.x - anchor.x) + Math.abs(tile.y - anchor.y) !== 1,
+    } : planElevationRoute(map, anchor, tile, editor.elevationLink, actors);
+    const tint = plan.error ? [.98, .42, .31, .78] : [.65, .83, .51, .82];
+    return plan.tiles.map(tile => ({ tile, tint }));
+  }
+
   function tilePreview(mesh, effects) {
     const tile = hover?.tile;
     const tool = editor?.tool;
@@ -1222,8 +1234,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const plan = planDungeon(map, anchor, tile, tool, editor.floor, editor.corridorWidth);
       for (const point of plan) markTile(effects, point, point.tile === 'wall' ? [.91, .54, .39, .76] : [.65, .83, .51, .74]);
     } else if (anchor && tool === 'elevation-link') {
-      const adjacent = Math.abs(tile.x - anchor.x) + Math.abs(tile.y - anchor.y) === 1;
-      markTile(effects, tile, adjacent ? [.65, .83, .51, .8] : [.98, .42, .31, .78]);
+      for (const { tile, tint } of elevationRouteMarks()) markTile(effects, tile, tint);
     } else if (editor?.preset?.shape) {
       const fits = tile.x + editor.preset.width <= map.width && tile.y + editor.preset.height <= map.height;
       for (const point of editor.preset.shape) {
@@ -1956,7 +1967,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.restore();
         }
       }
-      paintFlatArea(context2d, cropMarks);
+      paintFlatArea(context2d, [...cropMarks, ...elevationRouteMarks()]);
       for (const object of sceneObjects) {
         if (indoorsBlocked(object.x, object.y)) continue;
         const anchor = propAnchor(object, elevationAt(scene, object.x, object.y));
