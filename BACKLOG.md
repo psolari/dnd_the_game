@@ -207,7 +207,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 - [x] **03.01g — Audit · Subclass catalog and advancement.** Check supported classes and subclasses against permitted 2024 sources for missing choices, unlock levels and feature entries in creation, sheets and level-up. Use Evoker 5 to 6 as a concrete fixture, and record actionable discrepancies separately.
 - [x] **03.01h — Audit · Subclass mechanics coverage.** Check subclass feature triggers, modifiers, uses, costs, recovery and level scaling. Distinguish working automation, partial support and manual effects, then queue corrections as scoped PRs.
 - [x] **03.01i — Audit · Character creation HP.** Check first-level Hit Die maximum, later fixed averages and rolls, Constitution modifiers, subclasses and multiclass Hit Dice. Test draft review, repeats and persistence as a separate audit after 03.01c.
-- [ ] **03.02 — Change · Simplify Magic layout.** Remove the redundant nested borders around spell rows and details. Keep spell choice, expansion, readability and useful grouping.
+- [x] **03.02 — Change · Simplify Magic layout.** Remove the redundant nested borders around spell rows and details. Keep spell choice, expansion, readability and useful grouping.
 - [ ] **03.03 — Change · Widen manual ability scores.** Allow every manual ability score from 0 to 30 inclusive for house rules. Verify valid extremes, invalid values, derived modifiers, save and reload.
 
 #### 04 Sheets and advancement
