@@ -239,10 +239,10 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 07 Creatures and formations
 
-- [ ] **07.01a — Change · Redesign the Cloaker miniature.** Make the Cloaker recognisable in the game's visual style. Check appearance preview, tabletop scale and comparison with other creatures.
-- [ ] **07.01b — Change · Add requested bestiary entries.** Add Donkey and Mind Flayer entries using material available under the project's licensing rules or clearly labelled original equivalents where required. Verify search, category, spawn, size and editable stat block.
+- [x] **07.01a — Change · Redesign the Cloaker miniature.** Make the Cloaker recognisable in the game's visual style. Check appearance preview, tabletop scale and comparison with other creatures.
+- [x] **07.01b — Change · Add requested bestiary entries.** Add Donkey and Mind Flayer entries using material available under the project's licensing rules or clearly labelled original equivalents where required. Verify search, category, spawn, size and editable stat block.
 - [x] **07.03a — Change · Enlarge/Reduce hostile targeting.** Correct the ally-only restriction so valid hostile creatures can be targeted with the applicable rules. Verify friendly and hostile targets, confirmation, saves, size and footprint.
-- [x] **07.03b — Audit · Spell targeting.** Review all added spells against permitted rules and explicit table overrides. Check self, ally, hostile, creature, object and area eligibility, range, sight, cover, and target counts. Keep this audit separate from the Enlarge/Reduce fix in 07.03a. Reproductions and follow-ups are in the [spell audit](docs/spell-audit.md#0703b--targeting).
+- [x] **07.03b — Audit · Spell targeting.** Review all added spells against permitted rules and explicit table overrides. Check self, ally, hostile, creature, object and area eligibility, range, sight, cover, and target counts. Keep this audit separate from the Enlarge/Reduce fix in 07.03a. Record reproductions and queue focused corrections.
 - [x] **07.03c — Audit · Spell casting and costs.** Check casting time, action/bonus/reaction and ritual eligibility, components, spell slots, Pact Magic, scaling and interruption. Record each discrepancy with a reproducible fixture for a separate PR.
 - [x] **07.03d — Audit · Spell resolution and lifecycle.** Check attacks and saves, damage, healing and conditions, duration and concentration, dismissal and cleanup, plus multiplayer visibility and reconnection. Record supported rules, documented manual effects and explicit house rules separately.
 - [ ] **07.05 — Change · Align NPC Generator width.** Match the NPC Generator panel to adjacent sections and verify that its inputs and actions remain usable on narrower windows.

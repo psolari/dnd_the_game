@@ -12,7 +12,7 @@ export const CREATURE_MODELS = choices([
   ['serpent', 'Serpent'], ['spider', 'Spider'], ['insect', 'Insect'], ['crustacean', 'Crustacean'], ['aquatic', 'Aquatic animal'],
   ['tentacled', 'Tentacled creature'], ['ooze', 'Ooze'], ['air-elemental', 'Air elemental'], ['earth-elemental', 'Earth elemental'],
   ['fire-elemental', 'Fire elemental'], ['water-elemental', 'Water elemental'], ['plant', 'Plant creature'], ['fungus', 'Fungus'],
-  ['swarm', 'Swarm'], ['animated-object', 'Animated object'], ['orb', 'Floating orb'], ['mimic', 'Mimic'],
+  ['swarm', 'Swarm'], ['animated-object', 'Animated object'], ['orb', 'Floating orb'], ['mimic', 'Mimic'], ['cloaker', 'Cloaker'], ['echo-weaver', 'Echo Weaver'],
 ]);
 
 export const CREATURE_SCALES = choices([['small', 'Smaller'], ['standard', 'Standard'], ['large', 'Larger']]);
@@ -44,7 +44,7 @@ export function normalizeCreatureAppearance(input) {
 // This also supports saves and previews which predate the visual projection or have only a name.
 const families = [
   ['animated-object', 'sword', /animated-flying-sword/], ['animated-object', 'rug', /animated-rug/],
-  ['animated-object', 'claw', /^troll-limb$/], ['animated-object', 'manta', /cloaker|darkmantle/],
+  ['animated-object', 'claw', /^troll-limb$/], ['cloaker', 'cloak', /cloaker/], ['echo-weaver', 'echo', /echo-weaver/], ['animated-object', 'manta', /darkmantle/],
   ['orb', 'wisp', /will-o-wisp|vampire-mist/], ['orb', 'many-eyed', /aberrant-eye|beholder/],
   ['mimic', 'chest', /mimic/],
   ['swarm', 'bats', /^swarm-of-bats$/], ['swarm', 'birds', /^swarm-of-ravens$/],
@@ -81,7 +81,7 @@ const families = [
   ['feline', 'lion', /^lion$/], ['feline', 'tiger', /(?:^|-)tiger$/], ['feline', 'cat', /\b(?:panther|cat)$/],
   ['bear', 'polar', /polar-bear/], ['bear', 'bear', /(?:^|-)bear$/],
   ['ape', 'baboon', /baboon/], ['ape', 'ape', /(?:^|-)ape$/],
-  ['hoofed', 'horse', /horse|mule|pony|nightmare/], ['hoofed', 'unicorn', /unicorn/], ['hoofed', 'camel', /camel/],
+  ['hoofed', 'donkey', /^donkey$/], ['hoofed', 'horse', /horse|mule|pony|nightmare/], ['hoofed', 'unicorn', /unicorn/], ['hoofed', 'camel', /camel/],
   ['hoofed', 'boar', /boar/], ['hoofed', 'antlers', /deer|elk/], ['hoofed', 'goat', /goat/],
   ['hoofed', 'rhino', /rhinoceros|gorgon/], ['hoofed', 'hippo', /hippopotamus/], ['hoofed', 'elephant', /elephant|mammoth/],
   ['plant', 'tree', /awakened-tree|treant/], ['plant', 'dryad', /dryad/],
@@ -149,6 +149,7 @@ const palettes = {
   'earth-elemental': ['#797667', '#b8a07e'], 'fire-elemental': ['#d26736', '#f8c56b'], 'water-elemental': ['#537d90', '#abd5cf'],
   plant: ['#656e43', '#97aa64'], fungus: ['#aa806a', '#c7a9b4'], swarm: ['#6d6a54', '#aa9775'], 'animated-object': ['#907958', '#bdac82'],
   orb: ['#98bbb8', '#e5e7b5'], mimic: ['#816245', '#d1a66c'],
+  cloaker: ['#3e414d', '#987565'], 'echo-weaver': ['#66707d', '#b596c7'],
 };
 
 const variantColors = {
@@ -156,7 +157,7 @@ const variantColors = {
   'air-elemental:stalker': ['#8b9eaa', '#c0d4dc'], 'air-elemental:djinn': ['#6398b1', '#cde3dd'],
   'construct:clay': ['#a47556', '#cba78c'], 'construct:stitched': ['#94866e', '#ae8f70'], 'construct:stone': ['#7e7f77', '#a7a58e'],
   'bird:owl': ['#8c7c67', '#ede0bf'], 'bird:raven': ['#3e4551', '#73808a'], 'feline:tiger': ['#ba814b', '#453636'],
-  'bear:polar': ['#c8c5ae', '#e3dec8'], 'hoofed:bones': palettes.skeleton, 'hoofed:unicorn': ['#d1c9b5', '#e2d8b6'],
+  'hoofed:donkey': ['#756e65', '#c2b8a7'], 'bear:polar': ['#c8c5ae', '#e3dec8'], 'hoofed:bones': palettes.skeleton, 'hoofed:unicorn': ['#d1c9b5', '#e2d8b6'],
   'angel:fey': ['#ad8d75', '#bed495'], 'angel:harpy': ['#a78468', '#a58264'], 'aquatic:shark': ['#6b8490', '#bbcbd0'],
   'ooze:cube': ['#78ab86', '#c0ddab'], 'ooze:jelly': ['#b19450', '#decc6b'], 'undead:lich': ['#bdaf92', '#866589'],
   'undead:mummy': ['#b1a183', '#d4c5a0'], 'undead:vampire': ['#b7a2a0', '#824e59'], 'fiend:pale': ['#9c9785', '#716a62'],

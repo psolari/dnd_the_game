@@ -2,11 +2,67 @@ import { shade } from './world-mesh.mjs';
 import { bone, creatureEyes, creatureWings, ink } from './world-creature-geometry.mjs';
 import { beastShape } from './world-creature-animals.mjs';
 
+function cloakerShape(g, { body, trim, phase, airborne, strike, details }) {
+  const lift = airborne ? .45 : .26;
+  const face = [0, lift + .29, -.28 - strike * .08];
+  const collar = [0, lift + .33, -.12];
+  const spine = [0, lift + .21, .20];
+  g.oval(0, lift + .22, -.01, .39, .27, .58, body);
+  g.oval(...face, .25, .21, .21, shade(body, 1.12));
+  g.oval(0, face[1] - .066, face[2] - .083, .18, .096, .044, ink);
+  creatureEyes(g, 0, face[1] + .036, face[2] - .09, .064, [1, .72, .30], .041);
+  for (const side of [-1, 1]) {
+    const wave = Math.sin(phase + side * .3) * (airborne ? .20 : .075);
+    const tip = [side * (airborne ? .74 : .56), lift + .19 + wave, .14];
+    const shoulder = [side * .31, lift + .38 + wave * .45, -.30];
+    const notch = [side * .40, lift + .015 + wave, .38];
+    const hem = [side * .18, lift - .065, .54];
+    for (const [a, b, c] of [[collar, tip, shoulder], [collar, spine, tip], [spine, notch, tip], [spine, hem, notch]]) {
+      g.triangle(a, b, c, body);
+      const underside = point => [point[0], point[1] - .015, point[2]];
+      g.triangle(underside(a), underside(c), underside(b), shade(trim, .79));
+    }
+    g.spine([shoulder, tip, notch, hem], [.024, .021, .015, .008], shade(body, 1.3), 4);
+    if (details) {
+      g.tube(collar, tip, .023, .009, trim, 4);
+      g.tube([side * .047, face[1] - .058, face[2] - .109], [side * .038, face[1] - .105, face[2] - .121], .014, 0, bone, 4);
+    }
+  }
+  const curl = Math.sin(phase * .7) * .15;
+  g.spine([spine, [0, lift + .075, .46], [curl, lift + .03, .73], [.17 + curl, lift + .25, .88]],
+    [.057, .040, .023, 0], trim, 5);
+  return face;
+}
+
+function echoWeaverShape(g, { body, trim, phase, stride, strike, details }) {
+  const pulse = Math.sin(phase) * .036;
+  const hood = [0, 1.10 + pulse, -.07];
+  g.pillar(0, .17, .04, .28, .17, .74, shade(body, .69), 6);
+  g.oval(0, .76, .02, .58, .29, .35, shade(body, .84), 6);
+  for (const side of [-1, 1]) {
+    g.box(side * .12, .031, -.07 + stride * side * .10, .13, .13, .20, shade(body, .72));
+    g.spine([[side * .22, .79, .02], [side * .32, .57, -.09], [side * .25, .52 + strike * .24, -.28 - strike * .16]],
+      [.092, .063, .043], trim, 5);
+  }
+  g.oval(...hood, .41, .39, .36, body, 7);
+  g.oval(0, hood[1] - .015, -.235, .24, .205, .058, shade(body, .46), 6);
+  g.box(0, hood[1] + .01, -.264, .142, .024 + strike * .018, .024, shade(trim, 1.5));
+  for (const offset of [-1, 0, 1]) {
+    const x = offset * .095, sway = Math.sin(phase + offset) * .045;
+    g.spine([[x, hood[1] - .069, -.23], [x + sway, .87, -.31], [x * 1.7 + sway, .72 + strike * .13, -.38]],
+      [.029, .021, .006], trim, 5);
+    if (details) g.oval(x * 1.7 + sway, .72 + strike * .13, -.38, .047, .065, .043, shade(trim, 1.28), 5);
+  }
+  return hood;
+}
+
 export function specialCreatureShape(g, options) {
   const { model, variant, body, trim, phase, stride, strike, details } = options;
   const wave = Math.sin(phase);
   let head = [0, .83, -.20];
   switch (model) {
+    case 'cloaker': head = cloakerShape(g, options); break;
+    case 'echo-weaver': head = echoWeaverShape(g, options); break;
     case 'centaur': {
       beastShape(g, { ...options, model: 'hoofed', variant: variant === 'lion' ? 'lion' : 'horse' });
       g.pillar(0, .54, -.30, .155, .26, .43, trim, 7, .73);
