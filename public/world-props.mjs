@@ -1,3 +1,4 @@
+import { placedPropRotation } from './light-sources.mjs';
 import { objectDamageStage } from './object-interactions.mjs';
 import { cameraMatrix, color, Mesh, project, shade } from './world-mesh.mjs';
 import { propSize, propSupport, propType } from './prop-catalog.mjs';
@@ -49,7 +50,7 @@ export function mechanismAngle(object) {
 
 function forge(mesh, object, elevation, alpha, turn) {
   const anchor = propAnchor(object);
-  const angle = (object.rotation ?? 0) * Math.PI / 2 + (turn ?? mechanismAngle(object));
+  const angle = placedPropRotation(object) * Math.PI / 2 + (turn ?? mechanismAngle(object));
   const cosine = Math.cos(angle);
   const sine = Math.sin(angle);
   const tint = values => alpha === 1 ? values : [...values.slice(0, 3), (values[3] ?? 1) * alpha];

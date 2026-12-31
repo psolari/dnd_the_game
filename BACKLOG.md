@@ -254,7 +254,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 09 Vision, lighting and roofs
 
-- [ ] **09.02 — Change · Turn bullseye lanterns 45 degrees.** Apply 45-degree increments to the light and visual cone under the supported held/placed controls. Test adjacent directions and persistence.
+- [x] **09.02 — Change · Turn bullseye lanterns 45 degrees.** Apply 45-degree increments to the light and visual cone under the supported held/placed controls. Test adjacent directions and persistence.
 - [ ] **09.05 — Change · DM-controlled concealment.** Remove automatic Hide/Search and the Nearby tab. Preserve manual DM hide/reveal for players, creatures and objects, plus ordinary on-board interactions, scene visibility and safe handling of existing saves. Verify manual discoveries around the puzzle workflow in 10.04.
 
 #### 10 Objects, loot and traps

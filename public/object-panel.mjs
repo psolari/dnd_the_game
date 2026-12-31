@@ -303,7 +303,7 @@ export function renderPropFocus(object, actor, ui, map, combat) {
     ${usable && command === 'lie-down' && actor.seatedAt === object.id ? action('Stand up', 'object-use', { value: 'stand' }) : ''}
     ${usable && portable ? action('Pick up', 'object-use', { value: 'take-light', icon: 'bag', disabled: actor.light?.lit }) : ''}
     ${usable && portable?.hood ? action(hooded ? 'Raise hood' : 'Lower hood', 'object-use', { value: hooded ? 'unhood' : 'hood' }) : ''}
-    ${usable && portable?.cone ? action('Turn lantern', 'object-use', { value: 'rotate-light' }) : ''}
+    ${usable && portable?.cone ? action('Turn lantern 45°', 'object-use', { value: 'rotate-light' }) : ''}
     ${usable && portable?.oil && actor.inventory?.includes('oil') ? action('Refuel', 'object-use', { value: 'refuel' }) : ''}
     ${usable && portable?.oil && fuel > 0 ? action('Mark oil used', 'object-use', { value: 'oil-used' }) : ''}
     ${usable && command === 'use' && definition.interaction === 'trap' ? action('Disarm', 'object-use', { value: 'disarm' }) : ''}

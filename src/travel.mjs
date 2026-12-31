@@ -216,8 +216,8 @@ export function travelActionBlocked(state, session, data) {
 }
 
 function sceneryObject(object) {
-  const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on } = object;
-  return { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on };
+  const { id, type, x, y, rotation, name, open, locked, lit, light, lightDiagonal, hooded, armed, spent, on } = object;
+  return { id, type, x, y, rotation, name, open, locked, lit, light, lightDiagonal, hooded, armed, spent, on };
 }
 
 export function projectTravelMap(map, { restricted = false, player = false, now = Date.now() } = {}) {

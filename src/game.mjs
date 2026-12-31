@@ -33,7 +33,7 @@ import { levelGain, levelHp } from '../public/level-up.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
-import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, remainingLightMs } from '../public/light-sources.mjs';
+import { itemLight, lightItemForProp, lightPropForItem, lightSourcesForScene, nextPropRotation, placedPropRotation, remainingLightMs } from '../public/light-sources.mjs';
 import { clearSeat, clearTargetLinks, configureTrigger, newLight, setLightBurning } from './scene-objects.mjs';
 import { LIGHT_LEVELS, SIGHT, playerCanSee, projectVision, refreshExploration, resetVisibilityCache, sceneVision, visionActive, visibleTo } from './vision.mjs';
 import { endHiding, HIDE_DC, stealthScene as buildStealthScene } from './stealth.mjs';
@@ -406,13 +406,13 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     soundscape: sceneSoundscapeView(state, active, { positionKnown }),
     storeyExterior: projectStoreyExterior(state.maps, active, field),
     objects: (scene.objects ?? []).filter(object => !object.hidden && positionKnown(object)).map(object => {
-      const { id, type, x, y, rotation, name, open, locked, lit, light, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
+      const { id, type, x, y, rotation, name, open, locked, lit, light, lightDiagonal, hooded, armed, spent, on, items, coins, linkId, targetMapId, travelScope } = object;
       const rubbleLoot = object.destroyed && propType(type)?.interaction === 'loot';
       const ropeEnd = object.ropeLink && (scene.objects ?? []).find(other => other.id === object.ropeLink.targetId
         && other.ropeLink?.targetId === id && !other.hidden);
       return {
         id, type, x, y, rotation, ...(object.illusionRevealed ? { illusionRevealed: true } : {}), name: object.illusion&&!object.illusionRevealed?'Stone wall':name,
-        open: rubbleLoot || open, locked: !rubbleLoot && locked, lit, light, hooded, armed, spent, on,
+        open: rubbleLoot || open, locked: !rubbleLoot && locked, lit, light, lightDiagonal, hooded, armed, spent, on,
         ...(!object.destroyed ? lockView(object, viewer) : { destroyed: true }),
         ...(object.durability ? { damageStage: objectDamageStage(object), damaged: object.durability.hp < object.durability.maxHp,
           attackable: !object.destroyed, canBreak: !object.destroyed && object.durability.breakDc != null } : {}),
@@ -1389,9 +1389,22 @@ function lightWithFire(state, actor, source) {
 
 function placedLightState(object, itemId, profile, now) {
   return object.light ??= newLight(itemId, {
-    lit: object.lit, hooded: object.hooded, rotation: object.rotation,
+    lit: object.lit, hooded: object.hooded, rotation: placedPropRotation(object),
     fuelMs: object.lit ? profile.durationMs : undefined, now,
   });
+}
+
+function setPropRotation(object, rotation) {
+  if (object.type !== 'bullseye-lantern') {
+    object.rotation = integer(rotation, 0, 3, 'Rotation');
+    return;
+  }
+  requireGame(Number.isInteger(rotation * 2) && typeof rotation === 'number' && rotation >= 0 && rotation < 4,
+    'Choose a lantern direction in 45-degree steps.');
+  object.rotation = Math.floor(rotation);
+  if (Number.isInteger(rotation)) delete object.lightDiagonal;
+  else object.lightDiagonal = true;
+  if (object.light) object.light = { ...object.light, rotation };
 }
 
 function extinguishAction(state, actor, profile) {
@@ -1415,8 +1428,9 @@ function useCarriedLight(state, actor, item, action, privateTo) {
     const map = findMap(state, actor.mapId);
     requireGame((map.objects?.length ?? 0) < 300, 'This map already has 300 objects.', 409);
     const object = standardObject(randomUUID(), lightPropForItem(item.id), actor.x, actor.y, {
-      name: item.name, lit: next.lit, light: next, rotation: next.rotation,
+      name: item.name, lit: next.lit, light: next, rotation: Math.floor(next.rotation ?? 0),
     });
+    if (profile.cone && (next.rotation ?? 0) % 1) object.lightDiagonal = true;
     validateObjectPosition(state, map, object);
     useObjectAction(state, actor);
     (map.objects ??= []).push(object);
@@ -1440,7 +1454,7 @@ function useCarriedLight(state, actor, item, action, privateTo) {
       next.hooded = command === 'hood';
     } else if (command === 'turn' && profile.cone) {
       useObjectAction(state, actor);
-      next.rotation = (next.rotation + 1) % 4;
+      next.rotation = nextPropRotation('bullseye-lantern', next.rotation ?? 0);
     } else if (command === 'refuel' && profile.oil) {
       useObjectAction(state, actor);
       fuelLantern(actor, next, now);
@@ -4950,7 +4964,7 @@ const sharedActions = {
         requireGame(inventory.length < 100, 'Your inventory is full.', 409);
         useObjectAction(state, actor);
         inventory.push(itemId);
-        storeLight(actor, { ...placedLightState(object, itemId, profile, now) }, now);
+        storeLight(actor, { ...placedLightState(object, itemId, profile, now), rotation: placedPropRotation(object) }, now);
         map.objects = map.objects.filter(candidate => candidate.id !== object.id);
         clearTargetLinks(map, object.id);
         tell(state, `${actor.name} takes ${object.name}.`, 'system', privateTo);
@@ -4982,8 +4996,7 @@ const sharedActions = {
       }
       if (action === 'rotate-light' && profile?.cone) {
         useObjectAction(state, actor);
-        object.rotation = (object.rotation + 1) % 4;
-        if (object.light) object.light.rotation = object.rotation;
+        setPropRotation(object, nextPropRotation(object.type, placedPropRotation(object)));
         return;
       }
     }
@@ -5754,10 +5767,9 @@ const dmActions = {
     const type = source?.type ?? data.objectType;
     requireGame(propType(type), 'Choose an object from the library.', 404);
     const { x, y } = coordinates(map, data.x, data.y);
-    const rotation = integer(data.rotation ?? source?.rotation ?? 0, 0, 3, 'Rotation');
     const id = randomUUID();
-    const object = source ? { ...structuredClone(source), id, x, y, rotation }
-      : standardObject(id, type, x, y, { rotation });
+    const object = source ? { ...structuredClone(source), id, x, y } : standardObject(id, type, x, y);
+    setPropRotation(object, data.rotation ?? placedPropRotation(object));
     if (source) {delete object.ropeLink;renewLock(object);delete object.switchPuzzle;delete object.placementPuzzle;if(['place','sequence'].includes(object.trigger?.event))delete object.trigger;}
     if (object.targetStairId) {
       delete object.targetMapId;
@@ -5820,7 +5832,7 @@ const dmActions = {
       next.slideId = undefined;
       requireGame(!state.actors.some(actor => actor.seatedAt === object.id), 'Ask the occupant to stand before moving the seat.', 409);
       Object.assign(next, coordinates(map, data.x ?? object.x, data.y ?? object.y));
-      next.rotation = integer(data.rotation ?? object.rotation, 0, 3, 'Rotation');
+      if (data.rotation !== undefined) setPropRotation(next, data.rotation);
     }
     if (data.durability !== undefined) {
       next.durability = data.durability === null ? undefined : durabilityConfig(data.durability);
@@ -5892,7 +5904,7 @@ const dmActions = {
     requireGame(!next.durability || canDamageProp(next), 'Disable durability before configuring this object as a special prop.');
     if (next.locked) next.open = false;
     if (next.light && (changesPosition || next.lit !== object.lit)) {
-      next.light = { ...next.light, rotation: next.rotation };
+      next.light = { ...next.light, rotation: placedPropRotation(next) };
       requireGame(setPlacedLight(next, next.lit), 'This light needs fresh fuel before lighting it.', 409);
     }
     if (changesPosition || propBlocks(next) !== propBlocks(object)) validateObjectPosition(state, map, next);
