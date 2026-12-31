@@ -193,7 +193,9 @@ test('a hostile observer can spot a creature crossing a gap without exposing the
   act(player, 'move', { x: 4, y: 9 });
   assert.equal(scout.stealth, undefined);
   assert.equal(scout.y, 9);
-  assert.equal(actorView(other, scout.id).lastMove, undefined);
+  assert.equal(actorView(other, scout.id), undefined, 'the lookout cannot see the scout’s final tile through the wall');
+  act(dm, 'setTile', { x: 5, y: 9, tile: 'grass' });
+  assert.equal(actorView(other, scout.id).lastMove, undefined, 'seeing the scout does not reveal the earlier hidden path');
   assert.match(viewFor(state, player).log.at(-1).text, /was spotted/);
 });
 

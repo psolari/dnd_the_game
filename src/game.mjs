@@ -1,3 +1,4 @@
+import { buildingSight } from '../public/building-sight.mjs';
 import { cleanOverworld, overworldActions, overworldView } from './overworld.mjs';
 import { canRotateMechanism, isPuzzleSwitch, ropeSpan, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
@@ -425,8 +426,16 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       };
     }),
   }, observer)] : [];
+  let fromBuilding;
+  const partyHasSight = actor => {
+    if (restricted || actor.kind !== 'player' || !observer) return true;
+    if (isAirborne(observer) || isAirborne(actor)) return hasSpaceLineOfSight(scene, observer, actor, { architectureOnly: true });
+    fromBuilding ??= buildingSight(scene);
+    return fromBuilding({ x: observer.x + .5, z: observer.y + .5, size: observer.size },
+      { x: actor.x + .5, z: actor.y + .5, size: actor.size });
+  };
   const actors = state.actors.filter(actor => full || (actor.mapId === mapId
-    && (actor.id === viewerId || actorVisible(state, scene, observer, actor, field, stealth))));
+    && (actor.id === viewerId || (partyHasSight(actor) && actorVisible(state, scene, observer, actor, field, stealth)))));
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
@@ -513,6 +522,8 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     overworld: overworldView(state, session, full, viewerSessionId ?? null),
     visualEvents, visualReset: state.visualReset,
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
+    ...(!full ? { partyMembers: state.actors.filter(actor => actor.kind === 'player' && actor.mapId === mapId
+      && (!actor.hidden || actor.id === viewerId)).map(({ id, name, color }) => ({ id, name, color })) } : {}),
     playerRoofs: state.playerRoofs !== false,
     ...(session.role === 'player' ? {
       characterOutOfPlay: Boolean(away),
@@ -571,8 +582,9 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       }
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
         weaponId, armorId, shieldId, seatedAt, lyingDown, light, miniature, ancestryId, lineageId, altitude, size } = actor;
-      const seenMove = !actor.stealth && !lastMove?.concealed && (!restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
-        .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision))));
+      const seenMove = lastMove && !actor.stealth && !lastMove.concealed && [lastMove.from, ...(lastMove.path ?? [])].every(point => point
+        && (restricted ? (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)
+          : partyHasSight({ ...point, kind, size })));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
         ...(readied ? { readied: true } : {}),
