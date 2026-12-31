@@ -370,6 +370,11 @@ button.party-card:hover, .party-card.selected { border-color: var(--gold); backg
 .map-crop-confirm p { font-size: 11px; }
 .detail-rail { min-width: 0; }
 .detail-content { padding: 14px 13px; display: grid; gap: 12px; }
+#npc-preparation, #npc-preparation [data-prep-body] { min-width: 0; }
+#npc-preparation [data-prep-body] { padding-top: 6px; }
+#npc-preparation input:not([type="checkbox"]) { width: 100%; }
+#npc-preparation .button { white-space: normal; overflow-wrap: anywhere; }
+#npc-preparation .field span { overflow-wrap: anywhere; }
 .detail-hero h2 { font: 500 23px/1.15 var(--serif); margin: 2px 0 5px; }
 .detail-hero p { color: var(--muted); font-size: 12px; line-height: 1.55; }
 .form-stack { display: grid; gap: 10px; }
