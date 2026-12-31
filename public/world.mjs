@@ -562,7 +562,6 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let selectedTargeting;
   let spellAreas = [];
   let groupRelocation;
-  let cropBounds;
   let director = false;
   let tableVisualEffects = true;
   let spectator = false;
@@ -862,7 +861,6 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     selectedTargeting = state.selectedTargeting;
     spellAreas = state.spellAreas ?? [];
     groupRelocation = state.groupRelocation;
-    cropBounds = state.cropBounds;
     director = Boolean(state.director);
     spectator = Boolean(state.spectator);
     criticalEffects = state.criticalEffects === true;
@@ -1302,6 +1300,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
 
   function cropHighlights(effects) {
     const marks = [];
+    const cropBounds = editor?.cropBounds;
     if (!cropBounds || traveling) return marks;
     const tint = [1, .35, .24, .68];
     for (let y = 0; y < map.height; y++) {
@@ -1892,7 +1891,6 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
-      paintFlatArea(context2d, cropMarks);
       paintFlatArea(context2d, [...coordinateMarks, ...spellMarks, ...marks]);
       if (range.length) {
         context2d.save();
@@ -1935,6 +1933,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.restore();
         }
       }
+      paintFlatArea(context2d, cropMarks);
       for (const object of sceneObjects) {
         if (indoorsBlocked(object.x, object.y)) continue;
         const anchor = propAnchor(object, elevationAt(scene, object.x, object.y));
