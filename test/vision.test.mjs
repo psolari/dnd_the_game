@@ -63,6 +63,42 @@ function testTable() {
   return { state, map, dm, player, other, act };
 }
 
+test('party projections respect walls, doorways and open gaps with limited vision disabled', () => {
+  const { state, map, dm, player, other, act } = testTable();
+  const place = (seat, x, y) => act(dm, 'updateActor', { actorId: seat.characterId, x, y });
+  const canSee = (seat, target) => viewFor(state, seat).actors.some(actor => actor.id === target.characterId);
+  for (const row of map.tiles) row[5] = 'wall';
+  map.tiles[3][5] = 'stone';
+  act(dm, 'placeObject', { objectType: 'wood-door', x: 5, y: 3 });
+  const door = map.objects.at(-1);
+  place(player, 4, 3);
+  place(other, 7, 3);
+
+  for (const visible of [true, false]) {
+    act(dm, 'setPlayerRoofs', { visible });
+    assert.equal(viewFor(state, player).maps[0].visibility, undefined);
+    assert.equal(canSee(player, other), false, 'closed door blocks the view');
+    assert.equal(canSee(other, player), false);
+    assert.equal(canSee(dm, other), true, 'DM retains the full view');
+    act(dm, 'updateObject', { objectId: door.id, open: true });
+    assert.equal(canSee(player, other), true);
+    assert.equal(canSee(other, player), true);
+    place(player, 4, 1);
+    place(other, 7, 1);
+    assert.equal(canSee(player, other), false, 'open door elsewhere does not reveal a player through a solid wall');
+    act(dm, 'setTile', { x: 5, y: 1, tile: 'stone' });
+    assert.equal(canSee(player, other), true, 'a gap in the wall gives a clear view');
+    act(dm, 'setTile', { x: 5, y: 1, tile: 'wall' });
+    place(player, 4, 3);
+    place(other, 7, 3);
+    act(dm, 'updateObject', { objectId: door.id, open: false });
+  }
+
+  act(dm, 'updateObject', { objectId: door.id, open: true });
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'darkness' });
+  assert.equal(canSee(player, other), false, 'an open doorway does not override darkness');
+});
+
 test('explored terrain is remembered per character and preview matches the player snapshot', () => {
   const { state, map, dm, player, other, act } = testTable();
   act(dm, 'setSceneVision', { enabled: true, ambient: 'bright', remember: true });

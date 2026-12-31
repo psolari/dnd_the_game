@@ -425,8 +425,10 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       };
     }),
   }, observer)] : [];
+  const partyHasSight = actor => restricted || actor.kind !== 'player' || !observer
+    || hasSpaceLineOfSight(scene, observer, actor, { architectureOnly: true });
   const actors = state.actors.filter(actor => full || (actor.mapId === mapId
-    && (actor.id === viewerId || actorVisible(state, scene, observer, actor, field, stealth))));
+    && (actor.id === viewerId || (partyHasSight(actor) && actorVisible(state, scene, observer, actor, field, stealth)))));
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
