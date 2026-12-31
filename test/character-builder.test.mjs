@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { catalog, makeCharacter } from '../src/rules.mjs';
+import { catalog, initiativeRoll, makeCharacter } from '../src/rules.mjs';
 import { createBuiltCharacter } from '../src/character-sheet.mjs';
 import { newCampaign, perform, register, viewFor } from '../src/game.mjs';
 import { startingHitDice, startingHp } from '../public/starting-hp.mjs';
@@ -132,4 +132,38 @@ test('Evoker 5 to 6 retains the subclass choice, advances base wizard features a
   assert.equal(next.maxHp, 38);
   assert.equal(next.maxSlots[3], 3);
   assert.ok(!next.featureNames.includes('Sculpt Spells'));
+});
+
+test('manual creation, editing and advancement preserve ability boundary scores', () => {
+  const state = newCampaign();
+  const player = register(state, 'player', 'Boundary tester').session;
+  const base = { ...build, ancestryId: 'human', backgroundId: 'custom',
+    classLevels: [{ classId: 'wizard', level: 3 }], abilities: { ...scores, str: 0, dex: 0, int: 30 },
+    abilityBonuses: { int: 2, cha: 1 }, abilityMethod: 'manual' };
+  for (const badScore of [-1, 31, 1.5]) {
+    assert.throws(() => createBuiltCharacter({ ...base, abilities: { ...base.abilities, str: badScore } }), /0 to 30/);
+  }
+  for (const abilityMethod of ['standard', 'point-buy', 'rolled']) {
+    assert.throws(() => createBuiltCharacter({ ...base, abilityMethod }));
+  }
+  perform(state, player, { type: 'createCharacter', buildSheet: true, ...base });
+  const actorId = player.characterId;
+  const actor = state.actors.find(entry => entry.id === actorId);
+  assert.equal(actor.abilities.str, 0);
+  assert.equal(actor.abilities.dex, 0);
+  assert.equal(actor.abilities.int, 30);
+  assert.equal(initiativeRoll(actor).modifier, -5);
+  assert.equal(actor.spellAttack, 12);
+  assert.equal(actor.spellSaveDc, 20);
+  for (const badScore of [-1, 31, 1.5]) {
+    assert.throws(() => perform(state, player, { type: 'editCharacter', actorId, sheet: { abilities: { wis: badScore } } }), /0 to 30/);
+  }
+  perform(state, player, { type: 'editCharacter', actorId, sheet: { abilities: { con: 0, wis: 30 } } });
+  perform(state, player, { type: 'levelUpCharacter', actorId, expectedRevision: state.revision, confirm: true,
+    sheet: { classLevels: [{ classId: 'wizard', level: 4 }], abilities: { cha: 0 } } });
+  const saved = JSON.parse(JSON.stringify(state));
+  const rejoined = register(saved, 'player', 'Boundary tester').session;
+  const next = viewFor(saved, rejoined).actors.find(entry => entry.id === actorId);
+  assert.equal(next.level, 4);
+  assert.deepEqual(next.abilities, { str: 0, dex: 0, con: 0, int: 30, wis: 30, cha: 0 });
 });

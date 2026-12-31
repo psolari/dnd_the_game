@@ -1,3 +1,4 @@
+import { manualAbilityScoreRange, startingAbilityScore } from '../public/ability-rolls.mjs';
 import { phbBackgrounds } from './backgrounds.mjs';
 import { spellObscurement } from '../public/spell-area.mjs';
 import spellReference from './spell-reference.json' with { type: 'json' };
@@ -426,12 +427,13 @@ export function makeCharacter(input = {}) {
   const kit = kits[classData.id];
   const rankedAbilities = kit.priority.split(' ');
   const bonuses = backgroundBonuses(input.abilityBonuses, background.abilityOptions, rankedAbilities);
+  const [minimum, maximum] = input.abilityMethod === 'manual' ? manualAbilityScoreRange : [3, 18];
   const scores = Object.fromEntries(rankedAbilities.map((id, index) => {
     const score = input.abilities?.[id];
-    if (score !== undefined && (!Number.isInteger(score) || score < 3 || score > 18)) {
-      throw new Error('Starting ability scores must be whole numbers from 3 to 18.');
+    if (score !== undefined && (!Number.isInteger(score) || score < minimum || score > maximum)) {
+      throw new Error(`Starting ability scores must be whole numbers from ${minimum} to ${maximum}.`);
     }
-    return [id, (score ?? standardArray[index]) + (bonuses[id] ?? 0)];
+    return [id, startingAbilityScore(score ?? standardArray[index], bonuses[id] ?? 0, input.abilityMethod)];
   }));
   const hp = Math.max(1, classData.hitDie + abilityModifier(scores.con)) + (ancestry.id === 'dwarf' ? 1 : 0);
   const weapon = weaponAliases[kit.weapon] ?? kit.weapon;
