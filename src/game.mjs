@@ -3395,12 +3395,15 @@ function cleanPartyFollows(state) {
 }
 
 function followParty(state, leader) {
+  const spacing = 5;
   const moved = [];
   const queue = [leader];
   const visited = new Set([leader.id]);
   for (const guide of queue) {
     const map = findMap(state, guide.mapId);
     if (!canLeadParty(guide) || incapacitated(guide) || map.travel?.startedAt != null || isAirborne(guide)) continue;
+    const pathBehind = [guide.lastMove.from, ...guide.lastMove.path.slice(0, -1)];
+    const trail = new Map(pathBehind.map(({ x, y }, index) => [`${x},${y}`, pathBehind.length - index]));
     for (const actor of state.actors) {
       const follow = actor.partyFollow;
       if (follow?.leaderId !== guide.id || visited.has(actor.id) || actor.mapId !== map.id) continue;
@@ -3414,21 +3417,27 @@ function followParty(state, leader) {
       }
       const gap = distance(map, actor, guide);
       follow.status = 'following';
-      if (gap <= 10) continue;
+      if (gap <= spacing) continue;
       const knowledge = knownMovement(state, map, actor);
       const traversal = movementTraversal(knowledge.state, knowledge.map, actor, knowledge.difficult);
       const pace = Math.max(5, currentSpeed(guide, null, false, nativeSwimAt(map, guide)));
       const budget = Math.max(speed, Math.floor(guide.lastMove.path.length * 5 * speed / pace));
       const choices = traversal.reachable(budget).filter(point => point.cost > 0 && knowledge.canSee(point))
-        .map(point => ({ point, gap: distance(map, { ...actor, ...point }, guide) }))
-        .filter(choice => choice.gap >= 5 && choice.gap < gap)
-        .sort((a, b) => Math.max(a.gap, 10) - Math.max(b.gap, 10) || a.point.cost - b.point.cost);
+        .map(point => ({ point, gap: distance(map, { ...actor, ...point }, guide),
+          trailOrder: trail.get(`${point.x},${point.y}`) ?? pathBehind.length + 1 }))
+        .filter(choice => choice.gap >= spacing && choice.gap < gap)
+        .sort((a, b) => a.gap - b.gap || a.trailOrder - b.trailOrder || a.point.cost - b.point.cost);
       const goal = choices[0]?.point;
       const path = goal && traversal.path(actor, goal);
       if (!path?.length || !walkPath(state, null, map, actor, path, { stopAtHazard: true })) {
         follow.status = 'blocked';
         continue;
       }
+      // Use the authoritative route for interpolation. A longer catch-up
+      // route may play slightly faster without skipping any waypoints.
+      const length = actor.lastMove.path.length;
+      const guideLength = guide.lastMove.path.length;
+      if (length > guideLength) actor.lastMove.catchUpPace = Math.min(1.3, length / guideLength);
       if (actor.partyFollow && distance(map, actor, guide) > choices[0].gap) follow.status = 'blocked';
       resetVisibilityCache(state);
       visited.add(actor.id);
