@@ -1,3 +1,4 @@
+import { buildingSight, roomPropVisible } from './building-sight.mjs';
 import { isEvoker, sculptSpells } from './class-features.mjs';
 import { helpIcon, installContextHelp } from './context-help.mjs';
 import { projectedVisualChanges } from './table-visuals.mjs';
@@ -267,11 +268,10 @@ const panelHeader = (label, glyph) => `<div class="section-heading">${icon(glyph
 const actorIcon = (actor, size = '') => `<span class="actor-icon ${size}" style="--actor-color: ${safeColor(actor?.color)}" aria-hidden="true">${escape(nameInitials(actor?.name))}</span>`;
 
 function visibleInRoom(object, map = viewedMap(), actor = currentActor()) {
-  if (isDM() || !map) return true;
-  if (!roomLayouts.has(map)) roomLayouts.set(map, describeRooms(map));
-  const { roomAt } = roomLayouts.get(map);
-  const room = roomAt(object.x, object.y);
-  return room === 0 || (actor && room === roomAt(actor.x, actor.y));
+  if (isDM() || !map || map.visibility || map.travel?.startedAt != null) return true;
+  if (!roomLayouts.has(map)) roomLayouts.set(map, { rooms: describeRooms(map), trace: buildingSight(map) });
+  const { rooms, trace } = roomLayouts.get(map);
+  return roomPropVisible(rooms.roomAt, trace, actor && { x: actor.x + .5, z: actor.y + .5, size: actor.size, floor: actor.altitude }, object);
 }
 
 const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
@@ -601,6 +601,8 @@ function renderCharacterCreation() {
 }
 
 function partyCard(actor, member = false) {
+  if (actor.outOfSight) return `<div class="party-card" data-party-member="${escape(actor.id)}">${actorIcon(actor)}
+    <span class="party-content"><span class="party-name">${escape(actor.name)}</span><span class="party-health">Out of sight</span></span></div>`;
   const max = Number(actor.maxHp);
   const ratio = max > 0 ? Math.max(0, Math.min(100, (Number(actor.hp) / max) * 100)) : null;
   const current = actor.id === selectedId || member && actor.id === view?.characterId;
@@ -612,7 +614,8 @@ function partyCard(actor, member = false) {
 }
 
 function renderRoster() {
-  const party = view?.actors?.filter((actor) => actor.kind === 'player').map(heldHealth) || [];
+  const visible = view?.actors?.filter(actor => actor.kind === 'player') ?? [];
+  const party = (view?.partyMembers?.map(member => actorBy(member.id) ?? { ...member, outOfSight: true }) ?? visible).map(heldHealth);
   const companions = !isDM() && !isVisionPreview() ? (view?.companionIds ?? []).map(actorBy).filter(Boolean) : [];
   const combat = viewedCombat();
   const groups = isDM() && !isVisionPreview() ? view.maps.flatMap(map => {
@@ -623,7 +626,7 @@ function renderRoster() {
     const actor = actorBy(entry.id);
     return [entry.id, entry.initiative, actor?.name, actor?.color];
   });
-  const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load, deathSaves }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded, deathSaves?.dead]),
+  const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load, deathSaves, outOfSight }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded, deathSaves?.dead, outOfSight]),
     groups.map(group => group.name), companions.map(({ id, name }) => [id, name]), companionPilotId, selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
   if (snapshot === rosterSnapshot) return;
   rosterSnapshot = snapshot;
@@ -1690,6 +1693,7 @@ function renderMapControls(combatAnimations = []) {
     mode: spectator ? 'follow' : actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, environmentCells, sceneryDestinations, sceneryTargeting: Boolean(sceneryMove), areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
+    partyMembers: view?.partyMembers,
     movementPreview: !jumpActorId && canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
       ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
         waypoints: combatMovement.active ? combatMovement.waypoints : undefined } : null,

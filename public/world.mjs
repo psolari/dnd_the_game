@@ -1,3 +1,4 @@
+import { buildingSight, roomPropVisible } from './building-sight.mjs';
 import { createMapCoordinateGuides } from './map-coordinate-guides.mjs';
 import { createTableVisuals, drawTableCue } from './table-visuals.mjs';
 import { ropeSpan } from './prop-mechanics.mjs';
@@ -606,6 +607,11 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let rangeEdges;
   let hoverPointer;
   let journalTile;
+  let visiblePartyThisFrame = new Set();
+  const departingParty = new Map();
+  let throughBuilding;
+  let roomPropSample;
+  let roomProps;
   let hitBoxes = [];
   let yaw = -0.49;
   let pitch = 1.04;
@@ -664,6 +670,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     if (key === artLayout) return;
     artLayout = key;
     rooms = describeRooms(scene);
+    throughBuilding = buildingSight(scene);
+    roomPropSample = undefined;
     baseLighting = bakeLighting(scene, rooms);
     atlas = baseLighting;
     lightLayout = undefined;
@@ -719,11 +727,29 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     renderStaticProps();
   }
 
+  function propVisibleByRoom(object) {
+    return roomProps ? roomProps.has(object.id) : !indoorsBlocked(object.x, object.y);
+  }
+
+  function syncRoomProps(position, observer) {
+    const viewing = !director && !traveling && !map.visibility && rooms.rooms.length > 0;
+    const sample = viewing ? `${position?.x}:${position?.z}:${observer?.size}:${position?.altitude}` : '';
+    if (sample === roomPropSample) return;
+    roomPropSample = sample;
+    const origin = position && { x: position.x, z: position.z, size: observer?.size, floor: position.altitude ?? undefined };
+    const visible = viewing ? new Set(sceneObjects.filter(object =>
+      roomPropVisible(rooms.roomAt, throughBuilding, origin, object)).map(object => object.id)) : undefined;
+    const same = visible && roomProps && visible.size === roomProps.size && [...visible].every(id => roomProps.has(id));
+    if (same || visible === roomProps) return;
+    roomProps = visible;
+    renderStaticProps();
+  }
+
   function renderStaticProps() {
     if (!graphics) return;
     const mesh = new Mesh();
     for (const { object, elevation, start, slide, turn } of propVisuals.values()) {
-      if (!slide && !turn && start === null && !indoorsBlocked(object.x, object.y) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
+      if (!slide && !turn && start === null && propVisibleByRoom(object) && (!frameVisibility || visibilityAt(object.x, object.y) >= 2)) propMesh(mesh, object, { elevation });
     }
     graphics.setProps(mesh);
   }
@@ -857,8 +883,25 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       followZ = undefined;
       followFloor = undefined;
     }
+    const incoming = state.map ? (state.actors ?? []).filter(actor => actor.mapId == null || actor.mapId === nextMap.id) : PREVIEW_ACTORS;
+    const observer = incoming.find(actor => actor.id === state.controlledId);
+    const observerPose = pose.get(state.controlledId);
+    const easingSight = !state.director && !nextMap.visibility && !nextMap.travel?.startedAt && !reducedMotion.matches
+      && !mapChanged && !state.resetMotion && state.controlledId === controlledId && !isAirborne(observer)
+      && observerPose && (observerPose.moving || (observer?.lastMove?.id && observer.lastMove.id !== observerPose.lastMoveId));
+    const liveIds = new Set(incoming.map(actor => actor.id));
+    if (easingSight) {
+      // A move snapshot already describes the destination. Keep only the last drawn pose until the moving observer loses the opening.
+      const members = new Set((state.partyMembers ?? []).map(member => member.id));
+      for (const id of departingParty.keys()) if (liveIds.has(id) || !members.has(id)) departingParty.delete(id);
+      for (const actor of actors) {
+        if (liveIds.has(actor.id) || !members.has(actor.id) || !visiblePartyThisFrame.has(actor.id) || isAirborne(actor)) continue;
+        const previous = pose.get(actor.id);
+        if (previous) departingParty.set(actor.id, { actor, position: { ...previous, path: [], moving: false, gait: 0 } });
+      }
+    } else departingParty.clear();
     authoritativeMap = nextMap;
-    actors = state.map ? (state.actors ?? []).filter(actor => actor.mapId == null || actor.mapId === nextMap.id) : PREVIEW_ACTORS;
+    actors = incoming;
     controlledId = state.controlledId;
     allowSelfTarget = state.allowSelfTarget;
     movementPreview.setScope(state.movementPreview);
@@ -894,9 +937,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     environmentCells = state.environmentCells ?? [];
     sceneryTargeting = Boolean(state.sceneryTargeting);
     showInteriors = Boolean(state.showInteriors);
-    const liveIds = new Set(actors.map(actor => actor.id));
     for (const [id, label] of actorLabels) {
-      if (!liveIds.has(id)) {
+      if (!liveIds.has(id) && !departingParty.has(id)) {
         label.wrapper.remove();
         actorLabels.delete(id);
       }
@@ -1096,7 +1138,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (!endId || paired.has(anchor.id)) continue;
       const end = sceneObjects.find(object => object.id === endId);
       const span = end && ropeSpan(map, anchor, end);
-      if (!span || [anchor, end].some(point => indoorsBlocked(point.x, point.y) || visibilityAt(point.x, point.y) < 2)) continue;
+      if (!span || [anchor, end].some(point => !propVisibleByRoom(point) || visibilityAt(point.x, point.y) < 2)) continue;
       paired.add(end.id);
       const a = [anchor.x + .5, elevationAt(map, anchor.x, anchor.y) + .32, anchor.y + .5];
       const b = [end.x + .5, elevationAt(map, end.x, end.y) + .32, end.y + .5];
@@ -1115,7 +1157,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     const screenObjects = [];
     for (const visual of propVisuals.values()) {
       const { object, elevation } = visual;
-      if (indoorsBlocked(object.x, object.y) || frameVisibility && visibilityAt(object.x, object.y) < 2) continue;
+      if (!propVisibleByRoom(object) || frameVisibility && visibilityAt(object.x, object.y) < 2) continue;
       let shown = object;
       let floor = elevation;
       if (visual.slide) {
@@ -1564,6 +1606,8 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     updateCarriedLights();
     syncRoofs();
+    const observer = actors.find(actor => actor.id === controlledId);
+    syncRoomProps(wearer, observer);
     const activeCombat = combatTimeline.frame(now, pose, reducedMotion.matches);
     animations.active ||= activeCombat.active;
     panOverhead(now);
@@ -1588,8 +1632,20 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     const anchors = new Map();
     const seen = [];
-    const displayed = actors.map(actor => {
-      const position = pose.get(actor.id);
+    const walkingSight = wearer?.moving && !director && !map.visibility && !traveling
+      && !reducedMotion.matches && observer && !isAirborne(observer);
+    const throughOpening = (actor, position) => throughBuilding(
+      { x: wearer.x, z: wearer.z, size: observer.size },
+      { x: position.x, z: position.z, size: actor.size });
+    for (const [id, entry] of departingParty) {
+      if (walkingSight && throughOpening(entry.actor, entry.position)) continue;
+      actorLabels.get(id)?.wrapper.remove();
+      actorLabels.delete(id);
+      departingParty.delete(id);
+    }
+    visiblePartyThisFrame = new Set();
+    const figures = actors.map(actor => ({ actor, position: pose.get(actor.id) }));
+    const displayed = [...figures, ...departingParty.values()].map(({ actor, position }) => {
       const visual = displayedPose(map, position, { actor, now, reducedMotion: reducedMotion.matches });
       const anchorOffset = (gridWidth(actor) - 1) / 2;
       const cells = spaceTiles({ ...actor, x: Math.floor(visual.x - anchorOffset), y: Math.floor(visual.z - anchorOffset) });
@@ -1597,7 +1653,10 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const party = !director && actor.kind === 'player' && actor.id !== controlledId;
       const allowedCells = cells.filter(({ x, y }) => visual.airborne || visibilityAt(x, y) >= 2 || actor.id === controlledId);
       const behindRoof = !aboveRoom && allowedCells.length > 0 && allowedCells.every(({ x, y }) => indoorsBlocked(x, y));
-      return { actor, position, visual, visible: allowedCells.length > 0 && (party || !behindRoof) };
+      const visible = allowedCells.length > 0 && (party || !behindRoof)
+        && (!party || !walkingSight || visual.airborne || throughOpening(actor, position));
+      if (visible && party) visiblePartyThisFrame.add(actor.id);
+      return { actor, position, visual, visible };
     });
     const visualCues = tableVisuals.frame(now);
     const emerging = new Map(visualCues.filter(cue => cue.cue === 'mimic').map(cue => [cue.targetId, cue]));
@@ -1784,7 +1843,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       placed.push({ left, right, top, bottom: top + height });
       label.wrapper.style.transform = `translate3d(${left}px,${top}px,0)`;
     }
-    hitBoxes = seen;
+    hitBoxes = seen.filter(entry => !departingParty.has(entry.id));
     const coordinateMarks = paintCoordinates(effects);
     const partySpawn = showPartySpawn && !traveling && map.spawn;
     const spawnTint = [.30, .99, .76, .95];
@@ -1869,7 +1928,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       if (cue.actorId && (!anchors.has(cue.actorId) || !anchors.has(cue.targetId))) continue;
       const fixture = cue.propId && propVisuals.get(cue.propId);
       const object = fixture?.object;
-      if (cue.propId && (!object || indoorsBlocked(object.x, object.y) || visibilityAt(object.x, object.y) < 2)) continue;
+      if (cue.propId && (!object || !propVisibleByRoom(object) || visibilityAt(object.x, object.y) < 2)) continue;
       const propPoint = object && propAnchor(object, fixture.elevation);
       const target = anchors.get(cue.targetId);
       const origin = propPoint ? [propPoint.x, fixture.elevation, propPoint.z] : target?.ground;
@@ -1959,7 +2018,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       }
       paintFlatArea(context2d, cropMarks);
       for (const object of sceneObjects) {
-        if (indoorsBlocked(object.x, object.y)) continue;
+        if (!propVisibleByRoom(object)) continue;
         const anchor = propAnchor(object, elevationAt(scene, object.x, object.y));
         const z = anchor.z + shift;
         if (z < 0 || z > map.height) continue;
