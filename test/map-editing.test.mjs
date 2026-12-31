@@ -43,7 +43,10 @@ test('resize preserves coordinates, keeps floors aligned, and can undo a confirm
 
   const crop = { mapId: ground.id, width: 8, height: 7 };
   assert.throws(() => act('resizeMap', crop), { status: 409, message: /Confirm/ });
-  act('resizeMap', { ...crop, confirmCrop: true });
+  const expectedCropFloors = [ground, upper].map(({ id, width, height }) => ({ id, width, height }));
+  assert.throws(() => act('resizeMap', { ...crop, confirmCrop: true, expectedCropFloors: expectedCropFloors.slice(0, 1) }),
+    { status: 409, message: /Review the crop again/ });
+  act('resizeMap', { ...crop, confirmCrop: true, expectedCropFloors });
   assert.deepEqual([ground.width, ground.height, upper.width, upper.height], [8, 7, 8, 7]);
   assert.deepEqual(ground.elevations, {});
   assert.deepEqual(ground.elevationLinks, {});
