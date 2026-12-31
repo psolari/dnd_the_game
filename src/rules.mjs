@@ -94,6 +94,7 @@ const items = [
 ];
 
 const specialSpellRules = {
+  'enlarge-reduce': { target: 'any', type: 'resize', save: 'con' },
   'dimension-door': { type: 'manual', target: 'any', damage: undefined },
   'chain-lightning': { type: 'manual', damage: undefined },
   'fire-storm': { type: 'manual', damage: undefined },
@@ -269,8 +270,9 @@ export function abilityCheck(actor, { ability, skill, save = false, advantage = 
 
   const impediment = (skill === 'stealth' && byId.armor.get(actor.armorId)?.stealthDisadvantage)
     || (['str', 'dex'].includes(id) && impairedByArmor(actor));
-  const positive = advantageValue(advantage) > 0 || (id === 'str' && isRaging(actor));
-  const negative = Boolean(disadvantage || impediment) || advantageValue(advantage) < 0;
+  const positive = advantageValue(advantage) > 0 || (id === 'str' && (isRaging(actor) || actor.sizeSpell?.mode === 'enlarge'));
+  const negative = Boolean(disadvantage || impediment) || advantageValue(advantage) < 0
+    || (id === 'str' && actor.sizeSpell?.mode === 'reduce');
   const adjusted = Number(positive) - Number(negative);
   const label = save ? `${id.toUpperCase()} save` : relevantSkill?.name ?? `${id.toUpperCase()} check`;
   const base = checkModifier(actor, id, skill, save);
@@ -621,13 +623,19 @@ export function applyDamageDefenses(target, part, raw, magical = false) {
   return damage;
 }
 
-function rollDamage(parts, target, { critical = false, multiplier = 1, magical = false, roller, flatBonus = 0 } = {}) {
+function rollDamage(parts, target, { critical = false, multiplier = 1, magical = false, roller, flatBonus = 0, reduce = false } = {}) {
   let damage = 0;
   const diceGroups = [];
   for (const [index, part] of parts.entries()) {
     const roll = rollDice(part.dice, { critical, label: `Damage · ${part.type}`, roller });
     diceGroups.push(...roll.diceGroups);
-    damage += applyDamageDefenses(target, part.type, Math.floor((roll.total + (index === 0 ? flatBonus : 0)) * multiplier), magical);
+    let raw = roll.total + (index === 0 ? flatBonus : 0);
+    if (index === 0 && reduce) {
+      const reduction = rollDice('1d4', { label: 'Reduce · damage subtracted', roller });
+      diceGroups.push(...reduction.diceGroups);
+      raw = Math.max(1, raw - reduction.total);
+    }
+    damage += applyDamageDefenses(target, part.type, Math.floor(raw * multiplier), magical);
   }
   return { damage, diceGroups };
 }
@@ -655,8 +663,13 @@ export function resolveAttack(actor, target, options = {}) {
   const grazed = !roll.hit && profile.mastery === 'graze';
   const rageBonus = roll.hit && profile.abilityId === 'str' && isRaging(actor) ? rageDamage(actor) : 0;
   const sneak = roll.hit ? Math.max(0, options.sneakDice ?? 0) : 0;
-  const parts = profile.damage.map((part, index) => index === 0 ? { ...part, dice: part.dice + (sneak ? '+' + sneak + 'd6' : '') + (rageBonus ? '+' + rageBonus : '') } : part);
-  const damageRoll = roll.hit ? rollDamage(parts, target, { ...roll, roller: actor }) : null;
+  const weaponSize = (byId.weapons.has(profile.id) || profile.id === unarmed.id) && profile.id !== 'net'
+    ? actor.sizeSpell?.mode : undefined;
+  let extra = sneak ? '+' + sneak + 'd6' : '';
+  if (rageBonus) extra += '+' + rageBonus;
+  if (weaponSize === 'enlarge') extra += '+1d4';
+  const parts = profile.damage.map((part, index) => index === 0 ? { ...part, dice: part.dice + extra } : part);
+  const damageRoll = roll.hit ? rollDamage(parts, target, { ...roll, roller: actor, reduce: weaponSize === 'reduce' }) : null;
   const damage = damageRoll?.damage ?? (grazed ? applyDamageDefenses(target, profile.damage[0]?.type, profile.ability, false) : 0);
   const diceGroups = [...roll.diceGroups, ...(damageRoll?.diceGroups ?? [])];
   const label = `${actor.name} uses ${profile.name} against ${target.name}`;
@@ -809,7 +822,14 @@ export function resolveSpell(actor, target, spellId, options = {}) {
   const diceGroups = [];
   let result;
 
-  if (spell.type === 'area-save') {
+  if (spell.type === 'resize') {
+    const check = options.unwilling ? spellSavingThrow(target, 'con', saveDc) : null;
+    const passed = Boolean(check && check.total >= saveDc);
+    if (check) diceGroups.push(...check.diceGroups);
+    const effect = passed ? 'resists the spell' : options.resizeMode === 'reduce' ? 'is reduced' : 'is enlarged';
+    result = { hit: !passed, text: `${heading}. ${target.name} ${effect}.`,
+      ...(check ? { save: { ability: 'con', dc: saveDc, total: check.total, passed } } : {}) };
+  } else if (spell.type === 'area-save') {
     const dc = saveDc;
     const extra = spell.level === 0 ? [5, 11, 17].filter(level => actor.level >= level).length : slot - spell.level;
     const dice = spell.custom ? customSpellRoll(spell, slot, castModifier) : `${spell.damageDice + extra}d${spell.die}`;

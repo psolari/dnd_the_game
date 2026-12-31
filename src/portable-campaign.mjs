@@ -6,6 +6,7 @@ import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propTiles 
 import { durabilityConfig, validMoveWeight } from '../public/object-interactions.mjs';
 import { validFireWall } from './damaging-spell-areas.mjs';
 import { obscurementRadius, spellObscurement } from '../public/spell-area.mjs';
+import { SIZE_CATEGORIES } from '../public/creature-size.mjs';
 import { customRitualDuration, customSpellAnimations, customSpellConditions, customSpellDurationLimit, customSpellSaveAbilities, customSpellSchools, isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 
 export function portableState(state){
@@ -116,6 +117,12 @@ export function validatePortableState(s,tiles,check){
       check(placed === true && a.kind === 'player' && obj(a.partyFollow) && id(a.partyFollow.leaderId) && a.partyFollow.mapId === a.mapId
         && ['following', 'waiting', 'blocked'].includes(a.partyFollow.status), 'Invalid party follow setting.');
     }
+    if (a.sizeSpell !== undefined) {
+      check(placed && obj(a.sizeSpell) && id(a.sizeSpell.id) && ['enlarge', 'reduce'].includes(a.sizeSpell.mode)
+        && s.timedConditions?.some(row => row?.id === a.sizeSpell.id && row.targetId === a.id
+          && row.sizeChange?.mode === a.sizeSpell.mode), 'Invalid creature size effect.');
+    }
+    check(a.pendingSpellSize === undefined || SIZE_CATEGORIES.includes(a.pendingSpellSize), 'Invalid pending size.');
     if (a.spellRitual !== undefined) {
       const ritual = a.spellRitual;
       check(placed === true && obj(ritual) && id(ritual.id) && ritual.id === a.concentrationId
@@ -210,6 +217,22 @@ export function validatePortableState(s,tiles,check){
       check(area && effect.condition === (area.custom?.condition ?? (area.spellId === 'web' ? 'restrained' : undefined))
         && typeof effect.condition === 'string' && effect.duration === 'manual' && seen.has(effect.targetId)
         && (!area.custom || effect.spellEffect?.id === area.spellId), 'Invalid spell restraint.');
+    }
+    if (effect?.sizeChange !== undefined) {
+      const { sizeChange, spellEffect } = effect;
+      const source = s.actors.find(actor => actor.id === effect.sourceId);
+      const target = s.actors.find(actor => actor.id === effect.targetId);
+      check(obj(sizeChange) && ['enlarge', 'reduce'].includes(sizeChange.mode)
+        && SIZE_CATEGORIES.includes(sizeChange.original) && SIZE_CATEGORIES.includes(sizeChange.size)
+        && typeof sizeChange.unwilling === 'boolean'
+        && effect.condition === (sizeChange.mode === 'enlarge' ? 'enlarged' : 'reduced')
+        && effect.duration === 'spell' && Number.isInteger(effect.remaining) && effect.remaining >= 1 && effect.remaining <= 10
+        && spellEffect?.id === 'enlarge-reduce' && name(spellEffect.name, 60)
+        && Number.isInteger(spellEffect.slot) && spellEffect.slot >= 2 && spellEffect.slot <= 9
+        && id(effect.id) && id(effect.concentrationId) && source?.concentrationId === effect.concentrationId
+        && source.concentration === effect.concentration && source.mapId === effect.mapId && target?.mapId === effect.mapId
+        && target.sizeSpell?.id === effect.id && target.sizeSpell.mode === sizeChange.mode, 'Invalid size spell effect.');
+      continue;
     }
     if (effect?.duration === 'spell' || effect?.spellEffect !== undefined) {
       const spell = effect.spellEffect;

@@ -229,6 +229,8 @@ let lastRevision = -1;
 let viewReceivedAt = 0;
 let drunkStatusTimer;
 let selectedSpellSlot = '';
+let resizeMode = 'enlarge';
+let resizeWillingness = 'auto';
 let spellQuery = '';
 const roomLayouts = new WeakMap();
 
@@ -1041,6 +1043,10 @@ function renderSpells(actor) {
     <h3>${escape(selectedSpell.name)}</h3>
     <p class="empty">${escape([selectedSpell.castingTime, selectedSpell.rangeLabel, selectedSpell.concentration ? 'Concentration' : ''].filter(Boolean).join(' · '))}</p>
     ${selectedSpell.type === 'manual' ? '<p class="empty">The Dungeon Master resolves this spell’s effects.</p>' : ''}
+    ${selectedSpell.type === 'resize' ? `<div class="form-grid">
+      ${field('Size effect', `<select id="resize-mode">${option('enlarge', 'Enlarge', resizeMode)}${option('reduce', 'Reduce', resizeMode)}</select>`)}
+      ${field('Willingness', `<select id="resize-willingness">${option('auto', 'Use creature allegiance', resizeWillingness)}${isDM() ? option('willing', 'Willing', resizeWillingness) : ''}${option('unwilling', 'Unwilling (Constitution save)', resizeWillingness)}</select>`)}
+    </div>` : ''}
     ${selectedSpell.custom && selectedSpell.description ? `<p class="empty">${escape(selectedSpell.description)}</p>` : ''}
     ${selectedSpell.custom && selectedSpell.components.length ? `<p class="empty">${escape(selectedSpell.components.join(', '))}${selectedSpell.material ? ` · ${escape(selectedSpell.material)}` : ''}</p>` : ''}
     ${selectedSpell.materialRequirement ? `<p class="empty">${escape(spellMaterialLabel(selectedSpell.materialRequirement))}</p>` : ''}
@@ -2172,8 +2178,9 @@ async function castAt(targetId) {
   const payload = { actorId: currentActor()?.id, spellId: preparedSpell, targetId, advantage: quickRollMode(),
     ...(preparedRitualId ? { ritualId: preparedRitualId } : {}) };
   const target = actorBy(targetId);
+  if (spell.type === 'resize') Object.assign(payload, { resizeMode, resizeWillingness });
   if (selectedSpellSlot) payload.slotLevel = selectedSpellSlot === 'pact' ? 'pact' : Number(selectedSpellSlot);
-  if (!isDM() && isOffensiveSpell(spell) && needsAttackConfirmation(currentActor(), target)) {
+  if (!isDM() && (isOffensiveSpell(spell) || spell.type === 'resize' && resizeMode === 'reduce') && needsAttackConfirmation(currentActor(), target)) {
     if (!await confirmAction(`Cast ${spell.name} at ${target.name}?`, 'Cast spell', 'This target is friendly or neutral.')) return;
     payload.confirmNonHostile = true;
   }
@@ -2775,6 +2782,8 @@ detail.addEventListener('keydown', (event) => {
 detail.addEventListener('change', (event) => {
   setDirty(event);
   if (event.target.form?.dataset.form === 'sheet-vitals') return autosaveSheetVital(event.target);
+  if (event.target.id === 'resize-mode') resizeMode = event.target.value;
+  if (event.target.id === 'resize-willingness') resizeWillingness = event.target.value;
   if (event.target.id === 'spell-slot') {
     selectedSpellSlot = event.target.value;
     if (isAreaSpell(targetingSpell())) renderMapControls();
@@ -3181,6 +3190,8 @@ document.addEventListener('click', async (event) => {
     areaCasterId = isAreaSpell(spell) ? displayActor()?.id : null;
     if (areaCasterId) tool = 'select';
     preparedSpell = value;
+    resizeMode = 'enlarge';
+    resizeWillingness = 'auto';
     preparedRitualId = command === 'finish-spell-ritual' ? displayActor()?.spellRitual?.id : undefined;
     selectedSpellSlot = '';
     if (spell.target === 'self' && !spell.level && !spell.custom) castAt(currentActor()?.id);
