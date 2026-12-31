@@ -1,4 +1,3 @@
-import { planElevationRoute } from './elevation-route.mjs';
 import { createMapCoordinateGuides } from './map-coordinate-guides.mjs';
 import { createTableVisuals, drawTableCue } from './table-visuals.mjs';
 import { ropeSpan } from './prop-mechanics.mjs';
@@ -15,6 +14,7 @@ import { drawEnvironmentalImpact, mechanismAngle, propAnchor, propElevation, pro
 import { propBlocks, propCovers, propTiles, propType } from './prop-catalog.mjs';
 import { actorMesh, BLOCKED_TILES, gridMesh, shallowWaterJoins, terrainMesh, tileType, travelFloorColors } from './world-terrain.mjs';
 import { elevationAt, planDungeon } from './map-geometry.mjs';
+import { planElevationRoute } from './elevation-route.mjs';
 import { miniatureHeight } from './miniature.mjs';
 import { storeyOf } from './storeys.mjs';
 import { drunkCameraSway } from './drunkenness.mjs';

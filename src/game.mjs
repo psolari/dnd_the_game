@@ -1,9 +1,9 @@
-import { planElevationRoute } from '../public/elevation-route.mjs';
-import { mapOccupants } from './map-resize.mjs';
 import { cleanOverworld, overworldActions, overworldView } from './overworld.mjs';
 import { canRotateMechanism, isPuzzleSwitch, ropeSpan, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
 import { elevationLinkAt } from '../public/map-geometry.mjs';
+import { planElevationRoute } from '../public/elevation-route.mjs';
+import { mapOccupants } from './map-resize.mjs';
 import { jumpPlan } from './jumping.mjs';
 import { swimmingAt } from '../public/swimming.mjs';
 import { guardianCells, guardianTouches, isDamagingArea, planFireWall, wallHeatTiles, wallTouches } from './damaging-spell-areas.mjs';
