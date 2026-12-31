@@ -1659,7 +1659,7 @@ function renderMapControls(combatAnimations = []) {
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
   world?.update({
-    map, showCoordinates, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
+    map, showPartySpawn: director && editing && !travelling, showCoordinates, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
     drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
     serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
