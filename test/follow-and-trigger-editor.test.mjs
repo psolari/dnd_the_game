@@ -53,6 +53,22 @@ test('follow is private, persists on reconnect and uses a visible route without 
   assert.equal(player(follower).lastMove.id, before);
 });
 
+test('a follower closes up behind the leader over walking steps and a long route', () => {
+  const { state, leader, follower, act, player, put, startFollow } = table();
+  put(follower, 5);
+  startFollow();
+  act(leader, 'step', { dx: 1, dy: 0 });
+  assert.equal(player(follower).x, 6);
+  act(leader, 'step', { dx: 1, dy: 0 });
+  assert.equal(player(follower).x, 7);
+  act(leader, 'move', { x: 12, y: 7 });
+  const active = player(follower);
+  const trail = player(leader).lastMove.path.at(-2);
+  assert.deepEqual([active.x, active.y], [trail.x, trail.y]);
+  const journalled = viewFor(state, leader).actors.find(actor => actor.id === active.id);
+  assert.deepEqual(journalled.lastMove.path, active.lastMove.path);
+});
+
 test('follow handles blocked paths, manual movement, encounters and separate scenes', () => {
   const { state, dm, follower, leader, act, player, startFollow, mapId } = table();
   startFollow();

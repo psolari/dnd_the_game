@@ -132,9 +132,11 @@ export function updatePose(pose, actor, now, map, reducedMotion = false) {
   const first = movement.path[0];
   const firstRise = first.altitude !== null || movement.origin.altitude !== null
     ? pointHeight(map, first) - pointHeight(map, movement.origin) : 0;
-  const speed = singleStep
+  const catchUpPace = actor.lastMove?.catchUpPace;
+  const cadence = Number.isFinite(catchUpPace) ? Math.max(1, Math.min(1.3, catchUpPace)) : 1;
+  const speed = cadence * (singleStep
     ? Math.hypot(horizontalDistance(movement.origin, first), firstRise) * (actor.lastMove?.draggedBody ? 3.7 : 6.25)
-    : 4.7 + Math.min(1.2, Math.max(0, movement.path.length - 8) * 0.06);
+    : 4.7 + Math.min(1.2, Math.max(0, movement.path.length - 8) * 0.06));
   let from = movement.origin;
   for (const point of movement.path) {
     if (movement.rope === 'cross') {
