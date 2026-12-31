@@ -1,3 +1,4 @@
+import { startingHitDice, startingHp } from '../public/starting-hp.mjs';
 import { isCustomSpellId, normalizeCustomSpells } from '../public/custom-spells.mjs';
 import { parseCustomItem, customItemKey, validItemWeight } from '../public/inventory-weight.mjs';
 import { abilityModifier, catalog, makeCharacter, refreshProgression, standardArray } from './rules.mjs';
@@ -103,13 +104,11 @@ function classLevels(input, actor) {
   return levels;
 }
 
-function startingMaximum(actor) {
-  const [first, ...others] = actor.classLevels;
-  const modifier = abilityModifier(actor.abilities.con);
-  const average = entry => Math.max(1, 1 + Math.floor(lookups.classes.get(entry.classId).hitDie / 2) + modifier);
-  return Math.max(1, actor.hitDie + modifier) + average(first) * (first.level - 1)
-    + others.reduce((sum, entry) => sum + average(entry) * entry.level, 0)
-    + (actor.ancestryId === 'dwarf' ? actor.level : 0);
+function startingMaximum(actor, rolls) {
+  const dice = startingHitDice(actor.classLevels, id => lookups.classes.get(id));
+  const result = startingHp(dice, actor.abilities.con, actor.ancestryId === 'dwarf', rolls);
+  ensure(result, 'Starting HP rolls must match the Hit Dice for your selected class levels.');
+  return result.total;
 }
 
 function applyEquipment(actor, input) {
@@ -226,6 +225,15 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
     ensure(input.originFeatId === '' || lookups.feats.get(input.originFeatId)?.type === 'origin', 'Choose a valid origin feat.');
     actor.originFeatId = input.originFeatId;
     actor.originFeatName = lookups.feats.get(input.originFeatId)?.name ?? '';
+    if (actor.originFeatId !== 'magic-initiate') delete actor.originFeatSpellList;
+  }
+  if (present(input.originFeatSpellList)) {
+    if (input.originFeatSpellList === '') delete actor.originFeatSpellList;
+    else {
+      ensure(actor.originFeatId === 'magic-initiate' && ['cleric', 'druid', 'wizard'].includes(input.originFeatSpellList),
+        'Choose a valid Magic Initiate spell list.');
+      actor.originFeatSpellList = input.originFeatSpellList;
+    }
   }
   for (const [key, lookup, label, limit] of [
     ['skillIds', lookups.skills, 'skill proficiencies', 18], ['expertiseIds', lookups.skills, 'Expertise skills', 18],
@@ -263,7 +271,7 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
   else if (present(input.featureOverrides)) actor.featureOverrides = labels(input.featureOverrides, 'class features');
   if (present(input.skillBonuses)) actor.skillBonuses = checkModifiers(input.skillBonuses, lookups.skills);
   if (present(input.saveBonuses)) actor.saveBonuses = checkModifiers(input.saveBonuses, lookups.abilities);
-  if (present(input.heroicInspiration)) actor.heroicInspiration = Boolean(input.heroicInspiration);
+  if (!creating && present(input.heroicInspiration)) actor.heroicInspiration = Boolean(input.heroicInspiration);
   if (present(input.currencies)) {
     ensure(plain(input.currencies), 'Enter valid coin amounts.');
     actor.currencies = Object.fromEntries(['cp', 'sp', 'ep', 'pp'].map(id => [id, int(input.currencies[id] ?? actor.currencies?.[id] ?? 0, 0, 100000000, id.toUpperCase())]));
@@ -304,7 +312,7 @@ export function applyCharacterSheet(actor, input = {}, creating = false) {
   applyEquipment(actor, input);
   applyCasting(actor, input, creating || Object.keys(input).some(key => progressionFields.has(key)));
   if (present(input.maxHp)) actor.maxHp = int(input.maxHp, 1, 2000, 'Maximum hit points');
-  else if (creating) actor.maxHp = startingMaximum(actor);
+  else if (creating) actor.maxHp = startingMaximum(actor, input.startingHpRolls);
   if (creating) actor.hp = present(input.hp) ? int(input.hp, 0, actor.maxHp, 'Current hit points') : actor.maxHp;
   const hp = actor.exhaustion === 6 ? 0
     : present(input.hp) ? int(input.hp, 0, actor.maxHp, 'Current hit points') : Math.min(actor.hp, actor.maxHp);

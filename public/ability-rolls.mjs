@@ -6,11 +6,17 @@ export function scoreRoll(dice) {
   const dropped = dice.indexOf(Math.min(...dice));
   return { dice:[...dice], dropped, total:dice.reduce((sum,n)=>sum+n,0)-dice[dropped] };
 }
+export function randomDie(sides, random = globalThis.crypto) {
+  const range = 2 ** 32;
+  if (!Number.isInteger(sides) || sides < 2 || sides > range) throw new RangeError('Choose a valid die size.');
+  const limit = range - range % sides;
+  const sample = new Uint32Array(1);
+  do { random.getRandomValues(sample); } while (sample[0] >= limit);
+  return sample[0] % sides + 1;
+}
+
 export function randomD6(random = globalThis.crypto) {
-  // Reject the four values at the top of the uint32 range to avoid modulo bias.
-  const sample=new Uint32Array(1);
-  do { random.getRandomValues(sample); } while(sample[0]>=4294967292);
-  return sample[0]%6+1;
+  return randomDie(6, random);
 }
 export function rollAbilityScores(roll = randomD6) {
   return Array.from({length:6},()=>scoreRoll(Array.from({length:4},()=>roll())));

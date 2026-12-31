@@ -1,3 +1,5 @@
+import { fixedHitDie } from './starting-hp.mjs';
+
 export function levelGain(original, next) {
   const old=original.classLevels??[{classId:original.classId,level:original.level,subclassName:original.subclassName??''}];
   if(!Array.isArray(next)||next.length<old.length||next.length>old.length+1||new Set(next.map(c=>c.classId)).size!==next.length)return null;
@@ -16,7 +18,7 @@ export function levelGain(original, next) {
 }
 export function fixedLevelHp(actor,classDefinition,con=actor.abilities?.con??10){
   const oldCon=Math.floor(((actor.abilities?.con??10)-10)/2),newCon=Math.floor((con-10)/2);
-  const increase=Math.max(1,Math.floor(classDefinition.hitDie/2)+1+newCon)+(actor.ancestryId==='dwarf'?1:0)+(actor.level??1)*(newCon-oldCon);
+  const increase=Math.max(1,fixedHitDie(classDefinition.hitDie)+newCon)+(actor.ancestryId==='dwarf'?1:0)+(actor.level??1)*(newCon-oldCon);
   const maxHp=Math.max(1,Math.min(2000,actor.maxHp+increase));
   return {maxHp,hp:actor.hp===0?0:Math.max(1,Math.min(maxHp,actor.hp+maxHp-actor.maxHp))};
 }

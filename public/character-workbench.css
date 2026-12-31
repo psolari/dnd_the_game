@@ -365,6 +365,7 @@
 .wb-roll-heading strong { color:var(--gold-light); font-size:18px; }
 .wb-roll-dice { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:3px; }
 .wb-roll-die { display:grid; place-items:center; min-width:0; aspect-ratio:1; max-width:28px; background:#c7a365; color:#211a10; border-radius:4px; font-weight:700; }
+.wb-hp-roll-pool .wb-roll-dice { grid-template-columns: 26px minmax(0, 1fr); align-items: center; }
 .wb-roll-die.dropped { color:var(--muted); background:#39362e; text-decoration:line-through; }
 .wb-roll-card small { color:var(--muted); overflow-wrap:anywhere; }
 @media (max-width:700px) { .wb-roll-pool { grid-template-columns:repeat(3,minmax(0,1fr)); } }
@@ -382,3 +383,9 @@
 .wb-grid > .wb-field-error, .wb-class-row > .wb-field-error {
   grid-column: 1 / -1;
 }
+
+.wb-health-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 175px), 1fr));
+  align-items: end;
+}
+.wb-health-grid > .wb-toggle { justify-self: stretch; min-height: 34px; }

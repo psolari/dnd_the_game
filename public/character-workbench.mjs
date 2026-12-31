@@ -1,7 +1,7 @@
 import { helpIcon } from './context-help.mjs';
 import { customReactionTriggers } from './custom-spells.mjs';
 import { featureResources } from './class-features.mjs';
-import { rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
+import { randomDie, rollAbilityScores, assignedAbilityScores, completeAbilityAssignment } from './ability-rolls.mjs';
 import { spellcastingPreview, spellStatsLabel, spellOverrideKeys, spellDetailsMarkup } from './spellbook-info.mjs';
 import {
   customSpellAnimations, customSpellAreaIsDirectional, customSpellAreaShapes, customSpellAreaSizeLabel,
@@ -10,6 +10,7 @@ import {
 } from './custom-spells.mjs';
 import { parseCustomItem, formatCustomItem, customItemKey, validItemWeight, itemWeight, customItemWeight } from './inventory-weight.mjs';
 import { levelGain, fixedLevelHp } from './level-up.mjs';
+import { startingHitDice, startingHp } from './starting-hp.mjs';
 import { DEFAULT_MINIATURE, formatMiniatureHeight, MINIATURE_HEIGHT, MINIATURE_OPTIONS, MINIATURE_PALETTES, normalizeMiniature } from './miniature.mjs';
 import { createMiniaturePreview, createMiniatureThumbnails } from './miniature-preview.mjs';
 import { armorHasHelmet } from './world-equipment.mjs';
@@ -96,7 +97,7 @@ const coreSubclasses = {
   ]
 };
 const stages = [
-  ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Skills and proficiencies'], ['features', 'Traits and features'],
+  ['origins', 'Origins'], ['appearance', 'Appearance'], ['abilities', 'Abilities'], ['training', 'Skills and proficiencies'], ['features', 'Traits and Class Features'],
   ['equipment', 'Equipment'], ['magic', 'Magic'], ['record', 'Journal'], ['review', 'Review'],
 ];
 const appearanceTabs = [['body', 'Body'], ['clothing', 'Clothing'], ['hair', 'Hair'], ['face', 'Face']];
@@ -111,13 +112,12 @@ const dragonbornOptionNames = {
     beard: 'Throat frill', 'braided-beard': 'Throat spurs',
   },
 };
-const backgroundsText = {
-  acolyte: 'Study and service in a temple or other place of learning.',
-  criminal: 'Survived by taking risks and moving unnoticed.',
-  sage: 'Dedicated to discovering and preserving knowledge.',
-  soldier: 'Trained in drills, discipline, and battlefield survival.',
-  custom: 'Choose background bonuses in Abilities and set the origin feat and training for your table.',
+const backgroundChoices = {
+  'artisans-tools': 'Artisan’s Tools',
+  'musical-instruments': 'Musical Instrument',
+  'gaming-sets': 'Gaming Set',
 };
+const holySymbols = ['emblem', 'amulet', 'reliquary'];
 const languages = ['Common', 'Common Sign Language', 'Draconic', 'Dwarvish', 'Elvish', 'Giant', 'Gnomish', 'Goblin', 'Halfling', 'Orc', 'Abyssal', 'Celestial', 'Deep Speech', 'Druidic', 'Infernal', 'Primordial', 'Sylvan', 'Thieves’ Cant', 'Undercommon'];
 const damages = ['acid', 'bludgeoning', 'cold', 'fire', 'force', 'lightning', 'necrotic', 'piercing', 'poison', 'psychic', 'radiant', 'slashing', 'thunder'];
 const armorTraining = ['light-armor', 'medium-armor', 'heavy-armor', 'all-armor', 'shields'];
@@ -143,7 +143,7 @@ const sheetFields = [
   'hp', 'maxHp', 'temporaryHp', 'hitDiceUsed', 'exhaustion', 'heroicInspiration', 'deathSaves', 'overrides',
   'conditions', 'resistances', 'immunities', 'vulnerabilities', 'conditionImmunities', 'skillIds', 'expertiseIds',
   'skillBonuses', 'saveIds', 'saveBonuses', 'trainingIds', 'masteredWeaponIds', 'toolProficiencies',
-  'otherProficiencies', 'languages', 'originFeatId', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
+  'otherProficiencies', 'languages', 'originFeatId', 'originFeatSpellList', 'featIds', 'customFeats', 'inventory', 'customItems', 'itemWeightOverrides', 'customItemWeights',
   'weaponId', 'armorId', 'shieldId', 'attunements', 'currencies', 'knownSpellIds', 'spellIds', 'customSpells', 'customSpellDefinitions',
   'autoSlots', 'slots', 'maxSlots', 'personality', 'ideals', 'bonds', 'flaws', 'appearance', 'backstory',
   'featureOverrides', 'customFeatures', 'senses', 'movement', 'characterNotes', 'resources',
@@ -160,14 +160,14 @@ const select = (choices, current, blank) => (blank === undefined ? '' : row('', 
 const row = (value, label, current) => `<option value="${escape(value)}"${String(current) === String(value) ? ' selected' : ''}>${escape(label)}</option>`;
 const field = (label, html, hint = '') => `<label class="wb-field"><span>${escape(label)}</span>${html}${hint ? `<small>${escape(hint)}</small>` : ''}</label>`;
 const text = (key, value, max = 100, id = '', placeholder = '') => `<input data-bind="${key}" ${id ? `id="${id}" name="name"` : ''} value="${escape(value)}" maxlength="${max}" placeholder="${escape(placeholder)}">`;
-const number = (key, value, minimum, maximum, placeholder = '') => `<input type="number" data-bind="${key}" value="${escape(value)}" min="${minimum}" max="${maximum}" placeholder="${escape(placeholder)}" inputmode="numeric">`;
+const number = (key, value, minimum, maximum, placeholder = '', label = '') => `<input type="number" data-bind="${key}"${label ? ` aria-label="${escape(label)}"` : ''} value="${escape(value)}" min="${minimum}" max="${maximum}" placeholder="${escape(placeholder)}" inputmode="numeric">`;
 const area = (key, value, max = 4000, placeholder = '') => `<textarea data-bind="${key}" maxlength="${max}" placeholder="${escape(placeholder)}">${escape(value)}</textarea>`;
 const choice = (key, data, value, blank) => `<select data-bind="${key}">${select(data, value, blank)}</select>`;
 const button = (label, command, value = '', extra = '') => `<button type="button" class="button ghost compact ${extra}" data-wb="${command}" data-id="${escape(value)}">${escape(label)}</button>`;
 const toggle = (key, value, label) => `<label class="wb-toggle"><input type="checkbox" data-bind="${key}" ${value ? 'checked' : ''}><span>${escape(label)}</span></label>`;
 const pill = (key, id, label, values) => `<label class="wb-pill"><input type="checkbox" data-list="${key}" value="${escape(id)}"${values?.includes(id) ? ' checked' : ''}><span>${escape(label)}</span></label>`;
 const group = (heading, contents, description = '') => `<section class="wb-group"><h3>${escape(heading)} ${description ? helpIcon(heading, description) : ''}</h3>${contents}</section>`;
-const grid = html => `<div class="wb-grid">${html}</div>`;
+const grid = (html, className = '') => `<div class="wb-grid${className ? ` ${className}` : ''}">${html}</div>`;
 
 export function characterWorkbench(dialog, { catalog, onSave }) {
   const content = dialog.querySelector('#workbench-content');
@@ -175,6 +175,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const warning = dialog.querySelector('[data-form-feedback]');
   const form = dialog.querySelector('form');
   let original;
+  let startingHpDraft;
+  let backgroundGrant;
+  let classToolGrants;
   let levelUpMode=false, levelUpRevision=null;
   let customSubclassRows = new Set(), levelHpManual = false;
   let initial;
@@ -196,6 +199,11 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   const mainClass = () => entry('classes', draft.classLevels[0].classId);
   const species = () => entry('ancestries', draft.ancestryId);
   const background = () => entry('backgrounds', draft.backgroundId);
+  const backgroundToolCategory = () => background()?.toolChoice ?? background()?.gearChoice;
+  const backgroundToolChoices = () => {
+    const category = backgroundToolCategory();
+    return category ? deck('items').filter(item => item.category === category) : [];
+  };
   const level = () => draft.classLevels.reduce((sum, category) => sum + (Number(category.level) || 0), 0);
   const optionAt = category => entry('classes', category.classId)?.levels?.[(Number(category.level) || 1) - 1];
   const nameOf = (key, id) => entry(key, id)?.name ?? trainingLabel(id || '');
@@ -213,12 +221,12 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       name: '', ancestryId: 'human', lineageId: '', backgroundId: 'soldier', classLevels: [{ classId: 'fighter', level: 1, subclassName: '' }],
       color: '#c9a35c', miniature: { ...DEFAULT_MINIATURE }, abilityMethod: 'standard', abilities: {}, abilityBonuses: {}, skillIds: [], saveIds: [],
       expertiseIds: [], languages: ['Common'], toolProficiencies: [], otherProficiencies: [], trainingIds: [],
-      featIds: [], originFeatId: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customSpellDefinitions: [], customFeats: [],
+      featIds: [], originFeatId: '', originFeatSpellList: '', masteredWeaponIds: [], customItems: [], itemWeightOverrides: {}, customItemWeights: {}, customSpells: [], customSpellDefinitions: [], customFeats: [],
       customFeatures: [], featureOverrides: [], overrideFeatures: false, overrides: {}, skillBonuses: {}, saveBonuses: {},
       inventory: [], knownSpellIds: [], spellIds: [], maxSlots: {}, slots: {}, autoSlots: true,
       currencies: { cp: 0, sp: 0, ep: 0, gp: 0, pp: 0 }, attunements: [], conditions: [], resistances: [], immunities: [],
-      vulnerabilities: [], conditionImmunities: [], heroicInspiration: true, exhaustion: 0, hitDiceUsed: 0,
-      xp: 0, temporaryHp: 0, hp: null, maxHp: null, deathSaves: { successes: 0, failures: 0, stable: false, dead: false },
+      vulnerabilities: [], conditionImmunities: [], heroicInspiration: false, exhaustion: 0, hitDiceUsed: 0,
+      xp: 0, temporaryHp: 0, hp: null, maxHp: null, startingHpMethod: 'fixed', backgroundEquipment: 'gear', deathSaves: { successes: 0, failures: 0, stable: false, dead: false },
       customPact: false, autoSpellcasting: true, resources: [],
     };
     if (!actor) return empty;
@@ -271,22 +279,18 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   function applyTraining() {
     const klass = mainClass();
     const recommended = klass?.recommended;
-    const origin = background();
     draft.saveIds = [...(klass?.savingThrows ?? [])];
     draft.trainingIds = classTraining(klass);
-    draft.toolProficiencies = [...new Set([...(origin?.tools ?? []).map(id => nameOf('items', id)), ...classTools(klass)])];
-    draft.skillIds = [];
-    draft.expertiseIds = [];
+    classToolGrants = replaceDefaults('toolProficiencies', classToolGrants, classTools(klass));
     const qualified = deck('weapons').filter(item => item.mastery &&
       (draft.trainingIds.includes(`${item.group}-weapons`) || draft.trainingIds.includes(item.id)));
     const ordered = [...new Set([recommended?.weaponId, 'dagger', 'quarterstaff', 'shortbow', ...qualified.map(item => item.id)])];
     draft.masteredWeaponIds = ordered.filter(id => qualified.some(item => item.id === id)).slice(0, optionAt(draft.classLevels[0])?.masteriesKnown ?? 0);
-    draft.originFeatId = origin?.featId ?? '';
   }
 
   function applyKit() {
     const kit = mainClass()?.recommended ?? {};
-    draft.inventory = [...(kit.inventory ?? [])];
+    draft.inventory = [...(kit.inventory ?? []), ...backgroundGrant.gear];
     draft.weaponId = kit.weaponId ?? 'unarmed-strike';
     draft.armorId = kit.armorId ?? 'unarmored';
     draft.shieldId = kit.shieldId ?? null;
@@ -294,18 +298,79 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
 
   function loadDefaults() {
     if (draft.abilityMethod === 'standard') assignClassScores();
-    assignBackgroundBonuses();
     applyTraining();
     applyKit();
+  }
+
+  function replaceDefaults(field, previous, defaults) {
+    const values = draft[field].filter(value => !previous.includes(value));
+    const additions = [...new Set(defaults)].filter(value => !values.includes(value));
+    draft[field] = [...values, ...additions];
+    return additions;
+  }
+
+  function applyBackgroundTools() {
+    const ids = [...(background()?.tools ?? [])];
+    if (background()?.toolChoice && draft.backgroundTool) ids.push(draft.backgroundTool);
+    backgroundGrant.tools = replaceDefaults('toolProficiencies', backgroundGrant.tools, ids.map(id => nameOf('items', id)));
+  }
+
+  function removeInventoryItem(id) {
+    const index = draft.inventory.lastIndexOf(id);
+    if (index !== -1) draft.inventory.splice(index, 1);
+  }
+
+  function applyBackgroundEquipment() {
+    for (const id of backgroundGrant.gear) removeInventoryItem(id);
+    const gold = Math.max(0, (draft.currencies.gp ?? 0) - backgroundGrant.gold);
+    const origin = background();
+    const gear = origin?.gear && draft.backgroundEquipment === 'gear'
+      ? [...origin.gear, draft.backgroundTool, origin.holySymbol ? draft.backgroundHolySymbol : null].filter(Boolean) : [];
+    backgroundGrant.gear = gear;
+    backgroundGrant.gold = origin?.gear ? draft.backgroundEquipment === 'coins' ? 50 : origin.gold : 0;
+    draft.inventory.push(...gear);
+    draft.currencies.gp = gold + backgroundGrant.gold;
+    if (!draft.inventory.includes(draft.weaponId)) draft.weaponId = 'unarmed-strike';
+    if (!draft.inventory.includes(draft.armorId)) draft.armorId = 'unarmored';
+    if (!draft.inventory.includes(draft.shieldId)) draft.shieldId = null;
+    draft.attunements = draft.attunements.filter(id => draft.inventory.includes(id));
+  }
+
+  function applyBackground() {
+    backgroundGrant.configured = true;
+    draft.backgroundEquipment = 'gear';
+    draft.backgroundTool = backgroundToolChoices()[0]?.id;
+    draft.backgroundHolySymbol = 'emblem';
+    if (!isEdit()) assignBackgroundBonuses();
+    backgroundGrant.skills = replaceDefaults('skillIds', backgroundGrant.skills, background()?.skills ?? []);
+    draft.expertiseIds = draft.expertiseIds.filter(id => draft.skillIds.includes(id));
+    applyBackgroundTools();
+    draft.originFeatId = background()?.featId ?? '';
+    draft.originFeatSpellList = background()?.spellList ?? '';
+    applyBackgroundEquipment();
+  }
+
+  function replaceBackgroundItem(previous, next) {
+    const index = backgroundGrant.gear.indexOf(previous);
+    if (index === -1) return;
+    removeInventoryItem(previous);
+    backgroundGrant.gear[index] = next;
+    draft.inventory.push(next);
   }
 
   function show(actor, section = 'origins', options = {}) {
     if (!deck('classes').length) return;
     original = actor ?? null;
     draft = buildSpecs(original);
+    backgroundGrant = { configured: false, gear: [], gold: 0, skills: [], tools: [] };
+    classToolGrants = [];
     customSubclassRows = new Set(); levelHpManual = false;
     abilityRolls = []; rollAssignments = {};
-    if (!actor) loadDefaults();
+    startingHpDraft = undefined;
+    if (!actor) {
+      loadDefaults();
+      applyBackground();
+    }
     initial = original ? payload() : null;
     levelUpMode=Boolean(actor&&options.levelUp);levelUpRevision=options.revision??null;
     if(levelUpMode){draft.classLevels[0].level++;Object.assign(draft,fixedLevelHp(original,entry('classes',draft.classLevels[0].classId)));}
@@ -329,7 +394,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const definition = entry('classes',category.classId);
     const names = [...new Set([...(coreSubclasses[category.classId] ?? []), ...(definition?.subclasses ?? [])])].sort();
     const custom = customSubclassRows.has(index) || Boolean(category.subclassName && !names.includes(category.subclassName));
-    return '<div class="wb-subclass-choice">'+field('Subclass', '<select data-subclass-row="'+index+'">'+select([...names.map(name=>({id:name,name:name+(definition?.subclasses?.includes(name)?'':' · manual rules')})),{id:'__custom__',name:'Custom subclass'}],custom?'__custom__':category.subclassName,'Choose a subclass')+'</select>')
+    return '<div class="wb-subclass-choice">'+field('Subclass', '<select data-subclass-row="'+index+'">'+select([...names.map(name=>({id:name,name:name+' · manual rules'})),{id:'__custom__',name:'Custom subclass'}],custom?'__custom__':category.subclassName,'Choose a subclass')+'</select>')
       + (custom ? field('Custom subclass name',text('classLevels.'+index+'.subclassName',category.subclassName,100)) : '')+'</div>';
   }
 
@@ -354,14 +419,23 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Pronouns', text('pronouns', draft.pronouns, 40)),
         field('Species', choice('ancestryId', deck('ancestries'), draft.ancestryId)),
         lineages.length ? field('Lineage or ancestry', choice('lineageId', lineages, draft.lineageId, 'Choose a lineage')) : '',
-        field('Background', choice('backgroundId', deck('backgrounds'), draft.backgroundId)),
+        field('Background', choice('backgroundId', background() ? deck('backgrounds')
+          : [...deck('backgrounds'), { id: draft.backgroundId, name: draft.backgroundName || trainingLabel(draft.backgroundId) }], draft.backgroundId)),
+        backgroundGrant.configured && background()?.gear ? field('Background equipment', choice('backgroundEquipment', [
+          { id: 'gear', name: `Equipment package and ${background().gold} gp` },
+          { id: 'coins', name: 'Take 50 gp instead' },
+        ], draft.backgroundEquipment), 'Edit or remove the starting items and coins in Equipment.') : '',
+        backgroundGrant.configured && backgroundToolCategory() && (background()?.toolChoice || draft.backgroundEquipment === 'gear')
+          ? field(backgroundChoices[backgroundToolCategory()], choice('backgroundTool', backgroundToolChoices(), draft.backgroundTool)) : '',
+        backgroundGrant.configured && background()?.holySymbol && draft.backgroundEquipment === 'gear'
+          ? field('Holy Symbol', choice('backgroundHolySymbol', holySymbols.map(id => entry('items', id)), draft.backgroundHolySymbol)) : '',
         field('Alignment', choice('alignment', alignments.map(id => ({ id, name: id })), draft.alignment, 'Unspecified')),
         field('Age', text('age', draft.age, 60)),
         field('Size', !isEdit() && sizes.length > 1 ? choice('size', sizes.map(size => ({ id: size, name: size })), selectedSize)
           : `<output>${escape(isEdit() ? draft.size ?? selectedSize : selectedSize)}</output>`),
-      ].join('')), [backgroundsText[draft.backgroundId], ...(species()?.traits ?? [])].filter(Boolean).join(' · ')),
-      group('Class and progression', `${levelUpMode?'<p class="wb-note">Choose exactly one additional level, either in an existing class or a new multiclass entry. Keep existing subclasses; choose a new subclass when eligible. Ask your DM about prerequisites and milestone approval.</p>':''}${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output>${level()}</output>`))}`,
-        'Class features and spell slots follow your level choices. Choose a subclass or enter a custom one.'),
+      ].join('')), [draft.backgroundId === 'custom' ? 'Choose the background bonuses, training, origin feat and equipment for your table.' : '', ...(species()?.traits ?? [])].filter(Boolean).join(' · ')),
+      group('Class and progression', `${levelUpMode?'<p class="wb-note">Choose exactly one additional level, either in an existing class or a new multiclass entry. Keep existing subclasses; choose a new subclass when eligible. Ask your DM about prerequisites and milestone approval.</p>':''}${classes}${button('Add another class', 'add-class')}${grid(field('Experience points', number('xp', draft.xp, 0, 1000000000)) + field('Total level', `<output data-wb-total-level>${level()}</output>`))}`,
+        'Class features and spell slots follow your level choices. Subclass rules use table adjudication.'),
       group('Custom names', grid(
         field('Species name on sheet', text('speciesName', draft.speciesName, 60)) +
         field('Background name on sheet', text('backgroundName', draft.backgroundName, 60)) +
@@ -512,6 +586,49 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }).join('')+'</select>');
   }
 
+  function startingHpKey() {
+    return JSON.stringify(draft.classLevels.map(({ classId, level }) => [classId, level]));
+  }
+
+  function draftHitDice() {
+    return startingHitDice(draft.classLevels, id => entry('classes', id));
+  }
+
+  function validStartingRolls() {
+    return startingHpDraft?.key === startingHpKey() ? startingHpDraft.rolls : undefined;
+  }
+
+  function startingHealth() {
+    const rolled = draft.startingHpMethod === 'rolled';
+    const dice = draftHitDice();
+    const rolls = rolled ? (dice.length === 1 ? [] : validStartingRolls()) : undefined;
+    if (rolled && !rolls) return null;
+    return startingHp(dice, Number.isInteger(draft.abilities.con) ? finalScore('con') : null,
+      draft.ancestryId === 'dwarf', rolls);
+  }
+
+  function hpChoice() {
+    const dice = draftHitDice();
+    const rolls = draft.startingHpMethod === 'rolled' ? validStartingRolls() : undefined;
+    return field('Starting HP', choice('startingHpMethod', [
+      { id: 'fixed', name: 'Class average' }, { id: 'rolled', name: 'Roll Hit Dice' },
+    ], draft.startingHpMethod)) + (draft.startingHpMethod === 'rolled'
+      ? (dice.length > 1 ? button(rolls ? 'Reroll starting HP' : 'Roll starting HP', 'roll-starting-hp') : '')
+      : '') + '<div data-starting-health></div>';
+  }
+
+  function startingHealthSummary() {
+    const dice = draftHitDice();
+    if (!dice.length) return '<p class="wb-note">Choose valid class levels to calculate HP.</p>';
+    const rolled = draft.startingHpMethod === 'rolled';
+    const result = startingHealth();
+    if (!result) return '<p class="wb-note">Assign Constitution and roll any remaining Hit Dice to calculate starting HP.</p>';
+    return `<p class="wb-note"><strong>${result.total} maximum HP</strong> · CON ${signed(result.modifier)} per level${result.ancestryBonus ? ' · Dwarf +1 per level' : ''}</p>
+      <div class="wb-roll-pool wb-hp-roll-pool">${dice.map((sides, index) => `<div class="wb-roll-card"><div class="wb-roll-heading"><span>Level ${index + 1}</span>
+      <small>${index === 0 ? 'Maximum' : rolled ? 'Rolled' : 'Fixed'}</small></div><div class="wb-roll-dice"><span class="wb-roll-die"
+      aria-label="d${sides} result ${result.faces[index]}">${result.faces[index]}</span><small>d${sides} · +${result.gains[index]} HP</small></div></div>`).join('')}</div>`;
+  }
+
   function scores() {
     const focus = isEdit() ? '' : `<div class="wb-tools">
       ${field('Score method', choice('abilityMethod', [['standard', 'Standard array'], ['point-buy', '27-point buy'], ['rolled', 'Rolled'], ['manual', 'Manual']].map(([id, name]) => ({ id, name })), draft.abilityMethod))}
@@ -527,17 +644,17 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     'Assign +2 and +1 to two scores or +1 to three scores.') : '';
 
     return group('Ability scores', focus + (rolledScoresActive() ? rollPool() : '') + `<div class="wb-ability-grid">${abilities}</div>`) + bonuses
-      + group('Health and resources', (levelUpMode?button('Suggest fixed HP for selected class','level-hp')+'<p class="wb-note">Use the suggested fixed increase or enter your DM-approved rolled result. Review spell choices, feats, resources and custom overrides before saving.</p>':'')+grid(
+      + group('Health and resources', (!isEdit() ? hpChoice() : '') + (levelUpMode?button('Suggest fixed HP for selected class','level-hp')+'<p class="wb-note">Use the suggested fixed increase or enter your DM-approved rolled result. Review spell choices, feats, resources and custom overrides before saving.</p>':'')+grid(
         field('Current HP', number('hp', draft.hp, 0, 2000, isEdit() ? '' : 'Full')) +
-        field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000, isEdit() ? '' : 'Class average')) +
+        field('Maximum HP', number('maxHp', draft.maxHp, 1, 2000, isEdit() ? '' : 'Calculated HP')) +
         field('Temporary HP', number('temporaryHp', draft.temporaryHp, 0, 1000)) +
         field('Hit dice spent', number('hitDiceUsed', draft.hitDiceUsed, 0, 20)) +
         field('Exhaustion', number('exhaustion', draft.exhaustion, 0, 6)) +
-        toggle('heroicInspiration', draft.heroicInspiration, 'Heroic inspiration')) +
+        (isEdit() ? toggle('heroicInspiration', draft.heroicInspiration, 'Heroic inspiration') : ''), 'wb-health-grid') +
         grid(field('Death save successes', number('deathSaves.successes', draft.deathSaves.successes, 0, 3)) +
           field('Death save failures', number('deathSaves.failures', draft.deathSaves.failures, 0, 3)) +
           toggle('deathSaves.stable', draft.deathSaves.stable, 'Stable at 0 HP') +
-          toggle('deathSaves.dead', draft.deathSaves.dead, 'Dead')))
+          toggle('deathSaves.dead', draft.deathSaves.dead, 'Dead'), 'wb-health-grid'))
       + group('Combat overrides', grid([
         ['ac', 'Armor Class', 0, 60], ['speed', 'Walking speed (ft)', 0, 200], ['swimSpeed', 'Swimming speed (ft)', 0, 200], ['proficiency', 'Proficiency bonus', 0, 20],
         ['initiative', 'Initiative modifier', -40, 60], ['attacksPerAction', 'Attacks per action', 1, 12],
@@ -562,8 +679,13 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       ${field(`${skill.name} override`, number(`skillBonuses.${skill.id}`, draft.skillBonuses[skill.id], -30, 60, 'Auto'))}
     </div>`).join('');
     return group('Skills', `<div class="wb-training-table">${skillRows}</div>`, suggestion)
-      + group('Saving throws', grid(deck('abilities').map(ability =>
-        `<div class="wb-save-row">${pill('saveIds', ability.id, ability.name, draft.saveIds)}${field('Modifier override', number(`saveBonuses.${ability.id}`, draft.saveBonuses[ability.id], -30, 60, 'Auto'))}</div>`).join('')))
+      + group('Saving throws', `<table class="wb-save-table">
+        <thead><tr><th scope="col">Ability</th><th scope="col">Proficient</th><th scope="col">Override</th></tr></thead>
+        <tbody>${deck('abilities').map(({ id, name }) => `<tr>
+          <th scope="row">${escape(name)}</th>
+          <td><input type="checkbox" data-list="saveIds" value="${id}" aria-label="${escape(name)} save proficiency"${draft.saveIds.includes(id) ? ' checked' : ''}></td>
+          <td>${number(`saveBonuses.${id}`, draft.saveBonuses[id], -30, 60, 'Auto', `${name} save modifier override`)}</td>
+        </tr>`).join('')}</tbody></table>`)
       + group('Armor and weapon training', `<div class="wb-pills">${[...armorTraining, 'simple-weapons', 'martial-weapons'].map(id =>
         pill('trainingIds', id, trainingLabel(id), draft.trainingIds)).join('')}</div>
         <details class="wb-drawer"><summary>Individual weapons</summary><div class="wb-pills">${deck('weapons').filter(weapon => weapon.id !== 'unarmed-strike').map(item => pill('trainingIds', item.id, item.name, draft.trainingIds)).join('')}</div></details>
@@ -865,7 +987,9 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     const eligible = fightingStyleClasses(draft.classLevels);
     const originFeats = deck('feats').filter(feat => feat.type === 'origin');
     return (eligible.length ? group('Fighting style', '<p class="wb-note">' + escape(eligible.map(c => nameOf('classes', c.classId)).join(', ')) + ' · Select your class fighting style here.</p>' + featTable(styles, 'style')) : '')
-      + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
+      + group('Origin feats', field('Background origin feat', choice('originFeatId', originFeats, draft.originFeatId, 'None')) + (draft.originFeatId === 'magic-initiate'
+        ? field('Magic Initiate spell list', choice('originFeatSpellList', ['cleric', 'druid', 'wizard'].map(id => entry('classes', id)),
+          draft.originFeatSpellList, 'Choose a class'), 'Choose the feat’s spells in Magic.') : '') + featTable(originFeats, 'origin'), 'Background origin feat is recorded separately. Select additional origin feats in the table (for example, the Human bonus feat).')
       + group('Feats', featTable(deck('feats').filter(feat => feat.type === 'general'), 'general') + field('Custom feats', area('customFeats', draft.customFeats.join('\n'), 2500, 'One per line')), 'Prerequisites are displayed for table review; the builder permits house-rule choices.')
       + group('Epic boons', featTable(deck('feats').filter(feat => feat.type === 'epic-boon'), 'general'))
       + group('Class features and other traits', `<p class="wb-note">${escape(featureList().join(' · ') || 'Class features come from your selected levels.')}</p>
@@ -926,18 +1050,20 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         field('Find a spell','<input id="wb-spell-query" type="search" value="'+escape(spellQuery)+'" placeholder="Find a spell">')+
         grid(field('List','<select id="wb-spell-filter">'+select([{id:'class',name:'Class and level'},{id:'known',name:'Known'},{id:'all',name:'All spells'}],spellGroup)+'</select>')+field('Spell level','<select id="wb-level-filter">'+select(Array.from({length:10},(_,i)=>({id:i,name:i?'Level '+i:'Cantrip'})),spellLevel,'All levels')+'</select>'))+
         '<div id="wb-spell-results" class="wb-list wb-search">'+spellOptions()+'</div><p id="wb-magic-count" class="wb-note"></p>','Existing spells are retained. Select additional spells yourself; the game does not automatically learn them.') : '')+
-      group('Review', '<p class="wb-note">Confirm the advancement to save these changes.</p>', 'Equipment, biography, miniature and unrelated sheet settings remain unchanged.');
+      group('Review', '<p class="wb-note">Choose <strong>Confirm level up</strong> in the footer to save these changes.</p>', 'Equipment, biography, miniature and unrelated sheet settings remain unchanged.');
   }
 
   function review() {
     const origin = [draft.speciesName || species()?.name, draft.backgroundName || background()?.name].filter(Boolean).join(' · ');
     const classSummary = draft.classLevels.map(category =>
       `${nameOf('classes', category.classId)} ${category.level}${category.subclassName ? ` (${category.subclassName})` : ''}`).join(' / ');
+    const maximum = draft.maxHp ?? startingHealth()?.total;
     const outfit = MINIATURE_OPTIONS.outfit.find(option => option.id === draft.miniature.outfit)?.name;
     return group(draft.name || 'Unnamed character', `<div class="wb-review">
       <div><span>Classes</span><strong>${escape(classSummary)}</strong></div>
       ${levelUpMode?`<div><span>Level</span><strong>${original.level} → ${level()}</strong></div><div><span>Maximum HP</span><strong>${original.maxHp} → ${draft.maxHp}</strong></div><div><span>Current HP</span><strong>${original.hp} → ${draft.hp}</strong></div><div><span>Feats</span><strong>${escape(draft.featIds.map(id=>nameOf('feats',id)).join(', ')||'None')}</strong></div><div><span>Resource counters</span><strong>${escape(draft.resources.map(r=>r.name+' '+r.current+'/'+r.max).join(', ')||'None')}</strong></div>`:''}
       <div><span>Origin</span><strong>${escape(origin)}</strong></div>
+      ${!isEdit() ? `<div><span>Starting HP</span><strong>${maximum ?? 'Complete HP choices'}${maximum ? ` · ${draft.maxHp != null ? 'Manual maximum' : draft.startingHpMethod === 'rolled' ? 'Rolled' : 'Class average'}` : ''}</strong></div>` : ''}
       <div><span>Miniature</span><strong>${escape(`${formatMiniatureHeight(draft.miniature.height)} · ${outfit}`)}</strong></div>
       <div><span>Proficiency bonus</span><strong>${signed(draft.overrides.proficiency ?? 2+Math.floor((level()-1)/4))}</strong></div>
       <div><span>Ability scores</span><strong>${abilityKeys.map(id => `${id.toUpperCase()} ${finalScore(id)}`).join(' · ')}</strong></div>
@@ -945,7 +1071,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       <div><span>Feats and fighting styles</span><strong>${escape([...new Set([draft.originFeatId, ...draft.featIds].filter(Boolean))].map(id => nameOf('feats', id)).join(', ') || 'None')}</strong></div>
       <div><span>Equipment</span><strong>${draft.inventory.length} ${draft.inventory.length === 1 ? 'item' : 'items'} · ${draft.currencies.gp || 0} gp</strong></div>
       <div><span>Magic</span><strong>${draft.knownSpellIds.length} known · ${draft.spellIds.length} prepared</strong></div>
-    </div>`);
+    </div>${!isEdit() && draft.maxHp == null && draft.startingHpMethod === 'rolled' ? startingHealthSummary() : ''}`);
   }
 
   const panels = { origins, appearance, abilities: scores, training, features, equipment, magic, record, review };
@@ -986,10 +1112,20 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
   }
 
   function guidance() {
+    const totalLevel = content.querySelector('[data-wb-total-level]');
+    if (totalLevel) totalLevel.textContent = level();
     for (const element of content.querySelectorAll('[data-wb-ability]')) {
       const id = element.dataset.wbAbility;
       const score = finalScore(id);
       element.textContent = rolledScoresActive() && !Number.isInteger(draft.abilities[id]) ? 'Assign a roll' : `${score}${isEdit() ? '' : ' after bonuses'} · ${signed(modifier(score))}`;
+    }
+    const health = content.querySelector('[data-starting-health]');
+    if (health) {
+      health.innerHTML = startingHealthSummary();
+      const maximum = draft.maxHp ?? startingHealth()?.total;
+      const maximumInput = content.querySelector('[data-bind="maxHp"]');
+      maximumInput.placeholder = startingHealth()?.total ?? 'Calculated HP';
+      content.querySelector('[data-bind="hp"]').placeholder = maximum == null ? 'Full' : `Full (${maximum})`;
     }
     const budget = content.querySelector('#wb-budget');
     if (budget && draft.abilityMethod === 'point-buy') {
@@ -1084,6 +1220,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (control.matches('select,[type="checkbox"],[type="radio"]')) return;
     const numeric = ['number', 'range'].includes(control.type);
     setBinding(key, numeric ? control.value === '' ? null : Number(control.value) : control.value);
+    if (key === 'currencies.gp') backgroundGrant.gold = Math.min(backgroundGrant.gold, Math.max(0, draft.currencies.gp ?? 0));
     if (key.startsWith('miniature.') || key === 'color') refreshMiniature();
     guidance();
   });
@@ -1173,6 +1310,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     }
     if (key === 'customPact' && control.checked) draft.pactMagic ??= autoPact() ?? { level: 1, max: 1, current: 1 };
     const previousDefaults = ['ancestryId', 'lineageId'].includes(key) ? normalizeMiniature(undefined, draft) : null;
+    const priorBackgroundItem = ['backgroundTool', 'backgroundHolySymbol'].includes(key) ? draft[key] : undefined;
     const numeric = ['number', 'range'].includes(control.type) || key.startsWith('abilityBonuses.');
     setBinding(key, control.type === 'checkbox' ? control.checked : numeric ? control.value === '' ? null : Number(control.value) : control.value);
     if (levelUpMode && key.startsWith('abilities.') && Number.isInteger(draft.abilities[key.split('.')[1]])) {
@@ -1196,26 +1334,27 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       }
       render(true);
     } else if (key === 'originFeatId') {
+      if (draft.originFeatId !== 'magic-initiate') draft.originFeatSpellList = '';
+      render(true);
+    } else if (key === 'startingHpMethod') {
       render(true);
     } else if (key === 'backgroundId') {
-      if (!isEdit()) {
-        assignBackgroundBonuses();
-        applyTraining();
-      }
+      applyBackground();
+      render(true);
+    } else if (key === 'backgroundEquipment') {
+      applyBackgroundEquipment();
+      render(true);
+    } else if (key === 'backgroundTool' || key === 'backgroundHolySymbol') {
+      if (key === 'backgroundTool') applyBackgroundTools();
+      replaceBackgroundItem(priorBackgroundItem, draft[key]);
       render(true);
     } else if (key === 'ancestryId') {
-      if (!isEdit()) {
-        draft.heroicInspiration = draft.ancestryId === 'human';
-        draft.resistances = draft.ancestryId === 'dwarf' ? ['poison'] : [];
-        applyTraining();
-      }
+      if (!isEdit()) draft.resistances = draft.ancestryId === 'dwarf' ? ['poison'] : [];
       render(true);
     } else if (key === 'lineageId' && !isEdit()) {
       const resistance = lineageDamageTypes[draft.lineageId.split('-').at(-1)];
       draft.resistances = resistance ? [resistance] : [];
     } else if (key.startsWith('classLevels.') && key.endsWith('.level')) {
-      const output = content.querySelector('output');
-      if (output) output.textContent = String(level());
       const row = draft.classLevels[Number(key.split('.')[1])];
       if (row.level < 3 && !isEdit()) { row.subclassName = ''; customSubclassRows.delete(Number(key.split('.')[1])); }
       render(true);
@@ -1228,7 +1367,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     } else if (['overrideFeatures', 'customPact'].includes(key)) {
       if (key === 'overrideFeatures' && control.checked && !draft.featureOverrides.length) draft.featureOverrides = featureList();
       render(true);
-    }
+    } else guidance();
   });
 
   function navigate(destination) {
@@ -1326,7 +1465,7 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
       if (key === 'customSpells') { draft[key].splice(Number(index), 1); render(true); }
     }
     if (wb === 'kit') { applyKit(); inventoryChanged(); }
-    if (wb === 'kit-clear') { draft.inventory = []; draft.customItems = []; draft.customItemWeights = {}; inventoryChanged(); }
+    if (wb === 'kit-clear') { backgroundGrant.gear = []; draft.inventory = []; draft.customItems = []; draft.customItemWeights = {}; inventoryChanged(); }
     if (wb === 'item-add-selected') {
       const selected = content.querySelector('[name="equipmentItem"]').value;
       if (selected && draft.inventory.length < 100) { draft.inventory.push(selected); inventoryChanged(); }
@@ -1334,8 +1473,22 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     if (wb === 'item-add' && draft.inventory.length < 100) { draft.inventory.push(id); inventoryChanged(); }
     if (wb === 'item-remove') {
       const position = draft.inventory.indexOf(id);
-      if (position !== -1) draft.inventory.splice(position, 1);
+      if (position !== -1) {
+        const grants = backgroundGrant.gear.filter(item => item === id).length;
+        if (grants && draft.inventory.filter(item => item === id).length === grants) {
+          backgroundGrant.gear.splice(backgroundGrant.gear.indexOf(id), 1);
+        }
+        draft.inventory.splice(position, 1);
+      }
       inventoryChanged();
+    }
+    if (wb === 'roll-starting-hp') {
+      const dice = draftHitDice();
+      if (dice.length) {
+        startingHpDraft = { key: startingHpKey(), rolls: dice.slice(1).map(sides => randomDie(sides)) };
+        target.textContent = 'Reroll starting HP';
+        guidance();
+      }
     }
     if (wb === 'add-class') {
       const unused = deck('classes').find(item => !draft.classLevels.some(category => category.classId === item.id));
@@ -1383,6 +1536,10 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
     } else if (Object.keys(draft.slots).length) {
       output.slots = { ...(draft.autoSlots ? autoMaximums() : output.maxSlots), ...output.slots };
     } else delete output.slots;
+    if (!isEdit()) {
+      const dice = draftHitDice();
+      if (draft.maxHp === null && draft.startingHpMethod === 'rolled') output.startingHpRolls = dice.length === 1 ? [] : validStartingRolls();
+    }
     if (draft.autoSpellcasting) for (const field of spellOverrideKeys) output.overrides[field] = null;
     if (output.autoSlots) delete output.maxSlots;
     return output;
@@ -1439,7 +1596,14 @@ export function characterWorkbench(dialog, { catalog, onSave }) {
         return ['abilities', binding(`abilityBonuses.${id}`), 'Choose +2 and +1, or three +1 bonuses.'];
       }
     }
-    if (draft.hp !== null && draft.maxHp !== null && draft.hp > draft.maxHp && (!initial || initial.hp !== draft.hp)) {
+    if (!isEdit() && draft.startingHpMethod === 'rolled' && draft.maxHp === null && !startingHealth()) {
+      return ['abilities', '[data-wb="roll-starting-hp"]', 'Roll Hit Dice for the selected class levels, or choose class average.'];
+    }
+    if (draft.inventory.length > 100) {
+      return ['equipment', '#wb-inventory', 'Remove equipment to stay within the 100-item inventory limit.'];
+    }
+    const maximum = draft.maxHp ?? (!isEdit() ? startingHealth()?.total : undefined);
+    if (draft.hp !== null && maximum != null && draft.hp > maximum && (!initial || initial.hp !== draft.hp)) {
       return ['abilities', binding('hp'), 'Current hit points exceed maximum hit points.'];
     }
     for (const [index, resource] of draft.resources.entries()) {

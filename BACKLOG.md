@@ -193,20 +193,20 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 #### 02 Accounts and characters in play
 
 - [x] **02.05a — Change · Player-only journal entries.** Let players create notes visible only to their own account, including when the DM opens the journal. Check two player accounts, DM view, reconnect and explicit publication if offered.
-- [ ] **02.05b — Change · DM editing of shared journal entries.** Let the DM edit any public entry, including a player's shared note. Verify other players see updates and private notes remain protected. Depends on 02.05a.
-- [ ] **02.06 — Guided test · Permanent account deletion.** With a disposable account and a shared journal entry, walk through temporary removal, cancelled permanent deletion, confirmed deletion and reuse of the old name. Verify the saved roster is removed and shared journal history is preserved.
+- [x] **02.05b — Change · DM editing of shared journal entries.** Let the DM edit any public entry, including a player's shared note. Verify other players see updates and private notes remain protected. Depends on 02.05a.
+- [x] **02.06 — Guided test · Permanent account deletion.** With a disposable account and a shared journal entry, walk through temporary removal, cancelled permanent deletion, confirmed deletion and reuse of the old name. Verify the saved roster is removed and shared journal history is preserved.
 
 #### 03 Character creation
 
-- [ ] **03.01a — Change · Start without Heroic Inspiration.** New characters start without Heroic Inspiration. Test creation and reconnect, including after a manual grant.
-- [ ] **03.01b — Change · Same-stage derived values.** Recalculate displayed values immediately when inputs change on the same stage. Reproduce STR 15 with a +2 bonus, then change to +1 and verify the displayed total changes from 17 to 16 without leaving the stage.
-- [ ] **03.01c — Change · Starting HP choices.** Offer class-average and visibly rolled starting HP using the 2024 class Hit Dice rules, including first-level HP and the Constitution modifier. Show the dice in the builder, as with ability scores, and keep the chosen result stable through review and creation. Reuse the approach in 04.04a.
-- [ ] **03.01d — Change · Align saving throw inputs.** Make proficiency controls and modifier overrides distinct and consistently aligned. The playtest screenshot shows repeated two-column checkbox/override pairs with wrapped headers causing the Constitution and Intelligence rows to drop. Verify all six saves at desktop and narrow widths.
-- [ ] **03.01e — Change · Rename Traits and Class Features.** Rename the character builder stage and matching navigation labels, then verify accessibility and creation from that stage.
-- [ ] **03.01f — Change · Expand backgrounds.** Add more permitted 2024 or original backgrounds beyond Sage, Soldier, Criminal and Acolyte. Verify selectable options, valid ability bonuses and starting choices, and compatibility with saved and custom backgrounds.
-- [ ] **03.01g — Audit · Subclass catalog and advancement.** Check supported classes and subclasses against permitted 2024 sources for missing choices, unlock levels and feature entries in creation, sheets and level-up. Use Evoker 5 to 6 as a concrete fixture, and record actionable discrepancies separately.
-- [ ] **03.01h — Audit · Subclass mechanics coverage.** Check subclass feature triggers, modifiers, uses, costs, recovery and level scaling. Distinguish working automation, partial support and manual effects, then queue corrections as scoped PRs.
-- [ ] **03.01i — Audit · Character creation HP.** Check first-level Hit Die maximum, later fixed averages and rolls, Constitution modifiers, subclasses and multiclass Hit Dice. Test draft review, repeats and persistence as a separate audit after 03.01c.
+- [x] **03.01a — Change · Start without Heroic Inspiration.** New characters start without Heroic Inspiration. Test creation and reconnect, including after a manual grant.
+- [x] **03.01b — Change · Same-stage derived values.** Recalculate displayed values immediately when inputs change on the same stage. Reproduce STR 15 with a +2 bonus, then change to +1 and verify the displayed total changes from 17 to 16 without leaving the stage.
+- [x] **03.01c — Change · Starting HP choices.** Offer class-average and visibly rolled starting HP using the 2024 class Hit Dice rules, including first-level HP and the Constitution modifier. Show the dice in the builder, as with ability scores, and keep the chosen result stable through review and creation. Reuse the approach in 04.04a.
+- [x] **03.01d — Change · Align saving throw inputs.** Make proficiency controls and modifier overrides distinct and consistently aligned. The playtest screenshot shows repeated two-column checkbox/override pairs with wrapped headers causing the Constitution and Intelligence rows to drop. Verify all six saves at desktop and narrow widths.
+- [x] **03.01e — Change · Rename Traits and Class Features.** Rename the character builder stage and matching navigation labels, then verify accessibility and creation from that stage.
+- [x] **03.01f — Change · Expand backgrounds.** Include all sixteen Player’s Handbook (2024) backgrounds and Custom Background. Verify editable ability, proficiency, origin feat and equipment defaults, including tool choices and the 50 gp alternative.
+- [x] **03.01g — Audit · Subclass catalog and advancement.** Check supported classes and subclasses against permitted 2024 sources for missing choices, unlock levels and feature entries in creation, sheets and level-up. Use Evoker 5 to 6 as a concrete fixture, and record actionable discrepancies separately.
+- [x] **03.01h — Audit · Subclass mechanics coverage.** Check subclass feature triggers, modifiers, uses, costs, recovery and level scaling. Distinguish working automation, partial support and manual effects, then queue corrections as scoped PRs.
+- [x] **03.01i — Audit · Character creation HP.** Check first-level Hit Die maximum, later fixed averages and rolls, Constitution modifiers, subclasses and multiclass Hit Dice. Test draft review, repeats and persistence as a separate audit after 03.01c.
 - [ ] **03.02 — Change · Simplify Magic layout.** Remove the redundant nested borders around spell rows and details. Keep spell choice, expansion, readability and useful grouping.
 - [ ] **03.03 — Change · Widen manual ability scores.** Allow every manual ability score from 0 to 30 inclusive for house rules. Verify valid extremes, invalid values, derived modifiers, save and reload.
 
@@ -380,6 +380,13 @@ Paolo marked this entire section untested and requested a walkthrough. Use one r
 **Codex order after the Phase 2 gate opens:** J01 → I05 → H02 → H03 → H04 → H05 → H06 → F10 → H01 → F05 → F06 → F07 → F08 → F09 → F11 → F12 → G04 → G05 → G06 → G07.
 
 Any unfinished feature work under UAT stays in Phase 2 unless Paolo explicitly adds it to Phase 1. Use existing UAT verification criteria when testing the Phase 1 workflows they cover.
+
+Subclass follow-ups from the [03.01 audits](docs/character-builder-audit.md) are Phase 2 work.
+
+- [ ] **SC01 — Subclass feature catalog and progression display.** Add licensed subclass feature names and class-level milestones to creation, character sheets, and advancement. Verify all twelve SRD subclasses, building on the Phase 1 Evoker fix in 04.04b.
+- [ ] **SC02 — Subclass actions, reactions and resources.** Implement the audited martial and resource-driven subclass features in class-specific PRs. Verify action timing, targets, use limits and recovery.
+- [ ] **SC03 — Subclass spell choices and casting effects.** Implement the audited subclass spell lists and casting changes in class-specific PRs. Cover preparation, costs, roll outcomes, recipient targeting and reactions.
+- [ ] **SC04 — Subclass passive statistics and movement.** Add audited passive AC, HP, speed, movement and defense effects in class-specific PRs. Include Tough and Draconic Resilience HP calculations, multiclass progression and explicit sheet overrides.
 
 ### Historical development rounds (reference only)
 

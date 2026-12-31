@@ -1,3 +1,4 @@
+import { phbBackgrounds } from './backgrounds.mjs';
 import { spellObscurement } from '../public/spell-area.mjs';
 import spellReference from './spell-reference.json' with { type: 'json' };
 import { consumeSpellMaterials, prepareSpellMaterials } from './spell-materials.mjs';
@@ -34,7 +35,9 @@ const kits = {
   wizard: { priority: 'int dex con wis cha str', weapon: 'quarterstaff', skills: 'arcana investigation', gear: 'spellbook component-pouch' },
 };
 
-const backgrounds = [...srd.backgrounds, {
+const feats = featCatalog(srd.feats);
+const backgrounds = [
+  ...phbBackgrounds.map(entry => ({ ...entry, feat: feats.find(feat => feat.id === entry.featId)?.name ?? '' })), {
   id: 'custom', name: 'Custom background', abilityOptions: srd.abilities.map(ability => ability.id),
   skills: [], tools: [], feat: '', featId: '',
 }];
@@ -78,8 +81,11 @@ const healingPotions = {
   'potion-of-superior-healing': { name: 'Potion of Superior Healing', rarity: 'Rare', healing: '8d4 + 8' },
   'potion-of-supreme-healing': { name: 'Potion of Supreme Healing', rarity: 'Very Rare', healing: '10d4 + 20' },
 };
+const book = srd.items.find(item => item.id === 'book');
 const items = [
-  ...srd.items.filter(item => !['potion-of-healing', 'potions-of-healing'].includes(item.id)),
+  ...['prayers', 'history', 'philosophy'].map(subject => ({ ...book, id: `book-${subject}`, name: `Book (${subject})` })),
+  ...srd.items.filter(item => !['potion-of-healing', 'potions-of-healing'].includes(item.id)).map(item =>
+    ['arrows', 'bolts'].includes(item.id) ? { ...item, name: `${item.name} (20)` } : item),
   { id: 'ale', name: 'Mug of ale', category: 'food', weight: 1, description: 'A tankard of tavern ale.' },
   ...weapons.filter(item => item !== unarmed),
   ...srd.armor,
@@ -138,7 +144,7 @@ export const catalog = {
   backgrounds,
   masteries: srd.masteries,
   conditions: srd.conditions,
-  feats: featCatalog(srd.feats),
+  feats,
   weapons,
   armor,
   items: items.sort((left, right) => left.name.localeCompare(right.name)),
@@ -444,7 +450,8 @@ export function makeCharacter(input = {}) {
     classId: classData.id, ancestryId: ancestry.id, backgroundId: background.id,
     size: speciesSizes(ancestry.size).includes(input.size) ? input.size : speciesSizes(ancestry.size).at(-1),
     abilities: scores, abilityBonuses: bonuses, hp, maxHp: hp, hitDie: classData.hitDie,
-    originFeatId: background.featId, originFeatName: background.feat, heroicInspiration: ancestry.id === 'human',
+    originFeatId: background.featId, originFeatName: background.feat, heroicInspiration: false,
+    ...(background.spellList ? { originFeatSpellList: background.spellList } : {}),
     resistances: ancestry.id === 'dwarf' ? ['poison'] : [],
     ac: 10, speed: ancestry.speed, level: 1, xp: 0, proficiency: 2,
     inventory, weaponId: weapon, armorId: kit.armor ?? 'unarmored', shieldId: kit.shield ?? null,
