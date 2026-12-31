@@ -33,12 +33,12 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
 
   function lists() {
     const view = getView();
-    return { prefabs: view?.dungeonPieces ?? [], groups: view?.enemyGroups ?? [] };
+    return { templates: view?.dungeonPieces ?? [], groups: view?.enemyGroups ?? [] };
   }
 
   function selectedPreset() {
-    const { prefabs, groups } = lists();
-    return (placement?.kind === 'piece' ? prefabs : groups).find(preset => preset.id === placement?.id);
+    const { templates, groups } = lists();
+    return (placement?.kind === 'piece' ? templates : groups).find(preset => preset.id === placement?.id);
   }
 
   function snapshot() {
@@ -48,9 +48,9 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
 
   function help(tool) {
     if (!tools.has(tool)) return;
-    if (tool === 'preset-capture') return selection.length === 1 ? 'Click the opposite corner of the prefab.' : 'Click the first corner of the prefab.';
+    if (tool === 'preset-capture') return selection.length === 1 ? 'Click the opposite corner of the template.' : 'Click the first corner of the template.';
     const preset = selectedPreset();
-    if (!preset) return tool === 'preset-stamp' ? 'Choose a saved prefab to place.' : 'Choose a saved enemy group to place.';
+    if (!preset) return tool === 'preset-stamp' ? 'Choose a saved template to place.' : 'Choose a saved enemy group to place.';
     return `Click the top-left tile to place ${preset.name}.`;
   }
 
@@ -73,7 +73,7 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
   function renderPanel(ui, monsters, tool, mode) {
     syncMap();
     const { escape, action, field, feedback, panelHeader } = ui;
-    const { prefabs, groups } = lists();
+    const { templates, groups } = lists();
     const map = getMap();
     const selected = (!tool || ['preset-stamp', 'preset-spawn'].includes(tool)) && selectedPreset();
     const numberField = (label, name, value, max, min = 0) =>
@@ -102,7 +102,7 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
     }).join('');
     if (!map) return '';
     return `<div class="detail-content">
-      ${panelHeader(mode === 'groups' ? 'Enemy groups' : 'Prefabs', 'book')}
+      ${panelHeader(mode === 'groups' ? 'Enemy groups' : 'Templates', 'book')}
       ${selected ? `<div class="sheet-item" role="status"><div><strong>${escape(selected.name)}</strong>
         <small>Click the top-left tile to place · ${placement.rotation * 90}°</small></div>
         <div class="button-row">${action('Rotate', 'preset-rotate')}${action('Cancel', 'preset-cancel')}</div>
@@ -111,7 +111,7 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
         <details>
           <summary>Save an area</summary>
           <form data-form="preset-save-piece" class="form-stack">
-            ${field('Prefab name', '<input name="name" maxlength="60" required>')}
+            ${field('Template name', '<input name="name" maxlength="60" required>')}
             <div class="button-row">${action('Pick corners on map', 'preset-capture', { icon: 'target' })}</div>
             <div class="form-grid">
               ${numberField('First column', 'x1', selection[0]?.x, map.width - 1)}
@@ -119,13 +119,13 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
               ${numberField('Opposite column', 'x2', selection[1]?.x, map.width - 1)}
               ${numberField('Opposite row', 'y2', selection[1]?.y, map.height - 1)}
             </div>
-            <button class="button compact" type="submit">Save prefab</button>
+            <button class="button compact" type="submit">Save template</button>
             ${feedback()}
           </form>
         </details>
-        ${saved(prefabs, preset => `${preset.width} × ${preset.height} tiles · ${preset.objectCount} objects`, 'preset-begin-piece', 'preset-delete-piece', 'No prefabs saved.')}
+        ${saved(templates, preset => `${preset.width} × ${preset.height} tiles · ${preset.objectCount} objects`, 'preset-begin-piece', 'preset-delete-piece', 'No templates saved.')}
       </section>` : ''}
-      ${mode !== 'prefabs' ? `<section class="sheet-section">
+      ${mode !== 'templates' ? `<section class="sheet-section">
         <details>
           <summary>Build a group</summary>
           <form data-form="preset-save-group" class="form-stack">
@@ -214,10 +214,10 @@ export function createPresetPanel({ getView, getMap, getCreatureSize, render, ru
       }
     }
     if (command === 'preset-delete-piece' || command === 'preset-delete-group') {
-      const prefab = command === 'preset-delete-piece';
-      const kind = prefab ? 'prefab' : 'enemy group';
+      const template = command === 'preset-delete-piece';
+      const kind = template ? 'template' : 'enemy group';
       if (!await confirmAction(`Remove this ${kind} from the library?`, `Remove ${kind}`)) return;
-      const type = prefab ? 'deleteDungeonPiece' : 'deleteEnemyGroup';
+      const type = template ? 'deleteDungeonPiece' : 'deleteEnemyGroup';
       if (await run(type, { presetId: value }) && placement?.id === value) {
         placement = null;
         activate('select');

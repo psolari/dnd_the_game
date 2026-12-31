@@ -1,7 +1,7 @@
 import { deepWaterAt } from '../public/swimming.mjs';
 import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
 import { gridWidth, spaceTiles } from '../public/creature-size.mjs';
-import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
+import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, isDifficultTerrain, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
 import { actorLevel, isAirborne } from '../public/flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { searchMovement } from './movement-search.mjs';
@@ -16,7 +16,6 @@ const symbols = {
 
 const blockedTiles = new Set(['wall', 'water', 'tree', 'pit', 'lava', 'void']);
 const bridgeableTiles = new Set(['water', 'pit']);
-const difficultTiles = new Set(['sand', 'rubble', 'ice', 'shallow-water']);
 const tilesByTheme = {
   grass: 'grass', forest: 'grass', meadow: 'grass', stone: 'stone', dungeon: 'stone',
   wood: 'wood', tavern: 'wood', sand: 'sand', desert: 'sand',
@@ -163,7 +162,7 @@ export function isWalkableSpace(map, point, options) {
 }
 
 export function movementCost(map, x, y) {
-  return difficultTiles.has(tileAt(map, x, y)) ? 10 : 5;
+  return isDifficultTerrain(tileAt(map, x, y)) ? 10 : 5;
 }
 
 function permittedElevation(map, from, to) {
@@ -305,6 +304,7 @@ export const sightObstacleHeight = tile => tile === 'wall' ? 1.05 : tile === 'tr
 
 export function hasLineOfSight(map, from, to, {
   ignoreObjectId, fromSeat, allowOpaqueTarget = false, obstacles, fromHeight, toHeight, airspace, checkRoofs = false,
+  architectureOnly = false,
 } = {}) {
   const keyOf = (x, y) => y * map.width + x;
   const fromAir = isAirborne(from);
@@ -314,16 +314,17 @@ export function hasLineOfSight(map, from, to, {
   const architecturalAirspace = fromAir || toAir || checkRoofs ? airspace ?? describeAirspace(map) : null;
   const eyeAt = progress => fromEye + (toEye - fromEye) * progress;
   const roofBlocks = (x, y, enter, exit) => architecturalAirspace?.crossesRoof(x, y, eyeAt(enter), eyeAt(exit));
-  const props = obstacles ? [] : (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object));
+  const props = obstacles ? [] : (map.objects ?? []).filter(object => object.id !== ignoreObjectId && propOccludes(object)
+    && (!architectureOnly || propType(object.type)?.interaction === 'door'));
   const opaque = (x, y, progress, endpoint = false) => {
     const tile = tileAt(map, x, y);
     if (tile === undefined) return true;
     if (allowOpaqueTarget && !toAir && x === to.x && y === to.y) return false;
     const terrainHeight = elevationAt(map, x, y);
     const eye = eyeAt(progress);
-    const wallHeight = sightObstacleHeight(tile);
+    const wallHeight = architectureOnly && tile !== 'wall' ? 0 : sightObstacleHeight(tile);
     if (wallHeight && (endpoint || eye < terrainHeight + wallHeight)) return true;
-    if (eye < terrainHeight) return true;
+    if (!architectureOnly && eye < terrainHeight) return true;
     return !(fromSeat && x === from.x && y === from.y) && (endpoint || eye < terrainHeight + 1.55)
       && (obstacles ? obstacles.has(keyOf(x, y)) : props.some(object => propCovers(object, x, y)));
   };

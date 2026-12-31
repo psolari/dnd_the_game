@@ -1,3 +1,5 @@
+import { buildingSight, roomPropVisible } from '../public/building-sight.mjs';
+import { describeRooms } from '../public/world-lighting.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createMap } from '../src/maps.mjs';
@@ -62,6 +64,67 @@ function testTable() {
   act(other, 'createCharacter', { name: 'Rowan', ancestryId: 'dwarf' });
   return { state, map, dm, player, other, act };
 }
+
+test('party projections respect walls, doorways and open gaps with limited vision disabled', () => {
+  const { state, map, dm, player, other, act } = testTable();
+  const place = (seat, x, y) => act(dm, 'updateActor', { actorId: seat.characterId, x, y });
+  const canSee = (seat, target) => viewFor(state, seat).actors.some(actor => actor.id === target.characterId);
+  for (const row of map.tiles) row[5] = 'wall';
+  map.tiles[3][5] = 'stone';
+  act(dm, 'placeObject', { objectType: 'wood-door', x: 5, y: 3 });
+  const door = map.objects.at(-1);
+  place(player, 4, 3);
+  place(other, 7, 3);
+
+  for (const visible of [true, false]) {
+    act(dm, 'setPlayerRoofs', { visible });
+    assert.equal(viewFor(state, player).maps[0].visibility, undefined);
+    assert.equal(canSee(player, other), false, 'closed door blocks the view');
+    assert.equal(canSee(other, player), false);
+    assert.deepEqual(viewFor(state, player).partyMembers.find(member => member.id === other.characterId), {
+      id: other.characterId, name: 'Rowan', color: state.actors.find(actor => actor.id === other.characterId).color,
+    });
+    assert.equal(canSee(dm, other), true, 'DM retains the full view');
+    act(dm, 'updateObject', { objectId: door.id, open: true });
+    assert.equal(canSee(player, other), true);
+    assert.equal(canSee(other, player), true);
+    place(player, 4, 1);
+    place(other, 7, 1);
+    assert.equal(canSee(player, other), false, 'open door elsewhere does not reveal a player through a solid wall');
+    act(dm, 'setTile', { x: 5, y: 1, tile: 'stone' });
+    assert.equal(canSee(player, other), true, 'a gap in the wall gives a clear view');
+    act(dm, 'setTile', { x: 5, y: 1, tile: 'wall' });
+    place(player, 4, 3);
+    place(other, 7, 3);
+    act(dm, 'updateObject', { objectId: door.id, open: false });
+  }
+
+  act(dm, 'updateObject', { objectId: door.id, open: true });
+  act(dm, 'setSceneVision', { enabled: true, ambient: 'darkness' });
+  assert.equal(canSee(player, other), false, 'an open doorway does not override darkness');
+});
+
+test('an open doorway reveals indoor actors and props until the walking viewpoint reaches the wall', () => {
+  const tiles = Array.from({ length: 11 }, () => Array(9).fill('grass'));
+  for (let y = 2; y <= 7; y++) for (let x = 1; x <= 7; x++) {
+    tiles[y][x] = y === 2 || y === 7 || x === 1 || x === 7 ? 'wall' : 'wood';
+  }
+  tiles[7][4] = 'wood';
+  const door = { id: 'door', type: 'wood-door', x: 4, y: 7, open: true };
+  const chair = { id: 'chair', type: 'chair', x: 4, y: 5 };
+  const map = { width: 9, height: 11, tiles, objects: [door, chair] };
+  const { roomAt } = describeRooms(map);
+  assert.ok(roomAt(chair.x, chair.y));
+  const visible = (from, trace = buildingSight(map)) => roomPropVisible(roomAt, trace, from, chair);
+  assert.ok(visible({ x: 4.5, z: 9.5 }));
+  assert.ok(visible({ x: 5.0, z: 9.5 }), 'use the interpolated observer position between tile centres');
+  assert.equal(visible({ x: 6.5, z: 9.5 }), false);
+  door.open = false;
+  assert.equal(visible({ x: 4.5, z: 9.5 }), false);
+  assert.ok(roomPropVisible(roomAt, buildingSight(map), { x: 4.5, z: 6.5 }, door), 'the closed door itself can be seen');
+  door.open = true;
+  assert.ok(visible({ x: 4, z: 9 }), 'exact tile boundaries terminate the ray');
+});
 
 test('explored terrain is remembered per character and preview matches the player snapshot', () => {
   const { state, map, dm, player, other, act } = testTable();

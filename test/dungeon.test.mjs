@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getElevationConnections, planDungeon, surfaceAt } from '../public/map-geometry.mjs';
+import { getElevationConnections, isDifficultTerrain, planDungeon, surfaceAt } from '../public/map-geometry.mjs';
 import { advancePose, createPose, displayedPose, updatePose } from '../public/world-motion.mjs';
 import { terrainMesh } from '../public/world-terrain.mjs';
 import { newCampaign, perform, register } from '../src/game.mjs';
@@ -27,6 +27,39 @@ test('dungeon brushes make enclosed rooms and connect them through a passage', (
   assert.equal(map.tiles[2][5], 'wall');
   assert.ok(planDungeon(map, from, to, 'cavern').some(point => point.tile === 'wall'));
   assert.deepEqual(planDungeon(map, from, { x: 20, y: 20 }, 'room'), []);
+});
+
+test('L-shaped corridor walls keep ends, doors and existing features clear', () => {
+  const map = board(12, 11, 'grass');
+  map.objects = [
+    { id: 'door', type: 'wood-door', x: 6, y: 5, open: true },
+    { id: 'chest', type: 'chest', x: 4, y: 4 },
+  ];
+  map.elevations = { '2,6': 1 };
+  map.tiles[6][4] = 'road';
+  map.tiles[5][7] = 'wall';
+  map.tiles[7][7] = 'wall';
+  const start = { x: 2, y: 5 }, finish = { x: 6, y: 8 };
+  const plan = planDungeon(map, start, finish, 'corridor', 'stone', 1);
+  for (const { x, y, tile } of plan) map.tiles[y][x] = tile;
+  assert.equal(map.tiles[4][3], 'wall');
+  assert.equal(map.tiles[6][5], 'wall');
+  assert.equal(map.tiles[5][1], 'grass', 'entry stays open');
+  assert.equal(map.tiles[9][6], 'grass', 'exit stays open');
+  assert.equal(map.tiles[5][6], 'grass', 'a door keeps its tile');
+  assert.equal(map.tiles[4][4], 'grass', 'a prop keeps its tile');
+  assert.equal(map.tiles[6][2], 'grass', 'a raised tile keeps its terrain');
+  assert.equal(map.tiles[6][4], 'road');
+  assert.equal(map.tiles[6][7], 'grass', 'preserve a pre-cut opening in the neighboring wall');
+  assert.ok(findPath(map, start, finish).length);
+});
+
+test('the difficult terrain classifier matches the movement charge', () => {
+  const map = board();
+  for (const tile of ['grass', 'stone', 'wood', 'road', 'grate', 'sand', 'shallow-water', 'ice', 'rubble']) {
+    map.tiles[0][1] = tile;
+    assert.equal(stepCost(map, { x: 0, y: 0 }, { x: 1, y: 0 }), isDifficultTerrain(tile) ? 10 : 5, tile);
+  }
 });
 
 test('connectors govern pathfinding, movement costs, and 3D surfaces after terrain edits', () => {

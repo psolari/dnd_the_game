@@ -11,7 +11,7 @@ const labels = {
   setTile: 'terrain', paintTiles: 'terrain', carveDungeon: 'terrain',
   paintElevation: 'elevation', paintRoof: 'roof paint', setElevationLink: 'elevation link',
   placeObject: 'object placement', updateObject: 'object edit', configureRope: 'rope links', deleteObject: 'object removal',
-  setSpawn: 'party spawn', stampDungeonPiece: 'prefab placement', placeBuilding: 'building placement',
+  setSpawn: 'party spawn', stampDungeonPiece: 'template placement', placeBuilding: 'building placement',
   addStorey: 'new floor', linkStoreys: 'linked stairs', renameMap: 'rename', resizeMap: 'resize',
 };
 const brushActions = new Set(['paintTiles', 'paintElevation', 'paintRoof']);

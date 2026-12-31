@@ -74,6 +74,29 @@ test('roof visibility and the room cutaway follow independent settings', () => {
   assert.equal(makeRoofs(map, layout, roofView(map, layout, { showInteriors: true })).faces.length, 0);
 });
 
+test('entering either building cuts all roofs for that player without changing the outdoor or DM view', () => {
+  const map = mapAt(0, 'grass');
+  map.roofOverrides = { '3,4': 'cover', '4,4': 'cover', '8,4': 'cover', '9,4': 'cover' };
+  const layout = describeRooms(map);
+  const options = { playerView: true };
+  const outside = { x: 2.5, z: 4.5 };
+  const first = { x: 3.5, z: 4.5 };
+  const second = { x: 8.5, z: 4.5 };
+  const coveredRooms = view => makeRoofs(map, layout, view).coveredRooms;
+  const outdoors = roofView(map, layout, { ...options, viewer: outside });
+  assert.equal(coveredRooms(outdoors), 2);
+  for (const viewer of [first, second]) {
+    const indoors = roofView(map, layout, { ...options, viewer });
+    assert.equal(indoors.uncovered, 'all');
+    assert.equal(coveredRooms(indoors), 0);
+    assert.equal(coveredRooms(roofView(map, layout, { viewer })), 1, 'DM keeps their room cutaway');
+  }
+  assert.equal(roofView(map, layout, { ...options, viewer: outside }).key, outdoors.key);
+  assert.equal(coveredRooms(roofView(map, layout, { ...options, viewer: outside, hideRoofs: true })), 0);
+  const ignored = roofView(map, layout, { ...options, viewer: { ...first, floor: 4, groundFloor: 0, airborne: true } });
+  assert.equal(coveredRooms(ignored), 2);
+});
+
 test('a custom floor silhouette hides spaces inside its outline and filters individual cells by sight', () => {
   const ground = mapAt(0, 'grass');
   const floor = mapAt(1);

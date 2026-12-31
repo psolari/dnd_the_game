@@ -1,3 +1,4 @@
+import { buildingSight } from '../public/building-sight.mjs';
 import { cleanOverworld, overworldActions, overworldView } from './overworld.mjs';
 import { canRotateMechanism, isPuzzleSwitch, ropeSpan, validMechanism, validRopeCheck } from '../public/prop-mechanics.mjs';
 import { configureEnvironmentalAttack, environmentalAttackPlan } from './environmental-attacks.mjs';
@@ -40,6 +41,7 @@ import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs
 import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propBlocks, propCovers, propSize, propSupport, propTiles, propType, propWeight } from '../public/prop-catalog.mjs';
 import { bodyWeight, durabilityConfig, objectDamageStage, SCENERY_DIRECTIONS, validMoveWeight } from '../public/object-interactions.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
+import { describeRooms } from '../public/world-lighting.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, setTravelPace, travelActionBlocked } from './travel.mjs';
@@ -427,8 +429,16 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       };
     }),
   }, observer)] : [];
+  let fromBuilding;
+  const partyHasSight = actor => {
+    if (restricted || actor.kind !== 'player' || !observer) return true;
+    if (isAirborne(observer) || isAirborne(actor)) return hasSpaceLineOfSight(scene, observer, actor, { architectureOnly: true });
+    fromBuilding ??= buildingSight(scene);
+    return fromBuilding({ x: observer.x + .5, z: observer.y + .5, size: observer.size },
+      { x: actor.x + .5, z: actor.y + .5, size: actor.size });
+  };
   const actors = state.actors.filter(actor => full || (actor.mapId === mapId
-    && (actor.id === viewerId || actorVisible(state, scene, observer, actor, field, stealth))));
+    && (actor.id === viewerId || (partyHasSight(actor) && actorVisible(state, scene, observer, actor, field, stealth)))));
   const actorIds = new Set(actors.map(actor => actor.id));
   const log = state.log.flatMap(entry => {
     const { id, text, kind, dice, animation, reading, readerId, journalEntryId, audience, audioCue } = entry;
@@ -515,6 +525,8 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
     overworld: overworldView(state, session, full, viewerSessionId ?? null),
     visualEvents, visualReset: state.visualReset,
     revision: state.revision, serverTime: now, role: session.role, name: session.name, characterId: session.characterId,
+    ...(!full ? { partyMembers: state.actors.filter(actor => actor.kind === 'player' && actor.mapId === mapId
+      && (!actor.hidden || actor.id === viewerId)).map(({ id, name, color }) => ({ id, name, color })) } : {}),
     playerRoofs: state.playerRoofs !== false,
     ...(session.role === 'player' ? {
       characterOutOfPlay: Boolean(away),
@@ -573,8 +585,9 @@ export function viewFor(state, session, { now = Date.now(), mapPings = [] } = {}
       }
       const { id, name, mapId, x, y, kind, color, hp, maxHp, conditions, level, lastMove,
         weaponId, armorId, shieldId, seatedAt, lyingDown, light, miniature, ancestryId, lineageId, altitude, size } = actor;
-      const seenMove = !actor.stealth && !lastMove?.concealed && (!restricted || (lastMove && [lastMove.from, ...(lastMove.path ?? [])]
-        .every(point => point && (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision))));
+      const seenMove = lastMove && !actor.stealth && !lastMove.concealed && [lastMove.from, ...(lastMove.path ?? [])].every(point => point
+        && (restricted ? (isAirborne(point) ? field.canSee(point) : field.at(point.x, point.y) >= SIGHT.darkvision)
+          : partyHasSight({ ...point, kind, size })));
       return {
         id, name, mapId, x, y, kind, color, conditions, level, weaponId, armorId, shieldId, seatedAt, lyingDown, light, size, ...activeEmote,
         ...(readied ? { readied: true } : {}),
@@ -5511,11 +5524,20 @@ const dmActions = {
     const map = findMap(state, data.mapId);
     const from = coordinates(map, data.from?.x, data.from?.y);
     const to = coordinates(map, data.to?.x, data.to?.y);
-    const plans = planDungeon(map, from, to, data.layout, data.floor, data.width);
-    requireGame(plans.length, 'Choose a valid dungeon shape.');
+    const options = data.layout === 'corridor' ? {
+      roomAt: describeRooms(map).roomAt,
+      actors: state.actors.filter(actor => actor.mapId === map.id),
+    } : undefined;
+    const plans = planDungeon(map, from, to, data.layout, data.floor, data.width, options);
+    requireGame(plans.length, 'Choose a valid dungeon shape with space to paint.');
+    const edited = { ...map, tiles: map.tiles.map(row => [...row]) };
     let changed = false;
-    for (const point of plans) changed = paintTerrain(state, map, point, [point], true) || changed;
-    return changed;
+    for (const point of plans) changed = paintTerrain(state, edited, point, [point], true) || changed;
+    if (!changed) return false;
+    requireClearAirspace(state, map, edited);
+    requireSupportedFootprints(state, map, edited);
+    map.tiles = edited.tiles;
+    return true;
   },
 
   paintElevation(state, _session, data) {

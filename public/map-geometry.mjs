@@ -1,7 +1,12 @@
+import { propTiles } from './prop-catalog.mjs';
+import { spaceTiles } from './creature-size.mjs';
+
 export const ELEVATION_MIN = -3;
 export const ELEVATION_MAX = 8;
 export const ELEVATION_LINKS = Object.freeze(['stairs', 'ladder', 'slope']);
 export const DUNGEON_FLOORS = Object.freeze(['stone', 'wood', 'grate', 'rubble', 'shallow-water', 'ice', 'sand', 'road', 'grass']);
+const difficultTerrain = new Set(['sand', 'rubble', 'ice', 'shallow-water']);
+export const isDifficultTerrain = tile => difficultTerrain.has(tile);
 export const CARDINAL_DIRECTIONS = Object.freeze([[0, -1], [1, 0], [0, 1], [-1, 0]]);
 
 export const elevationKey = (x, y) => `${x},${y}`;
@@ -59,7 +64,7 @@ export function surfaceAt(map, x, z) {
   return level;
 }
 
-export function planDungeon(map, from, to, tool = 'room', floor = 'stone', corridorWidth = 1) {
+export function planDungeon(map, from, to, tool = 'room', floor = 'stone', corridorWidth = 1, { wallSides = true, roomAt = () => 0, actors = [] } = {}) {
   const inside = ({ x, y }) => Number.isInteger(x) && Number.isInteger(y) && x >= 0 && y >= 0 && x < map.width && y < map.height;
   if (!from || !to || !inside(from) || !inside(to) || !['room', 'corridor', 'cavern'].includes(tool) || !DUNGEON_FLOORS.includes(floor)) return [];
   const points = new Map();
@@ -75,7 +80,49 @@ export function planDungeon(map, from, to, tool = 'room', floor = 'stone', corri
     };
     for (let x = Math.min(from.x, to.x); x <= Math.max(from.x, to.x); x += 1) widen(x, from.y);
     for (let y = Math.min(from.y, to.y); y <= Math.max(from.y, to.y); y += 1) widen(to.x, y);
-    return [...points.values()];
+    if (!wallSides) return [...points.values()];
+    const path = [...points.values()];
+    const protectedPoints = new Set([
+      ...(map.objects ?? []).flatMap(propTiles),
+      ...actors.flatMap(spaceTiles),
+      ...(map.spawn ? [map.spawn] : []),
+    ].map(({ x, y }) => elevationKey(x, y)));
+    for (const key of Object.keys(map.elevationLinks ?? {})) {
+      for (const end of key.split(':')) protectedPoints.add(end);
+    }
+    const protectedTile = (x, y) => {
+      const key = elevationKey(x, y);
+      return protectedPoints.has(key) || roomAt(x, y) || Object.hasOwn(map.roofOverrides ?? {}, key)
+        || Object.hasOwn(map.elevations ?? {}, key);
+    };
+    const background = new Map([['grass', 0], ['stone', 0], ['sand', 0], ['wood', 0], ['void', 0]]);
+    for (const row of map.tiles) for (const tile of row) {
+      if (background.has(tile)) background.set(tile, background.get(tile) + 1);
+    }
+    const [baseTile] = [...background].sort((a, b) => b[1] - a[1])[0];
+    const wall = (x, y) => map.tiles[y]?.[x] === 'wall';
+    const opening = (x, y) => (wall(x - 1, y) && wall(x + 1, y)) || (wall(x, y - 1) && wall(x, y + 1));
+    const cap = new Set();
+    const capAt = (anchor, dx, dy) => {
+      for (let offset = -radius; offset <= radius; offset++) {
+        cap.add(elevationKey(anchor.x + dx * (radius + 1) + dy * offset, anchor.y + dy * (radius + 1) + dx * offset));
+      }
+    };
+    const dx = Math.sign(to.x - from.x), dy = Math.sign(to.y - from.y);
+    if (dx || dy) {
+      capAt(from, -dx, dx ? 0 : -dy);
+      capAt(to, dy ? 0 : dx, dy);
+    }
+    for (const { x, y } of path) {
+      for (const [sideX, sideY] of CARDINAL_DIRECTIONS) {
+        const next = { x: x + sideX, y: y + sideY };
+        const key = elevationKey(next.x, next.y);
+        if (!inside(next) || points.has(key) || cap.has(key) || protectedTile(next.x, next.y)
+          || opening(next.x, next.y) || map.tiles[next.y][next.x] !== baseTile) continue;
+        add(next.x, next.y, 'wall');
+      }
+    }
+    return [...points.values()].filter(point => !protectedTile(point.x, point.y));
   }
 
   const left = Math.min(from.x, to.x), right = Math.max(from.x, to.x);

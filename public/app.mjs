@@ -1,8 +1,10 @@
+import { buildingSight, roomPropVisible } from './building-sight.mjs';
 import { isEvoker, sculptSpells } from './class-features.mjs';
 import { helpIcon, installContextHelp } from './context-help.mjs';
 import { projectedVisualChanges } from './table-visuals.mjs';
 import { createOverworldPanel } from './overworld.mjs';
 import { bodyWeight, OBJECT_DAMAGE_TYPES, SCENERY_DIRECTIONS } from './object-interactions.mjs';
+import { isDifficultTerrain } from './map-geometry.mjs';
 import { swimmingAt } from './swimming.mjs';
 import { createSelectedSpellTargeting } from './selected-spell-targeting.mjs';
 import { customReactionTriggers, customSpellFor, hasSelectedTargets, spellMaterialLabel } from './custom-spells.mjs';
@@ -267,11 +269,10 @@ const panelHeader = (label, glyph) => `<div class="section-heading">${icon(glyph
 const actorIcon = (actor, size = '') => `<span class="actor-icon ${size}" style="--actor-color: ${safeColor(actor?.color)}" aria-hidden="true">${escape(nameInitials(actor?.name))}</span>`;
 
 function visibleInRoom(object, map = viewedMap(), actor = currentActor()) {
-  if (isDM() || !map) return true;
-  if (!roomLayouts.has(map)) roomLayouts.set(map, describeRooms(map));
-  const { roomAt } = roomLayouts.get(map);
-  const room = roomAt(object.x, object.y);
-  return room === 0 || (actor && room === roomAt(actor.x, actor.y));
+  if (isDM() || !map || map.visibility || map.travel?.startedAt != null) return true;
+  if (!roomLayouts.has(map)) roomLayouts.set(map, { rooms: describeRooms(map), trace: buildingSight(map) });
+  const { rooms, trace } = roomLayouts.get(map);
+  return roomPropVisible(rooms.roomAt, trace, actor && { x: actor.x + .5, z: actor.y + .5, size: actor.size, floor: actor.altitude }, object);
 }
 
 const objectUI = { escape, action, field, feedback, option, icon, panelHeader, lookupName };
@@ -301,7 +302,7 @@ const triggerEditor = createTriggerEditor($('#trigger-editor'), $('#trigger-pick
   simulate: payload => request('/api/trigger-dry-run', { method: 'POST', body: JSON.stringify(payload) }),
   run, notice, escape,
 });
-const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Prefabs'], ['routes', 'Routes']];
+const editorTabs = [['maps', 'Maps'], ['terrain', 'Terrain'], ['objects', 'Objects'], ['buildings', 'Buildings'], ['floors', 'Floors'], ['presets', 'Templates'], ['routes', 'Routes']];
 const tableTabs = [['scene', 'Scene'], ['actors', 'Characters &amp; Creatures'], ['sheet', 'Sheet'], ['groups', 'Groups']];
 
 function heldHealth(actor) {
@@ -601,6 +602,8 @@ function renderCharacterCreation() {
 }
 
 function partyCard(actor, member = false) {
+  if (actor.outOfSight) return `<div class="party-card" data-party-member="${escape(actor.id)}">${actorIcon(actor)}
+    <span class="party-content"><span class="party-name">${escape(actor.name)}</span><span class="party-health">Out of sight</span></span></div>`;
   const max = Number(actor.maxHp);
   const ratio = max > 0 ? Math.max(0, Math.min(100, (Number(actor.hp) / max) * 100)) : null;
   const current = actor.id === selectedId || member && actor.id === view?.characterId;
@@ -612,7 +615,8 @@ function partyCard(actor, member = false) {
 }
 
 function renderRoster() {
-  const party = view?.actors?.filter((actor) => actor.kind === 'player').map(heldHealth) || [];
+  const visible = view?.actors?.filter(actor => actor.kind === 'player') ?? [];
+  const party = (view?.partyMembers?.map(member => actorBy(member.id) ?? { ...member, outOfSight: true }) ?? visible).map(heldHealth);
   const companions = !isDM() && !isVisionPreview() ? (view?.companionIds ?? []).map(actorBy).filter(Boolean) : [];
   const combat = viewedCombat();
   const groups = isDM() && !isVisionPreview() ? view.maps.flatMap(map => {
@@ -623,7 +627,7 @@ function renderRoster() {
     const actor = actorBy(entry.id);
     return [entry.id, entry.initiative, actor?.name, actor?.color];
   });
-  const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load, deathSaves }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded, deathSaves?.dead]),
+  const snapshot = JSON.stringify([party.map(({ id, name, mapId, color, hp, maxHp, exhaustion, load, deathSaves, outOfSight }) => [id, name, mapId, color, hp, maxHp, exhaustion, load?.overloaded, deathSaves?.dead, outOfSight]),
     groups.map(group => group.name), companions.map(({ id, name }) => [id, name]), companionPilotId, selectedId, view?.characterId, view?.role, combat?.round, combat?.activeId, initiativeActors]);
   if (snapshot === rosterSnapshot) return;
   rosterSnapshot = snapshot;
@@ -765,6 +769,16 @@ function renderVision(map) {
   </details>`;
 }
 
+function terrainGroups(entries) {
+  const special = new Set(['wall', 'tree', 'water', 'pit', 'lava', 'void']);
+  const groups = [
+    ['Normal terrain', tile => !special.has(tile) && !isDifficultTerrain(tile)],
+    ['Difficult terrain', isDifficultTerrain],
+    ['Obstacles and special terrain', tile => special.has(tile)],
+  ];
+  return groups.map(([label, includes]) => [label, entries.filter(([tile]) => includes(tile))]);
+}
+
 function renderTerrain() {
   const map = viewedMap();
   const brush = brushTools.has(tool);
@@ -776,11 +790,13 @@ function renderTerrain() {
     <div class="prop-toolbar" aria-label="Dungeon tools">${[['room', 'Room'], ['corridor', 'Corridor'], ['cavern', 'Cavern']].map(([id, label]) => action(label, 'map-tool', { value: id, active: tool === id })).join('')}</div>
     ${brush ? `<div class="terrain-brush-options" role="group" aria-label="Brush size">${[1, 3, 5, 7].map(size => action(`${size} × ${size}`, 'brush-size', { value: size, active: brushSize === size })).join('')}</div>` : ''}
     ${tool === 'roof' ? `<div class="prop-toolbar" role="group" aria-label="Roof brush">${[['cover', 'Cover'], ['open', 'Open'], ['auto', 'Auto']].map(([id, title]) => action(title, 'roof-brush', { value: id, active: roofBrush === id })).join('')}</div><p class="empty">Enclosed rooms are roofed automatically. Paint to cover, uncover, or restore automatic roofing on selected tiles.</p>` : ''}
-    ${tool === 'paint' ? `<div class="terrain-picker studio-terrain" aria-label="Terrain">${Object.entries(terrains).map(([name, color]) =>
-      `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name === 'void' ? 'Open air' : title(name)}</button>`).join('')}</div>` : ''}
+    ${tool === 'paint' ? terrainGroups(Object.entries(terrains)).map(([label, entries]) => `<section class="sheet-section">
+      <h3>${label}</h3><div class="terrain-picker studio-terrain" role="group" aria-label="${label}">${entries.map(([name, color]) =>
+        `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name === 'void' ? 'Open air' : title(name)}</button>`).join('')}</div></section>`).join('') : ''}
     ${tool === 'elevation' ? field('Height above scene base', `<select id="map-elevation">${Array.from({ length: 12 }, (_, index) => index - 3).map(level => option(level, `${level > 0 ? '+' : ''}${level * 5} ft`, elevation)).join('')}</select>`) : ''}
     ${tool === 'elevation-link' ? field('Connection type', `<select id="elevation-link">${[['stairs', 'Stairs'], ['ladder', 'Ladder'], ['slope', 'Slope'], ['remove', 'Remove connection']].map(([id, label]) => option(id, label, elevationLink)).join('')}</select>`) : ''}
-    ${dungeon ? field('Dungeon floor', `<select id="dungeon-floor">${['stone', 'wood', 'sand', 'rubble', 'shallow-water', 'ice', 'grate'].map(id => option(id, title(id), dungeonFloor)).join('')}</select>`) : ''}
+    ${dungeon ? field('Dungeon floor', `<select id="dungeon-floor">${terrainGroups(['stone', 'wood', 'sand', 'rubble', 'shallow-water', 'ice', 'grate'].map(id => [id]))
+      .filter(([, entries]) => entries.length).map(([label, entries]) => `<optgroup label="${label}">${entries.map(([id]) => option(id, title(id), dungeonFloor)).join('')}</optgroup>`).join('')}</select>`) : ''}
     ${tool === 'corridor' ? field('Corridor width', `<select id="corridor-width">${[1, 3, 5].map(width => option(width, `${width * 5} ft`, corridorWidth)).join('')}</select>`) : ''}
     ${tool === 'elevation-link' ? `<p class="empty">${elevationLink === 'remove'
       ? 'Choose two adjacent tiles to remove their connection.'
@@ -1207,7 +1223,7 @@ function renderDMDetail(map, actor, encounter) {
       objects: renderObjectTools,
       buildings: () => renderBuildings({ map, category: buildingCategory, buildingId, rotation: buildingRotation, tool }, objectUI),
       floors: () => renderFloors({ maps: view.maps, map, targetId: storeyTargetId, tool }, objectUI),
-      presets: () => presetPanel.render(objectUI, list('monsters'), tool, 'prefabs'),
+      presets: () => presetPanel.render(objectUI, list('monsters'), tool, 'templates'),
       routes: () => renderTravelPanel({ view, map, mode: 'create' }, objectUI),
     };
     return `${map ? renderEditorMapPicker(view.maps, map, objectUI) + renderMapHistory(view.mapEditHistory?.[map.id], objectUI) : ''}
@@ -1693,6 +1709,7 @@ function renderMapControls(combatAnimations = []) {
     mode: spectator ? 'follow' : actor && !editing ? playerCamera : 'overhead',
     combat, selectedObjectId, environmentCells, sceneryDestinations, sceneryTargeting: Boolean(sceneryMove), areaTargeting, selectedTargeting, spellAreas, allowSelfTarget: Boolean(selectedTargeting || preparedSpell && !areaTargeting),
     groupRelocation: groupRelocation.overlay(),
+    partyMembers: view?.partyMembers,
     movementPreview: !jumpActorId && canPreviewMovement && (showMovementPreview || combatMovement.active) && !preparedSpell && !readySpellTargets
       ? { mapId: map.id, actorId: actor.id, revision: view.revision, plan: combatMovement.active,
         waypoints: combatMovement.active ? combatMovement.waypoints : undefined } : null,

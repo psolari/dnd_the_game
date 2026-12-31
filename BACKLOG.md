@@ -156,7 +156,7 @@ The feature implementation queue above is complete. The follow-up queue below go
 
 ### Phase 1 — Playtest follow-up queue
 
-Use this queue for the annotated Phase 1 playtest. General notes come first, followed by the playtest case order. A suffix splits separate changes under the same case. **Implement the next task** selects the first unchecked entry. **Implement task 22.03** selects the exact ID, or the first unchecked subtask under that case when it is split. Respect dependencies and report a blocker before moving past it. Keep the previous A–J and UAT ticket IDs for reference. Phase 2 stays locked until Paolo signs off after Phase 1 retesting and fine-tuning.
+Use this queue for the annotated Phase 1 playtest. General notes come first, followed by the playtest case order. A suffix splits changes under the same parent ticket. Group all lettered subtasks of that ticket in one PR and give each its own verification steps. **Implement the next task** selects the first unchecked entry. **Implement task 22.03** selects that ticket and any unchecked subtasks under it. Respect dependencies and report a blocker before moving past it. Keep the previous A–J and UAT ticket IDs for reference. Phase 2 stays locked until Paolo signs off after Phase 1 retesting and fine-tuning.
 
 **Change** entries get a feature branch from current remote main and a PR to main. Put the task ID, scope, exact checkout and start instructions, campaign setup, DM/player roles, reproduction steps, expected results and automated/manual test results in the PR. Include any prior behaviour to retest and any limitations or checks still pending. Use the default port and the owner’s existing save for manual acceptance unless the ticket needs isolated data or a separate server. Update the same PR on feedback. Paolo tests before merging.
 
@@ -228,14 +228,14 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 06 Buildings, floors and dungeon terrain
 
-- [ ] **06.01a — Change · Local roof cutaway indoors.** Hide all roofs for the player currently inside a building. Restore the configured outdoor view on exit. Verify a second player outside and DM roof settings remain independent.
-- [ ] **06.01b — Change · Fix players vanishing at buildings.** Reproduce player visibility with both players outside, one inside and the other outside, and in separate buildings. Fix roof-related disappearance where the observers are allowed to see each other. Verify normal fog and line-of-sight behaviour.
+- [x] **06.01a — Change · Local roof cutaway indoors.** Hide all roofs for the player currently inside a building. Restore the configured outdoor view on exit. Verify a second player outside and DM roof settings remain independent.
+- [x] **06.01b — Change · Fix players vanishing at buildings.** Reproduce player visibility with both players outside, one inside and the other outside, and in separate buildings. Fix roof-related disappearance where the observers are allowed to see each other. Verify normal fog and line-of-sight behaviour.
 - [x] **06.02 — Guided test · Paired stair destinations.** Walk the DM through creating corresponding upstairs/downstairs landings. Verify each direction spawns at the paired stair, a second player stays put, and an unpaired passage's ordinary spawn behaviour is understandable. File a fix if the pair cannot be configured or fails.
-- [ ] **06.03a — Change · Corridor wall generation.** Enclose new corridor sides as intended while keeping room joins and door openings passable. Test L-shaped corridors and protected pre-existing features.
-- [ ] **06.03b — Change · Group terrain by movement.** Distinguish normal terrain from difficult terrain in the brush tool using the game's actual movement rules.
+- [x] **06.03a — Change · Corridor wall generation.** Enclose new corridor sides as intended while keeping room joins and door openings passable. Test L-shaped corridors and protected pre-existing features.
+- [x] **06.03b — Change · Group terrain by movement.** Distinguish normal terrain from difficult terrain in the brush tool using the game's actual movement rules.
 - [x] **06.04a — Change · Blend stairs with terrain.** Match stairs to the surrounding surfaces where feasible. Check grass and stone stairs, their edges and adjacent connectors.
 - [x] **06.04b — Change · Connect multiple height tiles in one operation.** Let the DM pick non-adjacent endpoints, such as 20 ft and 0 ft, to fill eligible connector segments along a direct path. Preview intervening tiles and reject invalid or obstructed paths safely. Check undo and both travel directions.
-- [ ] **06.05 — Change · Rename Prefabs to Templates.** Apply consistent user-facing terminology in the map editor and relevant help, preserving saved templates, placement and internal links.
+- [x] **06.05 — Change · Rename Prefabs to Templates.** Apply consistent user-facing terminology in the map editor and relevant help, preserving saved templates, placement and internal links.
 
 #### 07 Creatures and formations
 

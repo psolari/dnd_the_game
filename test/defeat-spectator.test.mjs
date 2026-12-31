@@ -90,7 +90,8 @@ test('ghost access is DM-controlled, dead-only, tied to the granted scene, and r
   assert.equal(ghost.maps[0].tiles[2][8], 'unseen');
   assert.deepEqual(ghost.actors.map(actor => actor.id), [body.id, witness.id]);
   assert.equal(ghost.actors.find(actor => actor.id === witness.id).inventory, undefined);
-  assert.equal(viewFor(state, p3).actors.find(actor => actor.id === body.id).ghostSpectator, undefined);
+  assert.equal(viewFor(state, p2).actors.find(actor => actor.id === body.id).ghostSpectator, undefined);
+  assert.ok(!viewFor(state, p3).actors.some(actor => actor.id === body.id), 'the solid wall hides the body');
   assert.throws(() => act(p1, 'interactObject', { objectId: 'unseen' }), { status: 403 });
   assert.throws(() => act(p1, 'move', { x: 2, y: 3 }), { status: 403 });
   assert.throws(() => previewMovement(state, p1, { x: 2, y: 3 }), { status: 403 });
