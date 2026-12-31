@@ -225,9 +225,9 @@ Use **Floors** to switch between aligned levels, or add a new floor above or bel
 
 To check that a stair pair works, place it away from the spawn on both floors. Have one player climb and return while a second stays on the ground floor. The first player should arrive at the corresponding stairs in each direction when the landing is free. To compare, place a separate **Stairs** object and pick a **Destination** and **Who travels** in its object settings. A manually linked passage without a paired landing uses the destination map’s spawn, or a nearby eligible tile if the spawn is occupied.
 
-### Save prefabs and enemy groups
+### Save map templates and enemy groups
 
-Open **Map editor → Prefabs → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Prefabs include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
+Open **Map editor → Templates → Save an area**. Pick two opposite corners of a rectangle and save it by name. You can place a copy on another map and rotate it before clicking the top-left tile. Templates include the captured terrain, heights, and fully enclosed props. Links between copied objects are preserved.
 
 Open **Groups → Build a group** at the table. Name a group, pick a creature from the bestiary, and add a quantity. For example, add five Bandits and save **Five Bandits**. You can mix creatures, adjust their formation, and mark individual members as hidden. Select **Place** beside the saved group and click a tile to add its members as separate creatures.
 

@@ -235,7 +235,7 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 - [ ] **06.03b — Change · Group terrain by movement.** Distinguish normal terrain from difficult terrain in the brush tool using the game's actual movement rules.
 - [ ] **06.04a — Change · Blend stairs with terrain.** Match stairs to the surrounding surfaces where feasible. Check grass and stone stairs, their edges and adjacent connectors.
 - [ ] **06.04b — Change · Connect multiple height tiles in one operation.** Let the DM pick non-adjacent endpoints, such as 20 ft and 0 ft, to fill eligible connector segments along a direct path. Preview intervening tiles and reject invalid or obstructed paths safely. Check undo and both travel directions.
-- [ ] **06.05 — Change · Rename Prefabs to Templates.** Apply consistent user-facing terminology in the map editor and relevant help, preserving saved templates, placement and internal links.
+- [x] **06.05 — Change · Rename Prefabs to Templates.** Apply consistent user-facing terminology in the map editor and relevant help, preserving saved templates, placement and internal links.
 
 #### 07 Creatures and formations
 

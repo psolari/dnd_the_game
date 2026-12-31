@@ -108,7 +108,7 @@ function stampPiece(state, map, piece, origin, rotation, { requireGame, validate
   const size = presetSize(piece.width, piece.height, rotation);
   const area = { ...origin, ...size };
   requireGame(area.x + area.width <= map.width && area.y + area.height <= map.height,
-    'Choose enough space for the entire prefab.', 409);
+    'Choose enough space for the entire template.', 409);
   requireGame((map.objects?.length ?? 0) + piece.objects.length <= 300, 'This map cannot fit more than 300 objects.', 409);
   const placed = structuredClone(map);
   placed.objects ??= [];
@@ -163,7 +163,7 @@ function stampPiece(state, map, piece, origin, rotation, { requireGame, validate
     if (!cells.length) continue;
     const walkable = !isWalkableSpace(map, spot) || isWalkableSpace(placed, spot);
     const elevationUnchanged = cells.every(({ x, y }) => elevationAt(placed, x, y) === elevationAt(map, x, y));
-    requireGame(walkable && elevationUnchanged, 'Move creatures and the party spawn clear before placing this prefab.', 409);
+    requireGame(walkable && elevationUnchanged, 'Move creatures and the party spawn clear before placing this template.', 409);
   }
 
   Object.assign(map, placed);
@@ -191,24 +191,24 @@ export function presetActions({ requireGame, text, integer, findMap, coordinates
     saveDungeonPiece(state, _session, data) {
       const map = findMap(state, data.mapId);
       const existing = state.dungeonPieces ?? [];
-      requireGame(existing.length < MAX_PRESETS, `This campaign already has ${MAX_PRESETS} prefabs.`, 409);
+      requireGame(existing.length < MAX_PRESETS, `This campaign already has ${MAX_PRESETS} templates.`, 409);
       const area = selectionBounds(coordinates(map, data.x1, data.y1), coordinates(map, data.x2, data.y2));
       requireGame(area.width <= MAX_PIECE_SIZE && area.height <= MAX_PIECE_SIZE,
-        `Choose a prefab no larger than ${MAX_PIECE_SIZE} by ${MAX_PIECE_SIZE} tiles.`);
-      const piece = capturePiece(map, area, text(data.name, 60, 'a prefab name'), requireGame);
+        `Choose a template no larger than ${MAX_PIECE_SIZE} by ${MAX_PIECE_SIZE} tiles.`);
+      const piece = capturePiece(map, area, text(data.name, 60, 'a template name'), requireGame);
       state.dungeonPieces = [...existing, piece];
     },
 
     stampDungeonPiece(state, _session, data) {
       const map = findMap(state, data.mapId);
-      const piece = findPreset(state.dungeonPieces, data.presetId, 'prefab');
+      const piece = findPreset(state.dungeonPieces, data.presetId, 'template');
       const origin = coordinates(map, data.x, data.y);
       const rotation = integer(data.rotation ?? 0, 0, 3, 'Rotation');
       stampPiece(state, map, piece, origin, rotation, { requireGame, validateObjectPosition });
     },
 
     deleteDungeonPiece(state, _session, data) {
-      findPreset(state.dungeonPieces, data.presetId, 'prefab');
+      findPreset(state.dungeonPieces, data.presetId, 'template');
       state.dungeonPieces = state.dungeonPieces.filter(({ id }) => id !== data.presetId);
     },
 
