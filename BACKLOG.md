@@ -221,8 +221,8 @@ When reporting newly opened Phase 1 PRs, list the next three tasks after the wor
 
 #### 05 Map creation and editing
 
-- [ ] **05.01a — Change · Show party spawn in the map editor.** Display a glowing spawn square that follows spawn edits and remains clear when placed on different terrain and floors.
-- [ ] **05.01b — Change · Refine furnished maps.** Review each furnished layout for detail and usability. Correct misplaced or sideways doors, chairs facing away from tables and other conspicuous prop orientations. Test spawning, pathing, roofs and interactions in the revised templates.
+- [x] **05.01a — Change · Show party spawn in the map editor.** Display a glowing spawn square that follows spawn edits and remains clear when placed on different terrain and floors.
+- [x] **05.01b — Change · Refine furnished maps.** Review each furnished layout for detail and usability. Correct misplaced or sideways doors, chairs facing away from tables and other conspicuous prop orientations. Test spawning, pathing, roofs and interactions in the revised templates.
 - [ ] **05.02 — Change · Blend shallow-water tiles.** Remove heavy seams between adjoining shallow-water tiles, retaining a readable pool edge and distinction from deep water and land.
 - [ ] **05.04 — Change · Preview and confirm map crops.** Remove the standing permission checkbox. Highlight tiles to be removed when shrinking and require an inline confirmation beneath Resize Map. Test cancellation, safe crop, invalid content boundaries and map expansion.
 
@@ -376,19 +376,20 @@ Paolo marked this entire section untested and requested a walkthrough. Use one r
 - [ ] **30.01 — Reminder · Reorder the control centre bar.** Review the order of the controls, especially during encounters. When this task comes up, ask Paolo for the exact layout and ordering before implementing it.
 - [ ] **30.02 — Change · Animate potion drinking.** Play a drinking animation with a potion bottle when a character drinks a potion. Verify the drinker and nearby players who can see the character see the animation, and that effects, inventory consumption and encounter action costs still resolve as before.
 - [ ] **30.03 — Change · Allow vertical Chronicle expansion.** Let users expand and shrink the Chronicle vertically while keeping its width fixed. Verify longer entries are easier to read and the Chronicle remains usable on smaller screens.
+- [ ] **30.04 — Change · Complete class and subclass features.** Fully finish building out and automating all class features, including all subclass features. Cover character creation, character sheets and level-up across the 2024 classes and subclasses, plus the gameplay effects, choices, action timing, resource costs and recovery of their features. Use SC01–SC04 as the implementation breakdown and test each class and subclass through progression and play.
+
+Subclass follow-ups from the [03.01 audits](docs/character-builder-audit.md) are part of Phase 1 task **30.04**. SC01–SC04 provide the implementation breakdown for that task.
+
+- [ ] **SC01 — Subclass feature catalog and progression display.** Add licensed subclass feature names and class-level milestones to creation, character sheets, and advancement. Start with the twelve SRD subclasses, then verify every 2024 subclass covered by 30.04, building on the Evoker fix in 04.04b.
+- [ ] **SC02 — Subclass actions, reactions and resources.** Implement the audited martial and resource-driven subclass features in class-specific PRs. Verify action timing, targets, use limits and recovery.
+- [ ] **SC03 — Subclass spell choices and casting effects.** Implement the audited subclass spell lists and casting changes in class-specific PRs. Cover preparation, costs, roll outcomes, recipient targeting and reactions.
+- [ ] **SC04 — Subclass passive statistics and movement.** Add audited passive AC, HP, speed, movement and defense effects in class-specific PRs. Include Tough and Draconic Resilience HP calculations, multiclass progression and explicit sheet overrides.
 
 ### Phase 2 — Deferred until owner sign-off
 
 **Codex order after the Phase 2 gate opens:** J01 → I05 → H02 → H03 → H04 → H05 → H06 → F10 → H01 → F05 → F06 → F07 → F08 → F09 → F11 → F12 → G04 → G05 → G06 → G07.
 
 Any unfinished feature work under UAT stays in Phase 2 unless Paolo explicitly adds it to Phase 1. Use existing UAT verification criteria when testing the Phase 1 workflows they cover.
-
-Subclass follow-ups from the [03.01 audits](docs/character-builder-audit.md) are Phase 2 work.
-
-- [ ] **SC01 — Subclass feature catalog and progression display.** Add licensed subclass feature names and class-level milestones to creation, character sheets, and advancement. Verify all twelve SRD subclasses, building on the Phase 1 Evoker fix in 04.04b.
-- [ ] **SC02 — Subclass actions, reactions and resources.** Implement the audited martial and resource-driven subclass features in class-specific PRs. Verify action timing, targets, use limits and recovery.
-- [ ] **SC03 — Subclass spell choices and casting effects.** Implement the audited subclass spell lists and casting changes in class-specific PRs. Cover preparation, costs, roll outcomes, recipient targeting and reactions.
-- [ ] **SC04 — Subclass passive statistics and movement.** Add audited passive AC, HP, speed, movement and defense effects in class-specific PRs. Include Tough and Draconic Resilience HP calculations, multiclass progression and explicit sheet overrides.
 
 ### Historical development rounds (reference only)
 

@@ -562,6 +562,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
   let selectedTargeting;
   let spellAreas = [];
   let groupRelocation;
+  let showPartySpawn = false;
   let director = false;
   let tableVisualEffects = true;
   let spectator = false;
@@ -861,6 +862,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     selectedTargeting = state.selectedTargeting;
     spellAreas = state.spellAreas ?? [];
     groupRelocation = state.groupRelocation;
+    showPartySpawn = state.showPartySpawn === true;
     director = Boolean(state.director);
     spectator = Boolean(state.spectator);
     criticalEffects = state.criticalEffects === true;
@@ -1753,6 +1755,16 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
     }
     hitBoxes = seen;
     const coordinateMarks = paintCoordinates(effects);
+    const partySpawn = showPartySpawn && !traveling && map.spawn;
+    const spawnTint = [.30, .99, .76, .95];
+    if (graphics && partySpawn) {
+      const { x, y } = partySpawn;
+      const floor = elevationAt(map, x, y);
+      const corners = inset => [[x + inset, floor + .056, y + inset], [x + inset, floor + .056, y + 1 - inset],
+        [x + 1 - inset, floor + .056, y + 1 - inset], [x + 1 - inset, floor + .056, y + inset]];
+      effects.quad(...corners(.055), [...spawnTint.slice(0, 3), .28]);
+      markTile(effects, partySpawn, spawnTint);
+    }
     const marks = groupRelocation ? groupHighlights() : areaHighlights();
     for (const tile of environmentCells) marks.push({ tile, tint: [.99, .63, .30, .76] });
     if (graphics) for (const { tile, tint } of marks) markTile(effects, tile, tint);
@@ -1871,7 +1883,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
       const shift = scenery ? routeShift - TRAVEL_PADDING : 0;
       fallbackTerrain(context2d, camera, frameVisibility ? { ...scene, visibility: frameVisibility } : scene,
         width, height, mode === 'overhead' && !traveling, atlas, shift, map.height, travelSight);
-      paintFlatArea(context2d, [...coordinateMarks, ...spellMarks, ...marks]);
+      paintFlatArea(context2d, [...coordinateMarks, ...spellMarks, ...marks, ...(partySpawn ? [{ tile: partySpawn, tint: spawnTint }] : [])]);
       if (range.length) {
         context2d.save();
         context2d.strokeStyle = '#69dfd4';
