@@ -19,6 +19,7 @@ const modelFamilies = [
   ['Dragons & reptiles', 'dragon wyvern dragon-turtle reptile dinosaur serpent'],
   ['Elementals & plants', 'air-elemental earth-elemental fire-elemental water-elemental plant fungus'],
   ['Undead & spirits', 'skeleton undead specter fiend angel'],
+  ['Aberrations', 'cloaker echo-weaver orb tentacled'],
 ];
 const modelLabels = new Map(modelFamilies.flatMap(([label, ids]) => ids.split(' ').map(id => [id, label])));
 const changedFields = (previous, next) => Object.fromEntries(Object.entries(next).filter(([key, value]) =>

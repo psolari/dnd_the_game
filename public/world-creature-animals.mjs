@@ -124,6 +124,7 @@ const beastVariants = {
   rhino: { y: .53, width: .55, head: .31, snout: .33, ear: .075, leg: .111, neck: .08, tail: .29 },
   elephant: { y: .69, width: .58, head: .30, snout: .22, ear: .16, leg: .122, neck: .16, tail: .30 },
   camel: { y: .71, width: .41, head: .22, snout: .22, ear: .068, leg: .066, neck: .53, tail: .34 },
+  donkey: { y: .56, width: .43, length: .81, head: .24, snout: .27, ear: .24, leg: .062, neck: .23, tail: .32 },
   horse: { y: .67, width: .43, head: .25, snout: .34, ear: .15, leg: .072, neck: .31, tail: .57 },
 };
 
@@ -171,13 +172,13 @@ export function beastShape(g, { model, variant, body, trim, details, stride, lif
     g.oval(x, headY, headZ, headWidth * 1.07, headWidth * .94, headWidth * 1.05, beak ? shade(trim, 1.12) : body, 6);
     const chinY = headY - headWidth * (hooves ? .26 : .08);
     g.tube([x, chinY, headZ - .04], [x, chinY - (beak ? .049 : .022), headZ - snout * .71], headWidth * .40,
-      headWidth * (hooves ? .32 : .26), beak ? trim : shade(body, 1.21), 5, .65);
+      headWidth * (hooves ? .32 : .26), beak || variant === 'donkey' ? trim : shade(body, 1.21), 5, .65);
     g.box(x, chinY - .028, headZ - snout * .72, headWidth * .45, .042, .029, beak ? shade(trim, .66) : ink);
     creatureEyes(g, x, headY + .035, headZ - headWidth * .38, headWidth * .38, undefined, .037, .5);
     for (const side of [-1, 1]) {
       const base = [x + side * headWidth * .32, headY + headWidth * .31, headZ + .032];
       const end = [base[0] + side * ear * .37, base[1] + ear, base[2] + .021];
-      g.tube(base, end, ear * .46, (model === 'bear' || variant === 'rodent') ? ear * .22 : 0, shade(body, .84), 4, .55);
+      g.tube(base, end, ear * (variant === 'donkey' ? .21 : .46), (model === 'bear' || variant === 'rodent') ? ear * .22 : 0, shade(body, .84), 4, .55);
       if (variant === 'boar' && details) g.spine([[side * .077, chinY - .072, headZ - .153], [side * .120, chinY - .06, headZ - .209],
         [side * .129, chinY + .028, headZ - .213]], [.032, .021, 0], bone, 4);
       if (variant === 'antlers' && details) {
