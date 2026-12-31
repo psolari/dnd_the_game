@@ -26,7 +26,7 @@ import { checkpointView, checkpointAction, beforeCombatUndo, afterCombatUndo } f
 import { addEffect, canTrackSpellCondition, removeEffect, expireEffects, cleanEffects, hazardDefaults, tickSpellConditions, validateHazard } from './dm-effects.mjs';
 import { configureLock, grantKey, trySpecialLock, lockView, renewLock } from './special-locks.mjs';
 import { conditionPasses, triggerReady, executeTrigger, advanceTriggers, cleanTriggerQueue, advanceSequence } from './advanced-triggers.mjs';
-import { levelGain } from '../public/level-up.mjs';
+import { levelGain, levelHp } from '../public/level-up.mjs';
 import { tavernActions, tavernView, cleanTavernGames } from './tavern-games.mjs';
 import { canGrappleSize, grappleDC, dragExtra, heldCreature, clearGrapple, applyGrapple, freeHand, cleanGrapples, pushPoint, dragPoint } from './grappling.mjs';
 import { performWithGameplayReview, gameplayReviewView } from './gameplay-roll-review.mjs';
@@ -3877,13 +3877,32 @@ const sharedActions = {
     tell(state, `${next.name} is now in play.`).mapId = destination.id;
   },
 
-  levelUpCharacter(state,session,data){
-    const actor=controlled(state,session,data.actorId);
-    requireGame(actor.kind==='player'&&actor.level<20&&!encounterAt(state,actor.mapId)&&findMap(state,actor.mapId).travel?.startedAt==null&&actor.shortRest?.status!=='pending','Level up outside combat, travel and pending rests.',409);
-    requireGame(data.confirm===true&&data.expectedRevision===state.revision,'The campaign changed; reopen the level-up wizard and review again.',409);
-    requireGame(levelGain(actor,data.sheet?.classLevels),'Add exactly one level without replacing existing classes or subclasses.',409);
-    const previous=actor.level;const {hp,deathSaves}=applyCharacterSheet(actor,data.sheet);requireGame(actor.level===previous+1,'Choose exactly one new level.',409);updateHp(state,actor,hp);if(deathSaves)actor.deathSaves=deathSaves;
-    withVisual(tell(state,actor.name+' advances to level '+actor.level+'.','system',actor.hidden?session.id:null), 'level-up', actor);
+  levelUpCharacter(state, session, data) {
+    const actor = controlled(state, session, data.actorId);
+    requireGame(actor.kind === 'player' && actor.level < 20 && !encounterAt(state, actor.mapId)
+      && findMap(state, actor.mapId).travel?.startedAt == null && actor.shortRest?.status !== 'pending',
+      'Level up outside combat, travel and pending rests.', 409);
+    requireGame(data.confirm === true && data.expectedRevision === state.revision,
+      'The campaign changed. Reopen level-up to review the latest sheet.', 409);
+    const gained = levelGain(actor, data.sheet?.classLevels);
+    const definition = rules.catalog.classes.find(entry => entry.id === gained);
+    requireGame(definition, 'Add exactly one level without replacing existing classes or subclasses.', 409);
+    const sheet = { ...data.sheet };
+    if (data.hpChoice !== undefined || (sheet.hp === undefined && sheet.maxHp === undefined)) {
+      const choice = data.hpChoice === undefined ? { method: 'fixed' } : data.hpChoice;
+      const roll = choice?.method === 'rolled' ? choice.roll : undefined;
+      requireGame(choice?.method === 'fixed' || (choice?.method === 'rolled' && Number.isInteger(roll)),
+        'Choose class average or roll the selected class Hit Die.', 409);
+      const con = sheet.abilities?.con === undefined ? actor.abilities.con : sheet.abilities.con;
+      const health = levelHp(actor, definition, con, roll);
+      requireGame(health, `Enter valid Constitution and a Hit Die roll from 1 to ${definition.hitDie}.`, 409);
+      sheet.maxHp = health.maxHp;
+      sheet.hp = health.hp;
+    }
+    const { hp, deathSaves } = applyCharacterSheet(actor, sheet);
+    updateHp(state, actor, hp);
+    if (deathSaves) actor.deathSaves = deathSaves;
+    withVisual(tell(state, `${actor.name} advances to level ${actor.level}.`, 'system', actor.hidden ? session.id : null), 'level-up', actor);
   },
   editCharacter(state, session, data) {
     const actor = controlled(state, session, data.actorId);

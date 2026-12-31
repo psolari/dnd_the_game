@@ -8,7 +8,7 @@ import { itemWeight, customInventoryWeight } from '../public/inventory-weight.mj
 import { featCatalog } from './feat-catalog.mjs';
 import { gameplayDie } from './gameplay-dice.mjs';
 import { COVER_BONUSES } from '../public/cover.mjs';
-import { recoverClassFeatures, rageActive, rageAllowed, rageDamage, hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
+import { classProgressionFeatures, recoverClassFeatures, rageActive, rageAllowed, rageDamage, hasBardicInspiration, addBardicDie } from '../public/class-features.mjs';
 import { randomInt } from 'node:crypto';
 import srd from './srd-data.json' with { type: 'json' };
 import { homebrewCreatures } from './homebrew-creatures.mjs';
@@ -365,8 +365,7 @@ export function refreshProgression(actor) {
       return weapon && weaponProficiency(actor, weapon);
     }).slice(0, masteryLimit);
   }
-  actor.featureNames = [...new Set(classes.flatMap(({ classId, level }) =>
-    srd.progression[classId]?.slice(0, level).flatMap(entry => entry.features ?? []) ?? []))];
+  actor.featureNames = classProgressionFeatures(classes, id => byId.classes.get(id));
 
   const ordinary = classes.filter(entry => entry.classId !== 'warlock' && byId.classes.get(entry.classId)?.spellAbility);
   const spellLevel = ordinary.reduce((sum, entry) =>

@@ -71,3 +71,27 @@ export function hasBardicInspiration(actor) { return [6,8,10,12].includes(actor?
 export function addBardicDie(roll, face, sides) {
   return { ...roll, total: roll.total + face, bardicBonus: face, diceGroups: [...roll.diceGroups, { sides, faces: [face], label: 'Bardic Inspiration' }] };
 }
+
+export const sculptSpells = {
+  name: 'Sculpt Spells',
+  level: 6,
+  guidance: 'Manual. When your Evocation spell affects creatures you can see, you can protect up to the spell’s level plus one of them. They automatically pass their saves and take zero damage if a successful save would usually halve it.',
+};
+
+export function isEvoker(row) {
+  return row.classId === 'wizard' && row.subclassName?.trim().toLowerCase() === 'evoker';
+}
+
+export function classLevelFeatures(row, classDefinition) {
+  const features = classDefinition?.levels?.[row.level - 1]?.features ?? [];
+  if (row.level !== sculptSpells.level || !isEvoker(row)) return features;
+  return [...features.filter(name => name !== 'Wizard Subclass'), sculptSpells.name];
+}
+
+export function classProgressionFeatures(classes, classFor) {
+  return [...new Set(classes.flatMap(row => {
+    const definition = classFor(row.classId);
+    return (definition?.levels ?? []).slice(0, row.level).flatMap((_, index) =>
+      classLevelFeatures({ ...row, level: index + 1 }, definition));
+  }))];
+}
