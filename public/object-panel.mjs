@@ -18,7 +18,7 @@ export function propDistance(actor, object, map) {
 
 export function itemUseLabel(item) {
   if (item?.healing) return 'Drink';
-  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', bell: 'Ring', ale: 'Drink ale' })[item?.id];
+  return ({ 'explorers-pack': 'Unpack', 'healers-kit': 'Stabilize', rations: 'Eat', waterskin: 'Drink', bell: 'Ring', ale: 'Drink ale' })[item?.id];
 }
 
 export function objectUseLabel(object, actor) {

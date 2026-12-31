@@ -2017,11 +2017,19 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
           context2d.translate(x + mix(9, 5, lift), crest + mix(4, 0, lift));
           context2d.rotate(-tilt);
           context2d.fillStyle = '#815632';
-          context2d.fillRect(-3, -6, 7, 8);
           context2d.strokeStyle = '#c3a469';
           context2d.lineWidth = 1.5;
-          context2d.strokeRect(-3, -6, 7, 8);
-          context2d.strokeRect(4, -4, 3, 4);
+          if (entry.drink.vessel === 'waterskin') {
+            context2d.beginPath();
+            context2d.ellipse(0, 0, 4.5, 5, 0, 0, Math.PI * 2);
+            context2d.fill();
+            context2d.stroke();
+            context2d.fillRect(-1.5, -7, 3, 3);
+          } else {
+            context2d.fillRect(-3, -6, 7, 8);
+            context2d.strokeRect(-3, -6, 7, 8);
+            context2d.strokeRect(4, -4, 3, 4);
+          }
         } else if (entry.meal?.portion) {
           const { lift, portion, food } = entry.meal;
           const left = x + mix(8, 3, lift);

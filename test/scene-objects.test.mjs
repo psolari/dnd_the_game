@@ -84,8 +84,8 @@ test('gear has real equip actions and carrying more than capacity stops movement
   assert.equal(actor.ac, ac);
   act(player, 'equip', { itemId: 'longsword', remove: true });
   assert.equal(actor.weaponId, 'unarmed-strike');
-  give('waterskin');
-  assert.throws(() => act(player, 'useItem', { itemId: 'waterskin' }), /no automated action/i);
+  give('rope');
+  assert.throws(() => act(player, 'useItem', { itemId: 'rope' }), /no automated action/i);
 
   const inventory = [...actor.inventory];
   act(player, 'editCharacter', { sheet: { inventory: [...inventory, ...Array(5).fill('chain-mail')] } });
