@@ -38,6 +38,7 @@ import { applyCharacterSheet, createBuiltCharacter } from './character-sheet.mjs
 import { canConfigureEnvironmentalAttack, canDamageProp, canMoveProp, propBlocks, propCovers, propSize, propSupport, propTiles, propType, propWeight } from '../public/prop-catalog.mjs';
 import { bodyWeight, durabilityConfig, objectDamageStage, SCENERY_DIRECTIONS, validMoveWeight } from '../public/object-interactions.mjs';
 import { MAP_PRESETS, standardObject } from './map-prefabs.mjs';
+import { describeRooms } from '../public/world-lighting.mjs';
 import { planDungeon } from '../public/map-geometry.mjs';
 import { presetActions, presetView } from './presets.mjs';
 import { addTravelLeadingRow, createTravelMap, projectTravelMap, setTravelMotion, setTravelPace, travelActionBlocked } from './travel.mjs';
@@ -5509,11 +5510,20 @@ const dmActions = {
     const map = findMap(state, data.mapId);
     const from = coordinates(map, data.from?.x, data.from?.y);
     const to = coordinates(map, data.to?.x, data.to?.y);
-    const plans = planDungeon(map, from, to, data.layout, data.floor, data.width);
-    requireGame(plans.length, 'Choose a valid dungeon shape.');
+    const options = data.layout === 'corridor' ? {
+      roomAt: describeRooms(map).roomAt,
+      actors: state.actors.filter(actor => actor.mapId === map.id),
+    } : undefined;
+    const plans = planDungeon(map, from, to, data.layout, data.floor, data.width, options);
+    requireGame(plans.length, 'Choose a valid dungeon shape with space to paint.');
+    const edited = { ...map, tiles: map.tiles.map(row => [...row]) };
     let changed = false;
-    for (const point of plans) changed = paintTerrain(state, map, point, [point], true) || changed;
-    return changed;
+    for (const point of plans) changed = paintTerrain(state, edited, point, [point], true) || changed;
+    if (!changed) return false;
+    requireClearAirspace(state, map, edited);
+    requireSupportedFootprints(state, map, edited);
+    map.tiles = edited.tiles;
+    return true;
   },
 
   paintElevation(state, _session, data) {

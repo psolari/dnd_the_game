@@ -52,7 +52,7 @@ export function applyPreset(map, theme) {
     const right = Math.min(width - 4, middle + 2);
     for (const row of tiles) row.fill('wall');
     const carve = (from, to, tool = 'room') => {
-      for (const { x, y, tile } of planDungeon(map, from, to, tool)) tiles[y][x] = tile;
+      for (const { x, y, tile } of planDungeon(map, from, to, tool, 'stone', 1, { wallSides: false })) tiles[y][x] = tile;
     };
     carve({ x: 1, y: division }, { x: width - 2, y: height - 2 });
     carve({ x: 1, y: 1 }, { x: middle - 1, y: division });

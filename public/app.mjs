@@ -1,3 +1,4 @@
+import { isDifficultTerrain } from './map-geometry.mjs';
 import { isEvoker, sculptSpells } from './class-features.mjs';
 import { helpIcon, installContextHelp } from './context-help.mjs';
 import { projectedVisualChanges } from './table-visuals.mjs';
@@ -765,6 +766,16 @@ function renderVision(map) {
   </details>`;
 }
 
+function terrainGroups(entries) {
+  const special = new Set(['wall', 'tree', 'water', 'pit', 'lava', 'void']);
+  const groups = [
+    ['Normal terrain', tile => !special.has(tile) && !isDifficultTerrain(tile)],
+    ['Difficult terrain', isDifficultTerrain],
+    ['Obstacles and special terrain', tile => special.has(tile)],
+  ];
+  return groups.map(([label, includes]) => [label, entries.filter(([tile]) => includes(tile))]);
+}
+
 function renderTerrain() {
   const map = viewedMap();
   const brush = brushTools.has(tool);
@@ -776,11 +787,13 @@ function renderTerrain() {
     <div class="prop-toolbar" aria-label="Dungeon tools">${[['room', 'Room'], ['corridor', 'Corridor'], ['cavern', 'Cavern']].map(([id, label]) => action(label, 'map-tool', { value: id, active: tool === id })).join('')}</div>
     ${brush ? `<div class="terrain-brush-options" role="group" aria-label="Brush size">${[1, 3, 5, 7].map(size => action(`${size} × ${size}`, 'brush-size', { value: size, active: brushSize === size })).join('')}</div>` : ''}
     ${tool === 'roof' ? `<div class="prop-toolbar" role="group" aria-label="Roof brush">${[['cover', 'Cover'], ['open', 'Open'], ['auto', 'Auto']].map(([id, title]) => action(title, 'roof-brush', { value: id, active: roofBrush === id })).join('')}</div><p class="empty">Enclosed rooms are roofed automatically. Paint to cover, uncover, or restore automatic roofing on selected tiles.</p>` : ''}
-    ${tool === 'paint' ? `<div class="terrain-picker studio-terrain" aria-label="Terrain">${Object.entries(terrains).map(([name, color]) =>
-      `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name === 'void' ? 'Open air' : title(name)}</button>`).join('')}</div>` : ''}
+    ${tool === 'paint' ? terrainGroups(Object.entries(terrains)).map(([label, entries]) => `<section class="sheet-section">
+      <h3>${label}</h3><div class="terrain-picker studio-terrain" role="group" aria-label="${label}">${entries.map(([name, color]) =>
+        `<button type="button" class="terrain${tileType === name ? ' active' : ''}" data-action="terrain" data-value="${name}" aria-pressed="${tileType === name}"><i style="--terrain-color:${color}"></i>${name === 'void' ? 'Open air' : title(name)}</button>`).join('')}</div></section>`).join('') : ''}
     ${tool === 'elevation' ? field('Height above scene base', `<select id="map-elevation">${Array.from({ length: 12 }, (_, index) => index - 3).map(level => option(level, `${level > 0 ? '+' : ''}${level * 5} ft`, elevation)).join('')}</select>`) : ''}
     ${tool === 'elevation-link' ? field('Connection type', `<select id="elevation-link">${[['stairs', 'Stairs'], ['ladder', 'Ladder'], ['slope', 'Slope'], ['remove', 'Remove connection']].map(([id, label]) => option(id, label, elevationLink)).join('')}</select>`) : ''}
-    ${dungeon ? field('Dungeon floor', `<select id="dungeon-floor">${['stone', 'wood', 'sand', 'rubble', 'shallow-water', 'ice', 'grate'].map(id => option(id, title(id), dungeonFloor)).join('')}</select>`) : ''}
+    ${dungeon ? field('Dungeon floor', `<select id="dungeon-floor">${terrainGroups(['stone', 'wood', 'sand', 'rubble', 'shallow-water', 'ice', 'grate'].map(id => [id]))
+      .filter(([, entries]) => entries.length).map(([label, entries]) => `<optgroup label="${label}">${entries.map(([id]) => option(id, title(id), dungeonFloor)).join('')}</optgroup>`).join('')}</select>`) : ''}
     ${tool === 'corridor' ? field('Corridor width', `<select id="corridor-width">${[1, 3, 5].map(width => option(width, `${width * 5} ft`, corridorWidth)).join('')}</select>`) : ''}
     ${dungeon || tool === 'elevation-link' ? `<p class="empty">${mapAnchor ? `First tile selected at ${mapAnchor.x + 1}, ${mapAnchor.y + 1}. Choose the second tile.` : 'Click two tiles to set the bounds or endpoints.'}</p>${mapAnchor ? action('Clear first tile', 'clear-map-anchor') : ''}` : '<p class="empty">Click or drag across the map. Right-drag pans and the wheel zooms.</p>'}
   </div>`;

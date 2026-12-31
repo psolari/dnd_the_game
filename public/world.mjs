@@ -1219,7 +1219,7 @@ export function createWorld(element, { onTile, onActor, onObject, onPaint, onSte
         }
       }
     } else if (anchor && ['room', 'corridor', 'cavern'].includes(tool)) {
-      const plan = planDungeon(map, anchor, tile, tool, editor.floor, editor.corridorWidth);
+      const plan = planDungeon(map, anchor, tile, tool, editor.floor, editor.corridorWidth, { roomAt: rooms.roomAt, actors });
       for (const point of plan) markTile(effects, point, point.tile === 'wall' ? [.91, .54, .39, .76] : [.65, .83, .51, .74]);
     } else if (anchor && tool === 'elevation-link') {
       const adjacent = Math.abs(tile.x - anchor.x) + Math.abs(tile.y - anchor.y) === 1;

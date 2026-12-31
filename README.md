@@ -211,7 +211,7 @@ In **Items**, use **Light** to carry and light a torch or lantern with a tinderb
 
 ### Build a dungeon with elevation
 
-Start with **Map editor → Maps → Furnished dungeon** or a blank map. In **Terrain**, choose **Room** or **Cavern** and click two opposite corners. Use **Corridor** to connect areas with an L-shaped passage. Paint individual tiles to add openings, rubble, shallow water, ice, grates, pits, and lava. Place doors, pressure plates, and traps from **Objects**. Inspect a trap to set its DC, discovery options, and armed state.
+Start with **Map editor → Maps → Furnished dungeon** or a blank map. In **Terrain**, choose **Room** or **Cavern** and click two opposite corners. Use **Corridor** to connect areas with an L-shaped passage. The preview shows the floor and its side walls. Endpoints stay open, and existing doors, rooms, props and elevation features are protected. The brush lists normal, difficult, and special terrain separately. Paint individual tiles to add openings, rubble, shallow water, ice, grates, pits, and lava. Place doors, pressure plates, and traps from **Objects**. Inspect a trap to set its DC, discovery options, and armed state.
 
 Use **Terrain → Elevation** to paint heights in 5-foot increments. Choose **Connect heights** and click two adjacent tiles at different heights to add stairs, a ladder, or a slope. These connectors affect pathfinding and combat movement.
 

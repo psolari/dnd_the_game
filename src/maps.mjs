@@ -1,7 +1,7 @@
 import { deepWaterAt } from '../public/swimming.mjs';
 import { propBlocks, propCovers, propOccludes, propTiles, propType } from '../public/prop-catalog.mjs';
 import { gridWidth, spaceTiles } from '../public/creature-size.mjs';
-import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
+import { ELEVATION_LINKS, ELEVATION_MAX, ELEVATION_MIN, elevationAt, elevationKey, elevationLinkAt, isDifficultTerrain, linkKey, linkSpansRise } from '../public/map-geometry.mjs';
 import { actorLevel, isAirborne } from '../public/flight.mjs';
 import { describeAirspace } from './airspace.mjs';
 import { searchMovement } from './movement-search.mjs';
@@ -16,7 +16,6 @@ const symbols = {
 
 const blockedTiles = new Set(['wall', 'water', 'tree', 'pit', 'lava', 'void']);
 const bridgeableTiles = new Set(['water', 'pit']);
-const difficultTiles = new Set(['sand', 'rubble', 'ice', 'shallow-water']);
 const tilesByTheme = {
   grass: 'grass', forest: 'grass', meadow: 'grass', stone: 'stone', dungeon: 'stone',
   wood: 'wood', tavern: 'wood', sand: 'sand', desert: 'sand',
@@ -163,7 +162,7 @@ export function isWalkableSpace(map, point, options) {
 }
 
 export function movementCost(map, x, y) {
-  return difficultTiles.has(tileAt(map, x, y)) ? 10 : 5;
+  return isDifficultTerrain(tileAt(map, x, y)) ? 10 : 5;
 }
 
 function permittedElevation(map, from, to) {
