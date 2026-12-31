@@ -1679,8 +1679,9 @@ function renderMapControls(combatAnimations = []) {
   const canSeeInside = director && !dmRoofs && (editing || !actor || playerCamera !== 'follow' || tool !== 'select');
   const preset = tool === 'building' ? buildingFootprint(buildingId, buildingRotation)
     : ['presets', 'groups'].includes(panel) ? presetPanel.editor(tool) : null;
+  const cropBounds = syncMapCrop(map);
   world?.update({
-    map, cropBounds: syncMapCrop(map), showCoordinates, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
+    map, showCoordinates, showInteriors: canSeeInside, director, spectator: Boolean(spectator), criticalEffects: soundPanel.criticalEffects(), tableVisualEffects: soundPanel.tableVisualEffects(),
     drunkEndsAt, hideRoofs: director ? !dmRoofs : view?.playerRoofs === false,
     serverClockOffset: view ? view.serverTime - viewReceivedAt : 0,
     actors: (view?.actors || []).filter((entry) => entry.mapId === map?.id).map(heldHealth),
@@ -1696,7 +1697,7 @@ function renderMapControls(combatAnimations = []) {
     movementRange: combatMovement.range,
     planningMovement: combatMovement.active || Boolean(jumpActorId),
     editor: director && !travelling ? { tool: triggerEditor.picking ? 'select' : tool, brushSize, objectType: propBrush, rotation: propRotation, movingId: propMoveId,
-      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset,
+      anchor: mapAnchor, floor: dungeonFloor, corridorWidth, preset, cropBounds,
       creatureSize: tool === 'place' ? creatureEditor.snapshot()?.statBlock.size : selectedActor()?.size,
       movingActorId: tool === 'relocate' ? selectedId : undefined } : null,
     combatAnimations: combatAnimations.filter(({ mapId }) => mapId === map?.id),
